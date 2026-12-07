@@ -1097,38 +1097,69 @@ export async function recordReferralConversion(
         WHERE cu.user_id = $1 AND cu.role = 'owner' ORDER BY s.stripe_customer_id NULLS LAST LIMIT 1`,
       [referral.referrer_id]
     );
-    let status = "ledgered";
-    let stripeRef: string | null = null;
     const customer = refCo[0]?.stripe_customer_id;
-    if (stripeClient && customer) {
-      try {
-        const txn = await stripeClient.customers.createBalanceTransaction(customer, {
-          amount: -referrerFils,
-          currency: "aed",
-          description: `Referral reward (${referral.id})`,
-        });
-        status = "applied_stripe";
-        stripeRef = txn.id;
-      } catch (err) {
-        log.warn({ err, referralId: referral.id }, "Stripe credit failed; reward ledgered");
-      }
-    }
+    // Claim the row first as `ledgered` (the existing pending state; no new column or migration).
+    // Only the call that actually inserted it may apply the Stripe credit, so a webhook retry or a
+    // concurrent duplicate finds the claim and never touches Stripe a second time.
     const res = await pq(
       `INSERT INTO billing_credits (company_id, user_id, referral_id, beneficiary, kind, amount_fils,
           status, stripe_ref, note, applied_at)
-       VALUES ($1, $2, $3, 'referrer', 'credit', $4, $5, $6, $7, $8)
+       VALUES ($1, $2, $3, 'referrer', 'credit', $4, 'ledgered', NULL, $5, NULL)
        ON CONFLICT (referral_id, beneficiary) WHERE referral_id IS NOT NULL DO NOTHING`,
       [
         refCo[0]?.company_id ?? null,
         referral.referrer_id,
         referral.id,
         referrerFils,
-        status,
-        stripeRef,
         "Referral reward: a customer you referred started a paid plan",
-        status === "applied_stripe" ? new Date() : null,
       ]
     );
+    if (res.rowCount === 0) {
+      // Already claimed by an earlier attempt. Never retry Stripe here; flag a stuck claim.
+      const { rows: existing } = await pq<{ status: string; stripe_ref: string | null }>(
+        `SELECT status, stripe_ref FROM billing_credits
+          WHERE referral_id = $1 AND beneficiary = 'referrer'`,
+        [referral.id]
+      );
+      if (existing[0]?.status === "ledgered" && !existing[0].stripe_ref) {
+        log.warn(
+          { referralId: referral.id },
+          "Referral credit is ledgered and not applied in Stripe; needs manual application"
+        );
+      }
+    } else if (stripeClient && customer) {
+      let txnId: string | null = null;
+      try {
+        // The idempotency key also protects a crash between this call and the update below.
+        const txn = await stripeClient.customers.createBalanceTransaction(
+          customer,
+          {
+            amount: -referrerFils,
+            currency: "aed",
+            description: `Referral reward (${referral.id})`,
+          },
+          { idempotencyKey: `referral-reward:${referral.id}:referrer` }
+        );
+        txnId = txn.id;
+      } catch (err) {
+        log.warn({ err, referralId: referral.id }, "Stripe credit failed; reward ledgered");
+      }
+      if (txnId) {
+        try {
+          await pq(
+            `UPDATE billing_credits SET status = 'applied_stripe', stripe_ref = $2, applied_at = now()
+              WHERE referral_id = $1 AND beneficiary = 'referrer'`,
+            [referral.id, txnId]
+          );
+        } catch (err) {
+          // The money is already credited in Stripe; do not apply it again manually.
+          log.error(
+            { err, referralId: referral.id, stripeTransactionId: txnId },
+            "Referral credit applied in Stripe, row not marked"
+          );
+        }
+      }
+    }
     credits += res.rowCount;
   }
 

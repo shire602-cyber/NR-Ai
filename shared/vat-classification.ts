@@ -8,7 +8,7 @@
  *   standard_rated   5%    S    standard          standard_sales  (4010)
  *   zero_rated       0%    Z    zero_rated        zero_rated_sales (4060)
  *   exempt           0%    E    exempt            exempt_sales    (4070)
- *   out_of_scope     0%    O    out_of_scope      out_of_scope_revenue (4030, no VAT box)
+ *   out_of_scope     0%    O    out_of_scope      out_of_scope_revenue (4035, no VAT box)
  *   reverse_charge   0%*   AE   reverse_charge    standard_sales  (4010)
  *
  *   * the supplier charges no VAT; the recipient self-accounts for it.
@@ -34,18 +34,28 @@ export const REVENUE_ACCOUNT_CODES: Record<RevenueAccountRole, string> = {
   standard_sales: "4010",
   zero_rated_sales: "4060",
   exempt_sales: "4070",
-  out_of_scope_revenue: "4030",
+  out_of_scope_revenue: "4035",
 };
+
+/**
+ * T-611: out-of-scope sales posted to 4030 (Other Income) before 4035 existed. They stay there
+ * (no backfill); reads and credit-note reversal still treat 4030 as the out-of-scope leg.
+ */
+export const LEGACY_OUT_OF_SCOPE_CODE = "4030";
 
 /**
  * Revenue role of a posted revenue account code: the reserved split accounts map to their
  * role, every other income account (4010/4020 or a line's linked account) is standard sales.
- * Shared by the credit-note reversal, the VAT engine's posted-net read and Sales by Product.
+ * `isSystemAccount` is the account's is_system_account flag. Shared by the credit-note reversal, the VAT engine's posted-net read and Sales by Product.
  */
-export function revenueRoleForCode(code: string): RevenueAccountRole {
+export function revenueRoleForCode(code: string, isSystemAccount: boolean): RevenueAccountRole {
   if (code === REVENUE_ACCOUNT_CODES.zero_rated_sales) return "zero_rated_sales";
   if (code === REVENUE_ACCOUNT_CODES.exempt_sales) return "exempt_sales";
-  if (code === REVENUE_ACCOUNT_CODES.out_of_scope_revenue) return "out_of_scope_revenue";
+  if (code === LEGACY_OUT_OF_SCOPE_CODE) return "out_of_scope_revenue";
+  // 4035 is out of scope only when it is the system account the sales cycle creates; a tenant's
+  // own account on that code (it is refused for posting, see getOrCreateAccount) stays standard.
+  if (code === REVENUE_ACCOUNT_CODES.out_of_scope_revenue && isSystemAccount)
+    return "out_of_scope_revenue";
   return "standard_sales";
 }
 

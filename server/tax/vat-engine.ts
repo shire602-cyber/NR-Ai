@@ -733,7 +733,7 @@ async function collectInvoices(
     // read: posted VAT, and posted net per revenue account (classified with the posting's own
     // code-to-role mapping, `revenueRoleForCode`).
     const { rows } = await ledgerQueryable(tx).query(
-      `SELECT je.source_id, a.code, a.type, a.is_vat_account,
+      `SELECT je.source_id, a.code, a.type, a.is_vat_account, a.is_system_account,
               COALESCE(SUM(jl.debit - jl.credit), 0) AS net
          FROM journal_entries je
          JOIN journal_lines jl ON jl.entry_id = je.id
@@ -744,7 +744,7 @@ async function collectInvoices(
           -- T-500: the realised-FX rounding line of a capped credit note is never a supply (keyed by
           -- line, not account: an invoice line may point its revenue at 4090).
           AND jl.line_key IS DISTINCT FROM 'realisedFxGain'
-        GROUP BY je.source_id, a.code, a.type, a.is_vat_account`,
+        GROUP BY je.source_id, a.code, a.type, a.is_vat_account, a.is_system_account`,
       [companyId, foreignCreditIds]
     );
     for (const row of rows) {
@@ -755,7 +755,8 @@ async function collectInvoices(
           (postedRemainderVat.get(row.source_id) ?? 0) + fils(row.net)
         );
       } else if (row.type === "income") {
-        const family = POSTED_ROLE_FAMILY[revenueRoleForCode(String(row.code))];
+        const family =
+          POSTED_ROLE_FAMILY[revenueRoleForCode(String(row.code), row.is_system_account === true)];
         const byFamily = postedRemainderNet.get(row.source_id) ?? new Map<Vat201Family, number>();
         byFamily.set(family, (byFamily.get(family) ?? 0) + fils(row.net));
         postedRemainderNet.set(row.source_id, byFamily);
@@ -777,7 +778,7 @@ async function collectInvoices(
     // posted credit amounts gives the correct Box 1 whatever the layout, without duplicating the
     // bucket computation here. income-account filter: skip AR, VAT payable, etc.
     const { rows: invRows } = await ledgerQueryable(tx).query(
-      `SELECT je.source_id, a.code,
+      `SELECT je.source_id, a.code, a.is_system_account,
               COALESCE(SUM(jl.credit - jl.debit), 0) AS net
          FROM journal_entries je
          JOIN journal_lines jl ON jl.entry_id = je.id
@@ -786,11 +787,12 @@ async function collectInvoices(
           AND (je.memo_key IN ('salesInvoice', 'debitNote') OR je.memo_key IS NULL)
           AND je.status = 'posted' AND je.entry_kind <> 'reversal' AND je.reversed_by_entry_id IS NULL
           AND a.type = 'income'
-        GROUP BY je.source_id, a.code`,
+        GROUP BY je.source_id, a.code, a.is_system_account`,
       [companyId, foreignInvoiceIds]
     );
     for (const row of invRows) {
-      const family = POSTED_ROLE_FAMILY[revenueRoleForCode(String(row.code))];
+      const family =
+        POSTED_ROLE_FAMILY[revenueRoleForCode(String(row.code), row.is_system_account === true)];
       if (!family) continue;
       const byFamily = postedInvoiceNet.get(row.source_id) ?? new Map<Vat201Family, number>();
       byFamily.set(family, (byFamily.get(family) ?? 0) + fils(row.net));

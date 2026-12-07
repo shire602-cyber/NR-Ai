@@ -38,7 +38,8 @@ beforeEach(() => {
       url: url(id ?? "new-sheet-id"),
     }));
   }
-  for (const [, fn] of importKinds) fn.mockResolvedValue([]);
+  sheets.importInvoicesFromSheet.mockResolvedValue({ invoices: [], rejected: [] });
+  sheets.importExpensesFromSheet.mockResolvedValue([]);
 });
 
 function record(companyId: string, cols: { externalId?: string; externalUrl?: string }) {
