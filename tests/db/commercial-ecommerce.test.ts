@@ -301,4 +301,100 @@ describe("W5-B Stripe payouts adapter", () => {
     );
     expect(lines).toEqual([{ amount: "10.00" }]);
   });
+
+  const stripeFixture: Handler = (url) => {
+    if (url.endsWith("/balance"))
+      return { status: 200, body: { object: "balance", livemode: false } };
+    if (url.includes("/balance_transactions"))
+      return { status: 200, body: fixture("stripe-balance-transactions.json") };
+    return { status: 404, body: {} };
+  };
+
+  it("[T-655] sync never adopts a user-created account named Stripe and keys on the integration", async () => {
+    await mockPlatform(stripeFixture);
+    const t = await h.createTenant();
+    const [user] = await h.sql(
+      `INSERT INTO bank_accounts (company_id, name_en, bank_name, currency, is_active, opening_balance)
+       VALUES ($1, 'My Stripe', 'Stripe', 'AED', true, 0) RETURNING id`,
+      [t.company.id]
+    );
+    const c1 = await t.as.post(`/api/integrations/ecommerce/connect`, {
+      companyId: t.company.id,
+      platform: "stripe_payouts",
+      apiKey: "rk_test_aaaaaaaa1111",
+    });
+    expect(c1.status, c1.text).toBe(201);
+    expect((await t.as.post(`/api/integrations/ecommerce/${c1.body.id}/sync`)).status).toBe(200);
+    const accounts = await h.sql(
+      `SELECT id, account_number FROM bank_accounts WHERE company_id = $1 ORDER BY created_at`,
+      [t.company.id]
+    );
+    const created = accounts.filter((a: { id: string }) => a.id !== user.id);
+    expect(created.length).toBeGreaterThan(0);
+    for (const a of created) expect(a.account_number).toBe(`stripe:${c1.body.id}`);
+    const onUser = await h.sql(
+      `SELECT count(*)::int AS n FROM bank_transactions WHERE bank_statement_account_id = $1`,
+      [user.id]
+    );
+    expect(onUser[0].n).toBe(0);
+    // A second sync reuses the integration's own account (no duplicates).
+    await t.as.post(`/api/integrations/ecommerce/${c1.body.id}/sync`);
+    const after = await h.sql(
+      `SELECT count(*)::int AS n FROM bank_accounts WHERE company_id = $1`,
+      [t.company.id]
+    );
+    expect(after[0].n).toBe(accounts.length);
+  });
+
+  it("[T-605] a capped sync saves the cursor and the next run resumes from it", async () => {
+    let page = 0;
+    const urls: string[] = [];
+    await mockPlatform((url) => {
+      if (url.endsWith("/balance"))
+        return { status: 200, body: { object: "balance", livemode: false } };
+      if (url.includes("/balance_transactions")) {
+        urls.push(url);
+        page++;
+        return {
+          status: 200,
+          body: {
+            data: [
+              {
+                id: `txn_p${page}`,
+                amount: 100,
+                fee: 0,
+                net: 100,
+                currency: "aed",
+                type: "charge",
+                created: 1700000000,
+              },
+            ],
+            has_more: !url.includes("starting_after=txn_p500"),
+          },
+        };
+      }
+      return { status: 404, body: {} };
+    });
+    const t = await h.createTenant();
+    const c = await t.as.post(`/api/integrations/ecommerce/connect`, {
+      companyId: t.company.id,
+      platform: "stripe_payouts",
+      apiKey: "rk_test_cccccccc3333",
+    });
+    expect((await t.as.post(`/api/integrations/ecommerce/${c.body.id}/sync`)).status).toBe(502);
+    const [row] = await h.sql(`SELECT settings FROM ecommerce_integrations WHERE id = $1`, [
+      c.body.id,
+    ]);
+    expect(JSON.parse(row.settings).stripeSyncCursor).toBe("txn_p500");
+    urls.length = 0;
+    const s2 = await t.as.post(`/api/integrations/ecommerce/${c.body.id}/sync`);
+    expect(s2.status, s2.text).toBe(200);
+    expect(urls[0]).toContain("starting_after=txn_p500");
+    const [done] = await h.sql(
+      `SELECT settings, last_sync_at FROM ecommerce_integrations WHERE id = $1`,
+      [c.body.id]
+    );
+    expect(done.settings).toBeNull();
+    expect(done.last_sync_at).not.toBeNull();
+  });
 });

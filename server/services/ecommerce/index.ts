@@ -22,6 +22,7 @@ import {
 import { DomainError } from "../../errors";
 import { decryptSecret, encryptSecret } from "../secret-vault";
 import { createLogger } from "../../config/logger";
+import type { Queryable } from "../connectors/pq";
 import { PlatformUnreachableError } from "./http";
 import { PlatformAuthError, PlatformError, type AdapterContext, type SyncCounts } from "./types";
 import { normaliseShopDomain, syncShopify, verifyShopify } from "./shopify";
@@ -150,7 +151,49 @@ function makeContext(
         [integration.id]
       );
     },
-    async recordTransaction(input) {
+    async transaction(fn) {
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        const out = await fn(client as unknown as Queryable);
+        await client.query("COMMIT");
+        return out;
+      } catch (err) {
+        await client.query("ROLLBACK").catch(() => undefined);
+        throw err;
+      } finally {
+        client.release();
+      }
+    },
+    async recordTransaction(input, tx) {
+      if (tx) {
+        const res = await tx.query(
+          `INSERT INTO ecommerce_transactions
+             (company_id, integration_id, platform, external_id, transaction_type, amount, currency,
+              customer_name, customer_email, description, status, platform_fees, net_amount,
+              transaction_date, metadata)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+           ON CONFLICT DO NOTHING RETURNING id`,
+          [
+            companyId,
+            integration.id,
+            integration.platform,
+            input.externalId,
+            input.transactionType,
+            Number(input.amount),
+            input.currency.toUpperCase(),
+            input.customerName ?? null,
+            input.customerEmail ?? null,
+            input.description ?? null,
+            input.status,
+            input.platformFees == null ? null : Number(input.platformFees),
+            input.netAmount == null ? null : Number(input.netAmount),
+            new Date(input.transactionDate),
+            input.metadata ? JSON.stringify(input.metadata) : null,
+          ]
+        );
+        return (res.rows[0] as { id: string } | undefined)?.id ?? null;
+      }
       const rows = await db
         .insert(ecommerceTransactions)
         .values({
@@ -185,7 +228,15 @@ function makeContext(
           )
         );
     },
-    async linkBankTransaction(externalId, bankTransactionId) {
+    async linkBankTransaction(externalId, bankTransactionId, tx) {
+      if (tx) {
+        await tx.query(
+          `UPDATE ecommerce_transactions SET bank_transaction_id = $1
+            WHERE integration_id = $2 AND external_id = $3`,
+          [bankTransactionId, integration.id, externalId]
+        );
+        return;
+      }
       await db
         .update(ecommerceTransactions)
         .set({ bankTransactionId })
