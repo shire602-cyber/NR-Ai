@@ -5,6 +5,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { formatMessage, useTranslation } from "@/lib/i18n";
 import { formatDate } from "@/lib/format-date";
 import { apiRequest } from "@/lib/queryClient";
+import { VatFxRateWarnings } from "./VatFxRateWarnings";
 import { VatInputTrnWarnings, type VatIssueLike } from "./VatInputTrnWarnings";
 import { VatTiesToGl } from "@/components/reports/TiesToGlBadge";
 import { AskNajmaButton } from "@/components/firm/AskNajmaButton";
@@ -114,6 +115,7 @@ export function VatPeriodPreview({
           </div>
         </dl>
       )}
+      <VatFxRateWarnings issues={data?.issues} />
       <VatInputTrnWarnings issues={data?.issues} />
       {boxes && (
         <div className="flex flex-wrap items-center justify-between gap-2">

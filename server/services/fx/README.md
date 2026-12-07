@@ -109,3 +109,19 @@ is `requires_external` and fetches answer `503 FX_RATE_FEED_NOT_CONFIGURED`. Adm
 (a downloaded payload needs no network), `POST /api/exchange-rates/import-csv` (date,from,to,rate).
 Every run is logged in `fx_rate_feed_runs`. `GET /api/companies/:id/exchange-rates/feed-status`
 drives the stale-rate banner on the Exchange Rates page. Recorded samples: tests/fixtures/fx-feed/.
+
+**CBUAE source (checked 2026-12-07, T-634).** The Central Bank of the UAE publishes the daily
+"AED per unit" table at `https://www.centralbank.ae/en/forex-eibor/exchange-rates/`
+(`centralbank.ae` after a 301 from `www`). Every `centralbank.ae` URL we tried (that page, the
+Arabic page, the Umbraco surface endpoints) answers HTTP 403 with `Cf-Mitigated: challenge`: a
+Cloudflare bot challenge that a server-side fetch cannot pass, and we do not bypass it. So there
+is **no default `FX_RATE_FEED_CBUAE_URL`** and no recorded real response (the fixtures in
+`tests/fixtures/fx-feed/` are hand-made samples of the expected shape, not CBUAE captures). The
+ECB has a public file but publishes no AED, and its rows are not official for VAT. To turn the
+official feed on: set `FX_RATE_FEED=cbuae` and `FX_RATE_FEED_CBUAE_URL` to a URL that serves the
+CBUAE table without the challenge (an approved mirror, or a small proxy the owner controls); or
+paste the table with `POST /api/exchange-rates/feed/run { provider: "cbuae", payload }`. If the
+real page differs from the shapes `parseCbuae` understands, record it as a fixture and extend the
+parser. Until official rows exist the VAT 201 still files: it uses the company rate and shows the
+`VAT_FX_RATE_UNOFFICIAL` warning (see `toVatFilingCurrency`: official rate on the supply date, else
+the latest official rate within 7 days with `VAT_FX_RATE_STALE`, else the company rate).

@@ -126,6 +126,12 @@ export interface VatContribution {
   memo?: string | null;
   /** Box deltas in the functional currency when the return was converted into AED. */
   baseBoxes?: BoxDelta;
+  /**
+   * T-634: the document's own AED figures when it was issued in AED by a company whose books are
+   * in another currency. They are filed as they are: converting the booked functional-currency
+   * amount back at the official rate would not reproduce what the invoice shows.
+   */
+  aedBoxes?: BoxDelta;
   /** A1 (C6): direct attribution of the input VAT (default residual). */
   attribution?: InputVatAttribution;
 }
@@ -141,7 +147,9 @@ export interface VatIssue {
     | "INVALID_TRN"
     | "NO_TRN"
     | "INPUT_VAT_NO_SUPPLIER_TRN"
-    | "VAT_PRE_REGISTRATION_EXCLUDED";
+    | "VAT_PRE_REGISTRATION_EXCLUDED"
+    | "VAT_FX_RATE_STALE"
+    | "VAT_FX_RATE_UNOFFICIAL";
   message: string;
   /**
    * X6a: "warning" issues are listed with the return but do not make it incomplete or block
@@ -151,6 +159,12 @@ export interface VatIssue {
   documentType?: string;
   documentId?: string;
   reference?: string | null;
+  /** T-634 FX warnings: supply date, date and source of the rate used, and the rate (AED per unit). */
+  supplyDate?: string;
+  rateDate?: string;
+  rateSource?: string;
+  rate?: string;
+  baseCurrency?: string;
 }
 
 export interface VatCompanyConfig {
@@ -175,7 +189,13 @@ export interface VatFilingCurrency {
   /** True when the boxes were converted from the functional currency into AED. */
   converted: boolean;
   /** Rates used, by document date (AED per base unit). */
-  rates: Array<{ date: string; rate: string }>;
+  rates: Array<{
+    date: string;
+    rate: string;
+    /** T-634: date and kind of the rate row used (official, or the company's own). */
+    rateDate?: string;
+    basis?: "official" | "company";
+  }>;
 }
 
 export interface VatComputation {
@@ -639,17 +659,46 @@ async function convertToFilingCurrency(
   };
   if (company.baseCurrency === VAT_FILING_CURRENCY || contributions.length === 0) return out;
   const toAed = await resolveToAed();
-  const rates = new Map<string, string>();
+  const rates = new Map<
+    string,
+    { rate: string; rateDate: string; basis: "official" | "company" }
+  >();
+  const warned = new Set<string>();
   const missing = new Set<string>();
   for (const c of contributions) {
     if (missing.has(c.date)) continue;
+    if (c.aedBoxes) {
+      c.baseBoxes = c.boxes;
+      c.boxes = c.aedBoxes;
+      continue;
+    }
     const converted: BoxDelta = {};
     try {
       for (const [key, value] of Object.entries(c.boxes) as Array<[Vat201Key, number]>) {
         if (!value) continue;
         const r = await toAed(companyId, value, c.date, tx);
         converted[key] = r.fils;
-        rates.set(c.date, r.rate);
+        rates.set(c.date, {
+          rate: r.rate,
+          rateDate: r.rateDate,
+          basis: r.basis === "company" ? "company" : "official",
+        });
+        if (r.warningCode && !warned.has(`${r.warningCode}:${c.date}`)) {
+          warned.add(`${r.warningCode}:${c.date}`);
+          issues.push({
+            code: r.warningCode,
+            severity: "warning",
+            message:
+              r.warningCode === "VAT_FX_RATE_STALE"
+                ? `Supplies dated ${c.date} were converted from ${company.baseCurrency} to AED at the official ${r.rateSource.toUpperCase()} rate of ${r.rateDate} (${r.rate}): no official rate is published for that date.`
+                : `Supplies dated ${c.date} were converted from ${company.baseCurrency} to AED at the company's own rate (${r.rate}, ${r.rateSource}, dated ${r.rateDate}): no official CBUAE rate is available within 7 days.`,
+            supplyDate: c.date,
+            rateDate: r.rateDate,
+            rateSource: r.rateSource,
+            rate: r.rate,
+            baseCurrency: company.baseCurrency,
+          });
+        }
       }
     } catch (err) {
       if (err instanceof DomainError && err.code === "NO_EXCHANGE_RATE") {
@@ -671,7 +720,7 @@ async function convertToFilingCurrency(
   out.converted = true;
   out.rates = [...rates.entries()]
     .sort(([a], [b]) => a.localeCompare(b))
-    .map(([date, rate]) => ({ date, rate }));
+    .map(([date, r]) => ({ date, ...r }));
   return out;
 }
 
@@ -1001,6 +1050,18 @@ async function collectInvoices(
       }
       const vat = family === "standard" ? vatBase : 0;
       const delta = salesDelta(family, emirate, sign * netBase, sign * vat);
+      // T-634: an AED invoice of a foreign-books company reports its own AED amounts.
+      const aedBoxes =
+        String(inv.currency ?? "").toUpperCase() === VAT_FILING_CURRENCY &&
+        rate !== "1" &&
+        (netDoc !== 0 || netBase === 0)
+          ? salesDelta(
+              family,
+              emirate,
+              sign * netDoc,
+              sign * (family === "standard" ? Math.abs(totals.vatFils) : 0)
+            )
+          : undefined;
       push({
         sourceType: type,
         sourceId: inv.id,
@@ -1011,6 +1072,7 @@ async function collectInvoices(
         emirate: familyNeedsEmirate(family) ? emirate : null,
         family,
         boxes: delta,
+        ...(aedBoxes ? { aedBoxes } : {}),
         category: "sales",
         inLedger: true,
       });
@@ -1107,119 +1169,142 @@ async function collectBills(
       continue;
     }
     counts.bills += 1;
-    const rate = rateText(b.currency, b.exchange_rate, baseCurrency) ?? "1";
-    const pct = Number(b.recoverable_pct);
-    const vatDoc = fils(b.vat_amount);
-    const vatBase = toBaseFils(vatDoc, rate);
-    // S2 (R05-28): bill posting stores the recoverable input VAT after the vat-recovery category
-    // rules (blocked entertainment / personal-use vehicle VAT); it wins over the bill percentage.
-    const ruleRecoverable =
-      b.recoverable_vat_base === null || b.recoverable_vat_base === undefined
-        ? null
-        : Math.min(vatBase, Math.max(0, fils(b.recoverable_vat_base)));
-    const recoverableTotal = ruleRecoverable ?? recoverableShare(vatBase, pct);
-    /** Recoverable part of `partVat` (a slice of vatBase), consistent with recoverableTotal. */
-    const recoverableOf = (partVat: number) =>
-      ruleRecoverable === null
-        ? recoverableShare(partVat, pct)
-        : vatBase === 0
-          ? 0
-          : Math.round((ruleRecoverable * partVat) / vatBase);
-    const base = {
-      sourceType: "bill" as const,
-      sourceId: b.id,
-      reference: ref,
-      date: isoOf(b.bill_date),
-      counterparty: b.vendor_name ?? null,
-      counterpartyTrn: b.vendor_trn ?? null,
-      emirate: null,
-      family: "purchase" as const,
-      category: "purchases" as const,
-      inLedger: true,
-      attribution: attributionOf(b.input_vat_attribution),
-    };
-    const subtotalBase = toBaseFils(fils(b.subtotal), rate);
-    if (b.is_import) {
-      // A1 (M7): Box 6 reports the value on which customs assessed import VAT (FDL 8/2017
-      // Art. 38: customs value + duty), not the supplier's invoice net.
-      push({
-        ...base,
-        boxes: purchaseDelta(
-          "import",
-          importValueFils(b, subtotalBase, vatBase),
-          vatBase,
-          recoverableTotal
-        ),
-      });
-      continue;
-    }
-    if (isBillWideReverseCharge(b.reverse_charge, b.is_import)) {
-      push({
-        ...base,
-        boxes: purchaseDelta("reverse_charge", subtotalBase, vatBase, recoverableTotal),
-      });
-      continue;
-    }
-    const billLines = byBill.get(b.id) ?? [];
-    const lineVat = billLines.map((line) => ({
-      vatFils: fils(line.vat_amount),
-      reverse_charge: line.reverse_charge === true,
-      vat_supply_type: line.vat_supply_type,
-    }));
-    const legacy = isLegacyBill(vatDoc, lineVat);
-    if (
-      billLines.length === 0 ||
-      hasHeaderOnlyBillVat(
-        vatDoc,
-        lineVat.map((line) => line.vatFils)
-      )
-    ) {
-      // For historical bills without line VAT, classify the whole subtotal from the header.
-      const kind = purchaseKindFor({ vatFils: vatDoc, designatedZone: b.designated_zone });
-      push({ ...base, boxes: purchaseDelta(kind, subtotalBase, vatBase, recoverableTotal) });
-      continue;
-    }
-    // Line-level: reverse-charge lines -> Box 3/10, VAT-bearing standard lines -> Box 9.
-    let rcNet = 0;
-    let rcVat = 0;
-    let stdNet = 0;
-    let stdVat = 0;
-    for (const l of billLines) {
-      const lv = fils(l.vat_amount);
-      const kind = purchaseKindFor({
-        supplyType: l.vat_supply_type,
-        vatFils: lv,
-        reverseCharge: l.reverse_charge || (!legacy && l.vat_supply_type === "reverse_charge"),
-        designatedZone: b.designated_zone,
-      });
-      if (kind === "reverse_charge") {
-        rcNet += fils(l.amount);
-        rcVat += lv;
-      } else if (kind === "standard") {
-        stdNet += fils(l.amount);
-        stdVat += lv;
+    const bookRate = rateText(b.currency, b.exchange_rate, baseCurrency) ?? "1";
+    const bookVatBase = toBaseFils(fils(b.vat_amount), bookRate);
+    const emit = (rate: string, out: (c: VatContribution) => void): void => {
+      const pct = Number(b.recoverable_pct);
+      const vatDoc = fils(b.vat_amount);
+      const vatBase = toBaseFils(vatDoc, rate);
+      // S2 (R05-28): bill posting stores the recoverable input VAT after the vat-recovery category
+      // rules (blocked entertainment / personal-use vehicle VAT); it wins over the bill percentage.
+      // recoverable_vat_base is stored in the functional currency: for the AED pass of an AED
+      // document (T-634) the same recoverable share is applied to the AED VAT.
+      const ruleRecoverable =
+        b.recoverable_vat_base === null || b.recoverable_vat_base === undefined
+          ? null
+          : rate === bookRate
+            ? Math.min(vatBase, Math.max(0, fils(b.recoverable_vat_base)))
+            : bookVatBase === 0
+              ? 0
+              : Math.min(
+                  vatBase,
+                  Math.round((Math.max(0, fils(b.recoverable_vat_base)) * vatBase) / bookVatBase)
+                );
+      const recoverableTotal = ruleRecoverable ?? recoverableShare(vatBase, pct);
+      /** Recoverable part of `partVat` (a slice of vatBase), consistent with recoverableTotal. */
+      const recoverableOf = (partVat: number) =>
+        ruleRecoverable === null
+          ? recoverableShare(partVat, pct)
+          : vatBase === 0
+            ? 0
+            : Math.round((ruleRecoverable * partVat) / vatBase);
+      const base = {
+        sourceType: "bill" as const,
+        sourceId: b.id,
+        reference: ref,
+        date: isoOf(b.bill_date),
+        counterparty: b.vendor_name ?? null,
+        counterpartyTrn: b.vendor_trn ?? null,
+        emirate: null,
+        family: "purchase" as const,
+        category: "purchases" as const,
+        inLedger: true,
+        attribution: attributionOf(b.input_vat_attribution),
+      };
+      const subtotalBase = toBaseFils(fils(b.subtotal), rate);
+      if (b.is_import) {
+        // A1 (M7): Box 6 reports the value on which customs assessed import VAT (FDL 8/2017
+        // Art. 38: customs value + duty), not the supplier's invoice net.
+        out({
+          ...base,
+          boxes: purchaseDelta(
+            "import",
+            importValueFils(b, subtotalBase, vatBase),
+            vatBase,
+            recoverableTotal
+          ),
+        });
+        return;
       }
-    }
-    const rcVatBase = toBaseFils(rcVat, rate);
-    const stdVatBase = vatBase - rcVatBase;
-    if (rcNet !== 0 || rcVat !== 0) {
-      push({
-        ...base,
-        boxes: purchaseDelta(
-          "reverse_charge",
-          toBaseFils(rcNet, rate),
-          rcVatBase,
-          recoverableOf(rcVatBase)
-        ),
-      });
-    }
-    if (stdNet !== 0 || stdVat !== 0) {
-      // Recoverable split mirrors bill posting: % of the whole bill VAT, less the RC share.
-      const stdRecoverable = recoverableTotal - recoverableOf(rcVatBase);
-      push({
-        ...base,
-        boxes: purchaseDelta("standard", toBaseFils(stdNet, rate), stdVatBase, stdRecoverable),
-      });
+      if (isBillWideReverseCharge(b.reverse_charge, b.is_import)) {
+        out({
+          ...base,
+          boxes: purchaseDelta("reverse_charge", subtotalBase, vatBase, recoverableTotal),
+        });
+        return;
+      }
+      const billLines = byBill.get(b.id) ?? [];
+      const lineVat = billLines.map((line) => ({
+        vatFils: fils(line.vat_amount),
+        reverse_charge: line.reverse_charge === true,
+        vat_supply_type: line.vat_supply_type,
+      }));
+      const legacy = isLegacyBill(vatDoc, lineVat);
+      if (
+        billLines.length === 0 ||
+        hasHeaderOnlyBillVat(
+          vatDoc,
+          lineVat.map((line) => line.vatFils)
+        )
+      ) {
+        // For historical bills without line VAT, classify the whole subtotal from the header.
+        const kind = purchaseKindFor({ vatFils: vatDoc, designatedZone: b.designated_zone });
+        out({ ...base, boxes: purchaseDelta(kind, subtotalBase, vatBase, recoverableTotal) });
+        return;
+      }
+      // Line-level: reverse-charge lines -> Box 3/10, VAT-bearing standard lines -> Box 9.
+      let rcNet = 0;
+      let rcVat = 0;
+      let stdNet = 0;
+      let stdVat = 0;
+      for (const l of billLines) {
+        const lv = fils(l.vat_amount);
+        const kind = purchaseKindFor({
+          supplyType: l.vat_supply_type,
+          vatFils: lv,
+          reverseCharge: l.reverse_charge || (!legacy && l.vat_supply_type === "reverse_charge"),
+          designatedZone: b.designated_zone,
+        });
+        if (kind === "reverse_charge") {
+          rcNet += fils(l.amount);
+          rcVat += lv;
+        } else if (kind === "standard") {
+          stdNet += fils(l.amount);
+          stdVat += lv;
+        }
+      }
+      const rcVatBase = toBaseFils(rcVat, rate);
+      const stdVatBase = vatBase - rcVatBase;
+      if (rcNet !== 0 || rcVat !== 0) {
+        out({
+          ...base,
+          boxes: purchaseDelta(
+            "reverse_charge",
+            toBaseFils(rcNet, rate),
+            rcVatBase,
+            recoverableOf(rcVatBase)
+          ),
+        });
+      }
+      if (stdNet !== 0 || stdVat !== 0) {
+        // Recoverable split mirrors bill posting: % of the whole bill VAT, less the RC share.
+        const stdRecoverable = recoverableTotal - recoverableOf(rcVatBase);
+        out({
+          ...base,
+          boxes: purchaseDelta("standard", toBaseFils(stdNet, rate), stdVatBase, stdRecoverable),
+        });
+      }
+    };
+    // T-634: an AED document of a foreign-books company is filed at its own AED figures, not
+    // converted into the functional currency and back at another rate.
+    if (String(b.currency ?? "").toUpperCase() === VAT_FILING_CURRENCY && bookRate !== "1") {
+      const booked: VatContribution[] = [];
+      const aed: VatContribution[] = [];
+      emit(bookRate, (c) => booked.push(c));
+      emit("1", (c) => aed.push(c));
+      booked.forEach((c, i) => push(aed[i] ? { ...c, aedBoxes: aed[i].boxes } : c));
+    } else {
+      emit(bookRate, push);
     }
   }
 }

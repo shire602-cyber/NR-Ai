@@ -162,6 +162,11 @@
   "compliance.vatInputTrn.body": "لا يمكن استرداد ضريبة المدخلات إلا بموجب فاتورة ضريبية تُظهر رقم التسجيل الضريبي للمورد. أضف رقم التسجيل الضريبي للمورد، أو توقف عن المطالبة بالضريبة على هذه المشتريات.",
   "compliance.vatInputTrn.bill": "فاتورة مشتريات {reference}",
   "compliance.vatInputTrn.receipt": "إيصال {reference}",
+
+  "compliance.vatFxRate.title": "سعر الصرف المستخدم في هذا الإقرار ({count})",
+  "compliance.vatFxRate.stale": "لا يوجد سعر رسمي من مصرف الإمارات المركزي لتاريخ التوريد نفسه في {count} من التواريخ، لذلك استُخدم أحدث سعر رسمي خلال 7 أيام. راجع السعر قبل التقديم.",
+  "compliance.vatFxRate.unofficial": "لا يتوفر سعر رسمي من مصرف الإمارات المركزي خلال 7 أيام من {count} من تواريخ التوريد، لذلك استُخدم سعر الشركة الخاص. أضف السعر الرسمي في أسعار الصرف أو أكّد هذا السعر قبل التقديم.",
+  "compliance.vatFxRate.item": "{supplyDate}: 1 {currency} = {rate} درهم ({source}، بتاريخ {rateDate})",
   "compliance.vatPreview.generateAfter": "يمكنك إنشاء هذا الإقرار بعد {date}.",
   "compliance.notApplicable": "غير منطبق",
   "compliance.notApplicableHint": "استخدم هذا لالتزام لا ينطبق هنا، مثل فترة سابقة لبدء استخدامك [[brand]] وقُدّمت في مكان آخر. تُحفظ الملاحظة في سجل التدقيق.",

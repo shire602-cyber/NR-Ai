@@ -9,6 +9,7 @@ import { apiUrl } from "@/lib/api";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useTranslation } from "@/lib/i18n";
 import { getAuthHeaders } from "@/lib/auth";
+import { VatFxRateWarnings } from "./VatFxRateWarnings";
 import { VatInputTrnWarnings, type VatIssueLike } from "./VatInputTrnWarnings";
 
 /**
@@ -162,6 +163,7 @@ export default function VatReturnControls({
           )}
         </div>
       </div>
+      <VatFxRateWarnings issues={snap?.issues} />
       <VatInputTrnWarnings issues={snap?.issues} />
       {canReady && (needsOverride || diff) && (
         <div className="space-y-1">

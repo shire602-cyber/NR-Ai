@@ -162,6 +162,11 @@
   "compliance.vatInputTrn.body": "Input VAT is only recoverable against a tax invoice that shows the supplier's TRN. Add the supplier's TRN, or stop claiming the VAT on these purchases.",
   "compliance.vatInputTrn.bill": "Bill {reference}",
   "compliance.vatInputTrn.receipt": "Receipt {reference}",
+
+  "compliance.vatFxRate.title": "Exchange rate used for this return ({count})",
+  "compliance.vatFxRate.stale": "{count} supply date(s) have no official CBUAE rate for that exact day, so the latest official rate within 7 days was used. Check the rate before you file.",
+  "compliance.vatFxRate.unofficial": "No official CBUAE rate is available within 7 days of {count} supply date(s), so the company's own rate was used. Add the official rate in Exchange Rates, or confirm this rate before you file.",
+  "compliance.vatFxRate.item": "{supplyDate}: 1 {currency} = {rate} AED ({source}, dated {rateDate})",
   "compliance.vatPreview.generateAfter": "You can generate this return after {date}.",
   "compliance.notApplicable": "Not applicable",
   "compliance.notApplicableHint": "Use this for an obligation that does not apply here, for example a period before you started using Ticked that was filed elsewhere. The note is kept in the audit trail.",

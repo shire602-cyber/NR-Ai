@@ -640,32 +640,98 @@ export async function deleteCompanyRate(companyId: string, rateId: string): Prom
   return rows.length > 0;
 }
 
+/** Why a VAT conversion did not use an exact-date official rate (T-634). */
+export type VatFxWarningCode = "VAT_FX_RATE_STALE" | "VAT_FX_RATE_UNOFFICIAL";
+
+export interface VatFilingConversion {
+  filingCurrency: string;
+  fils: number;
+  rate: string;
+  baseCurrency: string;
+  /** Where the rate came from: identity (AED books), the official CBUAE/FTA/peg rate, or a company rate. */
+  basis: "identity" | "official" | "company";
+  /** Date of the rate row actually used (the supply date for identity and the peg). */
+  rateDate: string;
+  rateSource: string;
+  /** Set when the filing is not at the exact-date official rate; the return shows a warning. */
+  warningCode?: VatFxWarningCode;
+}
+
+/** Official rows are published on weekdays: a supply date may use the latest one within a week. */
+export const VAT_OFFICIAL_RATE_MAX_AGE_DAYS = 7;
+
 /**
  * W5-C (R14-19): VAT returns are filed in AED whatever the functional currency. Converts a
  * base-currency amount into AED at the document date (identity for an AED company). Exposed as
- * the `fx.toVatFilingCurrency` service for the VAT engine (FOLLOW-UP: server/tax/vat-engine).
+ * the `fx.toVatFilingCurrency` service for the VAT engine.
+ *
+ * T-634 (UAE VAT Law Art 69; the way Xero / Zoho Books UAE behave): filing is never blocked by a
+ * missing official rate, and the return always says which rate it used.
+ *  1. the official (CBUAE/FTA/peg) rate dated the supply date: no warning;
+ *  2. else the latest official rate within 7 days before it: VAT_FX_RATE_STALE;
+ *  3. else the company's own rate (or any other stored rate): VAT_FX_RATE_UNOFFICIAL;
+ *  4. only with no rate at all does it refuse with NO_EXCHANGE_RATE (nothing to convert with).
  */
 export async function toVatFilingCurrency(
   companyId: string,
   baseFils: number,
   documentDate: Date | string,
   tx?: LedgerTx
-): Promise<{ filingCurrency: string; fils: number; rate: string; baseCurrency: string }> {
+): Promise<VatFilingConversion> {
   const baseCurrency = await getCompanyBaseCurrency(companyId, tx);
+  const asOfIso = toIsoDate(documentDate, "date");
   if (baseCurrency === VAT_FILING_CURRENCY) {
-    return { filingCurrency: VAT_FILING_CURRENCY, fils: baseFils, rate: "1.000000", baseCurrency };
+    return {
+      filingCurrency: VAT_FILING_CURRENCY,
+      fils: baseFils,
+      rate: "1.000000",
+      baseCurrency,
+      basis: "identity",
+      rateDate: asOfIso,
+      rateSource: "identity",
+    };
   }
-  // UAE VAT Law Art 69: the conversion uses the official (CBUAE/FTA) rate, never a company's own
-  // manual rate. With no official row and no AED/USD peg this refuses with NO_EXCHANGE_RATE (422);
-  // it never falls back to a company rate.
-  const c = await convert(companyId, baseFils, baseCurrency, VAT_FILING_CURRENCY, documentDate, {
-    tx,
-    officialOnly: true,
-  });
+  const maxAgeDays = VAT_OFFICIAL_RATE_MAX_AGE_DAYS;
+  let c: ConvertResult | null = null;
+  let official = false;
+  try {
+    const r = await convert(companyId, baseFils, baseCurrency, VAT_FILING_CURRENCY, asOfIso, {
+      tx,
+      officialOnly: true,
+      maxAgeDays,
+    });
+    if (!r.stale) {
+      c = r;
+      official = true;
+    }
+  } catch (err) {
+    if (!(err instanceof DomainError) || err.code !== "NO_EXCHANGE_RATE") throw err;
+  }
+  if (!c) {
+    // No usable official rate: the company rate (or any stored rate). NO_EXCHANGE_RATE only when
+    // there is nothing at all, which the engine reports on the return.
+    c = await convert(companyId, baseFils, baseCurrency, VAT_FILING_CURRENCY, asOfIso, {
+      tx,
+      maxAgeDays,
+    });
+    official = c.source === "cbuae" || c.source === "fta" || c.source === PEG_SOURCE;
+  }
+  // The dirham is fixed to the dollar, so a dated USD/AED row is never "stale".
+  const exactOfficial =
+    official && (c.date === asOfIso || isPeggedPair(baseCurrency, VAT_FILING_CURRENCY));
+  const warningCode: VatFxWarningCode | undefined = exactOfficial
+    ? undefined
+    : official
+      ? "VAT_FX_RATE_STALE"
+      : "VAT_FX_RATE_UNOFFICIAL";
   return {
     filingCurrency: VAT_FILING_CURRENCY,
     fils: c.convertedFils,
     rate: c.rateText,
     baseCurrency,
+    basis: official ? "official" : "company",
+    rateDate: c.date,
+    rateSource: c.source,
+    ...(warningCode ? { warningCode } : {}),
   };
 }
