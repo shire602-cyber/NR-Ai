@@ -12,9 +12,10 @@ const BASE = "/api/firm/vat-workpapers";
 describe("T-735 workpaper export then import round trip", () => {
   it("re-imports an exported workpaper with the same counts and totals", async () => {
     const owner = await h.createTenant({ name: "T735Owner", firmRole: "firm_owner" });
-    const client = await owner.as.post("/api/firm/clients", { name: "T735 Client LLC" });
-    expect(client.status, client.text).toBe(201);
-    const mk = async () => {
+    // A second client, same period: one client has one workpaper per period.
+    const mk = async (name: string) => {
+      const client = await owner.as.post("/api/firm/clients", { name });
+      expect(client.status, client.text).toBe(201);
       const wp = await owner.as.post(BASE, {
         companyId: client.body.id,
         periodStart: "2026-07-01",
@@ -23,8 +24,8 @@ describe("T-735 workpaper export then import round trip", () => {
       expect(wp.status, wp.text).toBe(201);
       return wp.body.id as string;
     };
-    const source = await mk();
-    const target = await mk();
+    const source = await mk("T735 Source LLC");
+    const target = await mk("T735 Target LLC");
 
     const rows = [
       {
@@ -86,14 +87,19 @@ describe("T-735 workpaper export then import round trip", () => {
     expect(imported.status, imported.text).toBe(201);
     expect(imported.body.created).toBe(3);
 
-    const summary = (id: string) =>
+    // The bulk import saves rows as drafts for review (addVatWorkpaperRowsBulk), so the target
+    // is compared on every row it has, the source on its non-excluded rows.
+    const summary = (id: string, statusFilter: string) =>
       h.sql<{ row_category: string; invoice_number: string; taxable: string; vat: string }>(
         `SELECT row_category, invoice_number, taxable_amount::text AS taxable, vat_amount::text AS vat
-           FROM vat_workpaper_rows WHERE workpaper_id = $1 AND status = 'approved'
+           FROM vat_workpaper_rows WHERE workpaper_id = $1 ${statusFilter}
           ORDER BY invoice_number`,
         [id]
       );
-    const [before, after] = [await summary(source), await summary(target)];
+    const [before, after] = [
+      await summary(source, "AND status <> 'excluded'"),
+      await summary(target, ""),
+    ];
     expect(after).toHaveLength(3);
     expect(
       after.map((r) => [r.row_category, r.invoice_number, Number(r.taxable), Number(r.vat)])
