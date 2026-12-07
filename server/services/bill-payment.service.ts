@@ -726,7 +726,7 @@ async function writeLines(tx: LedgerTx, billId: string, lines: Array<Record<stri
   // re-written lines. A line pairs with its predecessor only when (description, account) is
   // unique on both sides; anything else keeps the name fallback in syncBillAssets.
   const key = (l: { description: string; account_id: string | null }) =>
-    `${l.account_id ?? ""} ${l.description}`;
+    `${l.account_id ?? ""}\u0000${l.description}`;
   const count = (arr: Array<{ description: string; account_id: string | null }>) => {
     const m = new Map<string, number>();
     for (const l of arr) m.set(key(l), (m.get(key(l)) ?? 0) + 1);
