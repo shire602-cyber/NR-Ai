@@ -1,4 +1,5 @@
 {
+  "serverErrors.OUT_OF_SCOPE_ACCOUNT_INVALID": "This company already has an account with code 4035, which is reserved for out-of-scope sales. Change the code of that account, then out-of-scope sales can be posted.",
   "serverErrors.AI_GL_ENTRY_NOT_LIVE": "The journal entry for this item was reversed or voided, so it was not used. Review the item again.",
   "serverErrors.STRIPE_CHECKOUT_IN_PROGRESS": "A checkout is already in progress. Complete it in its original tab or try again after it expires.",
   "serverErrors.EINVOICE_NOT_REQUIRED": "E-invoicing is not required for this cash sale.",
@@ -368,6 +369,7 @@
   "serverErrors.IMPORT_ALREADY_UNDONE": "This import has already been undone.",
   "serverErrors.IMPORT_EMPTY": "The CSV has no data rows.",
   "serverErrors.IMPORT_INVALID": "The import file is not valid. Use the template and try again.",
+  "serverErrors.IMPORT_TOO_LARGE": "This file has too many rows. Import at most 1,000 assets at a time.",
   "serverErrors.IMPORT_UNKNOWN_COLUMNS": "The file has columns we do not recognise. Use the template columns.",
   "serverErrors.INBOUND_ALREADY_CONVERTED": "This supplier credit note has already been recorded as a vendor credit.",
   "serverErrors.INBOUND_ARCHIVE_MISSING": "The original supplier document file is missing, so it cannot be converted.",
@@ -1294,5 +1296,6 @@
   "serverErrors.TIME_ENTRY_RUNNING": "This time entry is still running. Stop the timer first.",
   "serverErrors.TIME_ENTRY_NOT_BILLABLE": "This time entry is not billable, so it cannot be written off.",
   "serverErrors.INVALID_HOURLY_RATE": "The hourly rate must be at least AED 0.01.",
+  "serverErrors.ACCOUNT_CHANGED": "Your account changed while your password was being updated. Sign in again.",
   "serverErrors.APPROVER_ROLE_REQUIRED": "Only a user with the approver role can post this entry."
 }

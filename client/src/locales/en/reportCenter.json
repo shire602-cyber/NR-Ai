@@ -1018,5 +1018,6 @@
   "reportCenter.deliveryNeedsCompanyQueue": "Select a company before queuing delivery.",
   "reportCenter.deliveryNeedsCompanyRetry": "Select a company before retrying delivery.",
   "reportCenter.deliverySettingsSavedToast": "Report delivery settings saved",
-  "reportCenter.deliveryHandoffGapsQueueAgain": "{title} has review gaps in the accountant handoff. Click queue again to send with those gaps acknowledged."
+  "reportCenter.deliveryHandoffGapsQueueAgain": "{title} has review gaps in the accountant handoff. Click queue again to send with those gaps acknowledged.",
+  "reportCenter.expenseClaimsOwnScopeNotice": "Showing only your expense claims."
 }

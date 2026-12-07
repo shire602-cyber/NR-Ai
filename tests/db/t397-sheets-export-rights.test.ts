@@ -22,7 +22,7 @@ beforeEach(() => {
     spreadsheetId: id ?? "new-sheet-id",
     url: url(id ?? "new-sheet-id"),
   }));
-  sheets.importInvoicesFromSheet.mockResolvedValue([]);
+  sheets.importInvoicesFromSheet.mockResolvedValue({ invoices: [], rejected: [] });
   sheets.importExpensesFromSheet.mockResolvedValue([]);
 });
 
