@@ -166,8 +166,7 @@ export function CtAdjustmentsEditor({
     onError: fail(t["corporateTax.adjRecomputeFailed"]),
   });
 
-  const pending =
-    electMutation.isPending || saveMutation.isPending || recomputeMutation.isPending;
+  const pending = electMutation.isPending || saveMutation.isPending || recomputeMutation.isPending;
   const allValid = rows.every(isValid);
   const locked = !editable || pending;
   const write = gate("documents.write");

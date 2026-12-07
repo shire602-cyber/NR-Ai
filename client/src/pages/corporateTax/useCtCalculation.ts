@@ -17,7 +17,13 @@ interface Attempt {
 }
 
 const selectionKey = (s: Selection) =>
-  JSON.stringify([s.companyId, s.periodStart, s.periodEnd, s.deductions ?? 0, s.sbrElected === true]);
+  JSON.stringify([
+    s.companyId,
+    s.periodStart,
+    s.periodEnd,
+    s.deductions ?? 0,
+    s.sbrElected === true,
+  ]);
 
 /**
  * The ledger calculation for the selected company and period. A result exists only after a
