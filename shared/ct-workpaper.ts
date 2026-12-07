@@ -109,8 +109,9 @@ function pickCell(
 export function parseCtPasteRows(text: string): CtWorkpaperRow[] {
   const lines = text
     .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean);
+    // Trim only CR/LF: a leading empty tab cell (blank type column) must survive.
+    .map((line) => line.replace(/[\r\n]+$/, ""))
+    .filter((line) => line.trim().length > 0);
   if (lines.length === 0) return [];
 
   const firstCells = parseDelimitedLine(lines[0]);

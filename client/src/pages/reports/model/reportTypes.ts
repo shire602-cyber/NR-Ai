@@ -425,7 +425,10 @@ export interface OverdueInvoiceRow {
 
 export interface OverdueResponse {
   rows: OverdueInvoiceRow[];
-  totalOutstanding: number;
+  totalsByCurrency: Record<string, number>;
+  baseCurrency: string;
+  totalOutstandingBase: number | null;
+  unconvertedCount: number;
 }
 
 export interface VendorBillReportRow {
@@ -554,6 +557,8 @@ export interface ExpenseClaimSummaryBucket {
 }
 
 export interface ExpenseClaimSummaryReport {
+  /** "own": the caller lacks documents.approve and sees only their own claims. */
+  scope?: "own" | "all";
   all: Record<string, ExpenseClaimSummaryBucket>;
   thisMonth: Record<string, ExpenseClaimSummaryBucket>;
 }

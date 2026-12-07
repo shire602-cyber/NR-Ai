@@ -155,6 +155,7 @@
   "activityLog.action.company.logo_upload": "Company logo uploaded",
   "activityLog.action.company.name": "Company name changed",
   "activityLog.action.company.update": "Company updated",
+  "activityLog.action.admin.company.update": "Platform admin updated company",
   "activityLog.action.credit_note.inbound": "Credit note received",
   "activityLog.action.credit_note.issued": "Credit note issued",
   "activityLog.action.credit_note.outbound": "Credit note sent",

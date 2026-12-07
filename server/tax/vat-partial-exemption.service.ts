@@ -18,14 +18,23 @@ import { loadVatAccounts, type VatComputation } from "./vat-engine";
 export const IRRECOVERABLE_VAT_ACCOUNT_CODE = "5160";
 export const PARTIAL_EXEMPTION_SOURCE = "vat_partial_exemption";
 
-async function irrecoverableVatAccountId(companyId: string, tx: LedgerTx): Promise<string> {
+export async function irrecoverableVatAccountId(companyId: string, tx: LedgerTx): Promise<string> {
   const [found] = await tx
     .select()
     .from(accounts)
     .where(
       and(eq(accounts.companyId, companyId), eq(accounts.code, IRRECOVERABLE_VAT_ACCOUNT_CODE))
     );
-  if (found && found.isActive !== false && !found.isArchived) return found.id;
+  if (found) {
+    // UNIQUE(company_id, code): an inactive or archived 5160 is reused, never re-inserted.
+    if (found.isActive === false || found.isArchived) {
+      await tx
+        .update(accounts)
+        .set({ isActive: true, isArchived: false })
+        .where(and(eq(accounts.id, found.id), eq(accounts.companyId, companyId)));
+    }
+    return found.id;
+  }
   const [created] = await tx
     .insert(accounts)
     .values({

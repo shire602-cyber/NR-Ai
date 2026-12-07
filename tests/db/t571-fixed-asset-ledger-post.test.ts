@@ -65,6 +65,14 @@ describe("T-571 fixed-asset capitalisation requires ledger.post", () => {
     expect(imp.status, imp.text).toBe(403);
     expect(imp.body.code).toBe("PERMISSION_DENIED");
 
+    // T-613: the dry run is gated the same way (permission check precedes the dry run).
+    const dry = await emp.as.post(`/api/companies/${t.company.id}/fixed-assets/import`, {
+      csv,
+      openingBalance: true,
+      dryRun: true,
+    });
+    expect(dry.status, dry.text).toBe(403);
+
     expect(await counts(t)).toEqual(before);
   });
 

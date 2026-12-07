@@ -38,6 +38,7 @@ import {
 import { useDefaultCompany } from "@/hooks/useDefaultCompany";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
+import { isVatReconciliationDifference } from "@/lib/vat-reconciliation-error";
 import { Money } from "@/components/ui/money";
 import { ReasonDialog } from "@/components/ReasonDialog";
 import { useCompanyPermission } from "@/hooks/useCompanyPermission";
@@ -402,11 +403,7 @@ export function VatPeriodsPanel() {
     },
     onError: (err: Error, vars) => {
       // W4-E (R12-03): an unexplained VAT-to-GL difference needs an audited override reason.
-      if (
-        vars.status === "ready" &&
-        !vars.overrideReason &&
-        /VAT control accounts/.test(err?.message || "")
-      ) {
+      if (vars.status === "ready" && !vars.overrideReason && isVatReconciliationDifference(err)) {
         setReconRequest({ periodId: vars.periodId, status: vars.status });
         return;
       }
