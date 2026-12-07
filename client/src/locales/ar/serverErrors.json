@@ -1301,5 +1301,6 @@
   "serverErrors.TIME_ENTRY_NOT_BILLABLE": "سجل الوقت هذا غير قابل للفوترة، لذا لا يمكن شطبه.",
   "serverErrors.INVALID_HOURLY_RATE": "يجب أن يكون سعر الساعة 0.01 درهم على الأقل.",
   "serverErrors.ACCOUNT_CHANGED": "تغيّر حسابك أثناء تحديث كلمة المرور. سجّل الدخول مرة أخرى.",
-  "serverErrors.APPROVER_ROLE_REQUIRED": "يمكن فقط لمستخدم لديه صلاحية المعتمد ترحيل هذا القيد."
+  "serverErrors.APPROVER_ROLE_REQUIRED": "يمكن فقط لمستخدم لديه صلاحية المعتمد ترحيل هذا القيد.",
+  "serverErrors.STRIPE_EVENT_IN_PROGRESS": "أرسلت Stripe هذا الحدث مرة أخرى بينما لا تزال المعالجة الأولى جارية. ستعيد Stripe المحاولة بعد قليل."
 }

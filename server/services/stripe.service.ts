@@ -372,21 +372,40 @@ export async function createPortalSession(
   return session.url;
 }
 
+/** A 'processing' claim older than this is taken over by the next redelivery (T-653). */
+export const STRIPE_EVENT_LEASE_MS = 5 * 60 * 1000;
+
+/**
+ * Idempotency with a lease (T-653). The event is claimed as 'processing' with a lease timestamp and
+ * marked 'processed' only after dispatch succeeds, so a process killed mid-dispatch no longer turns
+ * Stripe's redelivery into a skipped duplicate:
+ *  - processed: skipped with a 2xx (the work is done).
+ *  - fresh 'processing' claim: 409 EVENT_IN_PROGRESS. A 2xx would make Stripe stop retrying, and if
+ *    the holder then died the event would be lost; a 409 makes Stripe retry after the lease expires.
+ *  - stale 'processing' claim: taken over with a compare-and-set on the exact old lease token.
+ *  - dispatch error: the claim is released (lease holder only) and the error rethrown (5xx), so
+ *    Stripe's retry is processed.
+ * A time lease alone is not exactly-once, so every dispatched handler is idempotent (see
+ * docs notes in the T-653 PR): billing documents and credits use unique keys, the growth ledger
+ * uses idempotency keys, and the subscription handlers set state from Stripe.
+ */
 export async function handleWebhookEvent(event: Stripe.Event): Promise<void> {
-  // Idempotency: claim the event id atomically. A failed handler releases the claim and
-  // rethrows (the route answers 5xx), so Stripe's retry is processed instead of being
-  // skipped as a duplicate of a delivery that never took effect.
-  const claimed = await storage.createStripeEvent(event.id, event.type);
-  if (!claimed) {
+  const claim = await storage.claimStripeEvent(event.id, event.type, STRIPE_EVENT_LEASE_MS);
+  if (claim.outcome === "processed") {
     log.info({ eventId: event.id }, "Duplicate Stripe event, skipping");
     return;
   }
+  if (claim.outcome === "busy") {
+    log.info({ eventId: event.id }, "Stripe event is being processed, asking Stripe to retry");
+    throw new DomainError("STRIPE_EVENT_IN_PROGRESS", 409);
+  }
+  const lease = claim.lease;
 
   try {
     await dispatchWebhookEvent(event);
   } catch (err) {
     await storage
-      .releaseStripeEvent(event.id)
+      .releaseStripeEvent(event.id, lease)
       .catch((releaseErr: unknown) =>
         log.error(
           { eventId: event.id, err: errorMessage(releaseErr) },
@@ -394,6 +413,10 @@ export async function handleWebhookEvent(event: Stripe.Event): Promise<void> {
         )
       );
     throw err;
+  }
+  const completed = await storage.completeStripeEvent(event.id, lease);
+  if (!completed) {
+    log.warn({ eventId: event.id }, "Stripe event lease was taken over before completion");
   }
 }
 

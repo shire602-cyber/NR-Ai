@@ -375,19 +375,66 @@ export class IntegrationStorage extends ContactStorage {
     return event;
   }
 
-  /** Claim a Stripe event id; false when another delivery already holds it. */
-  async createStripeEvent(id: string, type: string): Promise<boolean> {
-    const rows = await db
-      .insert(stripeEvents)
-      .values({ id, type })
-      .onConflictDoNothing()
-      .returning({ id: stripeEvents.id });
-    return rows.length > 0;
+  /**
+   * Claim a Stripe event for dispatch (T-653). The row is inserted as 'processing' with
+   * processed_at as the lease token.
+   *  - claimed: this delivery owns the event; `lease` is the token to pass to complete/release.
+   *  - processed: an earlier delivery finished it; never dispatch again.
+   *  - busy: another delivery holds a fresh lease; the caller answers 409 so Stripe retries later.
+   * A 'processing' row whose lease is older than `leaseMs` is taken over with a compare-and-set on
+   * the exact old token, so two racing redeliveries cannot both win.
+   */
+  async claimStripeEvent(
+    id: string,
+    type: string,
+    leaseMs: number
+  ): Promise<{ outcome: "claimed"; lease: string } | { outcome: "processed" | "busy" }> {
+    const inserted = await db.execute(
+      sql`INSERT INTO stripe_events (id, type, status, processed_at)
+          VALUES (${id}, ${type}, 'processing', now())
+          ON CONFLICT (id) DO NOTHING
+          RETURNING processed_at::text AS token`
+    );
+    const fresh = (inserted.rows as { token: string }[])[0];
+    if (fresh) return { outcome: "claimed", lease: fresh.token };
+
+    const existing = await db.execute(
+      sql`SELECT status, processed_at::text AS token,
+                 (processed_at < now() - (${leaseMs}::int * interval '1 millisecond')) AS stale
+            FROM stripe_events WHERE id = ${id}`
+    );
+    const row = (existing.rows as { status: string; token: string | null; stale: boolean }[])[0];
+    // Released between the insert and the read: take it on the next delivery.
+    if (!row) return { outcome: "busy" };
+    if (row.status === "processed") return { outcome: "processed" };
+    // A NULL lease is never treated as stale (processed_at is NOT NULL; belt and braces).
+    if (!row.token || !row.stale) return { outcome: "busy" };
+
+    const taken = await db.execute(
+      sql`UPDATE stripe_events SET processed_at = now()
+           WHERE id = ${id} AND status = 'processing' AND processed_at = ${row.token}::timestamp
+           RETURNING processed_at::text AS token`
+    );
+    const won = (taken.rows as { token: string }[])[0];
+    return won ? { outcome: "claimed", lease: won.token } : { outcome: "busy" };
   }
 
-  /** Release a claimed event whose processing failed, so Stripe's retry is processed. */
-  async releaseStripeEvent(id: string): Promise<void> {
-    await db.delete(stripeEvents).where(eq(stripeEvents.id, id));
+  /** Mark a claimed event processed; false when the lease was taken over meanwhile. */
+  async completeStripeEvent(id: string, lease: string): Promise<boolean> {
+    const res = await db.execute(
+      sql`UPDATE stripe_events SET status = 'processed', processed_at = now()
+           WHERE id = ${id} AND status = 'processing' AND processed_at = ${lease}::timestamp
+           RETURNING id`
+    );
+    return res.rows.length > 0;
+  }
+
+  /** Release a claim whose processing failed so the retry is processed; only the lease holder may. */
+  async releaseStripeEvent(id: string, lease: string): Promise<void> {
+    await db.execute(
+      sql`DELETE FROM stripe_events
+           WHERE id = ${id} AND status = 'processing' AND processed_at = ${lease}::timestamp`
+    );
   }
 
   // Document versions
