@@ -17,7 +17,9 @@ const h = useHarness();
 
 async function untilBlocked(): Promise<void> {
   for (let i = 0; i < 100; i++) {
-    const waiting = await h.sql(`SELECT 1 FROM pg_locks WHERE NOT granted LIMIT 1`);
+    const waiting = await h.sql(
+      `SELECT 1 FROM pg_locks WHERE NOT granted AND database = (SELECT oid FROM pg_database WHERE datname = current_database()) LIMIT 1`
+    );
     if (waiting.length > 0) return;
     await new Promise((r) => setTimeout(r, 50));
   }

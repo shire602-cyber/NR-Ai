@@ -47,6 +47,18 @@ describe("T-721 malformed auth cookies", () => {
     expect(bad.body.code).toBe("TOKEN_INVALID");
   });
 
+  it("logout with a junk access cookie beside a valid Bearer revokes the Bearer", async () => {
+    const t = await h.createTenant({ name: "T721logout" });
+    const { access } = await names();
+    const headers = { Cookie: `${access}=junk`, Authorization: `Bearer ${t.token}` };
+    const out = await h.anon.post("/api/auth/logout", undefined, { headers });
+    expect(out.status, out.text).toBe(200);
+    const after = await h.anon.get("/api/auth/me", {
+      headers: { Authorization: `Bearer ${t.token}` },
+    });
+    expect(after.status, after.text).toBe(401);
+  });
+
   it("a malformed refresh cookie is a 401, not a 500", async () => {
     const { refresh } = await names();
     const res = await h.anon.post("/api/auth/refresh", undefined, {

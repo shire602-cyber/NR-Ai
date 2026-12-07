@@ -101,7 +101,11 @@ export interface AuthSuccess {
 }
 
 const AUTH_RESULT = Symbol.for("muhasib.authResult");
-type AuthMemo = { [AUTH_RESULT]?: AuthSuccess | AuthFailure | null };
+const AUTH_TOKEN = Symbol.for("muhasib.authToken");
+type AuthMemo = {
+  [AUTH_RESULT]?: AuthSuccess | AuthFailure | null;
+  [AUTH_TOKEN]?: string | null;
+};
 
 function isFailure(r: AuthSuccess | AuthFailure): r is AuthFailure {
   return "code" in r;
@@ -199,17 +203,37 @@ export async function authenticateRequest(req: Request): Promise<AuthSuccess | A
   const candidates = [cookieToken, bearerToken].filter(
     (t, i, all): t is string => !!t && all.indexOf(t) === i
   );
+  let firstFailure: AuthFailure | null = null;
+  let winningToken: string | null = null;
   for (const token of candidates) {
+    let attempt: AuthSuccess | AuthFailure;
     try {
-      result = await verifyAccessCredential(token);
+      attempt = await verifyAccessCredential(token);
     } catch (error) {
       log.error({ error }, "Auth middleware error");
-      result = { status: 401, code: "AUTH_FAILED", message: "Authentication failed" };
+      attempt = { status: 401, code: "AUTH_FAILED", message: "Authentication failed" };
     }
-    if (!isFailure(result)) break;
+    if (!isFailure(attempt)) {
+      result = attempt;
+      winningToken = token;
+      break;
+    }
+    // Keep the first failure (the cookie's) when every candidate fails.
+    firstFailure ??= attempt;
   }
+  result ??= firstFailure;
   (req as unknown as AuthMemo)[AUTH_RESULT] = result;
+  (req as unknown as AuthMemo)[AUTH_TOKEN] = winningToken;
   return result;
+}
+
+/**
+ * The token that actually authenticated this request (after authenticateRequest ran), so a junk
+ * cookie next to a valid Bearer does not hide the live credential. Falls back to the presented
+ * token when nothing verified.
+ */
+export function getAuthenticatedToken(req: Request): string | null {
+  return (req as unknown as AuthMemo)[AUTH_TOKEN] ?? getRequestToken(req);
 }
 
 /** The authenticated user, or null (no credential, or a rejected one). */
@@ -221,6 +245,7 @@ export async function optionalAuthUser(req: Request): Promise<Express.User | nul
 /** Forget a memoised authentication result (after issuing new tokens). */
 export function clearAuthenticationCache(req: Request): void {
   delete (req as unknown as AuthMemo)[AUTH_RESULT];
+  delete (req as unknown as AuthMemo)[AUTH_TOKEN];
 }
 
 /**

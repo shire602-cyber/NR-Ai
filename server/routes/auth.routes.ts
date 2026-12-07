@@ -21,13 +21,14 @@ import {
   verifyMfaPendingToken,
   verifyRefreshToken,
   verifySignedToken,
+  authenticateRequest,
+  getAuthenticatedToken,
   REFRESH_TOKEN_TTL_MS,
 } from "../middleware/auth";
 import {
   ACCESS_TOKEN_TTL_SECONDS,
   accessCookieName,
   clearAuthCookies,
-  getAccessTokenFromRequest,
   getRefreshTokenFromRequest,
   parseCookieHeader,
   setAuthCookies,
@@ -1819,10 +1820,10 @@ export function registerAuthRoutes(app: Express): void {
         if (decoded.sid) await revokeRefreshSession(decoded.sid, { userId: decoded.userId });
       };
 
-      const authHeader = req.headers.authorization;
-      const accessToken =
-        getAccessTokenFromRequest(req) ||
-        (authHeader?.startsWith("Bearer ") ? authHeader.substring(7) : undefined);
+      // T-721: revoke the token that authenticates (a junk cookie beside a valid Bearer must not
+      // leave the Bearer live).
+      await authenticateRequest(req);
+      const accessToken = getAuthenticatedToken(req) ?? undefined;
       const bodyToken = (req.body as { refreshToken?: unknown } | undefined)?.refreshToken;
       const refreshToken: string | undefined =
         (typeof bodyToken === "string" && bodyToken) ||
