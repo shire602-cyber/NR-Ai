@@ -479,7 +479,7 @@ export async function resolveUserLimits(
     }
   }
   const env = safeEnv();
-  const company = rows.map(effectiveCompanyLimits);
+  const company = rows.map((r) => effectiveCompanyLimits(r));
   const norm = (n: number): number | null => (n === 0 ? null : n);
   return {
     monthlyTokenCap: minCap([
