@@ -129,6 +129,7 @@ export async function syncShopify(ctx: AdapterContext): Promise<SyncCounts> {
         `Shopify returned more than ${MAX_SYNC_PAGES} pages of orders; the sync was stopped so no history is skipped.`
       );
     }
+    await ctx.heartbeat();
     const res = await shopifyGet(shop, token, path);
     const orders = ((res.body as { orders?: ShopifyOrder[] })?.orders ?? []) as ShopifyOrder[];
     for (const order of orders) await importOrder(ctx, order, counts);
