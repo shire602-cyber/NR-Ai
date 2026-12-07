@@ -96,4 +96,41 @@ describe("T-697 documents dated before tax_registration_date recover no input VA
     const posted = await lines(t, await bill(t, BEFORE));
     expect(Number(posted.find((l) => l.code === "1050")?.debit)).toBeCloseTo(50, 2);
   });
+
+  it("receipts: a back-dated receipt recovers no input VAT; one on the registration date does", async () => {
+    const t = await tenant();
+    const [expense] = await h.sql<{ id: string }>(
+      `SELECT id FROM accounts WHERE company_id = $1 AND code = '5000'`,
+      [t.company.id]
+    );
+    const [bank] = await h.sql<{ id: string }>(
+      `SELECT id FROM accounts WHERE company_id = $1 AND code = '1020'`,
+      [t.company.id]
+    );
+    const post = async (date: string) => {
+      const r = await t.as.post(`${base(t)}/receipts`, {
+        merchant: "Stationery LLC",
+        date,
+        amount: 100,
+        vatAmount: 5,
+        currency: "AED",
+        category: "Office Supplies",
+      });
+      expect(r.status, r.text).toBeLessThan(300);
+      const p = await t.as.post(`/api/receipts/${r.body.id}/post`, {
+        accountId: expense.id,
+        paymentAccountId: bank.id,
+      });
+      expect(p.status, p.text).toBe(200);
+      return h.sql<{ code: string; debit: string }>(
+        `SELECT a.code, jl.debit::text AS debit FROM journal_lines jl
+           JOIN accounts a ON a.id = jl.account_id WHERE jl.entry_id = $1`,
+        [p.body.journalEntryId]
+      );
+    };
+    const early = await post(BEFORE);
+    expect(early.some((l) => l.code === "1050")).toBe(false);
+    const onDay = await post("2026-03-01");
+    expect(Number(onDay.find((l) => l.code === "1050")?.debit)).toBeGreaterThan(0);
+  });
 });
