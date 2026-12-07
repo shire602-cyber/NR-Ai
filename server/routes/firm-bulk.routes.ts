@@ -30,7 +30,8 @@ import {
 } from "../services/firm/bulk.service";
 import { assertFirmLinkAllowsWrite, listAccessibleClientIds } from "../services/firm/scope";
 import type { VerifiedVatGroup } from "../ledger/vat-group-scope";
-import { tagManagedByOtherFirm } from "../services/firm/nr-vat-group-scope";
+import { tagNrTableEligibility } from "../services/firm/nr-vat-group-scope";
+import { nrTableEligibleSql } from "../services/firm/nr-table-eligibility";
 import { firmMfaRequirement } from "../services/security/firm-company-mfa";
 import { resolveBulkOcrVatAmount } from "../services/firm/bulk-ocr-vat";
 import { requireFirmCompanyMfa } from "../services/security/policy";
@@ -586,7 +587,7 @@ router.post(
     const scope = parsedBody<z.output<typeof bulkScopeSchema>>(req);
     const targetIds = await resolveBulkTargets(firmContextOf(res), scope.companyIds);
     if (!(await requireFirmCompanyMfa(req.user!, res, targetIds))) return;
-    const clientCompanies = await tagManagedByOtherFirm(
+    const clientCompanies = await tagNrTableEligibility(
       targetIds.length
         ? await db.select().from(companies).where(inArray(companies.id, targetIds))
         : []
@@ -884,7 +885,7 @@ router.post(
     const companyIds = await resolveBulkTargets(firmContextOf(res), scope.companyIds);
     if (companyIds.length === 0) return res.json([]);
 
-    const targetCompanies = await tagManagedByOtherFirm(
+    const targetCompanies = await tagNrTableEligibility(
       await db.select().from(companies).where(inArray(companies.id, companyIds))
     );
 
@@ -921,7 +922,7 @@ router.post(
       vatFilingFrequency: string | null;
       vatPeriodStartMonth: number | null;
       companyType: string | null;
-      managedByOtherFirm: boolean;
+      nrTableEligible: boolean;
     };
     const staggerLookups = new Map<string, Promise<StaggerSource | undefined>>();
     const staggerOwner = (id: string) => {
@@ -935,10 +936,11 @@ router.post(
               vatFilingFrequency: companies.vatFilingFrequency,
               vatPeriodStartMonth: companies.vatPeriodStartMonth,
               companyType: companies.companyType,
+              nrTableEligible: sql<boolean>`${nrTableEligibleSql("companies.id")}`,
             })
             .from(companies)
             .where(eq(companies.id, id));
-          return row ? (await tagManagedByOtherFirm([row]))[0] : undefined;
+          return row;
         })();
         staggerLookups.set(id, lookup);
       }
@@ -1027,7 +1029,7 @@ router.post(
               stagger.name,
               stagger.vatPeriodStartMonth,
               stagger.companyType ?? "client",
-              stagger.managedByOtherFirm
+              stagger.nrTableEligible
             ),
             resolved.start,
             resolved.end

@@ -62,7 +62,7 @@ import {
   type ClientSnapshot,
   type SortDir,
 } from "../services/firm-command-center.service";
-import { tagManagedByOtherFirm } from "../services/firm/nr-vat-group-scope";
+import { tagNrTableEligibility } from "../services/firm/nr-vat-group-scope";
 
 const logger = createLogger("firm-command-center-routes");
 
@@ -434,7 +434,7 @@ export function registerFirmCommandCenterRoutes(app: Express): void {
       const { allowed: allowedCompanyIds, rejected: rejectedCompanyIds } = scope;
       if (!(await requireFirmCompanyMfa(req.user!, res, allowedCompanyIds))) return;
 
-      const clientCompanies = await tagManagedByOtherFirm(
+      const clientCompanies = await tagNrTableEligibility(
         allowedCompanyIds.length
           ? await db.select().from(companies).where(inArray(companies.id, allowedCompanyIds))
           : []

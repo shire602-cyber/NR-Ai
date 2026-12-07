@@ -228,11 +228,11 @@ describe("firm-clients.service: import mapping", () => {
     });
 
     it("falls back to the configured VAT period start for clients outside the submitted list", () => {
-      expect(resolveNrClientVatPeriodStartMonth("Acme LLC", 12, null, false)).toBe(12);
+      expect(resolveNrClientVatPeriodStartMonth("Acme LLC", 12, null, true)).toBe(12);
     });
 
     it("does not apply submitted NR grouping to self-service customer companies", () => {
-      expect(resolveNrClientVatPeriodStartMonth("Shabelli", 1, "customer", false)).toBe(1);
+      expect(resolveNrClientVatPeriodStartMonth("Shabelli", 1, "customer", true)).toBe(1);
     });
   });
 

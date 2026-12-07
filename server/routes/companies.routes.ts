@@ -26,7 +26,7 @@ import { db, ensureCriticalSchema } from "../db";
 import { and, eq, exists, inArray } from "drizzle-orm";
 import { companies as companyTable, journalEntries } from "../../shared/schema";
 import {
-  companyIdsManagedByOtherFirm,
+  companyIdsEligibleForNrTable,
   withNrVatGroupForCompany,
 } from "../services/firm/nr-vat-group-scope";
 import { withNrClientVatGroup } from "../services/firm-clients.service";
@@ -246,7 +246,9 @@ export function registerCompanyRoutes(app: Express) {
                 )
               );
       const bookedCompanyIds = new Set(postedDocuments.map(({ companyId }) => companyId));
-      const otherFirmCompanyIds = await companyIdsManagedByOtherFirm(companies.map(({ id }) => id));
+      const nrEligibleCompanyIds = await companyIdsEligibleForNrTable(
+        companies.map(({ id }) => id)
+      );
       const enforceTrialLock = billingEnforced() && !bypassesTrialLock(req.user!);
       res.set("Cache-Control", "private, no-store").json(
         await Promise.all(
@@ -263,7 +265,7 @@ export function registerCompanyRoutes(app: Express) {
               };
             }
             return {
-              ...withNrClientVatGroup(company, otherFirmCompanyIds.has(company.id)),
+              ...withNrClientVatGroup(company, nrEligibleCompanyIds.has(company.id)),
               myRole,
               hasPostedDocuments: bookedCompanyIds.has(company.id),
             };

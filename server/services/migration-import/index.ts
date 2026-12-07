@@ -52,7 +52,7 @@ import { txRows } from "../bill-posting.service";
 import { pq, type Queryable } from "../connectors/pq";
 import { frequencyOf, periodContaining } from "../../tax/vat-periods";
 import { resolveNrClientVatPeriodStartMonth } from "../firm-clients.service";
-import { companyIdsManagedByOtherFirm } from "../firm/nr-vat-group-scope";
+import { companyIdsEligibleForNrTable } from "../firm/nr-vat-group-scope";
 import { syncOpeningGratuity } from "../payroll/opening-gratuity";
 import { isSubTypeForType } from "../../../shared/validators/accounts";
 import {
@@ -549,7 +549,7 @@ export async function isVatPeriodEnd(companyId: string, date: string): Promise<b
     rows[0]?.name,
     stored,
     rows[0]?.company_type ?? null,
-    (await companyIdsManagedByOtherFirm([companyId])).has(companyId)
+    (await companyIdsEligibleForNrTable([companyId])).has(companyId)
   );
   // Same rule as the filing route: monthly or quarterly ("Annually" and unset are quarterly).
   return periodContaining(date, frequencyOf(rows[0]?.freq), start).to === date;

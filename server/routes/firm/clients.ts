@@ -26,7 +26,7 @@ import {
   type FirmClientTransaction,
 } from "../../services/firm/clients.service";
 import type { FirmContext } from "../../services/firm/scope";
-import { companyIdsManagedByOtherFirm } from "../../services/firm/nr-vat-group-scope";
+import { companyIdsEligibleForNrTable } from "../../services/firm/nr-vat-group-scope";
 import { requireFirmCompanyMfa } from "../../services/security/policy";
 import { firmContextOf, getAccessibleCompanyIds } from "../../middleware/rbac";
 import { parseSpreadsheet } from "../../services/spreadsheet.service";
@@ -127,9 +127,9 @@ export const handleGetFirmClients = async (req: Request, res: Response) => {
   }
 
   const q = queryString(req.query.q).trim();
-  const otherFirmClientIds = await companyIdsManagedByOtherFirm(clientCompanies.map((c) => c.id));
+  const nrEligibleCompanyIds = await companyIdsEligibleForNrTable(clientCompanies.map((c) => c.id));
   let rows = (clientCompanies as unknown as ClientRow[]).map((c) =>
-    withNrClientVatGroup(c, otherFirmClientIds.has(c.id as string))
+    withNrClientVatGroup(c, nrEligibleCompanyIds.has(c.id as string))
   );
   if (q) {
     rows = rows.filter((c) =>
@@ -249,7 +249,7 @@ export const handleGetFirmClientsSummary = async (req: Request, res: Response) =
 
   const organisedCompany = withNrClientVatGroup(
     company,
-    (await companyIdsManagedByOtherFirm([company.id])).has(company.id)
+    (await companyIdsEligibleForNrTable([company.id])).has(company.id)
   );
 
   res.json({

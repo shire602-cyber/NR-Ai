@@ -1,41 +1,30 @@
-import { and, eq, inArray, ne } from "drizzle-orm";
+import { and, inArray } from "drizzle-orm";
 import { db } from "../../db";
-import { firmClientLinks } from "../../../shared/schema";
-import { NR_FIRM_ID } from "./scope";
+import { companies } from "../../../shared/schema";
+import { nrTableEligibleSql } from "./nr-table-eligibility";
 import { withNrClientVatGroup, type NrClientVatGroup } from "../firm-clients.service";
 
-/**
- * Of these companies, the ids another firm (not NR) actively manages. The hard-coded NR
- * client VAT-group table is keyed on company names and is NR's own; a client that another firm
- * manages must not inherit it (T-664). A company with no active link is treated as NR's own
- * (NR's legacy clients are not all linked), so NR's deadlines are unchanged.
- */
-export async function companyIdsManagedByOtherFirm(
+/** Of these companies, the ids the NR name table may apply to (one batched query). */
+export async function companyIdsEligibleForNrTable(
   companyIds: readonly string[]
 ): Promise<Set<string>> {
   if (companyIds.length === 0) return new Set();
   const rows = await db
-    .select({ companyId: firmClientLinks.companyId })
-    .from(firmClientLinks)
-    .where(
-      and(
-        inArray(firmClientLinks.companyId, [...companyIds]),
-        eq(firmClientLinks.status, "active"),
-        ne(firmClientLinks.firmId, NR_FIRM_ID)
-      )
-    );
-  return new Set(rows.map((r) => r.companyId).filter((id): id is string => id != null));
+    .select({ id: companies.id })
+    .from(companies)
+    .where(and(inArray(companies.id, [...companyIds]), nrTableEligibleSql("companies.id")));
+  return new Set(rows.map((r) => r.id));
 }
 
-/** Each row with `managedByOtherFirm` set from one batched lookup (never one query per row). */
-export async function tagManagedByOtherFirm<T extends { id: string }>(
+/** Each row with `nrTableEligible` set from one batched lookup (never one query per row). */
+export async function tagNrTableEligibility<T extends { id: string }>(
   rows: readonly T[]
-): Promise<(T & { managedByOtherFirm: boolean })[]> {
-  const other = await companyIdsManagedByOtherFirm(rows.map((r) => r.id));
-  return rows.map((r) => ({ ...r, managedByOtherFirm: other.has(r.id) }));
+): Promise<(T & { nrTableEligible: boolean })[]> {
+  const eligible = await companyIdsEligibleForNrTable(rows.map((r) => r.id));
+  return rows.map((r) => ({ ...r, nrTableEligible: eligible.has(r.id) }));
 }
 
-/** One company: its NR VAT-group tag, unless another firm manages it (T-664). */
+/** One company: its NR VAT-group tag, only when the NR table may apply to it. */
 export async function withNrVatGroupForCompany<
   T extends {
     id: string;
@@ -44,6 +33,6 @@ export async function withNrVatGroupForCompany<
     vatPeriodStartMonth?: number | null;
   },
 >(company: T): Promise<T & { nrVatGroup?: NrClientVatGroup }> {
-  const other = await companyIdsManagedByOtherFirm([company.id]);
-  return withNrClientVatGroup(company, other.has(company.id));
+  const eligible = await companyIdsEligibleForNrTable([company.id]);
+  return withNrClientVatGroup(company, eligible.has(company.id));
 }
