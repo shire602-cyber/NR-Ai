@@ -376,27 +376,30 @@ async function assertNoRetainedPayment(tx: LedgerTx, line: BankTransaction) {
 async function lockAndCheckEntryFree(
   tx: LedgerTx,
   companyId: string,
-  allocations: PlannedAllocation[]
+  entryIds: Array<string | null | undefined>
 ): Promise<void> {
-  const ids = Array.from(
-    new Set(
-      allocations
-        .filter(
-          (a) =>
-            !a.createdJournal &&
-            a.journalEntryId &&
-            (a.targetType === "journal" || a.targetType === "receipt")
-        )
-        .map((a) => a.journalEntryId as string)
-    )
-  ).sort();
+  const ids = Array.from(new Set(entryIds.filter((x): x is string => !!x))).sort();
   for (const entryId of ids) {
     const [entry] = await tx
-      .select({ id: journalEntries.id })
+      .select({
+        id: journalEntries.id,
+        status: journalEntries.status,
+        reversedByEntryId: journalEntries.reversedByEntryId,
+        entryKind: journalEntries.entryKind,
+      })
       .from(journalEntries)
       .where(and(eq(journalEntries.id, entryId), eq(journalEntries.companyId, companyId)))
       .for("update");
     if (!entry) throw notFound("JOURNAL_ENTRY_NOT_FOUND", "Journal entry not found");
+    if (entry.status !== "posted")
+      throw new DomainError(
+        "JOURNAL_NOT_POSTED",
+        422,
+        undefined,
+        "Only posted entries can be matched"
+      );
+    if (entry.reversedByEntryId || entry.entryKind === "reversal")
+      throw new DomainError("JOURNAL_REVERSED", 422, undefined, "The entry has been reversed");
     const [taken] = await tx
       .select({ id: bankTransactionMatches.id })
       .from(bankTransactionMatches)
@@ -1711,7 +1714,15 @@ async function applyMatchCore(input: ApplyMatchInput): Promise<ApplyMatchResult>
     if (locked.isReconciled) throw new DomainError("ALREADY_RECONCILED", 409);
     if (locked.excludedAt) throw new DomainError("TRANSACTION_EXCLUDED", 409);
     const allocations = ledgerWork ? await ledgerWork(tx) : plan;
-    await lockAndCheckEntryFree(tx, companyId, allocations);
+    await lockAndCheckEntryFree(
+      tx,
+      companyId,
+      allocations
+        .filter(
+          (a) => !a.createdJournal && (a.targetType === "journal" || a.targetType === "receipt")
+        )
+        .map((a) => a.journalEntryId)
+    );
     const pending = allocations.every((a) => a.status === "pending");
     const inserted: BankTransactionMatch[] = [];
     for (const [i, a] of allocations.entries()) {
@@ -1995,6 +2006,12 @@ async function applyPaymentAllocations(
       // here is refused; one that starts later sees our committed active match (T-437/T-441).
       await lockTxn(tx, companyId, txn.id);
       await assertPaymentsStillActive(tx, companyId, done);
+      // T-627: the payment entries could have been journal-matched by another line meanwhile.
+      await lockAndCheckEntryFree(
+        tx,
+        companyId,
+        done.map((a) => a.journalEntryId)
+      );
       const inserted: BankTransactionMatch[] = [];
       for (const [i, a] of done.entries()) {
         const [row] = await tx

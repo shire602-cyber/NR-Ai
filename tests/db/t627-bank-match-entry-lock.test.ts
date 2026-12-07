@@ -8,13 +8,14 @@ process.env.DB_POOL_MAX = process.env.DB_POOL_MAX || "8";
  * everywhere and pins the same error code.
  */
 import { describe, expect, it } from "vitest";
-import { postJournalEntry, useHarness, type Tenant } from "./harness";
+import { accountByCode, postJournalEntry, useHarness, type Tenant } from "./harness";
+import { provide, resolve } from "../../server/platform/service-registry";
 
 const h = useHarness();
 const base = (t: Tenant) => `/api/companies/${t.company.id}`;
 
-async function setup() {
-  const t = await h.createTenant({ name: "T627" });
+async function setup(name = "T627", lineAmount = "500.00", side: "out" | "in" = "out") {
+  const t = await h.createTenant({ name });
   const acct = await t.as.post(`${base(t)}/bank-accounts`, {
     nameEn: "Main current",
     bankName: "Emirates NBD",
@@ -25,8 +26,9 @@ async function setup() {
     bankAccountId: acct.body.id,
     csvContent: [
       "Date,Description,Debit,Credit",
-      "2026-10-18,RACE LINE ONE,500.00,",
-      "2026-10-18,RACE LINE TWO,500.00,",
+      ...["RACE LINE ONE", "RACE LINE TWO"].map((d) =>
+        side === "out" ? `2026-10-18,${d},${lineAmount},` : `2026-10-18,${d},,${lineAmount}`
+      ),
     ].join("\n"),
     acknowledgeAmbiguity: true,
   });
@@ -36,6 +38,8 @@ async function setup() {
     [t.company.id]
   );
   expect(lines).toHaveLength(2);
+  if (side === "in")
+    return { t, ids: lines.map((l) => l.id), entryId: "", glId: acct.body.glAccountId as string };
   const entry = await postJournalEntry(t, {
     date: "2026-10-18",
     lines: [
@@ -43,7 +47,12 @@ async function setup() {
       { code: "5100", debit: 500 },
     ],
   });
-  return { t, ids: lines.map((l) => l.id), entryId: entry.id };
+  return {
+    t,
+    ids: lines.map((l) => l.id),
+    entryId: entry.id,
+    glId: acct.body.glAccountId as string,
+  };
 }
 
 const matchBody = (entryId: string) => ({ matchedType: "journal", matchedId: entryId });
@@ -83,5 +92,134 @@ describe("T-627 one journal entry, one bank line", () => {
       [t.company.id]
     );
     expect(Number(reconciled[0].n)).toBe(1);
+  });
+
+  it("a foreign tenant's entry is a 404", async () => {
+    const a = await setup("T627A");
+    const b = await setup("T627B");
+    const r = await b.t.as.post(
+      `${base(b.t)}/bank-statements/${b.ids[0]}/match`,
+      matchBody(a.entryId)
+    );
+    expect(r.status, r.text).toBe(404);
+    expect(await live(a.entryId)).toHaveLength(0);
+  });
+
+  describe("receipt target", () => {
+    async function postedReceipt(t: Tenant, glId: string) {
+      const exp = await accountByCode(t, "5010");
+      const c = await t.as.post(`${base(t)}/receipts`, {
+        merchant: "Vendor",
+        date: "2026-10-18",
+        amount: 500,
+        vatAmount: 0,
+        invoiceNumber: `T627-${Math.random().toString(36).slice(2, 8)}`,
+      });
+      expect(c.status, c.text).toBe(200);
+      const p = await t.as.post(`/api/receipts/${c.body.id}/post`, {
+        accountId: exp.id,
+        paymentAccountId: glId,
+      });
+      expect(p.status, p.text).toBe(200);
+      const [r] = await h.sql<{ journal_entry_id: string }>(
+        `SELECT journal_entry_id FROM receipts WHERE id = $1`,
+        [c.body.id]
+      );
+      return { receiptId: c.body.id as string, entryId: r.journal_entry_id };
+    }
+
+    it("a receipt's entry cannot also be matched as a journal by another line", async () => {
+      const { t, ids, glId } = await setup("T627R1");
+      const { receiptId, entryId } = await postedReceipt(t, glId);
+      const a = await t.as.post(`${base(t)}/bank-statements/${ids[0]}/match`, {
+        matchedType: "receipt",
+        matchedId: receiptId,
+      });
+      expect(a.status, a.text).toBe(201);
+      const b = await t.as.post(`${base(t)}/bank-statements/${ids[1]}/match`, matchBody(entryId));
+      expect(b.status, b.text).toBe(409);
+      expect(b.body.code).toBe("ENTRY_ALREADY_MATCHED");
+      expect(await live(entryId)).toHaveLength(1);
+    });
+
+    it("two lines racing for one receipt: exactly one wins", async (ctx) => {
+      ctx.skip(!h.concurrencySupported);
+      const { t, ids, glId } = await setup("T627R2");
+      const { receiptId, entryId } = await postedReceipt(t, glId);
+      const results = await Promise.all(
+        ids.map((id) =>
+          t.as.post(`${base(t)}/bank-statements/${id}/match`, {
+            matchedType: "receipt",
+            matchedId: receiptId,
+          })
+        )
+      );
+      const summary = results.map((r) => `${r.status} ${r.text}`).join(" | ");
+      expect(
+        results.filter((r) => r.status === 201),
+        summary
+      ).toHaveLength(1);
+      expect(
+        results.filter((r) => r.status === 409),
+        summary
+      ).toHaveLength(1);
+      expect(await live(entryId)).toHaveLength(1);
+    });
+  });
+
+  it("invoice path: a payment entry journal-matched mid-apply is refused and rolled back", async () => {
+    const { t, ids, glId } = await setup("T627I", "1050.00", "in");
+    const c = await t.as.post(`${base(t)}/invoices`, {
+      customerName: "Race Customer LLC",
+      date: "2026-10-01",
+      dueDate: "2026-10-31",
+      lines: [{ description: "Consulting", quantity: 1, unitPrice: 1000, vatRate: 5 }],
+    });
+    expect(c.status, c.text).toBe(200);
+    const s = await t.as.patch(`/api/invoices/${c.body.id}/status`, { status: "sent" });
+    expect(s.status, s.text).toBe(200);
+
+    // Deterministic interleaving: after A's payment entry E commits (line A is "processing" with
+    // no match row yet), line B journal-matches E; then A's final transaction runs.
+    const original =
+      resolve<(input: unknown) => Promise<{ journalEntryId: string }>>("invoices.recordPayment");
+    let bResult: { status: number; text: string; body: { code?: string } } | null = null;
+    provide(
+      "invoices.recordPayment",
+      async (input: unknown) => {
+        const r = await original(input);
+        bResult = await t.as.post(
+          `${base(t)}/bank-statements/${ids[1]}/match`,
+          matchBody(r.journalEntryId)
+        );
+        return r;
+      },
+      { replace: true }
+    );
+    let a;
+    try {
+      a = await t.as.post(`${base(t)}/bank-statements/${ids[0]}/match`, {
+        matchedType: "invoice",
+        matchedId: c.body.id,
+      });
+    } finally {
+      provide("invoices.recordPayment", original, { replace: true });
+    }
+    expect(bResult!.status, bResult!.text).toBe(201);
+    expect(a.status, a.text).toBe(409);
+    expect(a.body.code).toBe("ENTRY_ALREADY_MATCHED");
+    void glId;
+    // B holds the only live match on the entry; A is unmatched and its payment was rolled back.
+    const live1 = await h.sql<{ bank_transaction_id: string }>(
+      `SELECT bank_transaction_id FROM bank_transaction_matches
+        WHERE company_id = $1 AND status IN ('active','pending')`,
+      [t.company.id]
+    );
+    expect(live1.map((r) => r.bank_transaction_id)).toEqual([ids[1]]);
+    const [lineA] = await h.sql<{ is_reconciled: boolean }>(
+      `SELECT is_reconciled FROM bank_transactions WHERE id = $1`,
+      [ids[0]]
+    );
+    expect(lineA.is_reconciled).toBe(false);
   });
 });
