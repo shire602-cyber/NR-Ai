@@ -1069,5 +1069,8 @@
   "components.stepUp.verify": "تحقق ومتابعة",
   "components.stepUp.cancel": "إلغاء",
   "components.stepUp.failed": "تعذّر التحقق من هذا الرمز. حاول مرة أخرى.",
-  "components.vwChooseRowFirst": "اختر صف ضريبة لتحديثه أولًا."
+  "components.vwChooseRowFirst": "اختر صف ضريبة لتحديثه أولًا.",
+  "components.vwAmountInvalid": "تعذّرت قراءة مبلغ أو أكثر. أدخل رقمًا أو مجموعًا بسيطًا مثل 7800+1850.",
+  "components.vwPasteBadAmounts": "{count, plural, one {يوجد # صف ملصق} other {يوجد # صفوف ملصقة}} بمبلغ تعذّرت قراءته. صحّح المبلغ قبل الاستيراد.",
+  "components.vwPasteUnknownCategory": "{count, plural, one {يوجد # صف} other {يوجد # صفوف}} بفئة غير معروفة وسيُحفظ كمسودة للمراجعة."
 }

@@ -15,6 +15,7 @@ import { assertFirmLinkAllowsWrite, isFirmClient } from "../services/firm/scope"
 import { authMiddleware } from "../middleware/auth";
 import { firmContextOf, requireFirmAdmin } from "../middleware/rbac";
 import { canPrepareFirmWorkpaper, canReviewFirmWorkpaper } from "../../shared/access";
+import { vatRowHasBlockingIssue, vatRowImportPayload } from "../../shared/vat-workpaper-grid";
 import { asyncHandler } from "../middleware/errorHandler";
 import {
   deleteObject,
@@ -627,10 +628,22 @@ export function registerFirmVatWorkspaceRoutes(app: Express): void {
           .json({ message: `Workbook has too many rows (max ${VAT_IMPORT_MAX_ROWS})` });
       }
 
+      // A row with an amount that cannot be read is rejected, never saved as 0.
+      const unreadable = rows.filter(vatRowHasBlockingIssue).length;
+      if (unreadable > 0) {
+        return res.status(400).json({
+          message: `${unreadable} row(s) have an amount that could not be read. Fix the workbook and import again.`,
+        });
+      }
+
+      // Unknown categories stay drafts (parsed status), with a placeholder category to review.
       const created = await addVatWorkpaperRowsBulk(
         parsedParams.data.id,
         req.user!.id,
-        rows.map((row) => ({ ...row, auditReason: "Imported from Excel file" }))
+        rows.map((row) => ({
+          ...vatRowImportPayload(row, "standard_expense"),
+          auditReason: "Imported from Excel file",
+        }))
       );
 
       await recordAudit({

@@ -1069,5 +1069,8 @@
   "components.stepUp.verify": "Verify and continue",
   "components.stepUp.cancel": "Cancel",
   "components.stepUp.failed": "That code could not be verified. Try again.",
-  "components.vwChooseRowFirst": "Choose a VAT row to update first."
+  "components.vwChooseRowFirst": "Choose a VAT row to update first.",
+  "components.vwAmountInvalid": "One or more amounts could not be read. Enter a number or a simple sum such as 7800+1850.",
+  "components.vwPasteBadAmounts": "{count, plural, one {# pasted row has} other {# pasted rows have}} an amount that could not be read. Fix the amount before importing.",
+  "components.vwPasteUnknownCategory": "{count, plural, one {# row has} other {# rows have}} an unknown category and will be saved as a draft for review."
 }
