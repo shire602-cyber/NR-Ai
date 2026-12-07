@@ -159,6 +159,52 @@ banana	INV-2	1000	50`,
       expect(vatRowHasBlockingIssue(withColumn[0])).toBe(true);
     });
 
+    it("in a headerless paste, column 1 is the category: unknown text is blocked, empty takes the fallback", () => {
+      const opts = { fallbackCategory: "standard_expense" as const };
+      const tail = "INV-7\t2026-08-01\tAcme\t\tdubai\t1000\t50";
+      for (const text of ["banana", "standrd sale", "zero-rated purchase"]) {
+        const [row] = parseVatPasteRows(`${text}\t${tail}`, "dubai", opts);
+        expect(row.rowCategory, text).toBeNull();
+        expect(row.issues, text).toEqual([
+          { field: "category", code: "unknown_category", raw: text, row: 1 },
+        ]);
+        expect(vatRowHasBlockingIssue(row), text).toBe(true);
+      }
+      // An empty category cell (quoted CSV keeps the leading empty cell) uses the form category.
+      const [empty] = parseVatPasteRows(`" ",INV-8,2026-08-01,Acme,,dubai,1000,50`, "dubai", opts);
+      expect(empty).toMatchObject({
+        rowCategory: "standard_expense",
+        status: "approved",
+        issues: [],
+      });
+      // A recognised category in column 1 still wins over the fallback.
+      const [known] = parseVatPasteRows(`standard sale\t${tail}`, "dubai", opts);
+      expect(known.rowCategory).toBe("standard_sale");
+    });
+
+    it("does not pick a rate for exports without an explicit rate word", () => {
+      expect(normalizeVatRowCategory("export sales")).toBeNull();
+      expect(normalizeVatRowCategory("exports")).toBeNull();
+      expect(normalizeVatRowCategory("zero rated export sales")).toBe("zero_rated_sale");
+      expect(normalizeVatRowCategory("standard export sales")).toBe("standard_sale");
+      // Exact labels in the Excel export and template still resolve.
+      const exported: Record<string, string> = {
+        "Standard-rated sale": "standard_sale",
+        "Tourist refund": "tourist_refund",
+        "Reverse charge (output)": "reverse_charge_output",
+        "Zero-rated sale": "zero_rated_sale",
+        "Exempt sale": "exempt_sale",
+        Import: "import",
+        "Import adjustment": "import_adjustment",
+        "Standard-rated expense": "standard_expense",
+        "Reverse charge (input)": "reverse_charge_input",
+        "Manual adjustment": "manual_adjustment",
+      };
+      for (const [label, value] of Object.entries(exported)) {
+        expect(normalizeVatRowCategory(label), label).toBe(value);
+      }
+    });
+
     it("does not guess a category from mixed or negated wording", () => {
       for (const text of [
         "zero-rated purchase",

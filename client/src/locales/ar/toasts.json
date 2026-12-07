@@ -441,7 +441,7 @@
   "toasts.unableExportCostCenterPl": "تعذّر تصدير الأرباح والخسائر لمركز التكلفة.",
   "toasts.errorsSeeDetails": "{count} أخطاء — راجع التفاصيل.",
   "toasts.assignmentsSaved": "تم حفظ {success} تعيين",
-  "toasts.rowsAddedAsApproved": "تمت إضافة {count} صف كصفوف استيراد معتمدة.",
+  "toasts.rowsAddedAsApproved": "تمت إضافة {count} صف كمسودات استيراد. راجعها واعتمدها.",
   "toasts.noDraftRowsToApprove": "لا توجد صفوف مسودة للاعتماد",
   "toasts.queuedForRun": "تمت إضافة {title} إلى الطابور لـ {when}.",
   "toasts.queuedAsReminder": "تمت إضافة {title} إلى الطابور كتذكير داخل التطبيق.",

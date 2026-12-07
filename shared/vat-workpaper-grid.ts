@@ -357,8 +357,41 @@ export function normalizeVatRowCategory(value: string | undefined): VatRowCatego
       .map((word) => word.replace(/s$/, ""))
   );
   const has = (...list: string[]) => list.some((word) => words.has(word));
+  // Any word outside the VAT vocabulary (a typo such as "standrd") makes the text unknown.
+  const VOCABULARY = new Set([
+    "standard",
+    "rated",
+    "rate",
+    "zero",
+    "exempt",
+    "sale",
+    "output",
+    "expense",
+    "purchase",
+    "input",
+    "import",
+    "adjust",
+    "adjustment",
+    "reverse",
+    "charge",
+    "supply",
+    "supplie",
+    "vat",
+    "tourist",
+    "refund",
+    "manual",
+    "by",
+    "emirate",
+    "export",
+    "0",
+    "5",
+  ]);
+  for (const word of words) if (!VOCABULARY.has(word)) return null;
   if (has("non", "not", "blocked", "disallowed", "nonrecoverable", "unrecoverable")) return null;
   if (words.has("out") && words.has("scope")) return null;
+
+  // Exports may be zero-rated or standard-rated: without an explicit rate word, do not pick one.
+  if (words.has("export") && !has("zero", "0", "standard", "5")) return null;
 
   const purchaseSide = has("purchase", "expense", "input");
   if (words.has("reverse") && words.has("charge")) {
@@ -497,9 +530,12 @@ export function parseVatPasteRows(
       const grossAmount = explicitGross || taxableAmount + vatAmount + adjustmentAmount;
       const rawCategory = pickCell(cells, headerCells, "category", 0);
       const parsedCategory = normalizeVatRowCategory(rawCategory);
+      // With a header, the category column exists only if the header names one. A headerless
+      // paste has the category in column 1 by position, so the fallback applies only when that
+      // cell is empty; any other text that does not normalise is an unknown category.
       const hasCategoryColumn = headerCells
         ? headerIndex(headerCells, "category") >= 0
-        : parsedCategory !== null;
+        : String(rawCategory ?? "").trim() !== "";
       const rowCategory =
         !hasCategoryColumn && opts.fallbackCategory ? opts.fallbackCategory : parsedCategory;
       if (!rowCategory) {
