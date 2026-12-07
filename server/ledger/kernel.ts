@@ -570,6 +570,20 @@ export async function postDraft(
       updatedAt: new Date(),
     };
     const threshold = opts.approvalThresholdFils;
+    if (
+      threshold != null &&
+      opts.actorMayApprove === false &&
+      pre.createdBy !== actorId &&
+      pre.approvalStatus !== "approved" &&
+      (pre.approvalStatus === "pending" || totals.debitFils > threshold)
+    ) {
+      throw new DomainError(
+        "APPROVER_ROLE_REQUIRED",
+        403,
+        { thresholdFils: threshold, totalFils: totals.debitFils },
+        "Only an approver role can approve and post this entry"
+      );
+    }
     if (threshold != null && totals.debitFils > threshold && pre.approvalStatus !== "approved") {
       if (pre.createdBy === actorId) {
         throw new DomainError(

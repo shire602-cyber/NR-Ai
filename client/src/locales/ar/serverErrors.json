@@ -1,5 +1,7 @@
 {
+  "serverErrors.OUT_OF_SCOPE_ACCOUNT_INVALID": "لدى هذه الشركة حساب بالرمز 4035، وهو رمز محجوز للمبيعات خارج النطاق. غيّر رمز ذلك الحساب ليصبح بالإمكان ترحيل المبيعات خارج النطاق.",
   "serverErrors.AI_GL_ENTRY_NOT_LIVE": "تم عكس القيد المحاسبي لهذا البند أو إلغاؤه، لذلك لم يُستخدم. راجع البند مرة أخرى.",
+  "serverErrors.PENSION_PAYMENT_EXISTS": "تم دفع مساهمات التقاعد لهذه الدفعة بالفعل. اعكس تلك الدفعات قبل إلغاء اعتماد الدفعة.",
   "serverErrors.STRIPE_CHECKOUT_IN_PROGRESS": "هناك عملية دفع قيد التنفيذ. أكملها في علامة التبويب الأصلية أو حاول مجددًا بعد انتهاء صلاحيتها.",
   "serverErrors.EINVOICE_NOT_REQUIRED": "الفوترة الإلكترونية غير مطلوبة لهذه المبيعة النقدية.",
   "serverErrors.AUTHORIZATION_RETRY": "تعذّر إكمال التفويض. أعد المحاولة.",
@@ -336,6 +338,7 @@
   "serverErrors.FIRM_ACCESS_REQUIRED": "هذه المنطقة لموظفي المكتب المحاسبي فقط.",
   "serverErrors.FIRM_ONLY_FIELD": "تُدار متطلبات المستندات من قِبل مكتبك المحاسبي.",
   "serverErrors.FIRM_PERMISSION_DENIED": "دورك في المكتب لا يسمح بهذا الإجراء.",
+  "serverErrors.FIRM_LINK_READ_ONLY": "قيّد العميل وصول مكتبك إلى العرض فقط (أو إلى مسك الدفاتر)، لذلك لا يُسمح بهذا التغيير.",
   "serverErrors.FIRM_READ_ONLY": "دورك في المكتب للقراءة فقط.",
   "serverErrors.FISCAL_YEAR_ALREADY_CLOSED": "هذه السنة المالية مقفلة بالفعل.",
   "serverErrors.FISCAL_YEAR_END_REQUIRED": "حدّد تاريخ نهاية السنة المالية أولًا.",
@@ -367,6 +370,7 @@
   "serverErrors.IMPORT_ALREADY_UNDONE": "تم التراجع عن هذا الاستيراد بالفعل.",
   "serverErrors.IMPORT_EMPTY": "لا يحتوي ملف CSV على صفوف بيانات.",
   "serverErrors.IMPORT_INVALID": "ملف الاستيراد غير صالح. استخدم القالب وحاول مرة أخرى.",
+  "serverErrors.IMPORT_TOO_LARGE": "يحتوي هذا الملف على عدد كبير جدًا من الصفوف. استورد 1,000 أصل كحد أقصى في كل مرة.",
   "serverErrors.IMPORT_UNKNOWN_COLUMNS": "يحتوي الملف على أعمدة غير معروفة. استخدم أعمدة القالب.",
   "serverErrors.INBOUND_ALREADY_CONVERTED": "تم تسجيل إشعار المورد الدائن هذا كرصيد مورد بالفعل.",
   "serverErrors.INBOUND_ARCHIVE_MISSING": "ملف مستند المورد الأصلي مفقود، لذلك لا يمكن تحويله.",
@@ -1292,5 +1296,7 @@
   "serverErrors.TIME_ENTRY_WRITTEN_OFF": "تم شطب سجل الوقت هذا من قبل.",
   "serverErrors.TIME_ENTRY_RUNNING": "سجل الوقت هذا ما زال قيد التشغيل. أوقف المؤقت أولًا.",
   "serverErrors.TIME_ENTRY_NOT_BILLABLE": "سجل الوقت هذا غير قابل للفوترة، لذا لا يمكن شطبه.",
-  "serverErrors.INVALID_HOURLY_RATE": "يجب أن يكون سعر الساعة 0.01 درهم على الأقل."
+  "serverErrors.INVALID_HOURLY_RATE": "يجب أن يكون سعر الساعة 0.01 درهم على الأقل.",
+  "serverErrors.ACCOUNT_CHANGED": "تغيّر حسابك أثناء تحديث كلمة المرور. سجّل الدخول مرة أخرى.",
+  "serverErrors.APPROVER_ROLE_REQUIRED": "يمكن فقط لمستخدم لديه صلاحية المعتمد ترحيل هذا القيد."
 }

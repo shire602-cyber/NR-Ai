@@ -222,6 +222,8 @@ export const POLICY_RULES: readonly PolicyRule[] = [
   r("POST", "companies/*/period-lock/unlock", "period.unlock"),
   r("POST", "companies/*/month-end/year-end-close", "period.lock"),
   r("POST", "companies/*/month-end/year-end-close/reopen", "period.unlock"),
+  // T-612: approving or rejecting a reopen request unlocks (and may reopen the fiscal year).
+  r("POST", "companies/*/month-end/reopen-requests/*/*", "period.unlock"),
   r("PUT", "companies/*/month-end/settings", "settings.company"),
   r("PUT", "companies/*/inventory/settings", "settings.company"),
 

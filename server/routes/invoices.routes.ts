@@ -1007,6 +1007,7 @@ export function registerInvoiceRoutes(app: Express) {
       const invoice = await storage.getInvoice(invoiceId, companyId);
       if (!invoice) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
       await assertPeriodNotLocked(companyId, paymentDate);
+      assertNotFutureDate(paymentDate);
       const amount = Number(fromFils(body.amount));
       const result = await recordInvoicePayment({
         invoiceId,

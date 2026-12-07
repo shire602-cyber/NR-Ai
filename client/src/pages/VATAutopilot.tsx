@@ -38,6 +38,7 @@ import {
 import { useDefaultCompany } from "@/hooks/useDefaultCompany";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
+import { isVatReconciliationDifference } from "@/lib/vat-reconciliation-error";
 import { Money } from "@/components/ui/money";
 import { ReasonDialog } from "@/components/ReasonDialog";
 import { useCompanyPermission } from "@/hooks/useCompanyPermission";
@@ -102,6 +103,8 @@ function statusKeyFor(status: VatPeriodStatus, lifecycle?: ReturnLifecycle | nul
 interface CalculationResult {
   companyId: string;
   periodId: string | null;
+  /** False when the period's return is submitted or filed: live figures, stored ones kept. */
+  snapshotSaved?: boolean;
   period: { start: string; end: string; dueDate: string; frequency: "monthly" | "quarterly" };
   boxes: {
     standardRatedSales: number;
@@ -300,6 +303,7 @@ export function VatPeriodsPanel() {
       if (readOnly) return;
       queryClient.invalidateQueries({ queryKey: ["/api/vat/autopilot/periods", companyId] });
       queryClient.invalidateQueries({ queryKey: ["/api/vat/autopilot/due-dates", companyId] });
+      if (calc.snapshotSaved === false) return;
       toast({
         title: t["compliance.autopilotRecalculated"],
         description: formatMessage(t["compliance.autopilotRecalculatedBody"], {
@@ -399,11 +403,7 @@ export function VatPeriodsPanel() {
     },
     onError: (err: Error, vars) => {
       // W4-E (R12-03): an unexplained VAT-to-GL difference needs an audited override reason.
-      if (
-        vars.status === "ready" &&
-        !vars.overrideReason &&
-        /VAT control accounts/.test(err?.message || "")
-      ) {
+      if (vars.status === "ready" && !vars.overrideReason && isVatReconciliationDifference(err)) {
         setReconRequest({ periodId: vars.periodId, status: vars.status });
         return;
       }
@@ -599,6 +599,14 @@ export function VatPeriodsPanel() {
               ),
               period: periodLabel(selectedPeriod, locale, t),
             })}
+          </CardContent>
+        </Card>
+      )}
+
+      {visibleCalc && !readOnly && visibleCalc.snapshotSaved === false && (
+        <Card>
+          <CardContent className="p-4 text-sm text-muted-foreground">
+            {t["compliance.autopilotLiveFiguresKept"]}
           </CardContent>
         </Card>
       )}

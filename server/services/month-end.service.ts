@@ -1187,7 +1187,8 @@ export async function reopenFiscalYear(
   fiscalYearEndRaw: unknown,
   userId: string,
   reason: string,
-  options: { canReopenHardClose?: boolean } = {}
+  options: { canReopenHardClose?: boolean } = {},
+  outer?: LedgerTx
 ): Promise<FiscalYearCloseRecord> {
   const fye = parseReportDate(fiscalYearEndRaw, "fiscalYearEnd");
   if (!fye) throw new DomainError("FISCAL_YEAR_END_REQUIRED", 400);
@@ -1249,7 +1250,26 @@ export async function reopenFiscalYear(
       }
     }
     return formatYearClose(r.rows[0]);
-  });
+  }, outer);
+}
+
+/**
+ * The closed fiscal year whose year end is exactly `date`, if any (same exactYearEnd rule as
+ * unlockPeriod). Used when a reopen request is approved: unlocking the year-end lock alone would
+ * leave the year closed. A mid-year request keeps unlocking only its own month row.
+ */
+export async function findClosedFiscalYearEndingOn(
+  companyId: string,
+  date: string,
+  tx: LedgerTx
+): Promise<{ fiscalYearEnd: string } | null> {
+  const r = await tx.execute(sql`
+    SELECT fiscal_year_end::text AS fye FROM fiscal_year_closes
+     WHERE company_id = ${companyId} AND status = 'closed'
+       AND fiscal_year_end = ${date}::date
+     LIMIT 1`);
+  const [row] = rowsOf<{ fye: string }>(r);
+  return row ? { fiscalYearEnd: row.fye } : null;
 }
 
 /**

@@ -7,7 +7,7 @@ import { google, sheets_v4 } from "googleapis";
 import type { JWT, OAuth2Client } from "google-auth-library";
 import { createLogger } from "../config/logger";
 import { errorMessage } from "../errors";
-import { todayDubai } from "@shared/accounting-date";
+import { parseSheetInvoiceRows } from "./sheet-invoice-rows";
 
 const logger = createLogger("google-sheets");
 
@@ -459,27 +459,13 @@ export async function importInvoicesFromSheet(spreadsheetId: string) {
   const data = await readFromSheet(spreadsheetId, `${firstSheet}!A:K`);
 
   if (data.length < 2) {
-    return [];
+    return { invoices: [], rejected: [] };
   }
 
   // Skip header row
   const rows = data.slice(1);
 
-  return rows
-    .map((row) => ({
-      invoiceNumber: cellText(row[0]) || "",
-      customerName: cellText(row[1]) || "",
-      customerEmail: cellText(row[2]) || "",
-      customerTrn: cellText(row[3]) || "",
-      issueDate: cellText(row[4]),
-      dueDate: cellText(row[5]) || todayDubai(),
-      subtotal: parseFloat(row[6] as string) || 0,
-      vatAmount: parseFloat(row[7] as string) || 0,
-      total: parseFloat(row[8] as string) || 0,
-      status: cellText(row[9]) || "draft",
-      notes: cellText(row[10]) || "",
-    }))
-    .filter((inv) => inv.subtotal > 0);
+  return parseSheetInvoiceRows(rows);
 }
 
 // Import expenses from a Google Sheet

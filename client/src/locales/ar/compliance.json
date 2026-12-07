@@ -99,6 +99,7 @@
   "compliance.autopilotChooseCompanyFirst": "اختر شركة قبل احتساب ضريبة القيمة المضافة.",
   "compliance.autopilotRecalculated": "أُعيد احتساب إقرار ضريبة القيمة المضافة",
   "compliance.autopilotRecalculatedBody": "حُدِّثت جميع الخانات للفترة {period}.",
+  "compliance.autopilotLiveFiguresKept": "أرقام حية. إقرار هذه الفترة مُقدَّم، لذا حُفظت أرقامه المسجلة كما هي.",
   "compliance.autopilotCalcFailed": "فشل الاحتساب",
   "compliance.autopilotCalcFailedBody": "تعذر احتساب إقرار ضريبة القيمة المضافة تلقائيًا",
   "compliance.autopilotAdjustmentSaved": "تم حفظ التسوية",

@@ -353,7 +353,8 @@ export function calculateVatWorkpaperTotals(
   fils.box11TotalAmount = sumKeys(INPUT_AMOUNT_BOXES);
   fils.box11TotalVat = sumKeys(INPUT_VAT_BOXES);
   fils.box11TotalAdj = sumKeys(INPUT_ADJ_BOXES);
-  fils.box12TotalDueTax = fils.box8TotalVat;
+  // Same rule as vat-boxes deriveTotals: Box 12 = Box 8 VAT + Box 8 adjustments.
+  fils.box12TotalDueTax = fils.box8TotalVat + fils.box8TotalAdj;
   // A-B6: import VAT (boxes 6 and 7) is declared as output/due tax above, but
   // under the import-VAT mechanism a fully-taxable person also recovers it as
   // input tax — otherwise net VAT payable is overstated by the full import VAT.
@@ -361,7 +362,7 @@ export function calculateVatWorkpaperTotals(
   // importers. (There is no manual import-recovery row category, so this cannot
   // double-count an existing entry.)
   const importVatRecoverableFils = (fils.box6ImportsVat ?? 0) + (fils.box7ImportsAdjVat ?? 0);
-  fils.box13RecoverableTax = fils.box11TotalVat + importVatRecoverableFils;
+  fils.box13RecoverableTax = fils.box11TotalVat + fils.box11TotalAdj + importVatRecoverableFils;
   // T-086: this is the workpaper's own reconciliation sum (approved workpaper rows only),
   // NOT the VAT 201 return figure. The return's Box 14 comes from computeVat201; the workpaper
   // detail serves both so a reviewer can see any difference (see withEngineBox14).
@@ -479,7 +480,8 @@ function isoDay(d: Date): string {
  */
 export function validateVatWorkpaperRow(
   workpaper: Pick<VatWorkpaper, "periodStart" | "periodEnd">,
-  row: VatWorkpaperRowInput & { vatOverrideReason?: string | null }
+  row: VatWorkpaperRowInput & { vatOverrideReason?: string | null },
+  opts: { engineGenerated?: boolean } = {}
 ): void {
   if (row.documentDate) {
     const d = parseDate(row.documentDate);
@@ -525,6 +527,11 @@ export function validateVatWorkpaperRow(
   }
   const override = row.vatOverrideReason?.trim();
   if (override) return;
+  // T-632: the manual 5% / 0% rate check is for typed rows. Engine rows (pull-from-books) carry
+  // figures computed from posted ledger lines (rounding gaps, zero-rated, partial exemptions)
+  // and must not abort the whole pull. Callers set engineGenerated only on the pull path; a
+  // client-supplied sourceMethod is never trusted for this.
+  if (opts.engineGenerated) return;
   const taxableFils = toFils(String(toMoney(row.taxableAmount)), { rounding: "halfUp" });
   const vatFils = toFils(String(toMoney(row.vatAmount)), { rounding: "halfUp" });
   if (RATE_CHECKED_5.has(row.rowCategory)) {
@@ -1226,7 +1233,8 @@ async function insertVatWorkpaperRows(
   tx: LedgerTx,
   workpaper: VatWorkpaper,
   actorUserId: string,
-  inputs: VatWorkpaperRowInput[]
+  inputs: VatWorkpaperRowInput[],
+  opts: { engineGenerated?: boolean } = {}
 ) {
   const workpaperId = workpaper.id;
   if (inputs.length === 0) return [];
@@ -1234,7 +1242,7 @@ async function insertVatWorkpaperRows(
   const values = inputs.map((input, index) => {
     const row = normalizeRowInput(input);
     try {
-      validateVatWorkpaperRow(workpaper, row);
+      validateVatWorkpaperRow(workpaper, row, { engineGenerated: opts.engineGenerated });
     } catch (err) {
       if (err instanceof DomainError) {
         throw new DomainError(
@@ -1623,7 +1631,9 @@ export async function pullVatWorkpaperRowsFromBooks(workpaperId: string, actorUs
       );
     }
 
-    const created = await insertVatWorkpaperRows(tx, workpaper, actorUserId, rows);
+    const created = await insertVatWorkpaperRows(tx, workpaper, actorUserId, rows, {
+      engineGenerated: true,
+    });
     return { created: created.length, skippedExisting: existingSourceIds.size };
   });
 }

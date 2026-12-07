@@ -1,7 +1,11 @@
 import { and, count, desc, eq, gte, inArray, lt, lte, max, sql } from "drizzle-orm";
 
 import { isVatFilingRecorded } from "../../shared/vat-filing-status";
-import { activeVatReturnFilter, vatFilingOutstandingFilter } from "../tax/vat-filing-filter";
+import {
+  activeVatReturnFilter,
+  vatFilingOutstandingFilter,
+  vatFilingVersionOrder,
+} from "../tax/vat-filing-filter";
 import { db } from "../db";
 import { NR_FIRM_ID } from "./firm/scope";
 import { normaliseMrrFils } from "./firm/mrr";
@@ -1617,8 +1621,10 @@ export async function buildClientCfoPack(
         ftaReferenceNumber: vatReturns.ftaReferenceNumber,
       })
       .from(vatReturns)
-      .where(eq(vatReturns.companyId, companyId))
-      .orderBy(desc(vatReturns.periodEnd))
+      // The active return only (a superseded original is not the filing), latest period first;
+      // ties (same period, original vs amendment) resolve by the shared version order.
+      .where(and(eq(vatReturns.companyId, companyId), activeVatReturnFilter))
+      .orderBy(desc(vatReturns.periodEnd), ...vatFilingVersionOrder)
       .limit(1),
   ]);
 

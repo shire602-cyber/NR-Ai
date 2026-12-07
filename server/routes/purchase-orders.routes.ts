@@ -843,19 +843,6 @@ export function registerPurchaseOrderRoutes(app: Express) {
         })),
       } as BillCreateInput;
       const out = await withLedgerTx(async (tx) => {
-        for (const { l, quantity } of billLines) {
-          const upd = await tx
-            .update(purchaseOrderLines)
-            .set({ quantityBilled: sql`${purchaseOrderLines.quantityBilled} + ${quantity}` })
-            .where(
-              and(
-                eq(purchaseOrderLines.id, l.id),
-                sql`${purchaseOrderLines.quantityBilled} + ${quantity} <= ${purchaseOrderLines.quantity}`
-              )
-            )
-            .returning();
-          if (!upd[0]) throw new DomainError("PO_OVER_BILLED", 409, { lineId: l.id });
-        }
         return createBill({
           companyId: po.companyId,
           actorId: req.user!.id,

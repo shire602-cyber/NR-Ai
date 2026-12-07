@@ -11,6 +11,7 @@ import { DomainError } from "../errors";
 import { computeVat201, loadVatCompany } from "../tax/vat-engine";
 import { periodContaining } from "../tax/vat-periods";
 import { uaeToday } from "../../shared/uae-date";
+import { getObject, VAT_EVIDENCE_PREFIX } from "./fileStorage";
 import { getCloseChecklist } from "./month-end.service";
 import { buildCtReturnWorkbook } from "./ct-workpaper-export.service";
 import { ctFilingDeadline } from "./corporate-tax/deadlines";
@@ -438,18 +439,50 @@ function manifestEntry(
   };
 }
 
-async function readUploadZipEntry(input: {
+/** Object-store prefixes a given evidence source may read (never another source's prefix). */
+const RECEIPT_OBJECT_PREFIXES = ["receipts"] as const;
+const VAT_OBJECT_PREFIXES = [VAT_EVIDENCE_PREFIX] as const;
+
+/** True when the reference points into the object store (key under an allowed prefix, or a Blob URL). */
+function isObjectStoreReference(reference: string, prefixes: readonly string[]): boolean {
+  if (/^https:\/\//i.test(reference)) return true;
+  const key = reference.replace(/^\/+/, "");
+  return prefixes.some((prefix) => key.startsWith(`${prefix}/`));
+}
+
+export async function readUploadZipEntry(input: {
   line: EvidenceProofLine;
   folder: string;
   fileName: string | null | undefined;
   uploadReference: string | null | undefined;
   usedPaths: Set<string>;
+  /** Object-store prefixes this source may read through fileStorage; disk is the legacy fallback. */
+  objectPrefixes?: readonly string[];
 }): Promise<{ entry: EvidenceZipEntry | null; manifest: EvidenceBundleManifestEntry }> {
   const fileName = safeZipSegment(input.fileName, "source-file");
   const zipPath = uniqueZipPath(
     safeZipPath([input.folder, `${sourceBaseName(input.line)}-${fileName}`]),
     input.usedPaths
   );
+  const reference = (input.uploadReference ?? "").trim();
+  const objectPrefixes = input.objectPrefixes ?? [];
+
+  if (reference && isObjectStoreReference(reference, objectPrefixes)) {
+    // getObject rejects keys outside the allowed prefixes and Blob URLs outside the Blob domain.
+    const object = await getObject(reference, objectPrefixes).catch(() => null);
+    if (object) {
+      return {
+        entry: { path: zipPath, data: object.buffer },
+        manifest: manifestEntry(input.line, {
+          sourceFile: input.fileName ?? path.posix.basename(reference),
+          zipPath,
+          included: true,
+          reason: null,
+        }),
+      };
+    }
+  }
+
   const absolutePath = resolveUploadReference(input.uploadReference);
 
   if (!absolutePath) {
@@ -587,6 +620,7 @@ async function collectEvidenceBundleSources(
           fileName: `receipt-${line.sourceId}.jpg`,
           uploadReference: receipt.imagePath as string,
           usedPaths,
+          objectPrefixes: RECEIPT_OBJECT_PREFIXES,
         });
         if (result.entry) {
           entries.push(result.entry);
@@ -654,6 +688,7 @@ async function collectEvidenceBundleSources(
             fileName: attachment.fileName as string | null | undefined,
             uploadReference: attachment.filePath as string,
             usedPaths,
+            objectPrefixes: VAT_OBJECT_PREFIXES,
           });
           if (result.entry) {
             entries.push(result.entry);
@@ -689,6 +724,7 @@ async function collectEvidenceBundleSources(
               `document-${linkedDocumentId}`) as string,
             uploadReference: document.fileUrl as string | null | undefined,
             usedPaths,
+            objectPrefixes: RECEIPT_OBJECT_PREFIXES,
           });
           if (result.entry) {
             entries.push(result.entry);

@@ -19,6 +19,8 @@ export type EmailSourceStatus = "active" | "paused";
 export interface EmailSourceRef {
   id: string;
   companyId: string;
+  /** users.id of the owning firm (client_email_sources.firm_id): the uploader attribution. */
+  firmId: string;
   senderEmail: string; // stored already-normalised
   status: EmailSourceStatus;
   requireDkimPass: boolean;
