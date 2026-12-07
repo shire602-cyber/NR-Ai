@@ -600,14 +600,13 @@ export function VatWorkspaceDialog({
             .join(" ")
         );
       }
-      for (const row of rowsToImport) {
-        await apiRequest(
-          "POST",
-          `/api/firm/vat-workpapers/${selectedWorkpaperId}/rows`,
-          vatRowImportPayload(row)
-        );
-      }
-      return rowsToImport.length;
+      // One transactional request: every row saves or none does, so a retry cannot duplicate.
+      const result = await apiRequest(
+        "POST",
+        `/api/firm/vat-workpapers/${selectedWorkpaperId}/rows/bulk`,
+        { rows: rowsToImport.map(vatRowImportPayload) }
+      );
+      return typeof result?.created === "number" ? result.created : rowsToImport.length;
     },
     onSuccess: (count: number) => {
       invalidateWorkspace();
