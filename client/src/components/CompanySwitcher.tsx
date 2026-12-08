@@ -74,6 +74,7 @@ export function CompanySwitcher({
       <span
         className="block min-w-0 truncate text-sm font-semibold text-foreground"
         dir="auto"
+        translate="no"
         title={active.name}
         data-testid="text-active-company"
       >
@@ -91,7 +92,7 @@ export function CompanySwitcher({
         >
           {active.name.trim().charAt(0).toUpperCase()}
         </span>
-        <span className="truncate" dir="auto">
+        <span className="truncate" dir="auto" translate="no">
           {active.name}
         </span>
       </div>
@@ -142,7 +143,7 @@ export function CompanySwitcher({
       title={active.name}
       data-testid="button-company-switcher-compact"
     >
-      <span className="min-w-0 truncate text-start" dir="auto">
+      <span className="min-w-0 truncate text-start" dir="auto" translate="no">
         {active.name}
       </span>
       <ChevronsUpDown className="!size-3.5 shrink-0 text-muted-foreground" aria-hidden />
@@ -163,7 +164,7 @@ export function CompanySwitcher({
           data-initial={active.name.trim().charAt(0).toUpperCase()}
           className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-secondary text-caption font-semibold text-secondary-foreground before:content-[attr(data-initial)]"
         />
-        <span className="truncate" dir="auto">
+        <span className="truncate" dir="auto" translate="no">
           {active.name}
         </span>
       </span>
@@ -183,7 +184,9 @@ export function CompanySwitcher({
               <DropdownMenuTrigger asChild>{trigger}</DropdownMenuTrigger>
             </TooltipTrigger>
             <TooltipContent side="bottom" align="start">
-              <span dir="auto">{active.name}</span>
+              <span dir="auto" translate="no">
+                {active.name}
+              </span>
             </TooltipContent>
           </Tooltip>
         )}
@@ -241,7 +244,7 @@ export function CompanySwitcher({
               className="flex items-center justify-between gap-2"
               data-testid={`company-switcher-item-${c.id}`}
             >
-              <span className="truncate" dir="auto">
+              <span className="truncate" dir="auto" translate="no">
                 {c.name}
               </span>
               {c.id === active.id && <Check className="w-3.5 h-3.5 text-primary" />}

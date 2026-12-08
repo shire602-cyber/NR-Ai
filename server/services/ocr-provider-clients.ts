@@ -23,16 +23,19 @@ export function resolveOcrProviderKeys(env: Pick<Env, "ANTHROPIC_API_KEY" | "OPE
   return { anthropicKey, openaiKey };
 }
 
+/** The only place an Anthropic SDK client is constructed (same timeout and retry limits as OpenAI). */
+export function createAnthropicClient(apiKey: string): Anthropic {
+  return new Anthropic({
+    apiKey,
+    timeout: getAiRequestTimeoutMs(),
+    maxRetries: AI_SDK_MAX_RETRIES,
+  });
+}
+
 export function createOcrClients(env = getEnv()): OcrClients {
   const { anthropicKey, openaiKey } = resolveOcrProviderKeys(env);
   return {
-    anthropic: anthropicKey
-      ? new Anthropic({
-          apiKey: anthropicKey,
-          timeout: getAiRequestTimeoutMs(),
-          maxRetries: AI_SDK_MAX_RETRIES,
-        })
-      : null,
+    anthropic: anthropicKey ? createAnthropicClient(anthropicKey) : null,
     openai: openaiKey ? createOpenAI(openaiKey) : null,
   };
 }
