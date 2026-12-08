@@ -65,6 +65,26 @@ export interface BalanceSheetReport {
   difference?: number;
   /** Report (base) currency the server sent the figures in. */
   reportCurrency?: string;
+  /** Snapshot date the server used (YYYY-MM-DD). */
+  asOf?: string;
+  /** Kernel statement; `comparison` is the prior-year-end snapshot when `compareTo` was sent. */
+  statement?: { fiscalYearStart?: string; comparison?: BalanceSheetComparison };
+}
+
+type BalanceSheetKernelLines = { lines: AccountLineItem[] };
+/** Prior-year-end balance sheet from the kernel (sections of lines, by account code). */
+export interface BalanceSheetComparison {
+  asOf: string;
+  assets: { current: BalanceSheetKernelLines; nonCurrent: BalanceSheetKernelLines; total: number };
+  liabilities: {
+    current: BalanceSheetKernelLines;
+    nonCurrent: BalanceSheetKernelLines;
+    total: number;
+  };
+  equity: { lines: AccountLineItem[] };
+  totalAssets: number;
+  totalLiabilities: number;
+  totalEquity: number;
 }
 
 export interface ConsolidatedCompanyStatementSource {
