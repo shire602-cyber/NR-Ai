@@ -5,7 +5,14 @@
  * `idempotency-key:<key>` (the public API never sets notes otherwise). The lookup is scoped to
  * company + invoice, and the authoritative check runs in `storage.recordInvoicePayment` under the
  * invoice row lock, so two concurrent requests with one key cannot both insert.
+ *
+ * T-722: the receipt row does not outlive a same-day void (the row is deleted) or a payment-account
+ * repair (re-recorded without the key; the repair does not carry it forward). So the key is also
+ * remembered in a claim row in `usage_counters` (reserved period `idem`, the same no-schema pattern as the invoice quota
+ * claims), written in the same transaction as the payment. A repeat whose receipt row is gone but
+ * whose claim remains is refused (409), never recorded a second time.
  */
+import { createHash } from "node:crypto";
 import { and, eq, notInArray, sql } from "drizzle-orm";
 import { toFils } from "@shared/money";
 import { invoicePayments, invoices, type Invoice, type InvoicePayment } from "@shared/schema";
@@ -19,6 +26,46 @@ type Queryable = typeof db;
 const NOTES_PREFIX = "idempotency-key:";
 
 export const idempotencyNotes = (key: string): string => `${NOTES_PREFIX}${key}`;
+
+const CLAIM_PERIOD = "idem";
+const CLAIM_PREFIX = "idem:pay:";
+const CLAIM_TTL_HOURS = 72;
+const claimDigest = (key: string) => createHash("sha256").update(key).digest("hex").slice(0, 32);
+const claimMetric = (invoiceId: string, key: string) =>
+  `${CLAIM_PREFIX}${invoiceId}:${claimDigest(key)}`;
+
+/** Remember that `key` recorded a payment on `invoiceId` (call in the payment's transaction). */
+export async function recordPaymentIdempotencyClaim(
+  exec: Queryable,
+  companyId: string,
+  invoiceId: string,
+  key: string
+): Promise<void> {
+  await exec.execute(sql`
+    INSERT INTO usage_counters (company_id, period, metric, count, updated_at)
+         VALUES (${companyId}, ${CLAIM_PERIOD}, ${claimMetric(invoiceId, key)}, 1, now())
+    ON CONFLICT (company_id, period, metric) DO UPDATE SET updated_at = now()`);
+  // Expired claims are pruned here so the reserved period cannot grow without bound.
+  await exec.execute(sql`
+    DELETE FROM usage_counters
+     WHERE company_id = ${companyId} AND period = ${CLAIM_PERIOD}
+       AND updated_at < now() - make_interval(hours => ${CLAIM_TTL_HOURS})`);
+}
+
+async function hasPaymentClaim(
+  exec: Queryable,
+  companyId: string,
+  invoiceId: string,
+  key: string
+): Promise<boolean> {
+  const { rows } = await exec.execute<{ metric: string }>(sql`
+    SELECT metric FROM usage_counters
+     WHERE company_id = ${companyId} AND period = ${CLAIM_PERIOD}
+       AND metric = ${claimMetric(invoiceId, key)}
+       AND updated_at >= now() - make_interval(hours => ${CLAIM_TTL_HOURS})
+     LIMIT 1`);
+  return rows.length > 0;
+}
 
 /** Rows of these methods are system entries, never a keyed receipt (their notes hold free text). */
 const NON_RECEIPT_METHODS = [PAYMENT_REVERSAL_METHOD, "write_off", "write_off_reinstatement"];
@@ -68,7 +115,19 @@ export async function findKeyedPayment(
       )
     )
     .limit(1);
-  if (!payment) return null;
+  if (!payment) {
+    // T-722: the receipt is gone (voided same day, or re-recorded by a repair) but the key was
+    // used: refuse rather than post a second payment.
+    if (await hasPaymentClaim(exec, input.companyId, input.invoiceId, input.idempotencyKey)) {
+      throw new DomainError(
+        "IDEMPOTENCY_KEY_VOIDED",
+        409,
+        undefined,
+        "The payment recorded with this Idempotency-Key is no longer retrievable under it (voided or moved). Check the invoice's payments before recording again."
+      );
+    }
+    return null;
+  }
   if (
     toFils(Number(payment.amount), { rounding: "halfUp" }) !==
       toFils(Number(input.amount), { rounding: "halfUp" }) ||
