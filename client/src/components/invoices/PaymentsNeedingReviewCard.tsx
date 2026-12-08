@@ -141,18 +141,22 @@ export function PaymentsNeedingReviewCard({ companyId }: { companyId: string }) 
       ),
     initialPageParam: 0,
     getNextPageParam: (last, all) => {
-      const loaded = all.reduce((n, pg) => n + pg.items.length, 0);
-      return loaded < last.total && last.items.length > 0 ? loaded : undefined;
+      const loaded = all.reduce((n, pg) => n + (pg?.items?.length ?? 0), 0);
+      return loaded < (last?.total ?? 0) && (last?.items?.length ?? 0) > 0 ? loaded : undefined;
     },
     enabled: !!companyId,
     retry: false,
   });
-  const data: PaymentsNeedingReviewData | null = query.data
-    ? {
-        total: query.data.pages[query.data.pages.length - 1].total,
-        items: query.data.pages.flatMap((pg) => pg.items),
-      }
-    : null;
+  // Other screens' test harnesses and older servers may answer with something
+  // that is not a page; show nothing rather than throw.
+  const pages = (query.data?.pages ?? []).filter((pg) => Array.isArray(pg?.items));
+  const data: PaymentsNeedingReviewData | null =
+    pages.length > 0
+      ? {
+          total: pages[pages.length - 1].total ?? 0,
+          items: pages.flatMap((pg) => pg.items),
+        }
+      : null;
   const resolve = useMutation({
     mutationFn: (p: PaymentNeedingReview) =>
       apiRequest(
