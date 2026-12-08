@@ -740,16 +740,16 @@ export function VatPeriodsPanel() {
               {/* E1 (J3-r2): the Periods tab is read-only for filing. Submitting and filing happen on
                   the Returns tab (one state machine), so this links there instead of marking a
                   period submitted in one click. */}
-              {currentPeriodId &&
-                (currentPeriodStatus === "ready" || currentPeriodStatus === "filed") && (
-                  <Button asChild variant="secondary" data-testid="link-open-vat-return">
-                    <Link href="/vat-filing?tab=returns">
-                      <Send className="h-4 w-4 me-2" />
-                      {t["compliance.periodsOpenReturn"]}
-                    </Link>
-                  </Button>
-                )}
-              {currentPeriodId && currentPeriodStatus === "paid" && (
+              {/* No period id is needed: a filed period calculated with no saved snapshot has none. */}
+              {(currentPeriodStatus === "ready" || currentPeriodStatus === "filed") && (
+                <Button asChild variant="secondary" data-testid="link-open-vat-return">
+                  <Link href="/vat-filing?tab=returns">
+                    <Send className="h-4 w-4 me-2" />
+                    {t["compliance.periodsOpenReturn"]}
+                  </Link>
+                </Button>
+              )}
+              {currentPeriodStatus === "paid" && (
                 <Badge variant="secondary" className="text-xs">
                   <CheckCircle2 className="h-3 w-3 me-1" />
                   <T k="compliance.autopilotStagePaid" />

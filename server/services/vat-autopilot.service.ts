@@ -188,7 +188,19 @@ export interface ReturnLifecycle {
   netVatPayable: number;
 }
 
-/** Period-end date (YYYY-MM-DD, calendar date) -> the period's return, per company. */
+/**
+ * Lifecycle map key of a period: its calendar start and end dates ("YYYY-MM-DD|YYYY-MM-DD").
+ * Start and end both count, so a company that changed frequency can hold a monthly March return and
+ * a quarterly Q1 return with the same end date without one standing in for the other.
+ */
+export function lifecycleKey(start: Date | string, end: Date | string): string {
+  return `${new Date(start).toISOString().slice(0, 10)}|${new Date(end).toISOString().slice(0, 10)}`;
+}
+
+/** The calendar end date inside a `lifecycleKey`. */
+const lifecycleKeyEnd = (key: string) => key.slice(key.indexOf("|") + 1);
+
+/** Period (`lifecycleKey`: start and end dates) -> the period's return, per company. */
 export async function loadReturnLifecycle(
   companyIds: string[]
 ): Promise<Map<string, Map<string, ReturnLifecycle>>> {
@@ -196,11 +208,13 @@ export async function loadReturnLifecycle(
   if (companyIds.length === 0) return out;
   // period_end is stored as the period's last instant in UTC (vat-returns.service toEndTs), so
   // the calendar date is its UTC date part (as in compliance-obligations.service).
+  const periodStart = sql<string>`${vatReturns.periodStart}::date::text`;
   const periodEnd = sql<string>`${vatReturns.periodEnd}::date::text`;
   const rows = await db
-    .selectDistinctOn([vatReturns.companyId, periodEnd], {
+    .selectDistinctOn([vatReturns.companyId, periodStart, periodEnd], {
       id: vatReturns.id,
       companyId: vatReturns.companyId,
+      periodStart,
       periodEnd,
       status: effectiveVatFilingStatus,
       paymentStatus: vatReturns.paymentStatus,
@@ -212,7 +226,7 @@ export async function loadReturnLifecycle(
     })
     .from(vatReturns)
     .where(and(inArray(vatReturns.companyId, companyIds), activeVatReturnFilter))
-    .orderBy(vatReturns.companyId, desc(periodEnd), ...vatFilingVersionOrder);
+    .orderBy(vatReturns.companyId, desc(periodEnd), periodStart, ...vatFilingVersionOrder);
   for (const row of rows) {
     const byEnd = out.get(row.companyId) ?? new Map<string, ReturnLifecycle>();
     out.set(row.companyId, byEnd);
@@ -235,7 +249,7 @@ export async function loadReturnLifecycle(
       inputVat: Number(row.inputVat) || 0,
       netVatPayable: Number(row.netVat) || 0,
     };
-    byEnd.set(row.periodEnd, entry);
+    byEnd.set(`${row.periodStart}|${row.periodEnd}`, entry);
   }
   return out;
 }
@@ -821,7 +835,8 @@ export async function listPeriodsForCompany(
       storedByKey.has(periodKey(p.start, p.end))
   );
 
-  const returns = (await loadReturnLifecycle([companyId])).get(companyId) ?? new Map();
+  const returns =
+    (await loadReturnLifecycle([companyId])).get(companyId) ?? new Map<string, ReturnLifecycle>();
   const withLifecycle = (
     lifecycle: ReturnLifecycle | null,
     stored: { output: number; input: number; net: number; calculated: boolean }
@@ -840,7 +855,7 @@ export async function listPeriodsForCompany(
     const key = periodKey(p.start, p.end);
     const row = storedByKey.get(key);
     if (row) storedByKey.delete(key);
-    const lifecycle = returns.get(periodEndDate(p.end)) ?? null;
+    const lifecycle = returns.get(lifecycleKey(p.start, p.end)) ?? null;
     return {
       id: row ? String(row.id) : null,
       companyId,
@@ -868,7 +883,7 @@ export async function listPeriodsForCompany(
     if (periodEnd.getTime() > oldestSyntheticEnd) continue;
 
     const due = new Date(row.due_date);
-    const lifecycle = returns.get(periodEndDate(periodEnd)) ?? null;
+    const lifecycle = returns.get(lifecycleKey(row.period_start, periodEnd)) ?? null;
     summaries.push({
       id: String(row.id),
       companyId,
@@ -1084,33 +1099,43 @@ export async function listDueDates(
     const returns = lifecycle.get(cid) ?? new Map<string, ReturnLifecycle>();
     const lastFiledEnd = [...returns.entries()]
       .filter(([, r]) => r.filed)
-      .reduce<string | null>((max, [end]) => (max && max > end ? max : end), null);
-    const stillToFile = (end: Date) => {
+      .reduce<string | null>((max, [key]) => {
+        const end = lifecycleKeyEnd(key);
+        return max && max > end ? max : end;
+      }, null);
+    // A period is done when its own start+end return is filed, or it ends after nothing filed:
+    // everything up to the latest filed end is covered. (The own-key lookup keeps a filed monthly
+    // March return from standing in for the quarterly Q1 period's figures and status below.)
+    const stillToFile = (start: Date, end: Date) => {
       const day = periodEndDate(end);
-      return !returns.get(day)?.filed && (!lastFiledEnd || day > lastFiledEnd);
+      return !returns.get(lifecycleKey(start, end))?.filed && (!lastFiledEnd || day > lastFiledEnd);
     };
     const scheduled =
       synthetic.find(
         (p) =>
           (!applyFrom || periodApplies(p.end.toISOString().slice(0, 10), applyFrom)) &&
-          stillToFile(p.end)
+          stillToFile(p.start, p.end)
       ) ??
       (applyFrom || lastFiledEnd
         ? detectPeriod(freq, periodStartMonth, now)
         : detectFilingPeriod(freq, periodStartMonth, now));
-    let candidate: { periodEnd: Date; dueDate: Date; status: VatPeriodStatus } = {
-      periodEnd: scheduled.end,
-      dueDate: scheduled.dueDate,
-      status: "draft",
-    };
+    let candidate: { periodStart: Date; periodEnd: Date; dueDate: Date; status: VatPeriodStatus } =
+      {
+        periodStart: scheduled.start,
+        periodEnd: scheduled.end,
+        dueDate: scheduled.dueDate,
+        status: "draft",
+      };
 
     for (const stored of storedByCompany.get(cid) ?? []) {
       const storedPeriodKey = periodKey(stored.period_start ?? scheduled.start, stored.period_end);
       if (!syntheticKeys.has(storedPeriodKey)) continue;
-      if (!stillToFile(new Date(stored.period_end))) continue;
+      const storedStart = new Date(stored.period_start ?? scheduled.start);
+      if (!stillToFile(storedStart, new Date(stored.period_end))) continue;
       const storedDue = new Date(stored.due_date);
       if (storedDue < candidate.dueDate) {
         candidate = {
+          periodStart: storedStart,
           periodEnd: new Date(stored.period_end),
           dueDate: storedDue,
           status: stored.status as VatPeriodStatus,
@@ -1118,8 +1143,8 @@ export async function listDueDates(
       }
     }
 
-    const { periodEnd, dueDate } = candidate;
-    const periodReturn = returns.get(periodEndDate(periodEnd)) ?? null;
+    const { periodStart, periodEnd, dueDate } = candidate;
+    const periodReturn = returns.get(lifecycleKey(periodStart, periodEnd)) ?? null;
     const dl = lifecycleDeadline(dueDate, now, periodReturn);
     out.push({
       companyId: cid,
