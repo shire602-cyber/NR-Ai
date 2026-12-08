@@ -51,9 +51,10 @@ describe("T-592 expense-claim input VAT on the VAT 201", () => {
         vat_period_start_month: 1,
       },
     });
-    const seed = await t.as.get(
-      `/api/vat/autopilot/calculate/${t.company.id}?periodStart=2026-01-01&periodEnd=2026-03-31`
-    );
+    const seed = await t.as.post(`/api/vat/autopilot/calculate/${t.company.id}`, {
+      periodStart: "2026-01-01",
+      periodEnd: "2026-03-31",
+    });
     expect(seed.status, seed.text).toBe(200);
 
     const c = await t.as.post(`/api/companies/${t.company.id}/expense-claims`, {

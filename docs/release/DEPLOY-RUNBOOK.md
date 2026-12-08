@@ -6,8 +6,8 @@ A Vercel and UAE PostgreSQL option is described in the [Vercel and UAE PostgreSQ
 
 Owner-run. The former branch `claude/eloquent-maxwell-kjxxjc` is now the integration branch: features merge into it,
 release PRs merge it into `main`, and `main` deploys. It reached `main` once already (#67, #285). The migration journal
-head on the integration branch is 0177 (`0177_bank_accounts_provider_key`, 176 journal entries in total; numbers 0163 and 0176 are unused until 0176 lands).
-The first production deploy applies 88 journal entries (0089 through 0177) that rewrite some production data
+head on the integration branch is 0177 (`0177_bank_accounts_provider_key`, 177 journal entries in total; number 0163 is unused).
+The first production deploy applies 89 journal entries (0089 through 0177) that rewrite some production data
 (users, roles, FX rates, bank GL links and reconciliation rules, portal tokens, audit chain, subscriptions). Production
 deploy is still gated on sections 1 to 3 being complete and signed off. Doc-derived or external items
 (A-Cube, email, Stripe, WPS, GPSSA, FAF) are listed in section 9 and stay off until proven.
