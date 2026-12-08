@@ -790,7 +790,8 @@ describe("W5-B Stripe payouts adapter", () => {
     await stripeAccountMock(state);
     const t = await h.createTenant();
     const c = await connectStripe(t, "rk_test_kkkkkkkk1111");
-    await t.as.post(`/api/integrations/ecommerce/${c.body.id}/sync`);
+    const failed = await t.as.post(`/api/integrations/ecommerce/${c.body.id}/sync`);
+    expect(failed.status).not.toBe(200);
     expect(await stripeKeys(t)).toEqual([]);
   });
 
@@ -828,6 +829,61 @@ describe("W5-B Stripe payouts adapter", () => {
     expect((await connectStripe(t2, "rk_test_nnnnnnnn1414")).status).toBe(201);
     expect((await t2.as.post(`/api/integrations/ecommerce/${c2.body.id}/sync`)).status).toBe(200);
     expect(await stripeKeys(t2)).toEqual([mode2, `${mode2}:acct_B`]);
+  });
+
+  it("[T-784] a legacy stripe:<integ> row is not re-keyed to a new account after a keyed row exists", async () => {
+    await mockPlatform(stripeFixture);
+    const { pool } = await import("../../server/db");
+    const { stripeBankAccount } = await import("../../server/services/ecommerce/stripe-payouts");
+    const t = await h.createTenant();
+    const integ = "00000000-0000-4000-8000-0000000000ee";
+    const keyed = await stripeBankAccount(
+      pool,
+      t.company.id,
+      integ,
+      "AED",
+      "Stripe",
+      false,
+      "acct_AAA"
+    );
+    const [legacy] = await h.sql(
+      `INSERT INTO bank_accounts (company_id, name_en, bank_name, provider_account_key, currency, is_active, opening_balance)
+       VALUES ($1, 'Stripe balance (AED)', 'Stripe', $2, 'AED', true, 0) RETURNING id`,
+      [t.company.id, `stripe:${integ}`]
+    );
+    const b = await stripeBankAccount(
+      pool,
+      t.company.id,
+      integ,
+      "AED",
+      "Stripe",
+      false,
+      "acct_BBB"
+    );
+    expect(b).not.toBe(legacy.id);
+    expect(b).not.toBe(keyed);
+    const [still] = await h.sql(`SELECT provider_account_key FROM bank_accounts WHERE id = $1`, [
+      legacy.id,
+    ]);
+    expect(still.provider_account_key).toBe(`stripe:${integ}`);
+    // Not adopted either when the integration was reconnected (adoption disallowed).
+    const t2 = await h.createTenant();
+    const [legacy2] = await h.sql(
+      `INSERT INTO bank_accounts (company_id, name_en, bank_name, provider_account_key, currency, is_active, opening_balance)
+       VALUES ($1, 'Stripe balance (AED)', 'Stripe', $2, 'AED', true, 0) RETURNING id`,
+      [t2.company.id, `stripe:${integ}`]
+    );
+    const c = await stripeBankAccount(
+      pool,
+      t2.company.id,
+      integ,
+      "AED",
+      "Stripe",
+      false,
+      "acct_CCC",
+      false
+    );
+    expect(c).not.toBe(legacy2.id);
   });
 
   it("[T-784] a stray mode-only row is not adopted once an account-keyed row exists", async () => {

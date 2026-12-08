@@ -199,15 +199,16 @@ export async function stripeBankAccount(
   // Adopt the mode-only account only with provenance: no account-keyed row exists
   // yet for this integration/mode/currency, and the integration was not
   // reconnected (allowModeKeyAdoption false) since the mode-only lines were imported.
-  const keyed = stripeAccountId
-    ? await pq<{ id: string }>(
-        `SELECT id FROM bank_accounts WHERE company_id = $1 AND currency = $2
-            AND provider_account_key LIKE $3 LIMIT 1`,
-        [companyId, currency, `${modeKey}:acct\\_%`],
-        tx
-      )
-    : null;
-  if (stripeAccountId && allowModeKeyAdoption && !keyed?.rows[0]) {
+  // The two older adoption steps (legacy mode-less key, unkeyed "Stripe" account)
+  // follow the same gate.
+  const keyed = await pq<{ id: string }>(
+    `SELECT id FROM bank_accounts WHERE company_id = $1 AND currency = $2
+        AND provider_account_key LIKE $3 LIMIT 1`,
+    [companyId, currency, `${modeKey}:acct\\_%`],
+    tx
+  );
+  const mayAdopt = allowModeKeyAdoption && !keyed.rows[0];
+  if (stripeAccountId && mayAdopt) {
     const modeKeyed = await pq<{ id: string }>(
       `UPDATE bank_accounts SET provider_account_key = $1, updated_at = now()
         WHERE company_id = $2 AND provider_account_key = $3 AND currency = $4
@@ -217,19 +218,22 @@ export async function stripeBankAccount(
     );
     if (modeKeyed.rows[0]) return modeKeyed.rows[0].id;
   }
-  const legacyKeyed = await pq<{ id: string }>(
-    `UPDATE bank_accounts SET provider_account_key = $1, updated_at = now()
-      WHERE company_id = $2 AND provider_account_key = $3 AND currency = $4
-      RETURNING id`,
-    [key, companyId, legacyKey, currency],
-    tx
-  );
-  if (legacyKeyed.rows[0]) return legacyKeyed.rows[0].id;
+  const legacyKeyed = mayAdopt
+    ? await pq<{ id: string }>(
+        `UPDATE bank_accounts SET provider_account_key = $1, updated_at = now()
+          WHERE company_id = $2 AND provider_account_key = $3 AND currency = $4
+          RETURNING id`,
+        [key, companyId, legacyKey, currency],
+        tx
+      )
+    : null;
+  if (legacyKeyed?.rows[0]) return legacyKeyed.rows[0].id;
   const legacy = await pq<{ id: string }>(
     `SELECT ba.id FROM bank_accounts ba
       WHERE ba.company_id = $1 AND ba.account_number IS NULL AND ba.provider_account_key IS NULL
         AND ba.bank_name = 'Stripe'
         AND ba.currency = $2
+        AND $4::boolean
         AND EXISTS (
           SELECT 1 FROM bank_transactions bt
             JOIN ecommerce_transactions et ON et.bank_transaction_id = bt.id
@@ -237,7 +241,7 @@ export async function stripeBankAccount(
              AND bt.import_source = 'stripe'
              AND et.integration_id = $3 AND et.company_id = $1)
       ORDER BY ba.created_at LIMIT 1`,
-    [companyId, currency, integrationId],
+    [companyId, currency, integrationId, mayAdopt],
     tx
   );
   if (legacy.rows[0]) {
