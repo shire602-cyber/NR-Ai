@@ -1562,6 +1562,17 @@ function CompanyBankReconciliation({ company }: { company: ReturnType<typeof use
                   <span dir="auto" className="font-medium text-foreground">
                     {selectedTransaction.description}
                   </span>
+                  {selectedTransaction.reference && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span data-testid="match-dialog-reference">
+                        {t["banking.common.reference"]}:{" "}
+                        <span dir="ltr" className="[unicode-bidi:isolate]">
+                          {selectedTransaction.reference}
+                        </span>
+                      </span>
+                    </>
+                  )}
                   <span aria-hidden="true">·</span>
                   <span className="inline-flex items-baseline gap-1.5">
                     <Money
