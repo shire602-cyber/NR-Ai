@@ -613,5 +613,8 @@
   "invoices.buyerFields.name": "name",
   "invoices.buyerFields.address": "address",
   "invoices.buyerFields.trn": "TRN",
-  "invoices.checks.sellerAddressMissing": "Your company has no address, so the invoice PDF will show no supplier address. Add it in Company profile."
+  "invoices.checks.sellerAddressMissing": "Your company has no address, so the invoice PDF will show no supplier address. Add it in Company profile.",
+  "invoices.paymentsNeedingReview.title": "Payments needing review",
+  "invoices.paymentsNeedingReview.hint": "These online payments were held because the payment was reversed or refunded before it settled. Check each one and record or refund it by hand.",
+  "invoices.paymentsNeedingReview.provider": "Gateway:"
 }

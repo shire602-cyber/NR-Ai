@@ -13,7 +13,7 @@ import { membershipInForceRaw } from "../firm/link-window";
 import { todayDubai } from "@shared/accounting-date";
 import { journalLine, journalMemo } from "@shared/journal-memo";
 import crypto from "crypto";
-import { and, desc, eq, gt, inArray } from "drizzle-orm";
+import { and, count, desc, eq, gt, inArray } from "drizzle-orm";
 import { db, pool } from "../../db";
 import {
   accounts,
@@ -21,6 +21,7 @@ import {
   customerContacts,
   invoicePayments,
   invoices,
+  paymentGatewayEvents,
   paymentLinks,
   type Invoice,
   type PaymentLink,
@@ -334,6 +335,60 @@ export async function listPaymentLinks(companyId: string, invoiceId: string) {
     .where(and(eq(paymentLinks.companyId, companyId), eq(paymentLinks.invoiceId, invoiceId)))
     .orderBy(desc(paymentLinks.createdAt));
   return rows.map((r: PaymentLink) => view(r));
+}
+
+/**
+ * T-782: gateway payment events held for review (the payment was reversed or refunded before
+ * settlement). The notification is best-effort; this list is the durable signal. Scoped by the
+ * owning payment link's company, newest first.
+ */
+export async function listPaymentsNeedingReview(
+  companyId: string,
+  opts: { limit?: number; offset?: number } = {}
+) {
+  const limit = Math.min(Math.max(Math.trunc(opts.limit ?? 50), 1), 100);
+  const offset = Math.max(Math.trunc(opts.offset ?? 0), 0);
+  const where = and(
+    eq(paymentLinks.companyId, companyId),
+    eq(paymentGatewayEvents.outcome, "needs_review")
+  );
+  const rows = await db
+    .select({
+      eventId: paymentGatewayEvents.eventId,
+      provider: paymentGatewayEvents.provider,
+      receivedAt: paymentGatewayEvents.receivedAt,
+      invoiceId: paymentLinks.invoiceId,
+      invoiceNumber: invoices.number,
+      amountFils: paymentLinks.amountFils,
+      currency: paymentLinks.currency,
+    })
+    .from(paymentGatewayEvents)
+    .innerJoin(paymentLinks, eq(paymentLinks.id, paymentGatewayEvents.paymentLinkId))
+    .innerJoin(invoices, eq(invoices.id, paymentLinks.invoiceId))
+    .where(where)
+    .orderBy(desc(paymentGatewayEvents.receivedAt), desc(paymentGatewayEvents.eventId))
+    .limit(limit)
+    .offset(offset);
+  const [{ total }] = await db
+    .select({ total: count() })
+    .from(paymentGatewayEvents)
+    .innerJoin(paymentLinks, eq(paymentLinks.id, paymentGatewayEvents.paymentLinkId))
+    .where(where);
+  return {
+    total: Number(total),
+    limit,
+    offset,
+    items: rows.map((r) => ({
+      eventId: r.eventId,
+      provider: r.provider,
+      reference: r.eventId,
+      invoiceId: r.invoiceId,
+      invoiceNumber: r.invoiceNumber,
+      amount: Number(fromFils(r.amountFils)),
+      currency: r.currency,
+      receivedAt: r.receivedAt.toISOString(),
+    })),
+  };
 }
 
 export async function cancelPaymentLink(companyId: string, linkId: string): Promise<boolean> {

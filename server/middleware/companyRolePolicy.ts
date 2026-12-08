@@ -293,6 +293,8 @@ export const POLICY_RULES: readonly PolicyRule[] = [
   r("POST", "receipts/*/revise", "ledger.post"),
   r("POST", "purchase-orders/*/receive", "ledger.post"),
   r("POST", "companies/*/invoices/*/payment-links", "ledger.post"),
+  // T-782: held-for-review gateway payments show reversed/refunded money; staff who can post only.
+  r("READ", "companies/*/payment-links/needs-review", "ledger.post"),
   r("POST", "companies/*/payment-links/*/cancel", "ledger.post"),
   r("POST", "companies/*/exchange-rates", "ledger.post"),
   r("DELETE", "companies/*/exchange-rates/*", "ledger.post"),

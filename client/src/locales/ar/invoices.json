@@ -613,5 +613,8 @@
   "invoices.buyerFields.name": "الاسم",
   "invoices.buyerFields.address": "العنوان",
   "invoices.buyerFields.trn": "الرقم الضريبي",
-  "invoices.checks.sellerAddressMissing": "لا يوجد عنوان لشركتك، لذلك لن تُظهر فاتورة PDF عنوان المورّد. أضفه في الملف التعريفي للشركة."
+  "invoices.checks.sellerAddressMissing": "لا يوجد عنوان لشركتك، لذلك لن تُظهر فاتورة PDF عنوان المورّد. أضفه في الملف التعريفي للشركة.",
+  "invoices.paymentsNeedingReview.title": "مدفوعات تحتاج إلى مراجعة",
+  "invoices.paymentsNeedingReview.hint": "تم تعليق هذه المدفوعات الإلكترونية لأنها عُكست أو استُردت قبل تسويتها. راجع كل دفعة وسجّلها أو استردها يدويًا.",
+  "invoices.paymentsNeedingReview.provider": "بوابة الدفع:"
 }

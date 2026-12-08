@@ -5,6 +5,7 @@
  *   GET  /api/companies/:companyId/invoices/:invoiceId/payment-links
  *   POST /api/companies/:companyId/invoices/:invoiceId/payment-links   (503 when no gateway)
  *   POST /api/companies/:companyId/payment-links/:linkId/cancel
+ *   GET  /api/companies/:companyId/payment-links/needs-review?limit=&offset=   (T-782)
  */
 import type { Express, Request, Response } from "express";
 import { authMiddleware, requireCustomer } from "../middleware/auth";
@@ -18,6 +19,7 @@ import {
   cancelPaymentLink,
   createPaymentLink,
   listPaymentLinks,
+  listPaymentsNeedingReview,
   paymentsAvailability,
 } from "../services/payments";
 
@@ -51,6 +53,23 @@ export function registerPaymentLinkRoutes(app: Express): void {
         availability: paymentsAvailability(),
         links: await listPaymentLinks(companyId, req.params.invoiceId),
       });
+    })
+  );
+
+  // T-782: gateway events held for review, the durable signal behind the best-effort notification.
+  app.get(
+    "/api/companies/:companyId/payment-links/needs-review",
+    authMiddleware,
+    asyncHandler(async (req: Request, res: Response) => {
+      const companyId = await access(req);
+      const num = (v: unknown) =>
+        typeof v === "string" && /^\d{1,6}$/.test(v) ? Number(v) : undefined;
+      res.json(
+        await listPaymentsNeedingReview(companyId, {
+          limit: num(req.query.limit),
+          offset: num(req.query.offset),
+        })
+      );
     })
   );
 
