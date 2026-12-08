@@ -76,6 +76,8 @@ BASE_URL=http://localhost:<port> CORS_ORIGIN=http://localhost:<port> node dist/i
   matrix stays a local pre-release run. The `e2e-flows` CI job runs `e2e:customer-links`,
   `e2e:books-pages` (android and desktop viewports only), `e2e:einvoice-client` on the port-5003
   production server and `e2e:dialog-retry` on the dev server.
+  CI splits it into `e2e-flows-books` (books pages) and `e2e-flows-links` (the other three); the `e2e-flows`
+  job only aggregates them under the required check name.
 - Customer links: `BASE_URL=http://localhost:<port> DATABASE_URL=<app db> npm run e2e:customer-links`
   (`tests/e2e/customer-links-flow.mjs`; local production build with FRONTEND_URL = BASE_URL, no e-mail
   provider, restart the app between runs). Sends invoice, reminder, quote, statement and EmaraTax
@@ -199,6 +201,8 @@ BASE_URL=http://localhost:<port> CORS_ORIGIN=http://localhost:<port> node dist/i
   Postgres database per test file (`useHarness()` in `tests/db/harness.ts`; only `harness_*`
   databases are created/dropped, PGlite fallback when `CREATE DATABASE` is not allowed). Use it
   for any persistence, posting, tenancy, or concurrency regression; name tests after issue ids.
+  CI runs it as four `vitest --shard=i/4` jobs (`db-shard`, each with its own Postgres) plus `db-rehearsal`;
+  the `db` job aggregates them under the required check name.
   `tests/db/route-matrix.test.ts` is the cross-tenant route matrix; known gaps live as per-issue
   files in `tests/db/route-matrix-allow/` (the directory is absent when there are no gaps).
 - `npm run check` ends with `scripts/run-guards.mjs`: `check-raw-body.mjs` (raw `req.body` in
