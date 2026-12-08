@@ -27,6 +27,7 @@ import { Label } from "@/components/ui/label";
 import { uaeToday } from "@shared/uae-date";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   Table,
   TableBody,
@@ -713,354 +714,12 @@ export default function CorporateTax() {
         description={t["corporateTax.pageSubtitle"]}
       />
 
-      <Card>
-        <CardHeader>
-          <CardTitle>{t["corporateTax.workpaperTitle"]}</CardTitle>
-          <CardDescription>{t["corporateTax.workpaperDescription"]}</CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
-            <div className="space-y-2">
-              <Label htmlFor="workpaperPeriodStart">
-                <T k="pages.periodStart" />
-              </Label>
-              <DatePicker
-                id="workpaperPeriodStart"
-                value={periodStart}
-                onChange={(v) => {
-                  periodTouched.current = true;
-                  setPeriodStart(v);
-                }}
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="workpaperPeriodEnd">
-                <T k="pages.periodEnd" />
-              </Label>
-              <DatePicker
-                id="workpaperPeriodEnd"
-                value={periodEnd}
-                onChange={(v) => {
-                  periodTouched.current = true;
-                  setPeriodEnd(v);
-                }}
-              />
-            </div>
-            <div className="flex flex-wrap gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => addWorkpaperRow("revenue")}
-                {...gate("documents.write")}
-              >
-                <Plus className="w-4 h-4 me-2" />
-                <T k="pageLabels.revenueRow" />
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => addWorkpaperRow("expense")}
-                {...gate("documents.write")}
-              >
-                <Plus className="w-4 h-4 me-2" />
-                <T k="pageLabels.expenseRow" />
-              </Button>
-              {/* Spec 3.12: Reset lives in the overflow menu. */}
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    aria-label={t["reportCenter.moreActions"]}
-                    data-testid="button-workpaper-more"
-                  >
-                    <MoreHorizontal className="h-4 w-4" aria-hidden />
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end">
-                  <DropdownMenuItem onSelect={() => setWorkpaperRows(defaultWorkpaperRows(locale))}>
-                    <RotateCcw className="w-4 h-4 me-2" /> <T k="pages.reset" />
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            </div>
-          </div>
-
-          {/* Below 768px: each worksheet line is a stacked card (description, amount, note, remove). */}
-          <div className="space-y-3 md:hidden" data-testid="mobile-workpaper-list">
-            {workpaperRows.map((row) => (
-              <div key={row.id} className="space-y-2 rounded-md border p-3">
-                <div className="flex items-center gap-2">
-                  <Input
-                    value={row.label}
-                    onChange={(e) => updateWorkpaperRow(row.id, { label: e.target.value })}
-                    className="font-medium"
-                    aria-label={`${ctTr(locale, "Workpaper line description", "وصف بند ورقة العمل")}: ${row.label}`}
-                  />
-                  {workpaperRows.length > 1 && (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      className="shrink-0"
-                      onClick={() => removeWorkpaperRow(row.id)}
-                      {...gate("documents.write")}
-                      aria-label={`${ctTr(locale, "Remove", "إزالة")} ${row.label}`}
-                    >
-                      <Trash2 className="w-4 h-4 text-muted-foreground" aria-hidden />
-                    </Button>
-                  )}
-                </div>
-                <div className="flex items-center gap-2">
-                  <span className="w-20 shrink-0 text-caption text-muted-foreground">
-                    {row.type === "expense" ? <T k="pages.expense" /> : <T k="pages.revenue" />}
-                  </span>
-                  <Input
-                    type="number"
-                    inputMode="decimal"
-                    min={0}
-                    step="0.01"
-                    value={moneyInputValue(row.amount)}
-                    onChange={(e) =>
-                      updateWorkpaperRow(row.id, { amount: parseMoneyInput(e.target.value) })
-                    }
-                    aria-label={`${row.label} ${ctTr(locale, "amount", "المبلغ")}`}
-                    className="text-end"
-                    placeholder="0.00"
-                  />
-                </div>
-                <Input
-                  value={row.notes ?? ""}
-                  onChange={(e) => updateWorkpaperRow(row.id, { notes: e.target.value })}
-                  placeholder={ctTr(
-                    locale,
-                    "Evidence or adjustment note",
-                    "ملاحظة الدليل أو التسوية"
-                  )}
-                  aria-label={`${row.label} ${ctTr(locale, "note", "ملاحظة")}`}
-                />
-              </div>
-            ))}
-            <div className="space-y-1 rounded-md bg-muted/40 p-3 text-sm">
-              <div className="flex items-center justify-between gap-3">
-                <span className="font-bold">
-                  <T k="pages.totals" />
-                </span>
-              </div>
-              <div className="flex items-center justify-between gap-3">
-                <span className="text-muted-foreground">
-                  <T k="pages.expense" />
-                </span>
-                <Money amount={workpaperTotals.totalExpenses} currency={"AED"} />
-              </div>
-              <div className="flex items-center justify-between gap-3">
-                <span className="text-muted-foreground">
-                  <T k="pages.revenue" />
-                </span>
-                <Money amount={workpaperTotals.totalRevenue} currency={"AED"} />
-              </div>
-              <div className="flex items-center justify-between gap-3 border-t border-border-strong pt-1 font-semibold">
-                <span>{t["corporateTax.workpaperProfitLoss"]}</span>
-                <span
-                  className={workpaperTotals.profitOrLoss < 0 ? "text-negative" : "text-foreground"}
-                >
-                  {workpaperTotals.profitOrLoss < 0
-                    ? `(${formatCurrency(Math.abs(workpaperTotals.profitOrLoss), "AED", locale)})`
-                    : formatCurrency(workpaperTotals.profitOrLoss, "AED", locale)}
-                </span>
-              </div>
-            </div>
-          </div>
-
-          <div className="hidden overflow-x-auto rounded-md border md:block">
-            <Table density="compact">
-              <TableHeader>
-                <TableRow>
-                  <TableHead className="min-w-[260px]">
-                    {formatMessage(t["corporateTax.workpaperYear"], {
-                      year:
-                        new Date(periodEnd || periodStart).getFullYear() || defaultFy.fiscalYear,
-                    })}
-                  </TableHead>
-                  <TableHead data-numeric className="min-w-[180px]">
-                    <T k="pages.expense" />
-                  </TableHead>
-                  <TableHead data-numeric className="min-w-[180px]">
-                    <T k="pages.revenue" />
-                  </TableHead>
-                  <TableHead className="w-[56px]">
-                    <span className="sr-only">
-                      <T k="pages.notes" />
-                    </span>
-                  </TableHead>
-                  <TableHead className="w-[56px]" />
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {workpaperRows.map((row) => (
-                  <Fragment key={row.id}>
-                    <TableRow>
-                      <TableCell>
-                        <Input
-                          value={row.label}
-                          onChange={(e) => updateWorkpaperRow(row.id, { label: e.target.value })}
-                          className="h-8 font-medium"
-                          aria-label={`${ctTr(locale, "Workpaper line description", "وصف بند ورقة العمل")}: ${row.label}`}
-                        />
-                      </TableCell>
-                      <TableCell>
-                        {row.type === "expense" ? (
-                          <Input
-                            type="number"
-                            inputMode="decimal"
-                            min={0}
-                            step="0.01"
-                            value={moneyInputValue(row.amount)}
-                            onChange={(e) =>
-                              updateWorkpaperRow(row.id, {
-                                amount: parseMoneyInput(e.target.value),
-                              })
-                            }
-                            aria-label={`${row.label} ${ctTr(locale, "amount", "المبلغ")}`}
-                            className="h-8 text-end"
-                            placeholder="0.00"
-                          />
-                        ) : (
-                          <span className="block pe-3 text-end text-muted-foreground" aria-hidden>
-                            –
-                          </span>
-                        )}
-                      </TableCell>
-                      <TableCell>
-                        {row.type === "revenue" ? (
-                          <Input
-                            type="number"
-                            inputMode="decimal"
-                            min={0}
-                            step="0.01"
-                            value={moneyInputValue(row.amount)}
-                            onChange={(e) =>
-                              updateWorkpaperRow(row.id, {
-                                amount: parseMoneyInput(e.target.value),
-                              })
-                            }
-                            aria-label={`${row.label} ${ctTr(locale, "amount", "المبلغ")}`}
-                            className="h-8 text-end"
-                            placeholder="0.00"
-                          />
-                        ) : (
-                          <span className="block pe-3 text-end text-muted-foreground" aria-hidden>
-                            –
-                          </span>
-                        )}
-                      </TableCell>
-                      <TableCell>
-                        {/* Spec 3.12: the note opens as a row under the line (expander). */}
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon"
-                          aria-expanded={openNotes.has(row.id) || Boolean(row.notes)}
-                          aria-label={`${row.label} ${ctTr(locale, "note", "ملاحظة")}`}
-                          onClick={() =>
-                            setOpenNotes((prev) => {
-                              const next = new Set(prev);
-                              if (next.has(row.id)) next.delete(row.id);
-                              else next.add(row.id);
-                              return next;
-                            })
-                          }
-                        >
-                          <MessageSquare
-                            className={`h-4 w-4 ${row.notes ? "text-foreground" : "text-muted-foreground"}`}
-                            aria-hidden
-                          />
-                        </Button>
-                      </TableCell>
-                      <TableCell data-numeric>
-                        {workpaperRows.length > 1 && (
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon"
-                            onClick={() => removeWorkpaperRow(row.id)}
-                            {...gate("documents.write")}
-                            aria-label={`${ctTr(locale, "Remove", "إزالة")} ${row.label}`}
-                          >
-                            <Trash2 className="w-4 h-4 text-muted-foreground" aria-hidden />
-                          </Button>
-                        )}
-                      </TableCell>
-                    </TableRow>
-                    {openNotes.has(row.id) || row.notes ? (
-                      <TableRow>
-                        <TableCell colSpan={5} className="pt-0">
-                          <Input
-                            value={row.notes ?? ""}
-                            onChange={(e) => updateWorkpaperRow(row.id, { notes: e.target.value })}
-                            placeholder={ctTr(
-                              locale,
-                              "Evidence or adjustment note",
-                              "ملاحظة الدليل أو التسوية"
-                            )}
-                            aria-label={`${row.label} ${ctTr(locale, "note", "ملاحظة")}`}
-                            className="h-8"
-                          />
-                        </TableCell>
-                      </TableRow>
-                    ) : null}
-                  </Fragment>
-                ))}
-                <TableRow className="bg-muted/40">
-                  <TableCell className="font-bold">
-                    <T k="pages.totals" />
-                  </TableCell>
-                  <TableCell data-numeric className="font-semibold">
-                    <Money amount={workpaperTotals.totalExpenses} currency={"AED"} />
-                  </TableCell>
-                  <TableCell data-numeric className=" font-bold">
-                    <Money amount={workpaperTotals.totalRevenue} currency={"AED"} />
-                  </TableCell>
-                  <TableCell colSpan={2} />
-                </TableRow>
-                <TableRow>
-                  <TableCell className="font-bold">
-                    {t["corporateTax.workpaperProfitLoss"]}
-                  </TableCell>
-                  <TableCell />
-                  <TableCell
-                    data-numeric
-                    className={`font-semibold ${workpaperTotals.profitOrLoss < 0 ? "text-negative" : "text-foreground"}`}
-                  >
-                    {workpaperTotals.profitOrLoss < 0
-                      ? `(${formatCurrency(Math.abs(workpaperTotals.profitOrLoss), "AED", locale)})`
-                      : formatCurrency(workpaperTotals.profitOrLoss, "AED", locale)}
-                  </TableCell>
-                  <TableCell colSpan={2} />
-                </TableRow>
-              </TableBody>
-            </Table>
-          </div>
-
-          <p className="text-xs text-muted-foreground">{t["corporateTax.workpaperDisclaimer"]}</p>
-        </CardContent>
-      </Card>
-
       {nonAedBase && <CtNonAedNotice />}
 
-      {/* Calculator Card */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <Calculator className="w-5 h-5" />
-            <T k="pageLabels.taxCalculator" />
-          </CardTitle>
-          <CardDescription>{t["corporateTax.calculatorDescription"]}</CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-6">
-          {/* Period Selector */}
-          <div className="grid grid-cols-1 md:grid-cols-[1fr_1fr_auto] gap-4 items-end">
+      {/* Shared Period Selector */}
+      <Card data-testid="ct-period-selector">
+        <CardContent className="pt-6">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-end">
             <div className="space-y-2">
               <Label htmlFor="periodStart">
                 <T k="pages.periodStart" />
@@ -1087,552 +746,945 @@ export default function CorporateTax() {
                 }}
               />
             </div>
-            <Button
-              onClick={handleCalculate}
-              disabled={nonAedBase || isCalculating || !periodStart || !periodEnd}
-              className="w-full md:w-auto md:justify-self-end"
-            >
-              {isCalculating ? (
-                <>
-                  <Loader2 className="w-4 h-4 me-2 animate-spin" />
-                  <T k="pageLabels.calculating" />
-                </>
-              ) : (
-                <>
-                  <Calculator className="w-4 h-4 me-2" />
-                  <T k="hr.calculate" />
-                </>
-              )}
-            </Button>
           </div>
-
-          {/* Calculation Results */}
-          {adjustedCalculation && (
-            <div className="space-y-4">
-              {ledgerFiguresStale && (
-                <div
-                  role="status"
-                  data-testid="ct-figures-stale"
-                  className="rounded-md border border-warning/40 bg-warning/10 p-3 text-sm"
-                >
-                  <T k="corporateTaxScreen.figuresOutOfDate" />
-                </div>
-              )}
-              {isEmptyCalculation(shownCalculation, hasManualWorkpaper) && (
-                <div
-                  role="status"
-                  data-testid="ct-empty-period"
-                  className="rounded-md border border-warning/40 bg-warning/10 p-3 text-sm"
-                >
-                  <T k="corporateTaxScreen.emptyPeriod" />
-                </div>
-              )}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="rounded-lg border p-4 space-y-3">
-                  <h3 className="font-semibold text-sm text-muted-foreground">
-                    <T k="pageLabels.incomeSummary" />
-                  </h3>
-                  <div className="flex justify-between">
-                    <span>
-                      <T k="pages.totalRevenue" />
-                    </span>
-                    <span className="font-medium">
-                      <Money amount={adjustedCalculation.totalRevenue} currency={"AED"} />
-                    </span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span>
-                      <T k="pages.totalExpenses" />
-                    </span>
-                    <span className="font-medium">
-                      ({formatCurrency(adjustedCalculation.totalExpenses, "AED", locale)})
-                    </span>
-                  </div>
-                  <div className="flex justify-between border-t pt-2">
-                    <span className="font-semibold">
-                      <T k="corporateTax.accountingProfit" />
-                    </span>
-                    <span className="font-semibold">
-                      <Money
-                        amount={
-                          adjustedCalculation.totalRevenue - adjustedCalculation.totalExpenses
-                        }
-                        currency={"AED"}
-                      />
-                    </span>
-                  </div>
-                </div>
-
-                <div className="rounded-lg border p-4 space-y-3">
-                  <h3 className="font-semibold text-sm text-muted-foreground">
-                    <T k="pageLabels.taxCalculation" />
-                  </h3>
-                  <div className="flex justify-between items-center">
-                    <span>
-                      <T k="pages.deductions" />
-                    </span>
-                    <Input
-                      type="number"
-                      className="w-40 text-end"
-                      value={deductions}
-                      onChange={(e) => setDeductions(clampDeduction(parseFloat(e.target.value)))}
-                      min={0}
-                      step={100}
-                    />
-                  </div>
-                  {!hasManualWorkpaper && adjustedCalculation.totalDeductions > 0 && (
-                    <div className="flex justify-between" data-testid="text-ct-server-deductions">
-                      <span>
-                        <T k="corporateTax.serverDeductions" />
-                      </span>
-                      <span className="font-medium">
-                        <Money amount={adjustedCalculation.totalDeductions} currency={"AED"} />
-                      </span>
-                    </div>
-                  )}
-                  {!!adjustedCalculation.totalAddBacks && (
-                    <div className="flex justify-between" data-testid="text-ct-total-add-backs">
-                      <span>
-                        <T k="corporateTax.totalAddBacks" />
-                      </span>
-                      <span className="font-medium">
-                        <Money amount={adjustedCalculation.totalAddBacks} currency={"AED"} />
-                      </span>
-                    </div>
-                  )}
-                  <div className="flex justify-between">
-                    <span>
-                      <T k="pages.taxableIncome" />
-                    </span>
-                    <span className="font-medium">
-                      <Money amount={adjustedCalculation.taxableIncome} currency={"AED"} />
-                    </span>
-                  </div>
-                  <div className="flex justify-between text-sm text-muted-foreground">
-                    <span>
-                      <T k="pages.exemptionThreshold" />
-                    </span>
-                    <span>
-                      <Money amount={adjustedCalculation.exemptionThreshold} currency={"AED"} />
-                    </span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span>
-                      <T k="corporateTaxScreen.taxableAmountAboveThreshold" />
-                    </span>
-                    <span className="font-medium">
-                      <Money amount={adjustedCalculation.taxableAmount} currency={"AED"} />
-                    </span>
-                  </div>
-                  <div className="flex justify-between text-sm text-muted-foreground">
-                    <span>
-                      <T k="pages.taxRate" />
-                    </span>
-                    <span>{Math.round(adjustedCalculation.taxRate * 10000) / 100}%</span>
-                  </div>
-                  <div className="flex justify-between border-t pt-2">
-                    <span className="text-lg font-bold">
-                      <T k="pages.taxPayable" /> <FigureBadge status="estimate" />
-                    </span>
-                    <span className="text-lg font-bold text-primary">
-                      <Money amount={adjustedCalculation.taxPayable} currency={"AED"} />
-                    </span>
-                  </div>
-                  {!hasManualWorkpaper && shownCalculation?.smallBusinessRelief ? (
-                    <CtSbrElection
-                      idPrefix="ct-preview"
-                      elected={sbrElected}
-                      onChange={setSbrElected}
-                      disabled={isCalculating}
-                      state={shownCalculation.smallBusinessRelief}
-                    />
-                  ) : null}
-                  <p className="text-xs text-muted-foreground">
-                    <T k="corporateTax.figureEstimateHint" />
-                  </p>
-                </div>
-              </div>
-
-              <div className="text-xs text-muted-foreground">
-                {shownCalculation
-                  ? formatMessage(t["corporateTaxScreen.basedOnEntries"], {
-                      count: adjustedCalculation.journalEntriesProcessed,
-                    })
-                  : t["corporateTaxScreen.basedOnManual"]}
-              </div>
-
-              {/* Notes and Save */}
-              <div className="space-y-3 pt-2 border-t">
-                <div className="space-y-2">
-                  <Label htmlFor="notes">
-                    <T k="corporateTaxScreen.notesOptional" />
-                  </Label>
-                  <Textarea
-                    id="notes"
-                    placeholder={t["corporateTax.addAnyNotesForThis"]}
-                    value={notes}
-                    onChange={(e) => setNotes(e.target.value)}
-                    rows={2}
-                  />
-                </div>
-                <Button
-                  onClick={saveDraft}
-                  disabled={nonAedBase || saveDraftMutation.isPending || ledgerFiguresStale}
-                  {...gate("documents.write")}
-                >
-                  {saveDraftMutation.isPending ? (
-                    <>
-                      <Loader2 className="w-4 h-4 me-2 animate-spin" />
-                      <T k="pageLabels.saving" />
-                    </>
-                  ) : (
-                    <T k="corporateTaxScreen.saveAsDraft" />
-                  )}
-                </Button>
-              </div>
-            </div>
-          )}
         </CardContent>
       </Card>
 
-      <CtCompliancePanel companyId={companyId} />
-      <CtYearEndPanel companyId={companyId} />
+      <Tabs defaultValue="returns" className="space-y-6">
+        <TabsList aria-label={t["pages.corporateTax"]}>
+          <TabsTrigger value="returns" data-testid="tab-ct-returns">
+            {t["corporateTax.tabReturnsCalculator"]}
+          </TabsTrigger>
+          <TabsTrigger value="profile" data-testid="tab-ct-profile">
+            {t["corporateTax.tabProfileYearEnd"]}
+          </TabsTrigger>
+        </TabsList>
 
-      {/* Returns Table */}
-      <Card>
-        <CardHeader>
-          <CardTitle>
-            <T k="pageLabels.taxReturns" />
-          </CardTitle>
-          <CardDescription>
-            <T k="pageLabels.savedCorporateTaxReturnsAndTheirFilingStatus" />
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-md border bg-muted/30 p-3 text-sm">
-            <p className="text-muted-foreground">{t["corporateTax.lifecycleHelp"]}</p>
-            <label className="flex items-center gap-2">
-              <Switch checked={postProvision} onCheckedChange={setPostProvision} />
-              {t["corporateTax.postProvisionOnFiling"]}
-            </label>
-          </div>
-          {returnsQuery.fetchStatus === "paused" && (
-            <p role="status" className="py-3 text-center text-muted-foreground">
-              <T k="corporateTaxScreen.returnsPaused" />
-            </p>
-          )}
-          {returnsFailure === "refresh" && (
-            <div
-              role="status"
-              data-testid="ct-returns-refresh-error"
-              className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-md border border-warning/40 bg-warning/10 p-3 text-sm"
-            >
-              <span>
-                <T k="corporateTaxScreen.returnsRefreshError" />
-              </span>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => void returnsQuery.refetch()}
-                disabled={returnsQuery.fetchStatus === "fetching"}
-              >
-                <T k="components.errorTryAgain" />
-              </Button>
-            </div>
-          )}
-          {returnsState === "loading" ? (
-            <div className="space-y-3">
-              <Skeleton className="h-10 w-full" />
-              <Skeleton className="h-10 w-full" />
-              <Skeleton className="h-10 w-full" />
-            </div>
-          ) : returnsState === "error" ? (
-            <div
-              role="alert"
-              className="text-center py-12 text-muted-foreground"
-              data-testid="ct-returns-error"
-            >
-              <AlertTriangle className="w-12 h-12 mx-auto mb-4 text-warning" />
-              <p>
-                <T k="corporateTaxScreen.returnsLoadError" />
-              </p>
-              <Button
-                variant="outline"
-                className="mt-3"
-                onClick={() => void returnsQuery.refetch()}
-              >
-                <T k="components.errorTryAgain" />
-              </Button>
-            </div>
-          ) : returnsState === "empty" ? (
-            <div className="text-center py-12 text-muted-foreground">
-              <FileCheck className="w-12 h-12 mx-auto mb-4 opacity-50" />
-              <p>
-                <T k="pageLabels.noCorporateTaxReturnsYet" />
-              </p>
-              <p className="text-sm">
-                <T k="pageLabels.useTheCalculatorAboveToGenerateYourFirstReturn" />
-              </p>
-            </div>
-          ) : returnsState === "ready" ? (
-            <div className="overflow-x-auto">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>
-                      <T k="pages.period" />
-                    </TableHead>
-                    <TableHead data-numeric>
-                      <T k="pages.revenue" />
-                    </TableHead>
-                    <TableHead data-numeric>
-                      <T k="pages.taxableIncome" />
-                    </TableHead>
-                    <TableHead data-numeric>
-                      <T k="pages.taxPayable" />
-                    </TableHead>
-                    <TableHead>
-                      <T k="pages.status" />
-                    </TableHead>
-                    <TableHead data-numeric>
-                      <T k="pages.actions" />
-                    </TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {taxReturns
-                    .filter((r) => r.status !== "void")
-                    .map((taxReturn) => (
-                      <TableRow key={taxReturn.id}>
-                        <TableCell className="font-medium" data-nowrap>
-                          {formatDateRange(
-                            taxReturn.taxPeriodStart,
-                            taxReturn.taxPeriodEnd,
-                            locale
-                          )}
-                        </TableCell>
-                        <TableCell data-numeric>
-                          <Money amount={taxReturn.totalRevenue} currency={"AED"} />
-                        </TableCell>
-                        <TableCell data-numeric>
-                          <Money amount={taxReturn.taxableIncome} currency={"AED"} />
-                        </TableCell>
-                        <TableCell data-numeric className=" font-semibold">
-                          <Money amount={taxReturn.taxPayable} currency={"AED"} />
-                          <div>
-                            <FigureBadge status={taxReturn.figureStatus} />
-                          </div>
-                        </TableCell>
-                        <TableCell>
-                          <div className="flex flex-col gap-1">
-                            {statusBadge(taxReturn.status)}
-                            {taxReturn.status === "draft" &&
-                              taxReturn.computedAt == null &&
-                              taxReturn.amendsReturnId != null && (
-                                <span
-                                  className="text-xs text-muted-foreground"
-                                  data-testid={`text-ct-draft-copied-${taxReturn.id}`}
-                                >
-                                  {t["corporateTax.draftCopiedHint"]}
-                                </span>
+        <TabsContent value="returns" className="mt-0 space-y-6">
+          {/* Returns Table */}
+          <Card>
+            <CardHeader>
+              <CardTitle>
+                <T k="pageLabels.taxReturns" />
+              </CardTitle>
+              <CardDescription>
+                <T k="pageLabels.savedCorporateTaxReturnsAndTheirFilingStatus" />
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-md border bg-muted/30 p-3 text-sm">
+                <p className="text-muted-foreground">{t["corporateTax.lifecycleHelp"]}</p>
+                <label className="flex items-center gap-2">
+                  <Switch checked={postProvision} onCheckedChange={setPostProvision} />
+                  {t["corporateTax.postProvisionOnFiling"]}
+                </label>
+              </div>
+              {returnsQuery.fetchStatus === "paused" && (
+                <p role="status" className="py-3 text-center text-muted-foreground">
+                  <T k="corporateTaxScreen.returnsPaused" />
+                </p>
+              )}
+              {returnsFailure === "refresh" && (
+                <div
+                  role="status"
+                  data-testid="ct-returns-refresh-error"
+                  className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-md border border-warning/40 bg-warning/10 p-3 text-sm"
+                >
+                  <span>
+                    <T k="corporateTaxScreen.returnsRefreshError" />
+                  </span>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void returnsQuery.refetch()}
+                    disabled={returnsQuery.fetchStatus === "fetching"}
+                  >
+                    <T k="components.errorTryAgain" />
+                  </Button>
+                </div>
+              )}
+              {returnsState === "loading" ? (
+                <div className="space-y-3">
+                  <Skeleton className="h-10 w-full" />
+                  <Skeleton className="h-10 w-full" />
+                  <Skeleton className="h-10 w-full" />
+                </div>
+              ) : returnsState === "error" ? (
+                <div
+                  role="alert"
+                  className="text-center py-12 text-muted-foreground"
+                  data-testid="ct-returns-error"
+                >
+                  <AlertTriangle className="w-12 h-12 mx-auto mb-4 text-warning" />
+                  <p>
+                    <T k="corporateTaxScreen.returnsLoadError" />
+                  </p>
+                  <Button
+                    variant="outline"
+                    className="mt-3"
+                    onClick={() => void returnsQuery.refetch()}
+                  >
+                    <T k="components.errorTryAgain" />
+                  </Button>
+                </div>
+              ) : returnsState === "empty" ? (
+                <div className="text-center py-12 text-muted-foreground">
+                  <FileCheck className="w-12 h-12 mx-auto mb-4 opacity-50" />
+                  <p>
+                    <T k="pageLabels.noCorporateTaxReturnsYet" />
+                  </p>
+                  <p className="text-sm">
+                    <T k="pageLabels.useTheCalculatorAboveToGenerateYourFirstReturn" />
+                  </p>
+                </div>
+              ) : returnsState === "ready" ? (
+                <div className="overflow-x-auto">
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>
+                          <T k="pages.period" />
+                        </TableHead>
+                        <TableHead data-numeric>
+                          <T k="pages.revenue" />
+                        </TableHead>
+                        <TableHead data-numeric>
+                          <T k="pages.taxableIncome" />
+                        </TableHead>
+                        <TableHead data-numeric>
+                          <T k="pages.taxPayable" />
+                        </TableHead>
+                        <TableHead>
+                          <T k="pages.status" />
+                        </TableHead>
+                        <TableHead data-numeric>
+                          <T k="pages.actions" />
+                        </TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {taxReturns
+                        .filter((r) => r.status !== "void")
+                        .map((taxReturn) => (
+                          <TableRow key={taxReturn.id}>
+                            <TableCell className="font-medium" data-nowrap>
+                              {formatDateRange(
+                                taxReturn.taxPeriodStart,
+                                taxReturn.taxPeriodEnd,
+                                locale
                               )}
-                            {taxReturn.filingDeadline && (
-                              <span className="text-xs text-muted-foreground">
-                                {t["corporateTax.dueBy"]}{" "}
-                                {formatDisplayDate(taxReturn.filingDeadline, locale)}
-                              </span>
-                            )}
-                          </div>
-                        </TableCell>
-                        <TableCell data-numeric>
-                          <div className="flex items-center justify-end gap-1">
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              aria-label={t["screens.viewDetails"]}
-                              onClick={() => {
-                                setViewReturn(taxReturn);
-                                setViewDialogOpen(true);
-                              }}
-                            >
-                              <Eye className="w-4 h-4" />
-                            </Button>
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              onClick={() =>
-                                void downloadBlob(
-                                  `/api/corporate-tax/returns/${taxReturn.id}/export`,
-                                  "ct-workpaper.xlsx"
-                                )
-                              }
-                              title={t["corporateTax.downloadExcelWorkpaper"]}
-                              data-testid={`button-ct-export-${taxReturn.id}`}
-                            >
-                              <Download className="w-4 h-4" />
-                            </Button>
-                            {(taxReturn.status === "draft" || taxReturn.status === "computed") && (
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => pullFromBooksMutation.mutate(taxReturn.id)}
-                                disabled={nonAedBase || pullFromBooksMutation.isPending}
-                                title={t["corporateTax.pullFromBooks"]}
-                                {...gate("documents.write")}
-                                data-testid={`button-ct-pull-${taxReturn.id}`}
-                              >
-                                <BookOpen className="w-4 h-4" />
-                              </Button>
-                            )}
-                            {taxReturn.status === "draft" && (
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={() =>
-                                  transitionMutation.mutate({ id: taxReturn.id, to: "computed" })
-                                }
-                                disabled={nonAedBase || transitionMutation.isPending}
-                                title={t["corporateTax.markComputed"]}
-                                {...gate("documents.write")}
-                                data-testid={`button-ct-compute-${taxReturn.id}`}
-                              >
-                                <Calculator className="w-4 h-4" />
-                              </Button>
-                            )}
-                            {(taxReturn.status === "computed" ||
-                              taxReturn.status === "reviewed") && (
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => accrueMutation.mutate(taxReturn.id)}
-                                disabled={nonAedBase || accrueMutation.isPending}
-                                title={t["corporateTax.accrue"]}
-                                {...gate("ledger.post")}
-                                aria-label={t["corporateTax.accrue"]}
-                                data-testid={`button-ct-accrue-${taxReturn.id}`}
-                              >
-                                <BookOpen className="w-4 h-4 text-muted-foreground" aria-hidden />
-                              </Button>
-                            )}
-                            {taxReturn.status === "computed" && (
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={() =>
-                                  transitionMutation.mutate({ id: taxReturn.id, to: "reviewed" })
-                                }
-                                disabled={nonAedBase || transitionMutation.isPending}
-                                title={t["corporateTax.markReviewed"]}
-                                data-testid={`button-ct-review-${taxReturn.id}`}
-                                {...gateApproval("tax.submit", taxReturn.preparedBy)}
-                              >
-                                <ClipboardCheck className="w-4 h-4 text-muted-foreground" />
-                              </Button>
-                            )}
-                            {taxReturn.status === "reviewed" && (
-                              <>
+                            </TableCell>
+                            <TableCell data-numeric>
+                              <Money amount={taxReturn.totalRevenue} currency={"AED"} />
+                            </TableCell>
+                            <TableCell data-numeric>
+                              <Money amount={taxReturn.taxableIncome} currency={"AED"} />
+                            </TableCell>
+                            <TableCell data-numeric className=" font-semibold">
+                              <Money amount={taxReturn.taxPayable} currency={"AED"} />
+                              <div>
+                                <FigureBadge status={taxReturn.figureStatus} />
+                              </div>
+                            </TableCell>
+                            <TableCell>
+                              <div className="flex flex-col gap-1">
+                                {statusBadge(taxReturn.status)}
+                                {taxReturn.status === "draft" &&
+                                  taxReturn.computedAt == null &&
+                                  taxReturn.amendsReturnId != null && (
+                                    <span
+                                      className="text-xs text-muted-foreground"
+                                      data-testid={`text-ct-draft-copied-${taxReturn.id}`}
+                                    >
+                                      {t["corporateTax.draftCopiedHint"]}
+                                    </span>
+                                  )}
+                                {taxReturn.filingDeadline && (
+                                  <span className="text-xs text-muted-foreground">
+                                    {t["corporateTax.dueBy"]}{" "}
+                                    {formatDisplayDate(taxReturn.filingDeadline, locale)}
+                                  </span>
+                                )}
+                              </div>
+                            </TableCell>
+                            <TableCell data-numeric>
+                              <div className="flex items-center justify-end gap-1">
                                 <Button
                                   variant="ghost"
                                   size="sm"
-                                  onClick={() => openFileDialog(taxReturn)}
-                                  disabled={
-                                    nonAedBase ||
-                                    transitionMutation.isPending ||
-                                    !ctFilingWindow(taxReturn.taxPeriodEnd, todayIso).canFile
-                                  }
-                                  title={
-                                    ctFilingWindow(taxReturn.taxPeriodEnd, todayIso).canFile
-                                      ? t["corporateTax.markFiled"]
-                                      : t["corporateTax.fileNotYet"]
-                                  }
-                                  {...gate("tax.submit")}
-                                  data-testid={`button-ct-file-${taxReturn.id}`}
+                                  aria-label={t["screens.viewDetails"]}
+                                  onClick={() => {
+                                    setViewReturn(taxReturn);
+                                    setViewDialogOpen(true);
+                                  }}
                                 >
-                                  <Send className="w-4 h-4 text-muted-foreground" />
+                                  <Eye className="w-4 h-4" />
                                 </Button>
                                 <Button
                                   variant="ghost"
                                   size="sm"
                                   onClick={() =>
-                                    transitionMutation.mutate({ id: taxReturn.id, to: "computed" })
+                                    void downloadBlob(
+                                      `/api/corporate-tax/returns/${taxReturn.id}/export`,
+                                      "ct-workpaper.xlsx"
+                                    )
                                   }
-                                  disabled={transitionMutation.isPending}
-                                  title={t["corporateTax.sendBack"]}
-                                  {...gate("documents.write")}
+                                  title={t["corporateTax.downloadExcelWorkpaper"]}
+                                  data-testid={`button-ct-export-${taxReturn.id}`}
                                 >
-                                  <RotateCcw className="w-4 h-4" />
+                                  <Download className="w-4 h-4" />
                                 </Button>
-                              </>
-                            )}
-                            {(taxReturn.status === "draft" || taxReturn.status === "computed") && (
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={() =>
-                                  transitionMutation.mutate({ id: taxReturn.id, to: "void" })
+                                {(taxReturn.status === "draft" ||
+                                  taxReturn.status === "computed") && (
+                                  <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    onClick={() => pullFromBooksMutation.mutate(taxReturn.id)}
+                                    disabled={nonAedBase || pullFromBooksMutation.isPending}
+                                    title={t["corporateTax.pullFromBooks"]}
+                                    {...gate("documents.write")}
+                                    data-testid={`button-ct-pull-${taxReturn.id}`}
+                                  >
+                                    <BookOpen className="w-4 h-4" />
+                                  </Button>
+                                )}
+                                {taxReturn.status === "draft" && (
+                                  <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    onClick={() =>
+                                      transitionMutation.mutate({
+                                        id: taxReturn.id,
+                                        to: "computed",
+                                      })
+                                    }
+                                    disabled={nonAedBase || transitionMutation.isPending}
+                                    title={t["corporateTax.markComputed"]}
+                                    {...gate("documents.write")}
+                                    data-testid={`button-ct-compute-${taxReturn.id}`}
+                                  >
+                                    <Calculator className="w-4 h-4" />
+                                  </Button>
+                                )}
+                                {(taxReturn.status === "computed" ||
+                                  taxReturn.status === "reviewed") && (
+                                  <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    onClick={() => accrueMutation.mutate(taxReturn.id)}
+                                    disabled={nonAedBase || accrueMutation.isPending}
+                                    title={t["corporateTax.accrue"]}
+                                    {...gate("ledger.post")}
+                                    aria-label={t["corporateTax.accrue"]}
+                                    data-testid={`button-ct-accrue-${taxReturn.id}`}
+                                  >
+                                    <BookOpen
+                                      className="w-4 h-4 text-muted-foreground"
+                                      aria-hidden
+                                    />
+                                  </Button>
+                                )}
+                                {taxReturn.status === "computed" && (
+                                  <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    onClick={() =>
+                                      transitionMutation.mutate({
+                                        id: taxReturn.id,
+                                        to: "reviewed",
+                                      })
+                                    }
+                                    disabled={nonAedBase || transitionMutation.isPending}
+                                    title={t["corporateTax.markReviewed"]}
+                                    data-testid={`button-ct-review-${taxReturn.id}`}
+                                    {...gateApproval("tax.submit", taxReturn.preparedBy)}
+                                  >
+                                    <ClipboardCheck className="w-4 h-4 text-muted-foreground" />
+                                  </Button>
+                                )}
+                                {taxReturn.status === "reviewed" && (
+                                  <>
+                                    <Button
+                                      variant="ghost"
+                                      size="sm"
+                                      onClick={() => openFileDialog(taxReturn)}
+                                      disabled={
+                                        nonAedBase ||
+                                        transitionMutation.isPending ||
+                                        !ctFilingWindow(taxReturn.taxPeriodEnd, todayIso).canFile
+                                      }
+                                      title={
+                                        ctFilingWindow(taxReturn.taxPeriodEnd, todayIso).canFile
+                                          ? t["corporateTax.markFiled"]
+                                          : t["corporateTax.fileNotYet"]
+                                      }
+                                      {...gate("tax.submit")}
+                                      data-testid={`button-ct-file-${taxReturn.id}`}
+                                    >
+                                      <Send className="w-4 h-4 text-muted-foreground" />
+                                    </Button>
+                                    <Button
+                                      variant="ghost"
+                                      size="sm"
+                                      onClick={() =>
+                                        transitionMutation.mutate({
+                                          id: taxReturn.id,
+                                          to: "computed",
+                                        })
+                                      }
+                                      disabled={transitionMutation.isPending}
+                                      title={t["corporateTax.sendBack"]}
+                                      {...gate("documents.write")}
+                                    >
+                                      <RotateCcw className="w-4 h-4" />
+                                    </Button>
+                                  </>
+                                )}
+                                {(taxReturn.status === "draft" ||
+                                  taxReturn.status === "computed") && (
+                                  <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    onClick={() =>
+                                      transitionMutation.mutate({ id: taxReturn.id, to: "void" })
+                                    }
+                                    disabled={transitionMutation.isPending}
+                                    title={t["corporateTax.voidReturn"]}
+                                    {...gate("documents.write")}
+                                  >
+                                    <Trash2 className="w-4 h-4 text-muted-foreground" aria-hidden />
+                                  </Button>
+                                )}
+                                {taxReturn.status === "filed" && (
+                                  <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    onClick={() =>
+                                      transitionMutation.mutate({ id: taxReturn.id, to: "paid" })
+                                    }
+                                    disabled={transitionMutation.isPending}
+                                    title={t["corporateTax.markPaid"]}
+                                    {...gate("tax.submit")}
+                                  >
+                                    <Banknote
+                                      className="w-4 h-4 text-muted-foreground"
+                                      aria-hidden
+                                    />
+                                  </Button>
+                                )}
+                                {taxReturn.status === "filed" && (
+                                  <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    onClick={() => {
+                                      setUnfileReason("");
+                                      setUnfileTarget(taxReturn);
+                                    }}
+                                    disabled={unfileMutation.isPending}
+                                    title={t["corporateTax.markNotFiled"]}
+                                    {...gate("tax.submit")}
+                                    aria-label={t["corporateTax.markNotFiled"]}
+                                    data-testid={`button-ct-unfile-${taxReturn.id}`}
+                                  >
+                                    <RotateCcw className="w-4 h-4" aria-hidden />
+                                  </Button>
+                                )}
+                                {(taxReturn.status === "filed" || taxReturn.status === "paid") && (
+                                  <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    onClick={() => amendMutation.mutate(taxReturn.id)}
+                                    disabled={nonAedBase || amendMutation.isPending}
+                                    title={t["corporateTax.amend"]}
+                                    {...gate("tax.submit")}
+                                    data-testid={`button-ct-amend-${taxReturn.id}`}
+                                  >
+                                    <FilePen className="w-4 h-4" />
+                                  </Button>
+                                )}
+                              </div>
+                            </TableCell>
+                          </TableRow>
+                        ))}
+                    </TableBody>
+                  </Table>
+                </div>
+              ) : null}
+            </CardContent>
+          </Card>
+
+          {/* Calculator Card */}
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2">
+                <Calculator className="w-5 h-5" />
+                <T k="pageLabels.taxCalculator" />
+              </CardTitle>
+              <CardDescription>{t["corporateTax.calculatorDescription"]}</CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-6">
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <p className="text-sm text-muted-foreground">
+                  {t["corporateTax.period"]}:{" "}
+                  <span className="font-medium text-foreground">
+                    {periodStart && periodEnd
+                      ? formatDateRange(periodStart, periodEnd, locale)
+                      : "—"}
+                  </span>
+                </p>
+                <Button
+                  onClick={handleCalculate}
+                  disabled={nonAedBase || isCalculating || !periodStart || !periodEnd}
+                  className="w-full sm:w-auto"
+                >
+                  {isCalculating ? (
+                    <>
+                      <Loader2 className="w-4 h-4 me-2 animate-spin" />
+                      <T k="pageLabels.calculating" />
+                    </>
+                  ) : (
+                    <>
+                      <Calculator className="w-4 h-4 me-2" />
+                      <T k="hr.calculate" />
+                    </>
+                  )}
+                </Button>
+              </div>
+
+              {/* Calculation Results */}
+              {adjustedCalculation && (
+                <div className="space-y-4">
+                  {ledgerFiguresStale && (
+                    <div
+                      role="status"
+                      data-testid="ct-figures-stale"
+                      className="rounded-md border border-warning/40 bg-warning/10 p-3 text-sm"
+                    >
+                      <T k="corporateTaxScreen.figuresOutOfDate" />
+                    </div>
+                  )}
+                  {isEmptyCalculation(shownCalculation, hasManualWorkpaper) && (
+                    <div
+                      role="status"
+                      data-testid="ct-empty-period"
+                      className="rounded-md border border-warning/40 bg-warning/10 p-3 text-sm"
+                    >
+                      <T k="corporateTaxScreen.emptyPeriod" />
+                    </div>
+                  )}
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div className="rounded-lg border p-4 space-y-3">
+                      <h3 className="font-semibold text-sm text-muted-foreground">
+                        <T k="pageLabels.incomeSummary" />
+                      </h3>
+                      <div className="flex justify-between">
+                        <span>
+                          <T k="pages.totalRevenue" />
+                        </span>
+                        <span className="font-medium">
+                          <Money amount={adjustedCalculation.totalRevenue} currency={"AED"} />
+                        </span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span>
+                          <T k="pages.totalExpenses" />
+                        </span>
+                        <span className="font-medium">
+                          ({formatCurrency(adjustedCalculation.totalExpenses, "AED", locale)})
+                        </span>
+                      </div>
+                      <div className="flex justify-between border-t pt-2">
+                        <span className="font-semibold">
+                          <T k="corporateTax.accountingProfit" />
+                        </span>
+                        <span className="font-semibold">
+                          <Money
+                            amount={
+                              adjustedCalculation.totalRevenue - adjustedCalculation.totalExpenses
+                            }
+                            currency={"AED"}
+                          />
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="rounded-lg border p-4 space-y-3">
+                      <h3 className="font-semibold text-sm text-muted-foreground">
+                        <T k="pageLabels.taxCalculation" />
+                      </h3>
+                      <div className="flex justify-between items-center">
+                        <span>
+                          <T k="pages.deductions" />
+                        </span>
+                        <Input
+                          type="number"
+                          className="w-40 text-end"
+                          value={deductions}
+                          onChange={(e) =>
+                            setDeductions(clampDeduction(parseFloat(e.target.value)))
+                          }
+                          min={0}
+                          step={100}
+                        />
+                      </div>
+                      {!hasManualWorkpaper && adjustedCalculation.totalDeductions > 0 && (
+                        <div
+                          className="flex justify-between"
+                          data-testid="text-ct-server-deductions"
+                        >
+                          <span>
+                            <T k="corporateTax.serverDeductions" />
+                          </span>
+                          <span className="font-medium">
+                            <Money amount={adjustedCalculation.totalDeductions} currency={"AED"} />
+                          </span>
+                        </div>
+                      )}
+                      {!!adjustedCalculation.totalAddBacks && (
+                        <div className="flex justify-between" data-testid="text-ct-total-add-backs">
+                          <span>
+                            <T k="corporateTax.totalAddBacks" />
+                          </span>
+                          <span className="font-medium">
+                            <Money amount={adjustedCalculation.totalAddBacks} currency={"AED"} />
+                          </span>
+                        </div>
+                      )}
+                      <div className="flex justify-between">
+                        <span>
+                          <T k="pages.taxableIncome" />
+                        </span>
+                        <span className="font-medium">
+                          <Money amount={adjustedCalculation.taxableIncome} currency={"AED"} />
+                        </span>
+                      </div>
+                      <div className="flex justify-between text-sm text-muted-foreground">
+                        <span>
+                          <T k="pages.exemptionThreshold" />
+                        </span>
+                        <span>
+                          <Money amount={adjustedCalculation.exemptionThreshold} currency={"AED"} />
+                        </span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span>
+                          <T k="corporateTaxScreen.taxableAmountAboveThreshold" />
+                        </span>
+                        <span className="font-medium">
+                          <Money amount={adjustedCalculation.taxableAmount} currency={"AED"} />
+                        </span>
+                      </div>
+                      <div className="flex justify-between text-sm text-muted-foreground">
+                        <span>
+                          <T k="pages.taxRate" />
+                        </span>
+                        <span>{Math.round(adjustedCalculation.taxRate * 10000) / 100}%</span>
+                      </div>
+                      <div className="flex justify-between border-t pt-2">
+                        <span className="text-lg font-bold">
+                          <T k="pages.taxPayable" /> <FigureBadge status="estimate" />
+                        </span>
+                        <span className="text-lg font-bold text-primary">
+                          <Money amount={adjustedCalculation.taxPayable} currency={"AED"} />
+                        </span>
+                      </div>
+                      {!hasManualWorkpaper && shownCalculation?.smallBusinessRelief ? (
+                        <CtSbrElection
+                          idPrefix="ct-preview"
+                          elected={sbrElected}
+                          onChange={setSbrElected}
+                          disabled={isCalculating}
+                          state={shownCalculation.smallBusinessRelief}
+                        />
+                      ) : null}
+                      <p className="text-xs text-muted-foreground">
+                        <T k="corporateTax.figureEstimateHint" />
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="text-xs text-muted-foreground">
+                    {shownCalculation
+                      ? formatMessage(t["corporateTaxScreen.basedOnEntries"], {
+                          count: adjustedCalculation.journalEntriesProcessed,
+                        })
+                      : t["corporateTaxScreen.basedOnManual"]}
+                  </div>
+
+                  {/* Notes and Save */}
+                  <div className="space-y-3 pt-2 border-t">
+                    <div className="space-y-2">
+                      <Label htmlFor="notes">
+                        <T k="corporateTaxScreen.notesOptional" />
+                      </Label>
+                      <Textarea
+                        id="notes"
+                        placeholder={t["corporateTax.addAnyNotesForThis"]}
+                        value={notes}
+                        onChange={(e) => setNotes(e.target.value)}
+                        rows={2}
+                      />
+                    </div>
+                    <Button
+                      onClick={saveDraft}
+                      disabled={nonAedBase || saveDraftMutation.isPending || ledgerFiguresStale}
+                      {...gate("documents.write")}
+                    >
+                      {saveDraftMutation.isPending ? (
+                        <>
+                          <Loader2 className="w-4 h-4 me-2 animate-spin" />
+                          <T k="pageLabels.saving" />
+                        </>
+                      ) : (
+                        <T k="corporateTaxScreen.saveAsDraft" />
+                      )}
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle>{t["corporateTax.workpaperTitle"]}</CardTitle>
+              <CardDescription>{t["corporateTax.workpaperDescription"]}</CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-sm text-muted-foreground">
+                  {t["corporateTax.period"]}:{" "}
+                  <span className="font-medium text-foreground">
+                    {periodStart && periodEnd
+                      ? formatDateRange(periodStart, periodEnd, locale)
+                      : "—"}
+                  </span>
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => addWorkpaperRow("revenue")}
+                    {...gate("documents.write")}
+                  >
+                    <Plus className="w-4 h-4 me-2" />
+                    <T k="pageLabels.revenueRow" />
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => addWorkpaperRow("expense")}
+                    {...gate("documents.write")}
+                  >
+                    <Plus className="w-4 h-4 me-2" />
+                    <T k="pageLabels.expenseRow" />
+                  </Button>
+                  {/* Spec 3.12: Reset lives in the overflow menu. */}
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        aria-label={t["reportCenter.moreActions"]}
+                        data-testid="button-workpaper-more"
+                      >
+                        <MoreHorizontal className="h-4 w-4" aria-hidden />
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end">
+                      <DropdownMenuItem
+                        onSelect={() => setWorkpaperRows(defaultWorkpaperRows(locale))}
+                      >
+                        <RotateCcw className="w-4 h-4 me-2" /> <T k="pages.reset" />
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                </div>
+              </div>
+
+              {/* Below 768px: each worksheet line is a stacked card (description, amount, note, remove). */}
+              <div className="space-y-3 md:hidden" data-testid="mobile-workpaper-list">
+                {workpaperRows.map((row) => (
+                  <div key={row.id} className="space-y-2 rounded-md border p-3">
+                    <div className="flex items-center gap-2">
+                      <Input
+                        value={row.label}
+                        onChange={(e) => updateWorkpaperRow(row.id, { label: e.target.value })}
+                        className="font-medium"
+                        aria-label={`${ctTr(locale, "Workpaper line description", "وصف بند ورقة العمل")}: ${row.label}`}
+                      />
+                      {workpaperRows.length > 1 && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          className="shrink-0"
+                          onClick={() => removeWorkpaperRow(row.id)}
+                          {...gate("documents.write")}
+                          aria-label={`${ctTr(locale, "Remove", "إزالة")} ${row.label}`}
+                        >
+                          <Trash2 className="w-4 h-4 text-muted-foreground" aria-hidden />
+                        </Button>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className="w-20 shrink-0 text-caption text-muted-foreground">
+                        {row.type === "expense" ? <T k="pages.expense" /> : <T k="pages.revenue" />}
+                      </span>
+                      <Input
+                        type="number"
+                        inputMode="decimal"
+                        min={0}
+                        step="0.01"
+                        value={moneyInputValue(row.amount)}
+                        onChange={(e) =>
+                          updateWorkpaperRow(row.id, { amount: parseMoneyInput(e.target.value) })
+                        }
+                        aria-label={`${row.label} ${ctTr(locale, "amount", "المبلغ")}`}
+                        className="text-end"
+                        placeholder="0.00"
+                      />
+                    </div>
+                    <Input
+                      value={row.notes ?? ""}
+                      onChange={(e) => updateWorkpaperRow(row.id, { notes: e.target.value })}
+                      placeholder={ctTr(
+                        locale,
+                        "Evidence or adjustment note",
+                        "ملاحظة الدليل أو التسوية"
+                      )}
+                      aria-label={`${row.label} ${ctTr(locale, "note", "ملاحظة")}`}
+                    />
+                  </div>
+                ))}
+                <div className="space-y-1 rounded-md bg-muted/40 p-3 text-sm">
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="font-bold">
+                      <T k="pages.totals" />
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-muted-foreground">
+                      <T k="pages.expense" />
+                    </span>
+                    <Money amount={workpaperTotals.totalExpenses} currency={"AED"} />
+                  </div>
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-muted-foreground">
+                      <T k="pages.revenue" />
+                    </span>
+                    <Money amount={workpaperTotals.totalRevenue} currency={"AED"} />
+                  </div>
+                  <div className="flex items-center justify-between gap-3 border-t border-border-strong pt-1 font-semibold">
+                    <span>{t["corporateTax.workpaperProfitLoss"]}</span>
+                    <span
+                      className={
+                        workpaperTotals.profitOrLoss < 0 ? "text-negative" : "text-foreground"
+                      }
+                    >
+                      {workpaperTotals.profitOrLoss < 0
+                        ? `(${formatCurrency(Math.abs(workpaperTotals.profitOrLoss), "AED", locale)})`
+                        : formatCurrency(workpaperTotals.profitOrLoss, "AED", locale)}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="hidden overflow-x-auto rounded-md border md:block">
+                <Table density="compact">
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead className="min-w-[260px]">
+                        {formatMessage(t["corporateTax.workpaperYear"], {
+                          year:
+                            new Date(periodEnd || periodStart).getFullYear() ||
+                            defaultFy.fiscalYear,
+                        })}
+                      </TableHead>
+                      <TableHead data-numeric className="min-w-[180px]">
+                        <T k="pages.expense" />
+                      </TableHead>
+                      <TableHead data-numeric className="min-w-[180px]">
+                        <T k="pages.revenue" />
+                      </TableHead>
+                      <TableHead className="w-[56px]">
+                        <span className="sr-only">
+                          <T k="pages.notes" />
+                        </span>
+                      </TableHead>
+                      <TableHead className="w-[56px]" />
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {workpaperRows.map((row) => (
+                      <Fragment key={row.id}>
+                        <TableRow>
+                          <TableCell>
+                            <Input
+                              value={row.label}
+                              onChange={(e) =>
+                                updateWorkpaperRow(row.id, { label: e.target.value })
+                              }
+                              className="h-8 font-medium"
+                              aria-label={`${ctTr(locale, "Workpaper line description", "وصف بند ورقة العمل")}: ${row.label}`}
+                            />
+                          </TableCell>
+                          <TableCell>
+                            {row.type === "expense" ? (
+                              <Input
+                                type="number"
+                                inputMode="decimal"
+                                min={0}
+                                step="0.01"
+                                value={moneyInputValue(row.amount)}
+                                onChange={(e) =>
+                                  updateWorkpaperRow(row.id, {
+                                    amount: parseMoneyInput(e.target.value),
+                                  })
                                 }
-                                disabled={transitionMutation.isPending}
-                                title={t["corporateTax.voidReturn"]}
+                                aria-label={`${row.label} ${ctTr(locale, "amount", "المبلغ")}`}
+                                className="h-8 text-end"
+                                placeholder="0.00"
+                              />
+                            ) : (
+                              <span
+                                className="block pe-3 text-end text-muted-foreground"
+                                aria-hidden
+                              >
+                                –
+                              </span>
+                            )}
+                          </TableCell>
+                          <TableCell>
+                            {row.type === "revenue" ? (
+                              <Input
+                                type="number"
+                                inputMode="decimal"
+                                min={0}
+                                step="0.01"
+                                value={moneyInputValue(row.amount)}
+                                onChange={(e) =>
+                                  updateWorkpaperRow(row.id, {
+                                    amount: parseMoneyInput(e.target.value),
+                                  })
+                                }
+                                aria-label={`${row.label} ${ctTr(locale, "amount", "المبلغ")}`}
+                                className="h-8 text-end"
+                                placeholder="0.00"
+                              />
+                            ) : (
+                              <span
+                                className="block pe-3 text-end text-muted-foreground"
+                                aria-hidden
+                              >
+                                –
+                              </span>
+                            )}
+                          </TableCell>
+                          <TableCell>
+                            {/* Spec 3.12: the note opens as a row under the line (expander). */}
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon"
+                              aria-expanded={openNotes.has(row.id) || Boolean(row.notes)}
+                              aria-label={`${row.label} ${ctTr(locale, "note", "ملاحظة")}`}
+                              onClick={() =>
+                                setOpenNotes((prev) => {
+                                  const next = new Set(prev);
+                                  if (next.has(row.id)) next.delete(row.id);
+                                  else next.add(row.id);
+                                  return next;
+                                })
+                              }
+                            >
+                              <MessageSquare
+                                className={`h-4 w-4 ${row.notes ? "text-foreground" : "text-muted-foreground"}`}
+                                aria-hidden
+                              />
+                            </Button>
+                          </TableCell>
+                          <TableCell data-numeric>
+                            {workpaperRows.length > 1 && (
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon"
+                                onClick={() => removeWorkpaperRow(row.id)}
                                 {...gate("documents.write")}
+                                aria-label={`${ctTr(locale, "Remove", "إزالة")} ${row.label}`}
                               >
                                 <Trash2 className="w-4 h-4 text-muted-foreground" aria-hidden />
                               </Button>
                             )}
-                            {taxReturn.status === "filed" && (
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={() =>
-                                  transitionMutation.mutate({ id: taxReturn.id, to: "paid" })
+                          </TableCell>
+                        </TableRow>
+                        {openNotes.has(row.id) || row.notes ? (
+                          <TableRow>
+                            <TableCell colSpan={5} className="pt-0">
+                              <Input
+                                value={row.notes ?? ""}
+                                onChange={(e) =>
+                                  updateWorkpaperRow(row.id, { notes: e.target.value })
                                 }
-                                disabled={transitionMutation.isPending}
-                                title={t["corporateTax.markPaid"]}
-                                {...gate("tax.submit")}
-                              >
-                                <Banknote className="w-4 h-4 text-muted-foreground" aria-hidden />
-                              </Button>
-                            )}
-                            {taxReturn.status === "filed" && (
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => {
-                                  setUnfileReason("");
-                                  setUnfileTarget(taxReturn);
-                                }}
-                                disabled={unfileMutation.isPending}
-                                title={t["corporateTax.markNotFiled"]}
-                                {...gate("tax.submit")}
-                                aria-label={t["corporateTax.markNotFiled"]}
-                                data-testid={`button-ct-unfile-${taxReturn.id}`}
-                              >
-                                <RotateCcw className="w-4 h-4" aria-hidden />
-                              </Button>
-                            )}
-                            {(taxReturn.status === "filed" || taxReturn.status === "paid") && (
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => amendMutation.mutate(taxReturn.id)}
-                                disabled={nonAedBase || amendMutation.isPending}
-                                title={t["corporateTax.amend"]}
-                                {...gate("tax.submit")}
-                                data-testid={`button-ct-amend-${taxReturn.id}`}
-                              >
-                                <FilePen className="w-4 h-4" />
-                              </Button>
-                            )}
-                          </div>
-                        </TableCell>
-                      </TableRow>
+                                placeholder={ctTr(
+                                  locale,
+                                  "Evidence or adjustment note",
+                                  "ملاحظة الدليل أو التسوية"
+                                )}
+                                aria-label={`${row.label} ${ctTr(locale, "note", "ملاحظة")}`}
+                                className="h-8"
+                              />
+                            </TableCell>
+                          </TableRow>
+                        ) : null}
+                      </Fragment>
                     ))}
-                </TableBody>
-              </Table>
-            </div>
-          ) : null}
-        </CardContent>
-      </Card>
+                    <TableRow className="bg-muted/40">
+                      <TableCell className="font-bold">
+                        <T k="pages.totals" />
+                      </TableCell>
+                      <TableCell data-numeric className="font-semibold">
+                        <Money amount={workpaperTotals.totalExpenses} currency={"AED"} />
+                      </TableCell>
+                      <TableCell data-numeric className=" font-bold">
+                        <Money amount={workpaperTotals.totalRevenue} currency={"AED"} />
+                      </TableCell>
+                      <TableCell colSpan={2} />
+                    </TableRow>
+                    <TableRow>
+                      <TableCell className="font-bold">
+                        {t["corporateTax.workpaperProfitLoss"]}
+                      </TableCell>
+                      <TableCell />
+                      <TableCell
+                        data-numeric
+                        className={`font-semibold ${workpaperTotals.profitOrLoss < 0 ? "text-negative" : "text-foreground"}`}
+                      >
+                        {workpaperTotals.profitOrLoss < 0
+                          ? `(${formatCurrency(Math.abs(workpaperTotals.profitOrLoss), "AED", locale)})`
+                          : formatCurrency(workpaperTotals.profitOrLoss, "AED", locale)}
+                      </TableCell>
+                      <TableCell colSpan={2} />
+                    </TableRow>
+                  </TableBody>
+                </Table>
+              </div>
+
+              <p className="text-xs text-muted-foreground">
+                {t["corporateTax.workpaperDisclaimer"]}
+              </p>
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        <TabsContent value="profile" className="mt-0 space-y-6">
+          <CtCompliancePanel companyId={companyId} />
+          <CtYearEndPanel companyId={companyId} />
+        </TabsContent>
+      </Tabs>
 
       {/* View Detail Dialog */}
       <Dialog open={viewDialogOpen} onOpenChange={setViewDialogOpen}>

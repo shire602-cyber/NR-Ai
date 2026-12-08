@@ -144,5 +144,7 @@
   "corporateTax.adjResultTaxPayable": "Tax payable (server)",
   "corporateTax.adjResultAddBacks": "Add-backs (server)",
   "corporateTax.adjResultDeductions": "Deductions (server)",
-  "corporateTax.adjUnsaved": "Unsaved changes: the figures below do not include them yet."
+  "corporateTax.adjUnsaved": "Unsaved changes: the figures below do not include them yet.",
+  "corporateTax.tabReturnsCalculator": "Returns & calculator",
+  "corporateTax.tabProfileYearEnd": "Profile & year-end"
 }
