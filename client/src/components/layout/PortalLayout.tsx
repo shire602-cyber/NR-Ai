@@ -259,7 +259,7 @@ export function PortalLayout({ children }: { children: React.ReactNode }) {
             data-testid="portal-sign-out-side"
           >
             <LogOut className="me-2 h-4 w-4" aria-hidden />
-            {t["portal.doc.signOut"]}
+            {t["shell.signOut"]}
           </Button>
         </div>
       </aside>
@@ -380,7 +380,7 @@ export function PortalLayout({ children }: { children: React.ReactNode }) {
                   </DropdownMenuItem>
                   <DropdownMenuItem onSelect={handleLogout} data-testid="portal-sign-out">
                     <LogOut className="h-4 w-4" aria-hidden />
-                    {t["portal.doc.signOut"]}
+                    {t["shell.signOut"]}
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
@@ -466,7 +466,7 @@ export function PortalLayout({ children }: { children: React.ReactNode }) {
                         variant="outline"
                         onClick={() => void handleLogout()}
                       >
-                        {t["portal.doc.signOut"]}
+                        {t["shell.signOut"]}
                       </Button>
                     </>
                   }
