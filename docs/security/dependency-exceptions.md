@@ -4,8 +4,9 @@
 CI) fails on any critical/high advisory whose package is not listed in the table below; it also
 reports listed exceptions that no longer match a live advisory so this file can be pruned.
 
-Last reviewed: 2026-11-16 (re-audit fix loop F3, issue R17-27). `npm audit --omit=dev`: 0 critical,
-0 high, 0 moderate. There are no accepted exceptions.
+Last reviewed: 2026-12-08 (GHSA-2756-j7rr-9464). `npm audit --omit=dev` must stay at 0 critical and
+0 high. Moderate findings in the exceljs archiver/glob chain are below this gate. There are no
+accepted exceptions.
 
 | Package | Severity | Advisory | Why it is accepted | Exit plan |
 | ------- | -------- | -------- | ------------------ | --------- |
@@ -26,6 +27,18 @@ Last reviewed: 2026-11-16 (re-audit fix loop F3, issue R17-27). `npm audit --omi
   keeps the 3.x resolver typing, and `server/http/strict-body.ts` drops the length issue zod 4
   adds after a type mismatch. Regression: `tests/unit/zod4-upgrade.test.ts`.
 
+- `unzipper` high, GHSA-2756-j7rr-9464 / CVE-2026-59972 (Zip Slip). `Extract` and
+  `Open.directory.extract` accepted a path when `extractPath.indexOf(destination) === 0`, so an
+  entry such as `../dest-evil/file` escaped a destination named `dest`. npm reports `unzipper`
+  `<=0.12.3` and, because that is how exceljs 4.4.0 reads a streamed workbook, `exceljs >=0.3.1`.
+  The advisory metadata calls 0.12.4 the fix; that tarball still has the prefix check. 0.12.5
+  uses `path.relative` in both extract paths. npm's other suggestion, downgrading exceljs to
+  1.7.0, would remove the reader this app uses. Resolved by overriding `unzipper` to exactly
+  0.12.5. This app's workbook read and write go through JSZip and archiver
+  (`workbook.xlsx.load` / `writeBuffer`). unzipper is loaded only by exceljs's streaming
+  `WorkbookReader`, and its `Parse` API is unchanged in 0.12. Backups use zlib gzip, bulk
+  upload zips use fflate, and report packs use jszip.
+
 ## Fixed in this pass
 
 Upgraded directly: `compression` 1.8.2, `nodemailer` 10.5, `pdfjs-dist` 6.5, `@vercel/blob` 2.9,
@@ -40,7 +53,12 @@ by Vite (`client/src/pages/{Receipts,BankReconciliation}.tsx`); the server never
 Forced through `overrides` in `package.json` (transitive): `dompurify` ^3.4.18 (via `jspdf`), `proxy-addr` ^2.0.8, `body-parser` ^1.20.9, `qs` ^6.17.1, `undici` ^6.29.1 /
 ^7.30.2, `engine.io` 6.6.12, `ws` 8.23.0, `brace-expansion` ^1.1.22 / ^2.1.8, `source-map-js` ^1.2.2,
 `fast-copy` ^4.3.1, `fflate` ^0.8.3, `postcss-selector-parser` ^6.1.6, `@vercel/cli-config` ^0.4.0
-(pulls zod 4.6.7 for `@vercel/oidc`).
+(pulls zod 4.6.7 for `@vercel/oidc`), `unzipper` 0.12.5 (exceljs still declares `^0.10.11`; 0.12.4
+does not contain the Zip Slip boundary check).
 
 Validate the Railway install path after dependency changes:
 `npx -p node@20.19.0 -p npm@10.8.2 -c "npm ci --omit=dev --ignore-scripts"`.
+
+- `exceljs` / `unzipper` high, GHSA-2756-j7rr-9464 (Zip Slip via sibling-prefix path validation
+  bypass, unzipper <=0.12.3, reached through exceljs). Resolved 2026-12-08 by an `overrides` pin of
+  `unzipper` ^0.12.5; no exception accepted.

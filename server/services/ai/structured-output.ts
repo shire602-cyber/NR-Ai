@@ -133,7 +133,7 @@ export type ReceiptExtraction = z.infer<typeof receiptExtractionSchema>;
 
 const nullable = (type: string) => ({ type: [type, "null"] });
 
-/** JSON schema shared by OpenAI json_schema mode and Anthropic tool-use. */
+/** JSON schema shared by OpenAI json_schema mode and Anthropic structured outputs. */
 export const RECEIPT_JSON_SCHEMA = {
   type: "object",
   additionalProperties: false,
@@ -193,13 +193,6 @@ export function openAiReceiptResponseFormat() {
     json_schema: { name: "receipt_extraction", strict: true, schema: RECEIPT_JSON_SCHEMA },
   };
 }
-
-/** Anthropic forced tool-use definition for receipt extraction. */
-export const ANTHROPIC_RECEIPT_TOOL = {
-  name: "record_receipt",
-  description: "Record the data extracted from a receipt or tax invoice.",
-  input_schema: RECEIPT_JSON_SCHEMA,
-} as const;
 
 // ---- parsing ------------------------------------------------------------------
 
