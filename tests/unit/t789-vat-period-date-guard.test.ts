@@ -11,6 +11,9 @@ describe("computeVat201 period date guard", () => {
     ["slashes", "2026/01/01", "2026-03-31"],
     ["empty to", "2026-01-01", ""],
     ["undefined from", undefined, "2026-03-31"],
+    ["2026-02-30", "2026-02-30", "2026-03-31"],
+    ["2026-13-01", "2026-01-01", "2026-13-01"],
+    ["2026-02-29 (not a leap year)", "2026-02-29", "2026-03-31"],
   ];
 
   it.each(bad)("rejects %s with VAT_PERIOD_DATE_INVALID", async (_label, from, to) => {

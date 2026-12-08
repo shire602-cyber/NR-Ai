@@ -263,6 +263,11 @@ export function assertVatPeriodDates(input: { from: unknown; to: unknown }): voi
     if (typeof value !== "string" || !VAT_PERIOD_DATE_RE.test(value)) {
       throw new DomainError("VAT_PERIOD_DATE_INVALID", 400);
     }
+    // Real calendar date: 2026-02-30 and 2026-13-01 round-trip to a different day (or NaN).
+    const d = new Date(`${value}T00:00:00.000Z`);
+    if (Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== value) {
+      throw new DomainError("VAT_PERIOD_DATE_INVALID", 400);
+    }
   }
 }
 
