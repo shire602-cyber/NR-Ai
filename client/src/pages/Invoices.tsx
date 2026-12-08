@@ -540,14 +540,16 @@ export default function Invoices() {
     [invoiceReadState, invoicePages.data]
   );
   const hasMultipleSources = useMemo(() => {
-    if (sourceFilter !== "all") return true;
+    // Loaded pages alone cannot prove a single source: keep the filter while more pages remain
+    // or a status filter narrows the list.
+    if (sourceFilter !== "all" || statusFilter || invoicePages.hasNextPage) return true;
     const sources = new Set<string>();
     for (const inv of invoices) {
       sources.add(inv.source || "app");
       if (sources.size > 1) return true;
     }
     return false;
-  }, [invoices, sourceFilter]);
+  }, [invoices, sourceFilter, statusFilter, invoicePages.hasNextPage]);
   // A failed next page keeps the loaded rows; Retry asks for that page again.
   const retryInvoicePages = () =>
     void (invoicePages.isFetchNextPageError
@@ -3098,16 +3100,19 @@ export default function Invoices() {
                                     {/* X5 (J1 L4): only a never-issued draft can be removed;
                                         issued invoices are voided or credited. */}
                                     {invoice.status === "draft" && (
-                                      <DropdownMenuItem
-                                        onSelect={() => setInvoicePendingDelete(invoice)}
-                                        disabled={deleteMutation.isPending}
-                                        className="text-destructive focus:text-destructive"
-                                        data-testid={`button-delete-invoice-${invoice.id}`}
-                                        {...gate("documents.write")}
-                                      >
-                                        <Trash2 aria-hidden />
-                                        <T k="invoices.actionDelete" />
-                                      </DropdownMenuItem>
+                                      <>
+                                        <DropdownMenuSeparator />
+                                        <DropdownMenuItem
+                                          onSelect={() => setInvoicePendingDelete(invoice)}
+                                          disabled={deleteMutation.isPending}
+                                          className="text-destructive focus:text-destructive"
+                                          data-testid={`button-delete-invoice-${invoice.id}`}
+                                          {...gate("documents.write")}
+                                        >
+                                          <Trash2 aria-hidden />
+                                          <T k="invoices.actionDelete" />
+                                        </DropdownMenuItem>
+                                      </>
                                     )}
                                   </DropdownMenuGroup>
                                 </>

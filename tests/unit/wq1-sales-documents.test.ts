@@ -384,6 +384,15 @@ describe("WQ1 invoice editor", () => {
     await flush();
     expect(apiCalls("GET").some((c) => c.url === `${C}/invoices?limit=50&source=api`)).toBe(true);
   });
+
+  it("keeps the source filter while more pages remain, even if the first page has one source", async () => {
+    setFixtures({
+      [`${C}/invoices?limit=50`]: { items: [INVOICE], nextCursor: "cursor-2" },
+    });
+    const { default: Invoices } = await import("../../client/src/pages/Invoices");
+    await renderPage(Invoices);
+    expect(byTestId("select-invoice-source")).not.toBeNull();
+  });
 });
 
 describe("WQ1 row actions open the editors seeded from the invoice", () => {

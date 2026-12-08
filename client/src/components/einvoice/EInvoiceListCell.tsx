@@ -105,13 +105,24 @@ export function EInvoiceListCell({
           ? "neutral"
           : REPORTING_TONE[reporting];
 
+  // Names the FTA track ("FTA: pending") when the indicator shows a reporting state.
+  const ftaTrackText =
+    reportingUnknown || confirmationUnavailable
+      ? reportingText
+      : trackOutcomeLabel(
+          t,
+          `einvoicing.ftaChip_${reporting}`,
+          reportingOutcomeConfirmed(reporting, false),
+          doc?.environment
+        );
+
   let indicatorLabel = deliveryText;
   let indicatorTone: StatusTone = deliveryTone;
   if (delivery === "rejected" || delivery === "delivery_failed") {
     indicatorLabel = deliveryText;
     indicatorTone = "danger";
   } else if (reporting === "report_failed") {
-    indicatorLabel = reportingText;
+    indicatorLabel = ftaTrackText;
     indicatorTone = "danger";
   } else if (showPills && pill?.overdue && deadline) {
     indicatorLabel = reportingText;
@@ -122,15 +133,27 @@ export function EInvoiceListCell({
   } else if (showPills && pill && deadline) {
     indicatorLabel = reportingText;
     indicatorTone = reportingTone;
-  } else if (delivery === "delivered" && (confirmationUnavailable || reportingUnknown)) {
+  } else if (reportingUnknown || (delivery === "delivered" && confirmationUnavailable)) {
+    // An unknown obligation or unconfirmed report stays visible, not only in the title.
     indicatorLabel = reportingText;
     indicatorTone = reportingTone;
+  } else if (showPills && reporting === "pending") {
+    // Required report still pending with no deadline: never fall through to a green delivery label.
+    indicatorLabel = ftaTrackText;
+    indicatorTone = "warning";
   } else if (delivery === "delivered" && reporting === "reported" && showPills) {
-    indicatorLabel = reportingText;
+    indicatorLabel = ftaTrackText;
     indicatorTone = reportingTone;
   }
 
-  const summaryTitle = `${t["einvoicing.trackDelivery"]}: ${deliveryText} · ${t["einvoicing.trackReporting"]}: ${reportingText}`;
+  const summaryTitle = [
+    `${t["einvoicing.trackDelivery"]}: ${deliveryText} · ${t["einvoicing.trackReporting"]}: ${reportingText}`,
+    deadline && (deliveryConfirmationUnavailable || confirmationUnavailable)
+      ? t["einvoicing.reportingUnconfirmed"]
+      : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 
   return (
     <>
