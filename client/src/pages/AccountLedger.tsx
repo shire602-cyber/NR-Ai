@@ -66,8 +66,12 @@ import {
   WifiOff,
 } from "lucide-react";
 import { accountDisplayName } from "@/lib/account-name";
-import { parseCalendarDate } from "@/lib/format-date";
-import { buildAccountLedgerCsv, LEDGER_TRUNCATED_NOTE_EN } from "./account-ledger/csv";
+import { buildAccountLedgerCsv } from "./account-ledger/csv";
+import {
+  fetchArabicFontBase64,
+  ledgerPdfNeedsArabic,
+  renderAccountLedgerPdf,
+} from "./account-ledger/pdf";
 import { buildLedgerParams } from "./account-ledger/request";
 
 interface LedgerEntry {
@@ -322,74 +326,24 @@ export default function AccountLedger() {
     try {
       const full = await fetchExportLedger();
       const doc = new jsPDF();
-      const pageWidth = doc.internal.pageSize.getWidth();
-
-      doc.setFontSize(18);
-      doc.text(`Account Ledger: ${ledger.account.nameEn}`, 14, 22);
-
-      doc.setFontSize(10);
-      doc.text(`Generated: ${format(new Date(), "MMM dd, yyyy HH:mm")}`, 14, 30);
-      doc.text(`Opening Balance: AED ${ledger.openingBalance.toFixed(2)}`, 14, 36);
-
-      const dateRangeStr =
-        dateRange.from && dateRange.to
-          ? `Period: ${format(dateRange.from, "MMM dd, yyyy")} - ${format(dateRange.to, "MMM dd, yyyy")}`
-          : "Period: All time";
-      doc.text(dateRangeStr, 14, 42);
-
-      let yPos = 52;
-      const colWidths = [25, 25, 65, 25, 25, 25];
-      const headers = ["Date", "Entry #", "Description", "Debit", "Credit", "Balance"];
-
-      doc.setFillColor(240, 240, 240);
-      doc.rect(14, yPos - 4, pageWidth - 28, 8, "F");
-      doc.setFontSize(9);
-      doc.setFont("helvetica", "bold");
-
-      let xPos = 14;
-      headers.forEach((header, i) => {
-        doc.text(header, xPos, yPos);
-        xPos += colWidths[i];
+      const input = {
+        ...ledger,
+        entries: full.entries,
+        allEntries: full.allEntries,
+        truncated: full.truncated,
+      };
+      // Helvetica has no Arabic glyphs: embed Noto Sans Arabic only when some text needs it.
+      const fontBase64 = ledgerPdfNeedsArabic(input, entryText)
+        ? await fetchArabicFontBase64()
+        : null;
+      renderAccountLedgerPdf(doc, input, entryText, {
+        generatedAt: new Date(),
+        fontBase64,
+        periodLabel:
+          dateRange.from && dateRange.to
+            ? `Period: ${format(dateRange.from, "MMM dd, yyyy")} - ${format(dateRange.to, "MMM dd, yyyy")}`
+            : "Period: All time",
       });
-
-      yPos += 8;
-      doc.setFont("helvetica", "normal");
-      doc.setFontSize(8);
-
-      const exportEntries = full.allEntries || full.entries;
-      exportEntries.forEach((entry) => {
-        if (yPos > 280) {
-          doc.addPage();
-          yPos = 20;
-        }
-
-        xPos = 14;
-        const rowData = [
-          format(parseCalendarDate(entry.date), "MMM dd"),
-          entry.entryNumber.slice(-8),
-          (entry.description || entry.memo || "").slice(0, 40),
-          entry.debit > 0 ? entry.debit.toFixed(2) : "-",
-          entry.credit > 0 ? entry.credit.toFixed(2) : "-",
-          entry.runningBalance.toFixed(2),
-        ];
-
-        rowData.forEach((cell, i) => {
-          doc.text(cell, xPos, yPos);
-          xPos += colWidths[i];
-        });
-
-        yPos += 6;
-      });
-
-      yPos += 8;
-      doc.setFont("helvetica", "bold");
-      doc.text(`Total Debit: AED ${ledger.totalDebit.toFixed(2)}`, 14, yPos);
-      doc.text(`Total Credit: AED ${ledger.totalCredit.toFixed(2)}`, 90, yPos);
-      doc.text(`Closing Balance: AED ${ledger.closingBalance.toFixed(2)}`, 14, yPos + 6);
-      if (full.truncated) {
-        doc.setFont("helvetica", "normal");
-        doc.text(LEDGER_TRUNCATED_NOTE_EN, 14, yPos + 12);
-      }
 
       doc.save(
         `ledger_${ledger.account.nameEn.replace(/\s+/g, "_")}_${format(new Date(), "yyyyMMdd")}.pdf`
