@@ -4,7 +4,7 @@ import { bareMarketingRedirect, siteLocale } from "@/components/marketing/phase/
 // not download zod before its first paint (D1b).
 import { landingPathFor, onboardingRedirectTarget } from "@/lib/app-landing";
 import "@shared/zod-config";
-import { useCallback, useEffect, Suspense } from "react";
+import { useCallback, useContext, useEffect, Suspense } from "react";
 import { lazyWithReload, clearChunkReloadGuards } from "@/lib/lazyWithReload";
 import { Switch, Route, Redirect, useLocation, Link } from "wouter";
 import { BANK_STATEMENT_ENTRY, isRetiredBankReturnPath } from "@shared/bank-statement-routes";
@@ -222,8 +222,12 @@ import "@/styles/mobile.css";
 import { canRunCompanyOnboarding } from "@/lib/companyRole";
 import { PlanLimitDialog } from "@/components/billing/PlanLimitDialog";
 import { PlanLockBanner } from "@/components/billing/PlanLockBanner";
+import { usePlanLockFeature } from "@/hooks/usePlanLockFeature";
 import { ReadOnlyForms } from "@/components/billing/ReadOnlyForms";
 import { TrialAccessGate } from "@/components/billing/TrialAccessGate";
+import { TrialBanner, TRIAL_WARN_DAYS } from "@/components/TrialBanner";
+import { TrialReadOnlyContext, TrialStatusManagedContext } from "@/lib/trial-access";
+import { useSubscription } from "@/hooks/useSubscription";
 import { CommandPaletteProvider } from "@/components/CommandPaletteProvider";
 import { GlobalShortcutsProvider } from "@/components/ShortcutsHelp";
 import { SkipLink } from "@/components/SkipLink";
@@ -270,6 +274,57 @@ function FirmContextBanner() {
         <ArrowLeft className="w-3.5 h-3.5 me-1.5 rtl:rotate-180" />
         {t["shell.backToFirm"]}
       </Button>
+    </div>
+  );
+}
+
+/**
+ * Single status slot in ProtectedLayout: renders at most one banner by priority so shell bars
+ * never stack above page content:
+ *   1. Firm context
+ *   2. Trial expired or locked
+ *   3. Plan lock
+ *   4. Trial (at TRIAL_WARN_DAYS or less; above that the sidebar footer shows a one-line pill)
+ */
+function ShellStatusSlot({ trialNotice }: { trialNotice: React.ReactNode }) {
+  const { company, isFirmContext } = useActiveCompany();
+  const readOnly = useContext(TrialReadOnlyContext);
+  const { trial } = useSubscription();
+  const lockedFeature = usePlanLockFeature();
+
+  let banner: React.ReactNode = null;
+  let kind: "firm-context" | "trial-locked" | "trial-expired" | "plan-lock" | "trial" | null = null;
+
+  if (isFirmContext && company) {
+    banner = <FirmContextBanner />;
+    kind = "firm-context";
+  } else if (trialNotice) {
+    banner = trialNotice;
+    kind = "trial-locked";
+  } else if (!readOnly && trial?.ended) {
+    banner = (
+      <div className="px-3 pt-3 md:px-6">
+        <TrialBanner />
+      </div>
+    );
+    kind = "trial-expired";
+  } else if (lockedFeature) {
+    banner = <PlanLockBanner />;
+    kind = "plan-lock";
+  } else if (!readOnly && trial && trial.daysLeft <= TRIAL_WARN_DAYS) {
+    banner = (
+      <div className="px-3 pt-3 md:px-6">
+        <TrialBanner />
+      </div>
+    );
+    kind = "trial";
+  }
+
+  if (!banner) return null;
+
+  return (
+    <div className="shrink-0" data-testid="shell-status-slot" data-status-banner={kind}>
+      {banner}
     </div>
   );
 }
@@ -406,24 +461,24 @@ function ProtectedLayout({
               </div>
             </div>
           </header>
-          <FirmContextBanner />
-          {trialNotice}
-          <PlanLockBanner />
+          <ShellStatusSlot trialNotice={trialNotice} />
           <ReadOnlyForms />
           <main
             id="main-content"
             tabIndex={-1}
             className="min-h-0 min-w-0 flex-1 overflow-auto focus:outline-none"
           >
-            <div className="page-container">
-              <RouteGuard>
-                {/* Content fades in + 4 px once per route change: CSS only (`page-enter`, which
-                    reduced-motion neutralises), so the shell does not ship framer-motion. */}
-                <div key={pageKey} className="page-enter">
-                  <SectionBoundary name={routeName(location)}>{children}</SectionBoundary>
-                </div>
-              </RouteGuard>
-            </div>
+            <TrialStatusManagedContext.Provider value>
+              <div className="page-container">
+                <RouteGuard>
+                  {/* Content fades in + 4 px once per route change: CSS only (`page-enter`, which
+                      reduced-motion neutralises), so the shell does not ship framer-motion. */}
+                  <div key={pageKey} className="page-enter">
+                    <SectionBoundary name={routeName(location)}>{children}</SectionBoundary>
+                  </div>
+                </RouteGuard>
+              </div>
+            </TrialStatusManagedContext.Provider>
           </main>
         </div>
       </div>

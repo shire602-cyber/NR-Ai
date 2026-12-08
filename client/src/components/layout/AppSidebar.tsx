@@ -38,6 +38,7 @@ import { BrandMark, ProductWordmark } from "@/components/BrandMark";
 import { useCurrentUser } from "@/hooks/useCurrentUser";
 import { useSubscription } from "@/hooks/useSubscription";
 import { featureForRoute } from "@/lib/plan-routes";
+import { TrialSidebarPill } from "@/components/TrialBanner";
 import {
   ALL_NAV_GROUPS,
   getGroupForRoute,
@@ -417,6 +418,7 @@ export function AppSidebar() {
       </SidebarContent>
 
       <SidebarFooter className="space-y-1 border-t border-sidebar-border px-3.5 py-2 lg:py-4">
+        {userType !== "client" ? <TrialSidebarPill onNavigate={closeMobileNav} /> : null}
         <button
           type="button"
           onClick={toggleLanguage}
