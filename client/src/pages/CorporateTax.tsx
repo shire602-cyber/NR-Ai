@@ -348,6 +348,13 @@ export default function CorporateTax() {
   const [periodStart, setPeriodStart] = useState(defaultFy.start);
   const [periodEnd, setPeriodEnd] = useState(defaultFy.end);
   const periodTouched = useRef(false);
+  const [ctTab, setCtTab] = useState("returns");
+  // The adviser-review notice must stay visible whatever tab is open (docs/corporate-tax-rules.md);
+  // same query key as CtCompliancePanel, so one request.
+  const { data: ctProfile } = useQuery<CtProfile>({
+    queryKey: [`/api/companies/${companyId}/corporate-tax/profile`],
+    enabled: !!companyId,
+  });
   useEffect(() => {
     if (periodTouched.current) return;
     const fy = fiscalYearContaining(fyStartMonth, uaeTodayAsLocalDate());
@@ -750,7 +757,28 @@ export default function CorporateTax() {
         </CardContent>
       </Card>
 
-      <Tabs defaultValue="returns" className="space-y-6">
+      {ctProfile?.adviserReviewPending !== false && ctTab !== "profile" && (
+        <div
+          className="flex items-start gap-3 rounded-md border border-warning/40 bg-warning/10 p-3 text-sm"
+          data-testid="ct-adviser-review-pending"
+        >
+          <AlertTriangle className="w-4 h-4 mt-0.5 text-warning shrink-0" />
+          <div className="space-y-2 flex-1">
+            <p className="font-medium">{t["corporateTax.adviserPendingTitle"]}</p>
+            <p className="text-muted-foreground">{t["corporateTax.adviserPendingBody"]}</p>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => setCtTab("profile")}
+              data-testid="ct-adviser-go-profile"
+            >
+              {t["corporateTax.adviserGoToProfile"]}
+            </Button>
+          </div>
+        </div>
+      )}
+
+      <Tabs value={ctTab} onValueChange={setCtTab} className="space-y-6">
         <TabsList aria-label={t["pages.corporateTax"]}>
           <TabsTrigger value="returns" data-testid="tab-ct-returns">
             {t["corporateTax.tabReturnsCalculator"]}
@@ -1680,7 +1708,11 @@ export default function CorporateTax() {
           </Card>
         </TabsContent>
 
-        <TabsContent value="profile" className="mt-0 space-y-6">
+        <TabsContent
+          value="profile"
+          forceMount
+          className="mt-0 space-y-6 data-[state=inactive]:hidden"
+        >
           <CtCompliancePanel companyId={companyId} />
           <CtYearEndPanel companyId={companyId} />
         </TabsContent>
@@ -2100,7 +2132,7 @@ export function CtCompliancePanel({ companyId }: { companyId: string }) {
         {profile?.adviserReviewPending !== false ? (
           <div
             className="flex items-start gap-3 rounded-md border border-warning/40 bg-warning/10 p-3 text-sm"
-            data-testid="ct-adviser-review-pending"
+            data-testid="ct-adviser-confirmation-form"
           >
             <AlertTriangle className="w-4 h-4 mt-0.5 text-warning shrink-0" />
             <div className="space-y-2 flex-1">

@@ -4,6 +4,7 @@
   "corporateTax.adviserConfirmedBy": "تمت مراجعة المستشار وتأكيدها من قبل",
   "corporateTax.adviserNamePlaceholder": "اسم المستشار الضريبي",
   "corporateTax.adviserPendingBody": "تطبق قواعد ضريبة الشركات (الشخص المؤهل في المنطقة الحرة، تحديد خصم الفوائد، التسعير التحويلي، إعفاء الأعمال الصغيرة) الحدود المنشورة. اطلب من مستشارك الضريبي مراجعة إعداد هذه الشركة ثم سجّل التأكيد هنا.",
+  "corporateTax.adviserGoToProfile": "المراجعة في تبويب الملف",
   "corporateTax.adviserPendingTitle": "بانتظار مراجعة المستشار",
   "corporateTax.amend": "تعديل (ينشئ نسخة جديدة)",
   "corporateTax.amendDefaultReason": "تعديل تم فتحه من صفحة ضريبة الشركات",
