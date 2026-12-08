@@ -266,6 +266,39 @@ function periodEndDate(end: Date | string): string {
   return new Date(end).toISOString().slice(0, 10);
 }
 
+/**
+ * T-789/T-795: containment rule shared by the period list and the due-date view. Returns a function
+ * giving the id of the filed return that contains a period (the first of a contiguous run), or
+ * null. A period with a return of its own (`lifecycle`) is never "covered".
+ */
+function makeCoveringReturnId(returns: Map<string, ReturnLifecycle>) {
+  const filedRanges = [...returns.entries()]
+    .filter(([, r]) => r.filed)
+    .map(([key, r]) => ({
+      start: key.slice(0, key.indexOf("|")),
+      end: lifecycleKeyEnd(key),
+      returnId: r.returnId,
+    }))
+    .sort((a, b) => a.start.localeCompare(b.start));
+  return (
+    start: Date | string,
+    end: Date | string,
+    lifecycle: ReturnLifecycle | null
+  ): string | null => {
+    if (lifecycle) return null;
+    const to = periodEndDate(end);
+    let cursor = periodEndDate(start);
+    let first: string | null = null;
+    while (cursor <= to) {
+      const next = filedRanges.find((r) => r.start <= cursor && r.end >= cursor);
+      if (!next) return null;
+      first ??= next.returnId;
+      cursor = addDaysIso(next.end, 1);
+    }
+    return first;
+  };
+}
+
 /** Filed periods are not late, whatever the clock says. */
 function lifecycleDeadline(dueDate: Date, now: Date, lifecycle: ReturnLifecycle | null) {
   const dl = deadlineStatus(dueDate, now);
@@ -858,33 +891,7 @@ export async function listPeriodsForCompany(
   // Covered means containment: the period's start and end lie inside one filed return's range, or
   // inside a contiguous run of filed returns (e.g. three filed months for a quarter). A filed
   // March return does not cover an unfiled January or February.
-  const filedRanges = [...returns.entries()]
-    .filter(([, r]) => r.filed)
-    .map(([key, r]) => ({
-      start: key.slice(0, key.indexOf("|")),
-      end: lifecycleKeyEnd(key),
-      returnId: r.returnId,
-    }))
-    .sort((a, b) => a.start.localeCompare(b.start));
-  /** The id of the filed return that contains the period (first of the run), or null. */
-  const coveringReturnId = (
-    start: Date | string,
-    end: Date | string,
-    lifecycle: ReturnLifecycle | null
-  ): string | null => {
-    if (lifecycle) return null;
-    const from = periodEndDate(start);
-    const to = periodEndDate(end);
-    let cursor = from;
-    let first: string | null = null;
-    while (cursor <= to) {
-      const next = filedRanges.find((r) => r.start <= cursor && r.end >= cursor);
-      if (!next) return null;
-      first ??= next.returnId;
-      cursor = addDaysIso(next.end, 1);
-    }
-    return first;
-  };
+  const coveringReturnId = makeCoveringReturnId(returns);
   const coveredDeadline = (dueDate: Date): DeadlineStatus => ({
     ...deadlineStatus(dueDate, now),
     level: "ok",
@@ -1141,28 +1148,37 @@ export async function listDueDates(
     // none left, the period in progress is the next filing.
     const applyFrom = applicability.get(cid)?.applyFrom ?? null;
     // E3 (J3-r3): the return lifecycle decides what is still to file. A period whose return was
-    // filed on the Returns tab is done, and so is everything before the latest filed period.
+    // filed on the Returns tab is done, and so is any period the filed returns contain.
     const returns = lifecycle.get(cid) ?? new Map<string, ReturnLifecycle>();
+    // A period is done when its own start+end return is filed, or the filed returns contain it
+    // (T-795: containment, not "ends before the latest filed end", so an unfiled gap stays due).
+    // The own-key lookup keeps a filed monthly March return from standing in for Q1's figures.
+    const coveringReturnId = makeCoveringReturnId(returns);
+    const stillToFile = (start: Date, end: Date) =>
+      !returns.get(lifecycleKey(start, end))?.filed &&
+      !coveringReturnId(start, end, returns.get(lifecycleKey(start, end)) ?? null);
+    const anyFiled = [...returns.values()].some((r) => r.filed);
     const lastFiledEnd = [...returns.entries()]
       .filter(([, r]) => r.filed)
       .reduce<string | null>((max, [key]) => {
         const end = lifecycleKeyEnd(key);
         return max && max > end ? max : end;
       }, null);
-    // A period is done when its own start+end return is filed, or it ends after nothing filed:
-    // everything up to the latest filed end is covered. (The own-key lookup keeps a filed monthly
-    // March return from standing in for the quarterly Q1 period's figures and status below.)
-    const stillToFile = (start: Date, end: Date) => {
-      const day = periodEndDate(end);
-      return !returns.get(lifecycleKey(start, end))?.filed && (!lastFiledEnd || day > lastFiledEnd);
-    };
+    const dueCandidates = synthetic.filter(
+      (p) =>
+        (!applyFrom || periodApplies(p.end.toISOString().slice(0, 10), applyFrom)) &&
+        stillToFile(p.start, p.end)
+    );
+    // A proven gap (still to file, yet ends before the latest filed return) is the oldest overdue
+    // item and wins over newer periods; otherwise the newest still-to-file period (newest-first).
+    const gapPeriods = dueCandidates.filter(
+      (p) => lastFiledEnd && periodEndDate(p.end) <= lastFiledEnd
+    );
     const scheduled =
-      synthetic.find(
-        (p) =>
-          (!applyFrom || periodApplies(p.end.toISOString().slice(0, 10), applyFrom)) &&
-          stillToFile(p.start, p.end)
-      ) ??
-      (applyFrom || lastFiledEnd
+      (gapPeriods.length > 0
+        ? gapPeriods.reduce((oldest, p) => (p.end < oldest.end ? p : oldest))
+        : dueCandidates[0]) ??
+      (applyFrom || anyFiled
         ? detectPeriod(freq, periodStartMonth, now)
         : detectFilingPeriod(freq, periodStartMonth, now));
     let candidate: { periodStart: Date; periodEnd: Date; dueDate: Date; status: VatPeriodStatus } =
