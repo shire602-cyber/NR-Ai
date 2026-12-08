@@ -2639,7 +2639,7 @@ export const reportManagementBriefProfiles: ReportManagementBriefProfile[] = [
     batchAction: {
       label: "Prepare client batch",
       detail:
-        "Use the advisory pack delivery and handoff guardrails as the batch-ready path until multi-client queue selection is added.",
+        "Use the advisory pack delivery and handoff guardrails as the batch-ready path.",
     },
     commandKeywords:
       "accountant advisory management brief client kpi dimensional cost center payroll entity batch",

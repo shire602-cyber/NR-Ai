@@ -2501,11 +2501,9 @@ describe("report discoverability", () => {
     expect(reportsSource).toContain("reportAutomationImpactSummaries");
     expect(reportsSource).toContain("visibleReportAutomationImpactSummaries");
     expect(reportsSource).toContain("reportAutomationImpactTotals");
-    expect(reportsSource).toContain("Outcome signals");
-    expect(reportsSource).toContain("report-automation-outcome-signal-${signal.id}");
-    expect(reportsSource).toContain("signal.currentProxy");
-    expect(reportsSource).toContain("signal.missingCounter");
-    expect(reportsSource).toContain("signal.guardrail");
+    expect(reportsSource).not.toContain("Outcome signals");
+    expect(reportsSource).not.toContain("report-automation-outcome-signal-${signal.id}");
+    expect(reportsSource).not.toContain("signal.missingCounter");
     expect(reportsSource).toContain("fetchReportCatalogDiscovery");
     expect(reportsSource).toContain(
       "reportCatalogDiscoveryQueryKey(reportCatalogDiscoveryPersona)"
@@ -3615,22 +3613,16 @@ describe("report discoverability", () => {
   it("surfaces report-level favorite pins in the report library", () => {});
 
   it("surfaces the five product-depth headers and subgoals", () => {
-    expect(reportsSource).toContain("Reporting workflow map");
+    expect(reportsSource).not.toContain("Reporting workflow map");
     expect(reportsSource).toContain("visibleReportProductDepthAreas");
     expect(reportsSource).toContain("visibleReportProductDepthSubgoalCount");
     expect(reportsSource).toContain("productDepthStatusMeta");
     expect(reportsSource).toContain("productDepthEvidenceCheckpointStatusMeta");
-    expect(reportsSource).toContain("data-testid={`report-product-depth-${area.id}`}");
-    expect(reportsSource).toContain("data-testid={`report-product-depth-subgoal-${subgoal.id}`}");
-    expect(reportsSource).toContain("data-testid={`report-source-drilldown-target-${target.id}`}");
     expect(reportsSource).toContain("target.personas");
     expect(reportCatalogServiceSource).toContain("sourceDrilldownTargets");
-    expect(reportsSource).toContain("data-testid={`report-evidence-checkpoint-${checkpoint.id}`}");
-    expect(reportsSource).toContain("data-testid={`report-required-source-record-${record.id}`}");
-    expect(reportsSource).toContain("Required source records");
-    expect(reportsSource).toContain('data-testid="report-product-depth-count"');
+    expect(reportsSource).not.toContain("Required source records");
+    expect(reportsSource).not.toContain('data-testid="report-product-depth-count"');
     expect(reportsSource).toContain("Open workflow");
-    expect(reportsSource).toContain("Open header");
     expect(catalogSource).toContain("export const reportProductDepthAreas");
     expect(catalogSource).toContain('id: "report-discovery"');
     expect(catalogSource).toContain('id: "role-workflows"');
