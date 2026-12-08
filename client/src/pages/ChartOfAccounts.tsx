@@ -66,7 +66,7 @@ import {
   GitBranch,
   Pencil,
 } from "lucide-react";
-import { accountDisplayName } from "@/lib/account-name";
+import { accountDisplayName, accountNameTranslate } from "@/lib/account-name";
 
 interface AccountWithBalance {
   account: Account;
@@ -441,7 +441,11 @@ export default function ChartOfAccounts() {
                                 : undefined
                             }
                           >
-                            <span dir="auto" className="font-medium">
+                            <span
+                              dir="auto"
+                              translate={accountNameTranslate(item.account)}
+                              className="font-medium"
+                            >
                               {accountDisplayName(item.account, locale)}
                             </span>
                             {!item.account.isActive && (

@@ -81,10 +81,11 @@ describe("T-617 firm routes honour the link accessLevel", () => {
 
   it("VAT row posting: a view link is refused with no journal, a bookkeeping link is not", async () => {
     const { owner } = await practice("T617b");
-    const viewOnly = await linkedClient(owner, "T617 vat view", "view");
+    // A view link cannot create a workpaper (T-703), so the row is built under bookkeeping first.
+    const viewOnly = await linkedClient(owner, "T617 vat view", "bookkeeping");
     const bookkeeping = await linkedClient(owner, "T617 vat bookkeeping", "bookkeeping");
 
-    const rowPost = async (companyId: string) => {
+    const rowPost = async (companyId: string, downgrade = false) => {
       const wp = await owner.as.post("/api/firm/vat-workpapers", {
         companyId,
         periodStart: "2026-07-01",
@@ -98,10 +99,15 @@ describe("T-617 firm routes honour the link accessLevel", () => {
         vatAmount: 5,
       });
       expect(row.status, row.text).toBe(201);
+      if (downgrade) {
+        await h.sql(`UPDATE firm_client_links SET access_level = 'view' WHERE company_id = $1`, [
+          companyId,
+        ]);
+      }
       return owner.as.post(`/api/firm/vat-workpapers/${wp.body.id}/rows/${row.body.id}/post`, {});
     };
 
-    const denied = await rowPost(viewOnly);
+    const denied = await rowPost(viewOnly, true);
     expect(denied.status, denied.text).toBe(403);
     expect(denied.body.code).toBe("FIRM_LINK_READ_ONLY");
     expect(await count("journal_entries", viewOnly)).toBe(0);
@@ -138,12 +144,18 @@ describe("T-617 firm routes honour the link accessLevel", () => {
 
   it("generate-return: view and bookkeeping links are refused with no vat_returns row, full is allowed", async () => {
     const { owner } = await practice("T617d");
-    const viewOnly = await linkedClient(owner, "T617 gen view", "view");
+    const viewOnly = await linkedClient(owner, "T617 gen view", "bookkeeping");
     const bookkeeping = await linkedClient(owner, "T617 gen bookkeeping", "bookkeeping");
     const full = await linkedClient(owner, "T617 gen full", "full");
 
     for (const companyId of [viewOnly, bookkeeping]) {
       const wpId = await workpaperFor(owner, companyId);
+      if (companyId === viewOnly) {
+        // The workpaper is made while the link allows it, then the client lowers the link.
+        await h.sql(`UPDATE firm_client_links SET access_level = 'view' WHERE company_id = $1`, [
+          companyId,
+        ]);
+      }
       const denied = await owner.as.post(`/api/firm/vat-workpapers/${wpId}/generate-return`, {});
       expect(denied.status, denied.text).toBe(403);
       expect(denied.body.code).toBe("FIRM_LINK_READ_ONLY");
@@ -211,8 +223,9 @@ describe("T-617 firm routes honour the link accessLevel", () => {
       companyId,
     ]);
     const res = await owner.as.post("/api/firm/bulk/invoices", invoiceBody([companyId]));
-    expect(res.status, res.text).not.toBe(200);
-    expect(res.status).toBeGreaterThanOrEqual(400);
+    // Pin both: the revoked client is no longer in the firm's scope (403, not a 404 or a 500).
+    expect(res.status, res.text).toBe(403);
+    expect(res.body.code).toBe("BULK_COMPANY_FORBIDDEN");
     expect(await count("invoices", companyId)).toBe(0);
   });
 });

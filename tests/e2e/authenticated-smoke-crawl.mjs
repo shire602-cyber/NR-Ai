@@ -19,6 +19,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
+import { isExpectedFinalPath, planFirmRoutes } from "./lib/smoke-route-rules.mjs";
 
 const BASE = (process.env.SMOKE_BASE_URL || process.env.BASE_URL || process.argv[2] || "").replace(
   /\/$/,
@@ -128,7 +129,7 @@ async function main() {
   requireEnv();
   fs.mkdirSync(SHOT_DIR, { recursive: true });
 
-  const routes = routeList();
+  let routes = routeList();
   const runState = {
     baseUrl: BASE,
     profile: PROFILE,
@@ -203,6 +204,22 @@ async function main() {
     throw new Error(`login failed: ${login.status()} ${JSON.stringify(loginBody).slice(0, 200)}`);
   }
 
+  const firmContext = await page.request.get(`${BASE}/api/firm/context`);
+  const firmPlan = planFirmRoutes({
+    routes,
+    profile: PROFILE,
+    firmContextStatus: firmContext.status(),
+    customRoutes: Boolean(CUSTOM_ROUTES),
+  });
+  if (firmPlan.error) throw new Error(firmPlan.error);
+  routes = firmPlan.routes;
+  runState.routes = routes;
+  runState.routeCount = routes.length;
+  runState.skipped = firmPlan.skipped;
+  for (const route of firmPlan.skipped) {
+    console.log(`${route}: SKIPPED: account is not firm staff`);
+  }
+
   const authSession = await page.request.get(`${BASE}/api/auth/me`);
   const authBody = await authSession.json().catch(() => ({}));
   if (authSession.status() >= 300 || authBody?.id !== loginBody.user.id) {
@@ -214,14 +231,23 @@ async function main() {
     apiFailures = [];
     try {
       await page.goto(`${BASE}${route}`, { timeout: 45000 });
-      await page.waitForTimeout(1800);
+      // Lazy route chunks can take longer than a fixed pause: wait (bounded) for real content.
+      await page
+        .waitForFunction(
+          () =>
+            ((document.querySelector("main") ?? document.body).innerText || "").trim().length >= 40,
+          undefined,
+          { timeout: 15000 }
+        )
+        .catch(() => undefined);
+      await page.waitForTimeout(500);
       const finalPath = cleanPath(page.url());
       const bodyText = await page
         .locator("body")
         .innerText()
         .catch(() => "");
       const redirectedToLogin = finalPath.startsWith("/login") || finalPath.startsWith("/register");
-      const redirected = !finalPath.startsWith(route);
+      const redirected = !isExpectedFinalPath(route, finalPath);
       const blank = bodyText.trim().length < 40;
       const failText = bodyText.match(FAIL_TEXT)?.[0] ?? null;
 

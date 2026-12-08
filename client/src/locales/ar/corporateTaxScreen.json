@@ -10,5 +10,6 @@
   "corporateTaxScreen.basedOnEntries": "بناءً على {count} قيد يومية مرحّل في الفترة المحددة.",
   "corporateTaxScreen.basedOnManual": "بناءً على بنود ورقة عمل ضريبة الشركات اليدوية أعلاه.",
   "corporateTaxScreen.notesOptional": "ملاحظات (اختياري)",
+  "corporateTaxScreen.figuresOutOfDate": "هذه الأرقام قديمة وجارٍ تحديثها. الحفظ متوقف حتى يتم التحديث.",
   "corporateTaxScreen.saveAsDraft": "حفظ كمسودة"
 }

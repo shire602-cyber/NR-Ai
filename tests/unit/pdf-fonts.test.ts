@@ -1,7 +1,10 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { createRequire } from "module";
 import { registerFonts, text, isArabic, measureWidth } from "../../server/services/pdf-fonts";
 import { pdfToText, collectPdf } from "./pdf-test-helpers";
+
+// Font embedding makes full-PDF renders slow on CI runners (T-758).
+vi.setConfig({ testTimeout: 60_000 });
 
 const require = createRequire(import.meta.url);
 const PDFDocument = require("pdfkit");

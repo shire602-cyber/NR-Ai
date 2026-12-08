@@ -45,6 +45,7 @@ import { formatDate } from "@/lib/format-date";
 import { formatMoneyText } from "@/lib/format-money";
 import { useConfirm } from "@/components/ConfirmDialog";
 import { displayTaskTitle } from "./task-title";
+import { visiblePack, type FilingSelection } from "./filingSelection";
 
 type Dict = Record<string, string>;
 
@@ -796,16 +797,21 @@ function FilingTab({
   const [filingType, setFilingType] = useState("vat201");
   const [periodStart, setPeriodStart] = useState("");
   const [periodEnd, setPeriodEnd] = useState("");
-  const [pack, setPack] = useState<FilingPack | null>(null);
+  const [loaded, setLoaded] = useState<{ selection: FilingSelection; pack: FilingPack } | null>(
+    null
+  );
   const [filedOn, setFiledOn] = useState(today());
   const [reference, setReference] = useState("");
+  const selection: FilingSelection = { companyId, filingType, periodStart, periodEnd };
+  // A pack is only shown for the selection it was loaded for: any selection change hides it.
+  const pack = visiblePack(loaded, selection);
   const load = useMutation({
-    mutationFn: () =>
-      apiRequest(
+    mutationFn: async (sel: FilingSelection) =>
+      (await apiRequest(
         "GET",
-        `/api/firm/clients/${companyId}/filing-pack?filingType=${filingType}&periodStart=${periodStart}&periodEnd=${periodEnd}`
-      ),
-    onSuccess: (res: FilingPack) => setPack(res),
+        `/api/firm/clients/${sel.companyId}/filing-pack?filingType=${sel.filingType}&periodStart=${sel.periodStart}&periodEnd=${sel.periodEnd}`
+      )) as FilingPack,
+    onSuccess: (res, sel) => setLoaded({ selection: sel, pack: res }),
     onError: notify.fail,
   });
   const record = useMutation({
@@ -819,7 +825,7 @@ function FilingTab({
       }),
     onSuccess: () => {
       notify.ok(t["firm.filingRecorded"]);
-      load.mutate();
+      load.mutate(selection);
     },
     onError: notify.fail,
   });
@@ -854,7 +860,7 @@ function FilingTab({
             <DatePicker value={periodEnd} onChange={(v) => setPeriodEnd(v)} />
           </div>
           <Button
-            onClick={() => load.mutate()}
+            onClick={() => load.mutate(selection)}
             disabled={!companyId || !periodStart || !periodEnd || load.isPending}
           >
             {t["firm.loadPack"]}

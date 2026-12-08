@@ -31,10 +31,28 @@ export const cfoAdviceBody = z
   })
   .strict();
 
+// One item of a batch categorize request: the fields the handler reads (description for the
+// classifier, prompt and stored row; merchant and amount for the stored row; currency for the
+// prompt). description is required because transaction_classifications.description is NOT NULL.
+// Other keys (id, date, ...) are stripped.
+const batchCategorizeItem = z.object({
+  description: z.string().trim().min(1).max(500),
+  merchant: z.string().max(500).nullish(),
+  amount: z.union([
+    z.number().finite(),
+    z
+      .string()
+      .trim()
+      .max(32)
+      .refine((v) => v !== "" && Number.isFinite(Number(v)), "amount must be numeric"),
+  ]),
+  currency: z.string().max(8).nullish(),
+});
+
 export const batchCategorizeBody = z
   .object({
     companyId,
-    transactions: z.array(z.record(z.string(), z.unknown())).max(500),
+    transactions: z.array(batchCategorizeItem).min(1).max(500),
   })
   .strict();
 

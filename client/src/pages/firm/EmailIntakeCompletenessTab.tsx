@@ -26,6 +26,12 @@ import { useToast } from "@/hooks/use-toast";
 import { formatMessage, translateNow, useTranslation } from "@/lib/i18n";
 import { apiRequest } from "@/lib/queryClient";
 import type { ClientCompany } from "./EmailIntake";
+import {
+  buildChaseRequest,
+  completenessRunPath,
+  type CompletenessInputs,
+  type CompletenessRun,
+} from "./emailIntakeCompletenessRun";
 
 interface EvidenceGap {
   bankTransactionId: string;
@@ -57,17 +63,20 @@ export default function EmailIntakeCompletenessTab({ clients }: { clients: Clien
   const [companyId, setCompanyId] = useState("");
   const [periodStart, setPeriodStart] = useState("");
   const [periodEnd, setPeriodEnd] = useState("");
-  const [result, setResult] = useState<CompletenessResult | null>(null);
+  const [run, setRun] = useState<CompletenessRun<CompletenessResult> | null>(null);
+  const result = run?.data ?? null;
 
   const canRun = companyId && periodStart && periodEnd;
 
+  // Any input change invalidates the displayed result (it belongs to the inputs it ran for).
+  const clearRun = () => setRun(null);
+
   const runMutation = useMutation({
-    mutationFn: () =>
-      apiRequest(
-        "GET",
-        `/api/firm/email-intake/completeness/${companyId}?periodStart=${periodStart}&periodEnd=${periodEnd}`
-      ),
-    onSuccess: (data: CompletenessResult) => setResult(data),
+    mutationFn: async (inputs: CompletenessInputs) => ({
+      ...inputs,
+      data: (await apiRequest("GET", completenessRunPath(inputs))) as CompletenessResult,
+    }),
+    onSuccess: (captured) => setRun(captured),
     onError: (e: any) =>
       toast({
         title: translateNow("toasts.couldNotLoad"),
@@ -77,11 +86,10 @@ export default function EmailIntakeCompletenessTab({ clients }: { clients: Clien
   });
 
   const chaseMutation = useMutation({
-    mutationFn: () =>
-      apiRequest("POST", `/api/firm/email-intake/completeness/${companyId}/chase`, {
-        periodStart,
-        periodEnd,
-      }),
+    mutationFn: (captured: CompletenessInputs) => {
+      const req = buildChaseRequest(captured);
+      return apiRequest("POST", req.path, req.body);
+    },
     onSuccess: (r: { created: number; skipped: number }) =>
       toast({
         title: translateNow("toasts.chaseRequestsRaised"),
@@ -112,7 +120,13 @@ export default function EmailIntakeCompletenessTab({ clients }: { clients: Clien
               <Label>
                 <T k="pages.client" />
               </Label>
-              <Select value={companyId} onValueChange={setCompanyId}>
+              <Select
+                value={companyId}
+                onValueChange={(v) => {
+                  setCompanyId(v);
+                  clearRun();
+                }}
+              >
                 <SelectTrigger
                   aria-label={t["pages.client"]}
                   data-testid="select-completeness-client"
@@ -132,17 +146,29 @@ export default function EmailIntakeCompletenessTab({ clients }: { clients: Clien
               <Label>
                 <T k="pages.periodStart2" />
               </Label>
-              <DatePicker value={periodStart} onChange={(v) => setPeriodStart(v)} />
+              <DatePicker
+                value={periodStart}
+                onChange={(v) => {
+                  setPeriodStart(v);
+                  clearRun();
+                }}
+              />
             </div>
             <div className="space-y-1.5">
               <Label>
                 <T k="pages.periodEnd2" />
               </Label>
-              <DatePicker value={periodEnd} onChange={(v) => setPeriodEnd(v)} />
+              <DatePicker
+                value={periodEnd}
+                onChange={(v) => {
+                  setPeriodEnd(v);
+                  clearRun();
+                }}
+              />
             </div>
             <div className="flex items-end">
               <Button
-                onClick={() => runMutation.mutate()}
+                onClick={() => runMutation.mutate({ companyId, periodStart, periodEnd })}
                 disabled={!canRun || runMutation.isPending}
               >
                 <T k="pages.runCheck" />
@@ -168,7 +194,7 @@ export default function EmailIntakeCompletenessTab({ clients }: { clients: Clien
             </CardTitle>
             {result.summary.gapCount > 0 && (
               <Button
-                onClick={() => chaseMutation.mutate()}
+                onClick={() => run && chaseMutation.mutate(run)}
                 disabled={chaseMutation.isPending}
                 data-testid="button-chase"
               >
