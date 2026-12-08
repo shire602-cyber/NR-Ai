@@ -45,7 +45,7 @@ describe("CTO 16: dashboard needs-you chips", () => {
     const chips = buildNeedsYouChips(
       {
         invoices,
-        bankLines: [{ isReconciled: false }, { isReconciled: true }, { isReconciled: false }],
+        bankReport: { summary: { unreconciledCount: 2 } },
         payrollRuns: [{ status: "calculated" }, { status: "approved" }],
         vatStatus: { filingStatus: "due_soon", dueInDays: 5 },
         todayIso: today,

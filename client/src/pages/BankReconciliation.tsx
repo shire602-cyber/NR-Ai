@@ -2400,7 +2400,8 @@ function BankLineActions({
     { id: "", amount: "" },
   ]);
   const [otherAccount, setOtherAccount] = useState("");
-  const [counterpart, setCounterpart] = useState("none");
+  // The chosen counterpart belongs to the account and window it was picked under (T-780).
+  const [counterpartChoice, setCounterpartChoice] = useState({ sig: "", id: "none" });
   const [otherAmount, setOtherAmount] = useState("");
   const [reason, setReason] = useState("");
 
@@ -2442,6 +2443,8 @@ function BankLineActions({
   const [cpPaging, setCpPaging] = useState({ sig: "", pages: 1 });
   const cpSig = `${otherAccount}|${allDates}`;
   const cpPages = cpPaging.sig === cpSig ? cpPaging.pages : 1;
+  const counterpart = counterpartChoice.sig === cpSig ? counterpartChoice.id : "none";
+  const setCounterpart = (id: string) => setCounterpartChoice({ sig: cpSig, id });
   const cpWindow =
     crossCurrency && !allDates ? counterpartWindow(transaction.transactionDate) : undefined;
   const counterpartQueries = useQueries({
@@ -2469,7 +2472,13 @@ function BankLineActions({
       enabled: mode === "transfer" && !!otherAccount,
     })),
   });
-  const counterpartRows = counterpartQueries.flatMap((q) => q.data?.rows ?? []);
+  // Pages can overlap when lines change between reads: list each line once.
+  const counterpartRows = [
+    ...new Map(
+      counterpartQueries.flatMap((q) => q.data?.rows ?? []).map((r) => [r.id, r])
+    ).values(),
+  ];
+  const cpFetching = counterpartQueries.some((q) => q.isFetching);
   const counterpartTotal = counterpartQueries[0]?.data?.total ?? 0;
   const counterpartPage = counterpartQueries[0]?.data
     ? { rows: counterpartRows, total: counterpartTotal }
@@ -2789,6 +2798,7 @@ function BankLineActions({
                   type="button"
                   className="underline"
                   data-testid="counterparts-load-more"
+                  disabled={cpFetching}
                   onClick={() => setCpPaging({ sig: cpSig, pages: cpPages + 1 })}
                 >
                   {t["banking.line.counterpartLoadMore"]}
