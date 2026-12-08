@@ -41,6 +41,7 @@ import {
   PEPPOL_SCHEME_UAE_TIN,
   PREDEFINED_DOMESTIC_ENDPOINT,
   PREDEFINED_EXPORT_ENDPOINT,
+  isExportSupply,
   RCM_GOODS_TYPE_CODES,
   emirateSubentity,
   isPintAeTrn,
@@ -564,7 +565,7 @@ export function generateEInvoiceXML(
   }
   const buyerCountry = countryCode(buyer.country);
   const flags: Partial<Record<TransactionFlag, boolean>> = {
-    exports: buyerCountry !== "AE" && categories.includes("Z"),
+    exports: isExportSupply(buyer.country, categories),
     ...(opts.transactionFlags ?? {}),
     marginScheme: categories.includes("N"),
   };
@@ -1053,8 +1054,10 @@ export function buyerEndpointDefault(
   if (country === "AE") {
     return { kind: "domestic", endpointId: PREDEFINED_DOMESTIC_ENDPOINT };
   }
-  const zeroRated = lines.some((line) => vatCategoryFor(line, inv.reverseCharge) === "Z");
-  return zeroRated ? { kind: "export", endpointId: PREDEFINED_EXPORT_ENDPOINT } : null;
+  const lineCategories = lines.map((line) => vatCategoryFor(line, inv.reverseCharge));
+  return isExportSupply(ctx.customer?.country, lineCategories)
+    ? { kind: "export", endpointId: PREDEFINED_EXPORT_ENDPOINT }
+    : null;
 }
 
 /** Check the stored invoice data before generating a UBL document. */
@@ -1211,7 +1214,7 @@ export function validateForEInvoicing(
     );
   }
   const buyerIsUae = countryCode(ctx.customer?.country) === "AE";
-  const isExportBuyer = !buyerIsUae && categories.includes("Z");
+  const isExportBuyer = isExportSupply(ctx.customer?.country, categories);
   const predefinedBuyerEndpoint =
     buyerEndpoint &&
     buyerScheme === PEPPOL_SCHEME_UAE_TIN &&

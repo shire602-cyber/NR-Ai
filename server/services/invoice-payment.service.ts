@@ -577,6 +577,14 @@ export async function reverseInvoicePayment(
     // bank_transaction_matches.payment_id = payment.id, or by journal_entry_id =
     // payment.journal_entry_id for any target type (applyMatch records journal-target matches with
     // payment_id NULL, T-441).
+    // T-713: lock the payment's journal entry before the claims query. A concurrent journal-target
+    // match locks the same entry, so it either commits before this read (and is seen) or waits
+    // until this reversal commits (and then fails on the reversed entry); no check-then-act gap.
+    if (payment.journalEntryId) {
+      await tx.execute(
+        sql`SELECT id FROM journal_entries WHERE id = ${payment.journalEntryId} AND company_id = ${input.companyId} FOR UPDATE`
+      );
+    }
     const claims = await tx
       .select({
         match: bankTransactionMatches,
