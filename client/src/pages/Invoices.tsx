@@ -170,6 +170,7 @@ import {
   isUntouchedBlankLine,
   isVatRegisteredCompany,
 } from "@/lib/invoice-defaults";
+import { exportAllInvoicesToSheets } from "@/lib/invoice-sheets-export";
 import {
   collectInvoiceExportRows,
   filterInvoiceDates,
@@ -1423,14 +1424,7 @@ export default function Invoices() {
 
   const handleExportGoogleSheets = async () => {
     if (!canDo("settings.company")) return;
-    if (!selectedCompanyId || !filteredInvoices.length) {
-      toast({
-        variant: "destructive",
-        title: t["invoices.toastNoData"],
-        description: t["invoices.noInvoicesToExport"],
-      });
-      return;
-    }
+    if (!selectedCompanyId) return;
 
     setIsExporting(true);
     const dateRangeStr =
@@ -1438,19 +1432,43 @@ export default function Invoices() {
         ? ` (${format(dateRange.from, "MMM dd, yyyy")} - ${format(dateRange.to, "MMM dd, yyyy")})`
         : "";
 
-    const result = await exportToGoogleSheets(
-      [prepareInvoicesForExport(filteredInvoices, locale)],
-      `Invoices${dateRangeStr}`,
-      selectedCompanyId
-    );
+    let exported: Awaited<ReturnType<typeof exportAllInvoicesToSheets>>;
+    try {
+      exported = await exportAllInvoicesToSheets({
+        fetchPage: fetchInvoicePage,
+        range: dateRange,
+        title: `Invoices${dateRangeStr}`,
+        companyId: selectedCompanyId,
+        prepare: (rows) => prepareInvoicesForExport(rows, locale),
+        exportToSheets: exportToGoogleSheets,
+      });
+    } catch (error) {
+      setIsExporting(false);
+      toast({
+        variant: "destructive",
+        title: t["invoices.toastExportFailed"],
+        description: error instanceof Error ? error.message : undefined,
+      });
+      return;
+    }
 
     setIsExporting(false);
+
+    if (!exported) {
+      toast({
+        variant: "destructive",
+        title: t["invoices.toastNoData"],
+        description: t["invoices.noInvoicesToExport"],
+      });
+      return;
+    }
+    const { result } = exported;
 
     if (result.success) {
       toast({
         title: t["invoices.toastExportOk"],
         description: formatMessage(t["invoices.toastExportSheetsBody"], {
-          count: filteredInvoices.length,
+          count: exported.count,
         }),
       });
       if (result.spreadsheetUrl) {
@@ -2703,7 +2721,11 @@ export default function Invoices() {
                   <div key={invoice.id} className="flex items-start gap-3 px-card py-4">
                     <div className="min-w-0 flex-1">
                       <div className="flex items-baseline justify-between gap-3">
-                        <p dir="auto" className="truncate text-sm font-medium text-foreground">
+                        <p
+                          dir="auto"
+                          translate="no"
+                          className="truncate text-sm font-medium text-foreground"
+                        >
                           {invoice.customerName}
                         </p>
                         <Money
@@ -2872,7 +2894,9 @@ export default function Invoices() {
                             </span>
                           </TableCell>
                           <TableCell data-truncate="" title={invoice.customerName}>
-                            <span dir="auto">{invoice.customerName}</span>
+                            <span dir="auto" translate="no">
+                              {invoice.customerName}
+                            </span>
                           </TableCell>
                           <TableCell data-nowrap="" className="text-muted-foreground">
                             {formatDate(invoice.date, locale)}

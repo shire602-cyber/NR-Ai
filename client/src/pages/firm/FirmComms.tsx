@@ -2,6 +2,7 @@ import { T } from "@/components/layout/T";
 import { commsSendOutcome, queuedBodyKey } from "./commsSendOutcome";
 import { CommStatusBadge } from "./CommStatusBadge";
 import type { CommStatus } from "./commsStatus";
+import { recipientForClient } from "./commsRecipient";
 import { PageHeader } from "@/components/ui/page-header";
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -407,8 +408,9 @@ function ComposeTab() {
   function handleClientChange(id: string) {
     setCompanyId(id);
     const client = clients?.find((c) => c.id === id);
-    if (client?.contactEmail) setRecipientEmail(client.contactEmail);
-    if (client?.contactPhone) setRecipientPhone(client.contactPhone ?? "");
+    const recipient = recipientForClient(client);
+    setRecipientEmail(recipient.email);
+    setRecipientPhone(recipient.phone);
   }
 
   function handleSend() {

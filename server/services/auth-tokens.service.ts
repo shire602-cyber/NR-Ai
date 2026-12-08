@@ -45,11 +45,20 @@ function getTokenExpiry(token: string): Date {
   return new Date(Date.now() + 24 * 60 * 60 * 1000);
 }
 
-export async function blacklistToken(token: string): Promise<void> {
+/**
+ * Blacklist a token. Resolves true only for the caller that actually inserted the row, so a
+ * single-use token (T-733) has exactly one winner when two requests race.
+ */
+export async function blacklistToken(token: string): Promise<boolean> {
   const tokenHash = hashToken(token);
   const expiresAt = getTokenExpiry(token);
-  await db.insert(tokenBlacklist).values({ tokenHash, expiresAt }).onConflictDoNothing();
+  const inserted = await db
+    .insert(tokenBlacklist)
+    .values({ tokenHash, expiresAt })
+    .onConflictDoNothing()
+    .returning({ tokenHash: tokenBlacklist.tokenHash });
   disconnectTokenSockets(tokenHash);
+  return inserted.length > 0;
 }
 
 export async function isTokenBlacklisted(token: string): Promise<boolean> {

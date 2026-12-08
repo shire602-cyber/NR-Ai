@@ -167,6 +167,7 @@ describe("T-628 fencing and bills", () => {
     const real =
       resolve<(a: Record<string, unknown>) => Promise<unknown>>("invoices.recordPayment");
     let calls = 0;
+    let aResult: unknown;
     let aReachedPayment!: () => void;
     const aWaiting = new Promise<void>((r) => (aReachedPayment = r));
     let releaseA!: () => void;
@@ -177,6 +178,8 @@ describe("T-628 fencing and bills", () => {
         if (++calls === 1) {
           aReachedPayment();
           await gate; // run A stalls here, after claiming the line
+          aResult = await real(args);
+          return aResult;
         }
         return real(args);
       },
@@ -196,6 +199,20 @@ describe("T-628 fencing and bills", () => {
         [lineId]
       );
       expect(matches).toHaveLength(1);
+      // T-729: A's payment journal entry is reversed by the compensation, not merely uncounted.
+      const aEntryId = (aResult as { journalEntryId?: string | null }).journalEntryId;
+      expect(aEntryId).toBeTruthy();
+      const [aEntry] = await h.sql<{ reversed_by_entry_id: string | null; reversal_kind: string }>(
+        `SELECT reversed_by_entry_id, reversal_kind FROM journal_entries WHERE id = $1`,
+        [aEntryId]
+      );
+      expect(aEntry.reversed_by_entry_id).not.toBeNull();
+      const [rev] = await h.sql<{ entry_kind: string; reversed_entry_id: string }>(
+        `SELECT entry_kind, reversed_entry_id FROM journal_entries WHERE id = $1`,
+        [aEntry.reversed_by_entry_id]
+      );
+      expect(rev.entry_kind).toBe("reversal");
+      expect(rev.reversed_entry_id).toBe(aEntryId);
       const live = await h.sql<{ n: string }>(
         `SELECT COUNT(*)::text AS n FROM invoice_payments
           WHERE invoice_id = $1 AND method = 'bank_reconciliation'`,

@@ -106,9 +106,25 @@ describe("T-412 write-off against the allowance is serialised", () => {
     expect((await setAllowance(t, 1000)).status).toBe(201);
     const [wo, up] = await Promise.all([writeOffAgainstAllowance(t, a.id), setAllowance(t, 400)]);
     expect(wo.status, wo.text).toBe(201);
-    // Serialised either way: the true-up either lands on 400 (write-off then draws 400) or finds
-    // the post-write-off balance already at 400 (422 no change).
-    expect([201, 422]).toContain(up.status);
+    // Serialised either way, decided by entry date (the true-up is dated 02-01, the write-off
+    // 03-01), not by commit order:
+    //  - true-up first: 201, lands on 400; the write-off then draws only 400;
+    //  - write-off first: the true-up still sees 1000 at 02-01 and asks to release 600, but only
+    //    400 survives the later write-off, so it is refused with 409
+    //    ALLOWANCE_RELEASE_EXCEEDS_AVAILABLE (deliberate, nothing posted, never retried).
+    expect([201, 409]).toContain(up.status);
+    if (up.status === 201) {
+      expect(wo.body.fromAllowance).toBe(400);
+      expect(wo.body.toExpense).toBe(200);
+      expect(await allowanceFils(t)).toBe(0);
+    } else {
+      expect(up.body.code ?? up.body.error?.code ?? up.text).toContain(
+        "ALLOWANCE_RELEASE_EXCEEDS_AVAILABLE"
+      );
+      expect(wo.body.fromAllowance).toBe(600);
+      expect(wo.body.toExpense).toBe(0);
+      expect(await allowanceFils(t)).toBe(40000);
+    }
     expect(await allowanceFils(t)).toBeGreaterThanOrEqual(0);
     expect(wo.body.fromAllowance + wo.body.toExpense).toBe(600);
   });

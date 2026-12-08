@@ -41,7 +41,7 @@ try {
   ).rows;
   const report = {
     drift,
-    note: "Dry run only. Nothing was changed. A row is corrected the next time a bill linked to the line is edited, submitted, voided, rejected or deleted.",
+    note: "Dry run only. Nothing was changed. A row is corrected the next time a bill linked to the line is edited, submitted, voided, rejected or deleted, or the PO is converted to a bill (T-707).",
   };
   process.exitCode = findingsExitCode(process.argv, { drift }, "find-po-billed-drift");
   if (asJson) {

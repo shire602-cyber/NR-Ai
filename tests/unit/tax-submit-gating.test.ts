@@ -10,6 +10,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import {
   COMPANY,
   COMPANY_ID,
+  apiCalls,
   byTestId,
   click,
   flush,
@@ -18,6 +19,7 @@ import {
   renderPage,
   resetHarness,
   setFixtures,
+  setResponse,
   unmountPage,
 } from "./helpers/form-harness";
 import { loadLocale, useI18n } from "../../client/src/lib/i18n";
@@ -115,6 +117,8 @@ async function renderAutopilot(role: CompanyRole) {
     [`/api/vat/autopilot/periods/${COMPANY_ID}`]: [PERIOD],
     [`/api/vat/autopilot/calculate/${COMPANY_ID}`]: CALC,
   });
+  // T-700: the Calculate button saves the snapshot with a POST.
+  setResponse(`/api/vat/autopilot/calculate/${COMPANY_ID}`, CALC);
   const { VatPeriodsPanel } = await import("../../client/src/pages/VATAutopilot.tsx");
   await renderPage(VatPeriodsPanel);
   await flush(5);
@@ -147,6 +151,26 @@ describe.each(["en", "ar"] as const)("tax.submit gating (%s)", (locale) => {
       expect(denied.length).toBe(2);
       expect([...denied].every((b) => b.disabled)).toBe(true);
     });
+
+    // T-700: without tax.submit the calculation is the read-only GET preview (no 403 on a POST).
+    it.each(["viewer", "bookkeeper", "employee", "approver"] as const)(
+      "%s previews the VAT calculation with GET",
+      async (role) => {
+        await renderAutopilot(role);
+        const calc = apiCalls().filter((c) => c.url.startsWith(`/api/vat/autopilot/calculate/`));
+        expect(calc.length).toBeGreaterThan(0);
+        expect(calc.every((c) => c.method === "GET")).toBe(true);
+      }
+    );
+
+    it.each(["owner", "accountant"] as const)(
+      "%s saves the VAT calculation with POST",
+      async (role) => {
+        await renderAutopilot(role);
+        const calc = apiCalls().filter((c) => c.url.startsWith(`/api/vat/autopilot/calculate/`));
+        expect(calc.some((c) => c.method === "POST")).toBe(true);
+      }
+    );
 
     it.each(["owner", "accountant"] as const)("keeps writes enabled for %s", async (role) => {
       await renderAutopilot(role);

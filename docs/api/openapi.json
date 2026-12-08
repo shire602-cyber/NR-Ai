@@ -347,7 +347,7 @@
         ],
         "responses": {
           "201": {
-            "description": "The payment"
+            "description": "The payment. Optional Idempotency-Key header (8-128 characters: letters, digits, . _ : -): a retry on the same invoice replays the stored receipt with the response header Idempotent-Replayed: true; keys are remembered for 72 hours. 409 IDEMPOTENCY_KEY_REUSED (different amount or account) or 409 IDEMPOTENCY_KEY_VOIDED (the payment under the key was voided or moved: check the invoice's payments, then use a new key)."
           },
           "400": {
             "description": "VALIDATION_ERROR (unknown keys are rejected)"

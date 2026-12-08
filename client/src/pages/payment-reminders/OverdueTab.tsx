@@ -232,7 +232,11 @@ export function OverdueTab({
             {sorted.map((row) => (
               <div key={row.invoice.id} className="flex items-start justify-between gap-3 p-4">
                 <div className="min-w-0 space-y-1">
-                  <div dir="auto" className="truncate text-small font-medium text-foreground">
+                  <div
+                    dir="auto"
+                    translate="no"
+                    className="truncate text-small font-medium text-foreground"
+                  >
                     {row.invoice.customerName}
                   </div>
                   <div className="text-caption text-muted-foreground">
@@ -278,7 +282,7 @@ export function OverdueTab({
                 {sorted.map((row) => (
                   <TableRow key={row.invoice.id} data-testid={`overdue-row-${row.invoice.number}`}>
                     <TableCell>
-                      <div dir="auto" className="font-medium text-foreground">
+                      <div dir="auto" translate="no" className="font-medium text-foreground">
                         {row.invoice.customerName}
                       </div>
                       <div className="text-caption text-muted-foreground">

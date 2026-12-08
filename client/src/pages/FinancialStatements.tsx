@@ -1,4 +1,4 @@
-import { operatingExpenseLinesOf } from "./financialStatementsLayout";
+import { operatingExpenseLinesOf, plDisplayTotals } from "./financialStatementsLayout";
 import { uaeTodayAsLocalDate } from "@/lib/uae-calendar";
 import { uaeToday } from "@shared/uae-date";
 import { T } from "@/components/layout/T";
@@ -324,6 +324,12 @@ function ProfitLossTab({
     if (startDate === queryDates.startDate && endDate === queryDates.endDate) void refetch();
     else setQueryDates({ startDate, endDate });
   };
+  const totals = plDisplayTotals(
+    data?.statement,
+    data?.revenue ?? 0,
+    data?.expenses ?? 0,
+    data?.netIncome ?? 0
+  );
   const operatingExpenseLines = data
     ? operatingExpenseLinesOf(data.breakdown.expenses, data.statement?.sections.costOfSales.lines)
     : [];
@@ -439,19 +445,6 @@ function ProfitLossTab({
                 items={data.statement?.sections.revenue.lines ?? data.breakdown.revenue}
                 locale={locale}
               />
-              {data.statement && data.statement.otherIncome !== 0 && (
-                <>
-                  <SubtotalRow
-                    label="statements.otherIncome"
-                    amount={data.statement.otherIncome}
-                    locale={locale}
-                  />
-                  <BreakdownTable
-                    items={data.statement.sections.otherIncome.lines}
-                    locale={locale}
-                  />
-                </>
-              )}
               <Separator className="my-2" />
               <div
                 className="flex justify-between items-center font-bold py-2"
@@ -461,7 +454,7 @@ function ProfitLossTab({
                   <T k="pages.totalRevenue" />
                 </span>
                 <span className="tabular-nums">
-                  <Money amount={data.revenue} currency={"AED"} />
+                  <Money amount={totals.revenue} currency={"AED"} />
                 </span>
               </div>
               {data.statement && data.statement.costOfSales !== 0 && (
@@ -478,11 +471,26 @@ function ProfitLossTab({
                 </>
               )}
               {data.statement && (
-                <SubtotalRow
-                  label="statements.grossProfit"
-                  amount={data.statement.grossProfit}
-                  locale={locale}
-                />
+                <div data-testid="pl-gross-profit">
+                  <SubtotalRow
+                    label="statements.grossProfit"
+                    amount={totals.grossProfit}
+                    locale={locale}
+                  />
+                </div>
+              )}
+              {data.statement && data.statement.otherIncome !== 0 && (
+                <div data-testid="pl-other-income">
+                  <SubtotalRow
+                    label="statements.otherIncome"
+                    amount={data.statement.otherIncome}
+                    locale={locale}
+                  />
+                  <BreakdownTable
+                    items={data.statement.sections.otherIncome.lines}
+                    locale={locale}
+                  />
+                </div>
               )}
             </CardContent>
           </Card>
@@ -497,19 +505,26 @@ function ProfitLossTab({
             <CardContent>
               <BreakdownTable items={operatingExpenseLines} locale={locale} />
               <Separator className="my-2" />
-              <div className="flex justify-between items-center font-bold py-2">
+              <div
+                className="flex justify-between items-center font-bold py-2"
+                data-testid="pl-operating-expenses"
+              >
                 <span>
                   <T k={data.statement ? "statements.operatingExpenses" : "pages.totalExpenses"} />
                 </span>
                 <span className="tabular-nums">
-                  <Money
-                    amount={
-                      data.statement ? data.expenses - data.statement.costOfSales : data.expenses
-                    }
-                    currency={"AED"}
-                  />
+                  <Money amount={totals.operatingExpenses} currency={"AED"} />
                 </span>
               </div>
+              {data.statement && (
+                <div data-testid="pl-net-profit">
+                  <SubtotalRow
+                    label="statements.netProfit"
+                    amount={totals.netProfit}
+                    locale={locale}
+                  />
+                </div>
+              )}
             </CardContent>
           </Card>
         </>
