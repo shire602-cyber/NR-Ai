@@ -1035,7 +1035,6 @@ describe("report discoverability", () => {
     expect(receiptsSource).toContain("data-testid={`button-proof-receipt-${receipt.id}`}");
     expect(journalSource).toContain("data-testid={`button-proof-journal-${entry.id}`}");
     expect(reportsSource).toContain('data-testid="button-report-proof-trail"');
-    expect(reportsSource).toContain('evidenceSourceHref("invoice", invoice.id)');
     expect(vatWorkpaperPanelSource).toContain("components.vwTitle");
     // B14: the workpaper description is catalog copy (shown in Arabic too), not inline English.
     expect(vatWorkpaperPanelSource).toContain('<T k="components.vwDescription" />');

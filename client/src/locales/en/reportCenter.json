@@ -1029,5 +1029,8 @@
   "reportCenter.bsAsOf.pickDate": "Pick a date",
   "reportCenter.bsAsOf.heading": "As of {date}",
   "reportCenter.bsAsOf.equityNote": "Equity includes current-year earnings from the start of the fiscal year to this date.",
-  "reportCenter.bsAsOf.priorYearEndColumn": "Prior year end ({date})"
+  "reportCenter.bsAsOf.priorYearEndColumn": "Prior year end ({date})",
+  "reportCenter.invoiceStatusChasingLinkHint": "Where overdue customer balances are chased and reminders are sent.",
+  "reportCenter.invoiceStatusInvoicesLinkHint": "Individual invoices, their status and proof documents.",
+  "reportCenter.openInvoicesList": "Open invoices"
 }

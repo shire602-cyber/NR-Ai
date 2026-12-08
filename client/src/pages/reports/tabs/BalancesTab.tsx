@@ -17,7 +17,7 @@ import {
 } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
 import {
-  BALANCE_STRIP_REPORT_IDS,
+  BALANCE_STRIP_VISIBLE_REPORT_IDS,
   depreciationStatusVariant,
   fixedAssetStatusVariant,
   formatReportDate,
@@ -87,7 +87,7 @@ export default function BalancesTab() {
       />
       <div
         className={reportSectionClass(
-          [...BALANCE_STRIP_REPORT_IDS],
+          [...BALANCE_STRIP_VISIBLE_REPORT_IDS],
           "grid grid-cols-1 gap-6 md:grid-cols-4"
         )}
         data-testid="balances-kpi-strip"

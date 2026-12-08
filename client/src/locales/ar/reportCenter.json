@@ -1029,5 +1029,8 @@
   "reportCenter.bsAsOf.pickDate": "اختر تاريخًا",
   "reportCenter.bsAsOf.heading": "كما في {date}",
   "reportCenter.bsAsOf.equityNote": "تشمل حقوق الملكية أرباح السنة الحالية من بداية السنة المالية حتى هذا التاريخ.",
-  "reportCenter.bsAsOf.priorYearEndColumn": "نهاية السنة السابقة ({date})"
+  "reportCenter.bsAsOf.priorYearEndColumn": "نهاية السنة السابقة ({date})",
+  "reportCenter.invoiceStatusChasingLinkHint": "المكان الذي تتم فيه متابعة أرصدة العملاء المتأخرة وإرسال التذكيرات.",
+  "reportCenter.invoiceStatusInvoicesLinkHint": "الفواتير الفردية وحالتها ومستنداتها الداعمة.",
+  "reportCenter.openInvoicesList": "فتح الفواتير"
 }
