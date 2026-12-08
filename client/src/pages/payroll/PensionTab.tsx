@@ -104,6 +104,7 @@ export function PensionTab({ companyId }: { companyId: string }) {
   const [account, setAccount] = useState("");
   const [date, setDate] = useState(() => uaeToday());
   const [reference, setReference] = useState("");
+  const [reversing, setReversing] = useState<PensionPayment | null>(null);
 
   const refresh = () => {
     queryClient.invalidateQueries({ queryKey: liabilityKey });
@@ -144,6 +145,7 @@ export function PensionTab({ companyId }: { companyId: string }) {
     },
     onSuccess: () => {
       refresh();
+      setReversing(null);
       toast({ title: tx("hr.pension.reversed") });
     },
     onError: fail,
@@ -219,6 +221,7 @@ export function PensionTab({ companyId }: { companyId: string }) {
 
         {payments.length > 0 && (
           <div className="overflow-x-auto">
+            <h3 className="mb-2 text-sm font-semibold">{tx("hr.pension.history")}</h3>
             <Table>
               <TableHeader>
                 <TableRow>
@@ -247,7 +250,8 @@ export function PensionTab({ companyId }: { companyId: string }) {
                           variant="ghost"
                           disabled={readOnly || reverse.isPending}
                           {...gate("payroll.approve")}
-                          onClick={() => reverse.mutate(p.id)}
+                          onClick={() => setReversing(p)}
+                          data-testid={`button-reverse-pension-${p.id}`}
                         >
                           {tx("hr.pension.reverse")}
                         </Button>
@@ -260,6 +264,29 @@ export function PensionTab({ companyId }: { companyId: string }) {
           </div>
         )}
       </CardContent>
+
+      <Dialog open={!!reversing} onOpenChange={(o) => !o && setReversing(null)}>
+        <DialogContent size="sm">
+          <DialogHeader>
+            <DialogTitle>{tx("hr.pension.reverse")}</DialogTitle>
+            <DialogDescription>{tx("hr.reverseHint")}</DialogDescription>
+          </DialogHeader>
+          <FormActions>
+            <Button type="button" variant="outline" onClick={() => setReversing(null)}>
+              {tx("hr.cancel")}
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={readOnly || !can("payroll.approve") || reverse.isPending}
+              onClick={() => reversing && reverse.mutate(reversing.id)}
+              data-testid="button-confirm-reverse-pension"
+            >
+              {tx("hr.confirm")}
+            </Button>
+          </FormActions>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={!!paying} onOpenChange={(o) => !o && setPaying(null)}>
         <DialogContent size="sm">
