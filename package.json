@@ -237,7 +237,8 @@
     "fast-copy": "^4.3.1",
     "fflate": "^0.8.3",
     "postcss-selector-parser@^6": "^6.1.6",
-    "@vercel/cli-config": "^0.4.0"
+    "@vercel/cli-config": "^0.4.0",
+    "unzipper": "0.12.5"
   },
   "optionalDependencies": {
     "bufferutil": "^4.0.8"
