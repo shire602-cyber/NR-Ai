@@ -8,7 +8,7 @@ import {
   type PaidPlanId,
   type PlanId,
   type PlanFeature,
-  type PlanLimits,
+  type PublicPlanLimits,
   type PlanState,
 } from "@shared/plans";
 
@@ -19,7 +19,7 @@ export interface EntitlementData {
   planId: PlanId | null;
   storedPlanId: string;
   features: Record<PlanFeature, boolean> | null;
-  limits?: PlanLimits;
+  limits?: PublicPlanLimits;
   trialEndsAt?: string | null;
   /** STEP4: the plan chosen for after the trial (never changes what the company can do now). */
   chosenPlan?: ChosenPlan | null;

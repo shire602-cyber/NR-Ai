@@ -967,6 +967,18 @@ function usageRefusal(
   });
 }
 
+/** Best effort: read the month's AI credit count and send the 80% / 100% owner notice. */
+async function notifyAiAllowanceAfterUse(companyId: string, limit: number): Promise<void> {
+  try {
+    const period = usagePeriod();
+    const used = await getUsage(companyId, "ai_calls", period);
+    const { notifyAiAllowance } = await import("../services/ai/allowance-notice");
+    await notifyAiAllowance({ companyId, used, limit, period });
+  } catch (error) {
+    log.warn({ error, companyId }, "Could not check the AI allowance notice");
+  }
+}
+
 /** Central monthly usage meter and limit (402 USAGE_LIMIT_REACHED / PLAN_REQUIRED). */
 export async function usageLimitPolicy(
   req: Request,
@@ -1010,6 +1022,9 @@ export async function usageLimitPolicy(
           addUsage(companyId, metric, -1).catch((error) =>
             log.error({ error, companyId, metric }, "Failed to release usage reservation")
           );
+        } else if (metric === "ai_calls") {
+          // T-719: tell the owner at 80% and 100% of the month's AI credits (once per month).
+          void notifyAiAllowanceAfterUse(companyId, limit);
         }
       });
       return next();

@@ -10,6 +10,7 @@
  */
 import { describe, expect, it } from "vitest";
 import {
+  AI_ALLOWANCE,
   BILLING_CYCLES,
   CHECKOUT_PLAN_IDS,
   EINVOICE_PLAN_ID,
@@ -202,7 +203,12 @@ describe("A1 what a company is entitled to comes only from its stored plan", () 
       const p = resolveEntitlement({ planId: id, status: "active" });
       expect(p.state).toBe("active");
       expect(p.features).toEqual(e.features);
-      expect(p.limits).toEqual(e.limits);
+      // T-719: only the AI allowance differs (Managed and Practice get 1,500 credits and a $30 cap).
+      expect(p.limits).toEqual({
+        ...e.limits,
+        aiCreditsPerMonth: AI_ALLOWANCE.managed.credits,
+        aiCostCapUsdPerMonth: AI_ALLOWANCE.managed.costCapUsd,
+      });
     }
   });
 
