@@ -118,14 +118,27 @@ export async function createSpreadsheet(title: string): Promise<string> {
 // Export data to a spreadsheet
 /** Text cells that start with one of these run as formulas under USER_ENTERED. */
 const FORMULA_TRIGGER = /^[=+\-@\t\r]/;
-/** A plain negative decimal ("-5.00", from toFixed) stays a number, not escaped. */
-const NEGATIVE_NUMBER = /^-\d+(\.\d+)?$/;
+/**
+ * A plain amount string ("1234.50", "-5.00", "0", up to 12 integer digits) stays unescaped so
+ * Sheets reads it as a number. Leading zeros ("00123") and longer digit runs (a 15-digit TRN) do not
+ * qualify, so they are written as text.
+ */
+const PLAIN_AMOUNT = /^-?(0|[1-9]\d{0,11})(\.\d+)?$/;
+/** ISO dates are exported on purpose as dates. */
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+/** Text Sheets would otherwise coerce under USER_ENTERED: digit-led ("1/2", "00123"), booleans. */
+const COERCIBLE = /^(\s*[\d.$\u20AC\u00A3(]|(true|false)$)/i;
 
-/** T-657: neutralise spreadsheet formula injection. Numbers and non-strings pass through. */
+/**
+ * T-657 / T-726: stop USER_ENTERED turning text into formulas (T-657) or into numbers/dates
+ * ("00123" loses its zeros, "1/2" becomes a date). An apostrophe prefix keeps the cell as text and is
+ * not shown. Numbers, plain amount strings, ISO dates and ordinary text pass through.
+ */
 export function escapeSheetCell(cell: unknown): unknown {
   if (typeof cell !== "string") return cell;
-  if (!FORMULA_TRIGGER.test(cell) || NEGATIVE_NUMBER.test(cell)) return cell;
-  return `'${cell}`;
+  if (PLAIN_AMOUNT.test(cell) || ISO_DATE.test(cell)) return cell;
+  if (FORMULA_TRIGGER.test(cell) || COERCIBLE.test(cell)) return `'${cell}`;
+  return cell;
 }
 
 export function escapeSheetRows(data: ReadonlyArray<ReadonlyArray<unknown>>): unknown[][] {
@@ -179,34 +192,52 @@ function cellText(cell: unknown): string {
   return cell === null || cell === undefined ? "" : String(cell);
 }
 
+const DISPLAY_NUMBER_FORMATS = new Set(["DATE", "TIME", "DATE_TIME"]);
+
 /**
- * T-656: an unformatted "5%" cell arrives as 0.05. Re-read the range as display text and, where a
- * numeric cell displays with a trailing "%", put the display text back so the amount parser
- * rejects it (a percentage is not a money amount).
+ * T-730: turn one `spreadsheets.get` grid into the same values `readFromSheet` returns: raw numbers,
+ * strings, booleans; dates stay display text; a number shown with a trailing "%" keeps its display
+ * text so the amount parser rejects it (T-656). Cell value and display text come from the same
+ * response, so they cannot be misaligned by an edit between two reads.
  */
-export function overlayPercentCells(
-  raw: ReadonlyArray<ReadonlyArray<unknown>>,
-  formatted: ReadonlyArray<ReadonlyArray<unknown>>
-): unknown[][] {
-  return raw.map((row, r) =>
-    row.map((cell, c) => {
-      const shown = formatted[r]?.[c];
-      return typeof cell === "number" && typeof shown === "string" && shown.trim().endsWith("%")
-        ? shown
-        : cell;
-    })
-  );
+export function gridToAmountRows(grid: sheets_v4.Schema$GridData | undefined): unknown[][] {
+  const rows = (grid?.rowData ?? []).map((row) => {
+    const cells = (row.values ?? []).map((cell): unknown => {
+      const value = cell.effectiveValue;
+      if (!value) return "";
+      if (typeof value.numberValue === "number") {
+        const shown = cell.formattedValue;
+        const formatType = cell.effectiveFormat?.numberFormat?.type ?? "";
+        if (
+          typeof shown === "string" &&
+          (DISPLAY_NUMBER_FORMATS.has(formatType) || shown.trim().endsWith("%"))
+        ) {
+          return shown;
+        }
+        return value.numberValue;
+      }
+      if (typeof value.stringValue === "string") return value.stringValue;
+      if (typeof value.boolValue === "boolean") return value.boolValue;
+      return cell.formattedValue ?? "";
+    });
+    while (cells.length > 0 && cells[cells.length - 1] === "") cells.pop();
+    return cells;
+  });
+  while (rows.length > 0 && rows[rows.length - 1].length === 0) rows.pop();
+  return rows;
 }
 
+/** T-730: one atomic `spreadsheets.get` read (value, display text and format of every cell). */
 async function readAmountsFromSheet(spreadsheetId: string, range: string): Promise<unknown[][]> {
-  const raw = await readFromSheet(spreadsheetId, range);
   const sheets = await getGoogleSheetsClient();
-  const shown = await sheets.spreadsheets.values.get({
+  const response = await sheets.spreadsheets.get({
     spreadsheetId,
-    range,
-    valueRenderOption: "FORMATTED_VALUE",
+    ranges: [range],
+    includeGridData: true,
+    fields:
+      "sheets(data(rowData(values(effectiveValue,formattedValue,effectiveFormat(numberFormat(type))))))",
   });
-  return overlayPercentCells(raw, shown.data.values || []);
+  return gridToAmountRows(response.data.sheets?.[0]?.data?.[0]);
 }
 
 export async function readFromSheet(spreadsheetId: string, range: string): Promise<unknown[][]> {
