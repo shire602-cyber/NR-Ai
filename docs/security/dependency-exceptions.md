@@ -44,3 +44,7 @@ Forced through `overrides` in `package.json` (transitive): `dompurify` ^3.4.18 (
 
 Validate the Railway install path after dependency changes:
 `npx -p node@20.19.0 -p npm@10.8.2 -c "npm ci --omit=dev --ignore-scripts"`.
+
+- `exceljs` / `unzipper` high, GHSA-2756-j7rr-9464 (Zip Slip via sibling-prefix path validation
+  bypass, unzipper <=0.12.3, reached through exceljs). Resolved 2026-12-08 by an `overrides` pin of
+  `unzipper` ^0.12.5; no exception accepted.
