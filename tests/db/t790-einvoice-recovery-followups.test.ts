@@ -1,6 +1,7 @@
 // T-790: HTTP adapter credentials are deployment-wide, so a provider document id may be held by
 // ONE invoice across ALL companies. Also: a successful poll settles mayHaveLanded, and a stored
 // id resets notFoundPolls.
+import { sql } from "drizzle-orm";
 import { describe, expect, it, vi } from "vitest";
 import { HttpEInvoiceProvider } from "../../server/services/einvoice-provider-http";
 import { useHarness } from "./harness";
@@ -14,6 +15,33 @@ vi.mock("../../server/services/einvoice/providers/company-provider", async (impo
   >()),
   getCompanyEInvoiceProvider: async () => state.provider,
 }));
+
+// A one-shot hook that runs when the persist transaction (the next locked read of the invoice's
+// document after the dispatch) starts: it lets a test take an id "between dispatch and persist".
+const race = vi.hoisted(() => ({
+  armedFor: null as string | null,
+  run: null as null | ((conn: unknown) => Promise<void>),
+}));
+vi.mock("../../server/services/einvoice/store", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../../server/services/einvoice/store")>();
+  return {
+    ...real,
+    getEInvoiceDocument: async (
+      companyId: string,
+      invoiceId: string,
+      conn?: unknown,
+      lock?: "update" | "skip-locked"
+    ) => {
+      if (lock === "update" && race.armedFor === invoiceId && race.run) {
+        const run = race.run;
+        race.armedFor = null;
+        race.run = null;
+        await run(conn);
+      }
+      return real.getEInvoiceDocument(companyId, invoiceId, conn as never, lock);
+    },
+  };
+});
 
 const h = useHarness();
 
@@ -170,6 +198,40 @@ describe("T-790 duplicate provider document ids across companies", () => {
     expect(r.text).not.toContain(a.invoice.id);
     expect((await stored(b.invoice.id)).delivery_status).toBe("needs_link");
     expect(await stored(a.invoice.id)).toMatchObject({ provider_message_id: "asp-held" });
+  });
+});
+
+describe("T-790 auto-adopt race", () => {
+  it("an id another company takes between dispatch and persist ends in needs_link", async () => {
+    const b = await readyInvoice();
+    await adoptVia409(b, "asp-other");
+    const a = await readyInvoice();
+    // The 409 names asp-race and the lookup proves it; no one holds it at dispatch time.
+    const s = scripted((c, n) => {
+      if (c.method === "GET") {
+        race.armedFor = a.invoice.id;
+        // Runs on the persist transaction's own connection (the test pool is a single connection
+        // under PGlite, so a second connection would wait on the open transaction).
+        race.run = async (conn) => {
+          await (conn as { execute: (q: unknown) => Promise<unknown> }).execute(
+            sql`UPDATE einvoice_documents SET provider_message_id = 'asp-race' WHERE invoice_id = ${b.invoice.id}`
+          );
+        };
+        return json(200, { id: "asp-race", status: "accepted" });
+      }
+      return n === 1 ? timeout() : json(409, { message: "duplicate", id: "asp-race" });
+    });
+    const now = await queue(a, s.provider);
+    const first = await runOnce(a, s.provider, now);
+    const held = await runOnce(a, s.provider, new Date(first.next_retry_at));
+    expect(race.armedFor).toBeNull();
+    expect(held).toMatchObject({
+      delivery_status: "needs_link",
+      may_have_landed: "true",
+      provider_message_id: null,
+      einvoice_provider_message_id: null,
+    });
+    expect(await stored(b.invoice.id)).toMatchObject({ provider_message_id: "asp-race" });
   });
 });
 

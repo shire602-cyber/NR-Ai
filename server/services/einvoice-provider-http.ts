@@ -24,6 +24,7 @@
 //   EINVOICE_ASP_TIMEOUT_MS    request timeout, default 20000
 
 import fs from "node:fs";
+import { createHash } from "node:crypto";
 import type {
   EInvoiceProvider,
   EInvoiceProviderCapabilities,
@@ -136,8 +137,9 @@ export interface AspMapping {
     reasonField?: string;
     extra?: Record<string, string>;
     /**
-     * Header carrying the stable per-document idempotency key (the document uuid), so an
-     * ambiguous retry cannot create a second document at an ASP that honours it (T-790).
+     * Header carrying the idempotency key, so an ambiguous retry cannot create a second
+     * document at an ASP that honours it (T-790). The key is "<uuid>:<sha256 of the XML>": a
+     * regenerated document keeps its uuid, so the bytes must be part of the key.
      * Default "Idempotency-Key"; null turns it off.
      */
     idempotencyHeader?: string | null;
@@ -146,7 +148,10 @@ export interface AspMapping {
   response: {
     id: string[];
     status: string[];
-    /** Where a status body echoes the invoice number / uuid (T-790 verifyDocument identity check). */
+    /**
+     * Opt-in (no default): where a status body echoes the invoice number / uuid. When set and the
+     * body carries a value, verifyDocument requires it to match this document (T-790).
+     */
     invoiceNumber?: string[];
     uuid?: string[];
     message: string[];
@@ -181,8 +186,6 @@ export const DEFAULT_ASP_MAPPING: AspMapping = {
   response: {
     id: ["id", "documentId", "messageId", "data.id"],
     status: ["status", "event", "data.status"],
-    invoiceNumber: ["invoiceNumber", "number", "data.invoiceNumber"],
-    uuid: ["uuid", "data.uuid"],
     message: ["message", "detail", "error", "data.message"],
     reasons: ["errors", "validationErrors", "data.errors"],
     reasonCode: ["code", "ruleId", "id"],
@@ -407,7 +410,11 @@ export class HttpEInvoiceProvider implements EInvoiceProvider {
         this.mapping.endpoints.submit,
         { id: submission.uuid },
         body,
-        idempotencyHeader && submission.uuid ? { [idempotencyHeader]: submission.uuid } : undefined
+        idempotencyHeader && submission.uuid
+          ? {
+              [idempotencyHeader]: `${submission.uuid}:${createHash("sha256").update(submission.xml).digest("hex")}`,
+            }
+          : undefined
       );
     } catch (err) {
       // Transport failure. Retryable — never report this as delivered.

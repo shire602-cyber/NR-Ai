@@ -827,6 +827,8 @@ type SubmissionDispatch = {
   providerAttempted: boolean;
   /** The claim followed an attempt that may have reached the provider (set by the worker). */
   claimAmbiguous?: boolean;
+  /** The id came from a 409 body and was verified at dispatch; persist re-checks duplicates. */
+  adoptedFromConflict?: boolean;
 };
 
 function blockedSubmission(claim: SubmissionClaim, errorCode: string): SubmissionDispatch {
@@ -950,16 +952,18 @@ async function dispatchQueuedSubmission(
     ) {
       return { providerAttempted: false, result: needsLink() } satisfies SubmissionDispatch;
     }
+    const sent = await sendQueuedSubmission(
+      tx,
+      claim,
+      provider,
+      context,
+      now,
+      metadata.documentCurrencyLines
+    );
     return {
       providerAttempted: true,
-      result: await sendQueuedSubmission(
-        tx,
-        claim,
-        provider,
-        context,
-        now,
-        metadata.documentCurrencyLines
-      ),
+      result: sent.result,
+      adoptedFromConflict: sent.adoptedFromConflict,
     } satisfies SubmissionDispatch;
   });
 }
@@ -1005,7 +1009,7 @@ async function sendQueuedSubmission(
   context: EInvoiceProviderContext | undefined,
   now: Date,
   documentCurrencyLines: EInvoiceSubmission["documentCurrencyLines"]
-): Promise<EInvoiceProviderResult> {
+): Promise<{ result: EInvoiceProviderResult; adoptedFromConflict: boolean }> {
   const { invoice, built } = claim;
   const submission: EInvoiceSubmission = {
     invoiceId: invoice.id,
@@ -1022,6 +1026,7 @@ async function sendQueuedSubmission(
   // handling as A-Cube; only the mock provider keeps its own simple retry.
   const tracksAmbiguity = providerRequiresLegalEntity(provider) || provider.name !== "mock";
   let result = await provider.submit(submission).catch(transportFailure);
+  let adoptedFromConflict = false;
   if (
     result.errorCode === "PROVIDER_CONFLICT" &&
     result.providerMessageId &&
@@ -1046,14 +1051,36 @@ async function sendQueuedSubmission(
       (await providerDocumentAlreadyAdopted(tx, provider, invoice, result.providerMessageId))
     ) {
       result = { ...result, providerMessageId: "" };
+    } else {
+      adoptedFromConflict = true;
     }
   }
-  return interpretSubmitResult(result, {
-    claimAmbiguous: claim.ambiguous,
-    tracksAmbiguity,
-    attempt: claim.attempt,
-    now,
-  });
+  return {
+    result: interpretSubmitResult(result, {
+      claimAmbiguous: claim.ambiguous,
+      tracksAmbiguity,
+      attempt: claim.attempt,
+      now,
+    }),
+    adoptedFromConflict,
+  };
+}
+
+/** One lock key per provider document, shared by the operator link and the 409 auto-adopt. */
+async function lockProviderDocument(
+  tx: Pick<typeof db, "execute">,
+  provider: EInvoiceProvider,
+  companyId: string,
+  providerMessageId: string
+) {
+  // Deployment-wide credentials (no submission scope): the lock must not be per company.
+  const key = JSON.stringify([
+    provider.getSubmissionScope ? companyId : null,
+    provider.name,
+    provider.environment,
+    providerMessageId,
+  ]);
+  await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))`);
 }
 
 /**
@@ -1241,12 +1268,21 @@ async function processQueuedSubmission(
     const current = await getEInvoiceDocument(companyId, id, tx, "update");
     if (!invoice || invoice.einvoiceProviderMessageId || !holdsSubmissionClaim(current, claim))
       return null;
+    let outcome = dispatch;
+    const adoptedId = dispatch.adoptedFromConflict ? dispatch.result.providerMessageId : "";
+    if (adoptedId) {
+      // T-790: the id was proven at dispatch, but another invoice may have taken it since.
+      await lockProviderDocument(tx, provider, companyId, adoptedId);
+      if (await providerDocumentAlreadyAdopted(tx, provider, invoice, adoptedId)) {
+        outcome = { ...dispatch, result: needsLink(), adoptedFromConflict: false };
+      }
+    }
     return persistSubmissionOutcome({
       invoice,
       current,
       built: claim.built,
       provider,
-      dispatch,
+      dispatch: outcome,
       source: "job",
       now,
       tx,
@@ -1349,14 +1385,7 @@ export async function adoptRecoveredEInvoice(args: {
   )
     return null;
   return db.transaction(async (tx) => {
-    // Deployment-wide credentials (no submission scope): the lock must not be per company.
-    const key = JSON.stringify([
-      provider.getSubmissionScope ? originalInvoice.companyId : null,
-      provider.name,
-      provider.environment,
-      result.providerMessageId,
-    ]);
-    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))`);
+    await lockProviderDocument(tx, provider, originalInvoice.companyId, result.providerMessageId);
     const invoice = await lockEInvoiceInvoice(originalInvoice.companyId, originalInvoice.id, tx);
     if (!invoice) return null;
     if (args.actorId)
