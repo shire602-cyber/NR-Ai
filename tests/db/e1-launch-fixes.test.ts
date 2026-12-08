@@ -153,7 +153,8 @@ describe("E1 compliance obligations and the Periods tab (J3-r2)", () => {
   it("[PR93-5] returns VAT boxes in expired preview mode without updating the stored snapshot", async () => {
     const t = await h.createTenant();
     const base = `/api/vat/autopilot/calculate/${t.company.id}?periodStart=2026-07-01&periodEnd=2026-09-30`;
-    const saved = await t.as.get(base);
+    const [calcPath, calcQuery] = base.split("?");
+    const saved = await t.as.post(calcPath, Object.fromEntries(new URLSearchParams(calcQuery)));
     expect(saved.status, saved.text).toBe(200);
     const periodId = saved.body.periodId;
     expect(periodId).toBeTruthy();
@@ -167,8 +168,11 @@ describe("E1 compliance obligations and the Periods tab (J3-r2)", () => {
     );
     vi.stubEnv("BILLING_ENFORCEMENT", "true");
     try {
-      expect((await t.as.get(base)).status).toBe(402);
-      const preview = await t.as.get(base + "&persist=false");
+      expect(
+        (await t.as.post(calcPath, Object.fromEntries(new URLSearchParams(calcQuery)))).status
+      ).toBe(402);
+      // T-700: the GET preview is read-only and stays available.
+      const preview = await t.as.get(base);
       expect(preview.status, preview.text).toBe(200);
       expect(preview.body).toMatchObject({ periodId: null, boxes: saved.body.boxes });
       expect(await read()).toEqual(before);

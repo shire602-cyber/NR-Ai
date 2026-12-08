@@ -184,4 +184,83 @@ describe("T-629 PO quantity_billed release", () => {
     expect(over.status, over.text).toBe(409);
     expect(await billed(a.lineId)).toBe(2);
   });
+
+  it("T-707: a stale quantity_billed (pre-deploy voided bill still counted) is released on convert", async () => {
+    const t = await h.createTenant();
+    const a = await billedPo(t);
+    expect(await billed(a.lineId)).toBe(10);
+    // Simulate a bill voided by pre-deploy code: status void, quantity_billed never released.
+    await h.sql(`UPDATE vendor_bills SET status = 'void' WHERE id = $1`, [a.billId]);
+    expect(await billed(a.lineId)).toBe(10);
+    const again = await t.as.post(`/api/purchase-orders/${a.poId}/convert-to-bill`, {
+      billDate: "2026-01-22",
+    });
+    expect(again.status, again.text).toBe(201);
+    expect(again.body.bill.id).not.toBe(a.billId);
+    expect(await billed(a.lineId)).toBe(10);
+    // A live bill still blocks a further convert (nothing outstanding).
+    const third = await t.as.post(`/api/purchase-orders/${a.poId}/convert-to-bill`, {});
+    expect(third.status, third.text).toBe(409);
+  });
+
+  it("T-707: recurring bill templates never carry purchase_order_line_id (save and run)", async () => {
+    const t = await h.createTenant();
+    const a = await billedPo(t, 10, 4);
+    const base = `/api/companies/${t.company.id}/recurring-bills`;
+    const rec = await t.as.post(base, {
+      name: "Chairs monthly",
+      frequency: "monthly",
+      next_run_on: "2026-02-01",
+      template: {
+        vendor_name: "Acme Supplies",
+        line_items: [
+          {
+            description: "Chairs",
+            quantity: 4,
+            unit_price: 100,
+            vat_rate: 5,
+            purchase_order_line_id: a.lineId,
+          },
+        ],
+      },
+    });
+    expect(rec.status, rec.text).toBe(201);
+    const stored = async () => {
+      const r = await h.sql<{ template: { line_items: Array<Record<string, unknown>> } }>(
+        `SELECT template FROM recurring_bills WHERE id = $1`,
+        [rec.body.id]
+      );
+      return r[0].template.line_items[0];
+    };
+    expect(await stored()).not.toHaveProperty("purchase_order_line_id");
+    // A template saved before this change may still hold the link: the run strips it too.
+    await h.sql(
+      `UPDATE recurring_bills SET template = jsonb_set(template, '{line_items,0,purchase_order_line_id}', to_jsonb($2::text)) WHERE id = $1`,
+      [rec.body.id, a.lineId]
+    );
+    expect(await stored()).toHaveProperty("purchase_order_line_id");
+    const run = await t.as.post(`${base}/${rec.body.id}/run`, {});
+    expect(run.status, run.text).toBe(200);
+    expect(run.body.created).toBe(true);
+    const links = await h.sql<{ n: string }>(
+      `SELECT count(*)::text AS n FROM bill_line_items WHERE bill_id = $1 AND purchase_order_line_id IS NOT NULL`,
+      [run.body.bill.id]
+    );
+    expect(Number(links[0].n)).toBe(0);
+    expect(await billed(a.lineId)).toBe(4);
+  });
+
+  it("T-707: a live bill with an unlinked line keeps its stored quantity (convert does not free it)", async () => {
+    const t = await h.createTenant();
+    const a = await billedPo(t);
+    // Pre-fix edit lost the link on the live bill's line; quantity_billed is still correct (10).
+    await h.sql(`UPDATE bill_line_items SET purchase_order_line_id = NULL WHERE bill_id = $1`, [
+      a.billId,
+    ]);
+    expect(await billed(a.lineId)).toBe(10);
+    const again = await t.as.post(`/api/purchase-orders/${a.poId}/convert-to-bill`, {});
+    expect(again.status, again.text).toBe(409);
+    expect(again.body.code).toBe("PO_NOTHING_TO_BILL");
+    expect(await billed(a.lineId)).toBe(10);
+  });
 });
