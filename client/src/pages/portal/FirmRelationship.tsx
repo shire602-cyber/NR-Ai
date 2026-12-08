@@ -8,10 +8,12 @@
 import { SettingsLayout } from "@/components/layout/SettingsLayout";
 import { useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CheckCircle2, FileSignature, Loader2, Upload, XCircle } from "lucide-react";
+import { Building2, CheckCircle2, FileSignature, Loader2, Upload, XCircle } from "lucide-react";
 import { T } from "@/components/layout/T";
 import { PageHeader } from "@/components/ui/page-header";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { EmptyState } from "@/components/ui/empty-state";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -111,8 +113,47 @@ function StatusPill({ status }: { status: string }) {
 }
 
 export default function FirmRelationship() {
-  const { companyId, company } = useDefaultCompany();
+  const { companyId, company, isLoading: isCompanyLoading } = useDefaultCompany();
   const { t } = useTranslation();
+
+  const invitationsQuery = useQuery<InvitationsPayload>({ queryKey: ["/api/firm-invitations"] });
+  const linksQuery = useQuery<{ links: FirmLink[] }>({
+    queryKey: ["/api/companies", companyId, "firm-links"],
+    enabled: Boolean(companyId),
+    retry: false,
+  });
+  const lettersQuery = useQuery<{ letters: EngagementLetter[] }>({
+    queryKey: ["/api/companies", companyId, "engagement-letters"],
+    enabled: Boolean(companyId),
+    retry: false,
+  });
+  const requestsQuery = useQuery<{ requests: DocumentRequest[] }>({
+    queryKey: ["/api/companies", companyId, "firm-requests"],
+    enabled: Boolean(companyId),
+    retry: false,
+  });
+
+  const invitations = invitationsQuery.data?.invitations ?? [];
+  const ownedCompanies = invitationsQuery.data?.ownedCompanies ?? [];
+  const links = linksQuery.data?.links ?? [];
+  const linksError = companyId ? linksQuery.error : null;
+  const letters = lettersQuery.data?.letters ?? [];
+  const requests = requestsQuery.data?.requests ?? [];
+
+  const hasInvitations = invitations.length > 0;
+  const hasFirmLinks = links.length > 0;
+  const hasActiveFirm = links.some((link) => link.status === "active");
+  const showFirmAccess = Boolean(companyId && (hasFirmLinks || linksError));
+  const showEngagementLetters = Boolean(companyId && (hasActiveFirm || letters.length > 0));
+  const showDocumentRequests = Boolean(companyId && (hasActiveFirm || requests.length > 0));
+  const hasAnySection =
+    hasInvitations || showFirmAccess || showEngagementLetters || showDocumentRequests;
+  const isLoading =
+    isCompanyLoading ||
+    invitationsQuery.isLoading ||
+    (Boolean(companyId) &&
+      (linksQuery.isLoading || lettersQuery.isLoading || requestsQuery.isLoading));
+
   return (
     <SettingsLayout>
       <div className="space-y-6">
@@ -121,25 +162,62 @@ export default function FirmRelationship() {
           title={<T k="portal.firmRelationshipTitle" />}
           description={<T k="portal.firmRelationshipSubtitle" />}
         />
-        <InvitationsCard />
-        {companyId ? (
+        {!hasAnySection && isLoading ? (
+          <Card data-testid="card-firm-relationship-loading">
+            <CardContent className="p-card">
+              <Skeleton className="h-24 w-full" />
+            </CardContent>
+          </Card>
+        ) : !hasAnySection ? (
+          <Card data-testid="card-firm-relationship-empty">
+            <CardContent className="p-0">
+              <EmptyState
+                size="md"
+                headingLevel="h2"
+                icon={Building2}
+                title={t["portal.noFirmRelationshipTitle"]}
+                description={t["portal.noFirmRelationshipBody"]}
+                testId="empty-firm-relationship"
+              />
+            </CardContent>
+          </Card>
+        ) : (
           <>
-            <FirmAccessCard companyId={companyId} companyName={company?.name ?? ""} />
-            <EngagementLettersCard companyId={companyId} />
-            <RequestListCard companyId={companyId} />
+            {hasInvitations ? (
+              <InvitationsCard invitations={invitations} owned={ownedCompanies} />
+            ) : null}
+            {companyId && showFirmAccess ? (
+              <FirmAccessCard
+                companyId={companyId}
+                companyName={company?.name ?? ""}
+                links={links}
+                error={linksError}
+              />
+            ) : null}
+            {companyId && showEngagementLetters ? (
+              <EngagementLettersCard companyId={companyId} letters={letters} />
+            ) : null}
+            {companyId && showDocumentRequests ? (
+              <RequestListCard companyId={companyId} requests={requests} />
+            ) : null}
           </>
-        ) : null}
+        )}
       </div>
     </SettingsLayout>
   );
 }
 
-function InvitationsCard() {
+function InvitationsCard({
+  invitations,
+  owned,
+}: {
+  invitations: Invitation[];
+  owned: InvitationsPayload["ownedCompanies"];
+}) {
   const { t } = useTranslation();
   const { toast } = useToast();
   const qc = useQueryClient();
   const [chosen, setChosen] = useState<Record<string, string>>({});
-  const { data } = useQuery<InvitationsPayload>({ queryKey: ["/api/firm-invitations"] });
   const invalidate = () => {
     qc.invalidateQueries({ queryKey: ["/api/firm-invitations"] });
     qc.invalidateQueries({ queryKey: ["/api/companies"] });
@@ -163,8 +241,6 @@ function InvitationsCard() {
     onError: (e: Error) =>
       toast({ title: t["portal.actionFailed"], description: e.message, variant: "destructive" }),
   });
-  const invitations = data?.invitations ?? [];
-  const owned = data?.ownedCompanies ?? [];
 
   return (
     <Card data-testid="card-firm-invitations">
@@ -174,98 +250,101 @@ function InvitationsCard() {
         </CardTitle>
       </CardHeader>
       <CardContent className="space-y-3">
-        {invitations.length === 0 ? (
-          <p className="text-sm text-muted-foreground">
-            <T k="portal.noFirmInvitations" />
-          </p>
-        ) : (
-          invitations.map((inv) => {
-            const target = chosen[inv.id] ?? owned[0]?.id ?? "";
-            const companyFieldId = `firm-invitation-company-${inv.id}`;
-            return (
-              <div
-                key={inv.id}
-                className="flex flex-col gap-3 rounded-md border p-3 sm:flex-row sm:items-end sm:justify-between"
-                data-testid={`row-firm-invitation-${inv.id}`}
-              >
-                <div className="min-w-0 space-y-1">
-                  <p className="font-medium [overflow-wrap:anywhere]">
-                    <bdi translate="no">{inv.firmName}</bdi>
+        {invitations.map((inv) => {
+          const target = chosen[inv.id] ?? owned[0]?.id ?? "";
+          const companyFieldId = `firm-invitation-company-${inv.id}`;
+          return (
+            <div
+              key={inv.id}
+              className="flex flex-col gap-3 rounded-md border p-3 sm:flex-row sm:items-end sm:justify-between"
+              data-testid={`row-firm-invitation-${inv.id}`}
+            >
+              <div className="min-w-0 space-y-1">
+                <p className="font-medium [overflow-wrap:anywhere]">
+                  <bdi translate="no">{inv.firmName}</bdi>
+                </p>
+                {inv.message ? (
+                  <p
+                    className="text-sm text-muted-foreground [overflow-wrap:anywhere]"
+                    dir="auto"
+                    translate="no"
+                  >
+                    {inv.message}
                   </p>
-                  {inv.message ? (
-                    <p
-                      className="text-sm text-muted-foreground [overflow-wrap:anywhere]"
-                      dir="auto"
-                      translate="no"
-                    >
-                      {inv.message}
-                    </p>
-                  ) : null}
-                </div>
-                <div className="flex flex-wrap items-end gap-2">
-                  {owned.length > 0 ? (
-                    <div className="min-w-0 basis-full space-y-1 sm:basis-auto">
-                      <Label htmlFor={companyFieldId} className="text-xs">
-                        <T k="portal.firmInvitationCompany" />
-                      </Label>
-                      <Select
-                        value={target}
-                        onValueChange={(v) => setChosen((c) => ({ ...c, [inv.id]: v }))}
-                      >
-                        <SelectTrigger id={companyFieldId} className="w-full sm:w-56">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {owned.map((c) => (
-                            <SelectItem key={c.id} value={c.id}>
-                              <bdi translate="no">{c.name}</bdi>
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    </div>
-                  ) : (
-                    <p className="text-xs text-muted-foreground">
-                      <T k="portal.firmInvitationOwnerOnly" />
-                    </p>
-                  )}
-                  <Button
-                    size="sm"
-                    disabled={!target || accept.isPending}
-                    onClick={() => accept.mutate({ linkId: inv.id, companyId: target })}
-                    data-testid={`button-accept-invitation-${inv.id}`}
-                  >
-                    <CheckCircle2 className="me-1 h-4 w-4" />
-                    <T k="portal.accept" />
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={decline.isPending}
-                    onClick={() => decline.mutate(inv.id)}
-                    data-testid={`button-decline-invitation-${inv.id}`}
-                  >
-                    <XCircle className="me-1 h-4 w-4" />
-                    <T k="portal.decline" />
-                  </Button>
-                </div>
+                ) : null}
               </div>
-            );
-          })
-        )}
+              <div className="flex flex-wrap items-end gap-2">
+                {owned.length > 0 ? (
+                  <div className="min-w-0 basis-full space-y-1 sm:basis-auto">
+                    <Label htmlFor={companyFieldId} className="text-xs">
+                      <T k="portal.firmInvitationCompany" />
+                    </Label>
+                    <Select
+                      value={target}
+                      onValueChange={(v) => setChosen((c) => ({ ...c, [inv.id]: v }))}
+                    >
+                      <SelectTrigger id={companyFieldId} className="w-full sm:w-56">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {owned.map((c) => (
+                          <SelectItem key={c.id} value={c.id}>
+                            <bdi translate="no">{c.name}</bdi>
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                ) : (
+                  <p className="text-xs text-muted-foreground">
+                    <T k="portal.firmInvitationOwnerOnly" />
+                  </p>
+                )}
+                <Button
+                  size="sm"
+                  disabled={!target || accept.isPending}
+                  onClick={() => accept.mutate({ linkId: inv.id, companyId: target })}
+                  data-testid={`button-accept-invitation-${inv.id}`}
+                >
+                  <CheckCircle2 className="me-1 h-4 w-4" />
+                  <T k="portal.accept" />
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={decline.isPending}
+                  onClick={() => decline.mutate(inv.id)}
+                  data-testid={`button-decline-invitation-${inv.id}`}
+                >
+                  <XCircle className="me-1 h-4 w-4" />
+                  <T k="portal.decline" />
+                </Button>
+              </div>
+            </div>
+          );
+        })}
       </CardContent>
     </Card>
   );
 }
 
-function FirmAccessCard({ companyId, companyName }: { companyId: string; companyName: string }) {
+function FirmAccessCard({
+  companyId,
+  companyName,
+  links,
+  error,
+}: {
+  companyId: string;
+  companyName: string;
+  links: FirmLink[];
+  error: unknown;
+}) {
   const { t } = useTranslation();
   const { toast } = useToast();
   const qc = useQueryClient();
   const [reason, setReason] = useState("");
   const [revoking, setRevoking] = useState<FirmLink | null>(null);
   const key = ["/api/companies", companyId, "firm-links"];
-  const { data, error } = useQuery<{ links: FirmLink[] }>({ queryKey: key, retry: false });
   const revoke = useMutation({
     mutationFn: (linkId: string) =>
       apiRequest("POST", `/api/companies/${companyId}/firm-links/${linkId}/revoke`, {
@@ -280,7 +359,6 @@ function FirmAccessCard({ companyId, companyName }: { companyId: string; company
     onError: (e: Error) =>
       toast({ title: t["portal.actionFailed"], description: e.message, variant: "destructive" }),
   });
-  const links = data?.links ?? [];
 
   return (
     <Card data-testid="card-firm-access">
@@ -328,10 +406,6 @@ function FirmAccessCard({ companyId, companyName }: { companyId: string; company
           <p className="text-sm text-muted-foreground">
             <T k="portal.firmAccessOwnerOnly" />
           </p>
-        ) : links.length === 0 ? (
-          <p className="text-sm text-muted-foreground">
-            <T k="portal.noFirmAccess" />
-          </p>
         ) : (
           links.map((link) => (
             <div
@@ -365,13 +439,18 @@ function FirmAccessCard({ companyId, companyName }: { companyId: string; company
   );
 }
 
-function EngagementLettersCard({ companyId }: { companyId: string }) {
+function EngagementLettersCard({
+  companyId,
+  letters,
+}: {
+  companyId: string;
+  letters: EngagementLetter[];
+}) {
   const { t } = useTranslation();
   const { toast } = useToast();
   const qc = useQueryClient();
   const [names, setNames] = useState<Record<string, string>>({});
   const key = ["/api/companies", companyId, "engagement-letters"];
-  const { data } = useQuery<{ letters: EngagementLetter[] }>({ queryKey: key, retry: false });
   const respond = useMutation({
     mutationFn: (input: { letterId: string; decision: "accept" | "decline"; typedName?: string }) =>
       apiRequest(
@@ -388,7 +467,6 @@ function EngagementLettersCard({ companyId }: { companyId: string }) {
     onError: (e: Error) =>
       toast({ title: t["portal.actionFailed"], description: e.message, variant: "destructive" }),
   });
-  const letters = data?.letters ?? [];
 
   return (
     <Card data-testid="card-engagement-letters">
@@ -505,15 +583,19 @@ function EngagementLettersCard({ companyId }: { companyId: string }) {
   );
 }
 
-function RequestListCard({ companyId }: { companyId: string }) {
+function RequestListCard({
+  companyId,
+  requests,
+}: {
+  companyId: string;
+  requests: DocumentRequest[];
+}) {
   const { t, locale } = useTranslation();
   const { toast } = useToast();
   const qc = useQueryClient();
   const inputs = useRef<Record<string, HTMLInputElement | null>>({});
   const [busy, setBusy] = useState<string | null>(null);
   const key = ["/api/companies", companyId, "firm-requests"];
-  const { data } = useQuery<{ requests: DocumentRequest[] }>({ queryKey: key, retry: false });
-  const requests = data?.requests ?? [];
 
   const upload = async (requestId: string, file: File) => {
     setBusy(requestId);
