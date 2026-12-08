@@ -76,10 +76,10 @@ const toDraft = (a: StoredAdjustment): DraftRow => ({
 });
 
 // The server accepts 0 (zCtAmount), so a stored zero-amount row must not block the return.
-const isPositiveAmount = (amount: string) => AMOUNT_PATTERN.test(amount.trim());
+const isValidAmount = (amount: string) => AMOUNT_PATTERN.test(amount.trim());
 
 const isValid = (row: DraftRow) =>
-  CT_ADJUSTMENT_CATEGORY_KEYS.includes(row.category as never) && isPositiveAmount(row.amount);
+  CT_ADJUSTMENT_CATEGORY_KEYS.includes(row.category as never) && isValidAmount(row.amount);
 
 const signature = (rows: DraftRow[]) => JSON.stringify(rows.map(toBody));
 
@@ -269,7 +269,7 @@ export function CtAdjustmentsEditor({
                 value={row.amount}
                 disabled={locked}
                 {...write}
-                aria-invalid={!isPositiveAmount(row.amount)}
+                aria-invalid={!isValidAmount(row.amount)}
                 onChange={(event) => update(row.id, { amount: event.target.value })}
               />
             </div>

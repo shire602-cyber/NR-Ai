@@ -448,6 +448,26 @@ describe("T-566 CT SBR election and adjustments", () => {
     expect(calls.filter((c) => c.url.includes("sbrElected=true"))).toHaveLength(0);
   });
 
+  it("sends no preview request when the period changes after electing", async () => {
+    await calculatePreview();
+    await act(async () => byTestId("ct-preview-sbr-switch").click());
+    await vi.waitFor(() =>
+      expect(calls.filter((c) => c.url.includes("sbrElected=true")).length).toBe(1)
+    );
+    await flush();
+    calls.length = 0;
+    await act(async () =>
+      (document.querySelector("#workpaperPeriodEnd") as HTMLButtonElement).click()
+    );
+    const day = [...document.querySelectorAll('.rdp button[name="day"]')].find(
+      (b) => b.getAttribute("aria-selected") !== "true" && !(b as HTMLButtonElement).disabled
+    ) as HTMLButtonElement;
+    await act(async () => day.click());
+    await flush();
+    await flush();
+    expect(calls.filter((c) => c.url.includes("/corporate-tax/calculate"))).toHaveLength(0);
+  });
+
   it("accepts a stored zero-amount manual adjustment (the server allows it)", async () => {
     const row = returnRow("draft");
     row.workpaper.adjustments = [{ ...MANUAL_ROW, amount: 0 }];

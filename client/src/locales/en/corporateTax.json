@@ -135,7 +135,7 @@
   "corporateTax.adjRecomputed": "Return recomputed",
   "corporateTax.adjSaveFailed": "Could not save the adjustments.",
   "corporateTax.adjRecomputeFailed": "Could not recompute the return.",
-  "corporateTax.adjInvalid": "Each adjustment needs a category and an amount greater than zero with at most two decimals.",
+  "corporateTax.adjInvalid": "Each adjustment needs a category and an amount with at most two decimals.",
   "corporateTax.adjEmpty": "No manual adjustments.",
   "corporateTax.adjLedgerTitle": "From the books (read-only)",
   "corporateTax.adjLedgerHint": "These come from tagged accounts and journal lines. Pull the workpaper from the books to refresh them.",

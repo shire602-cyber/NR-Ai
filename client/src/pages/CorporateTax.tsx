@@ -500,7 +500,14 @@ export default function CorporateTax() {
   }, [settledDeductions]);
   // T-566: toggling the election asks the server for the figures with and without relief.
   const lastSbr = useRef(sbrElected);
+  const sbrKeyRef = useRef(periodKey);
   useEffect(() => {
+    // A company/period change resets the election without the user pressing Calculate.
+    if (sbrKeyRef.current !== periodKey) {
+      sbrKeyRef.current = periodKey;
+      lastSbr.current = sbrElected;
+      return;
+    }
     if (lastSbr.current === sbrElected) return;
     lastSbr.current = sbrElected;
     if (hadCalculation.current && companyId && !hasManualWorkpaper) {
