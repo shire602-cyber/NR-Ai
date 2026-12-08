@@ -169,11 +169,7 @@ export function LeaveTab({ companyId }: { companyId: string }) {
             <CardTitle>{tx("hr.leaveRequests")}</CardTitle>
             <CardDescription>{tx("hr.leaveHint")}</CardDescription>
           </div>
-          <Button
-            onClick={() => setCreateOpen(true)}
-            disabled={readOnly}
-            data-testid="button-new-leave-request"
-          >
+          <Button onClick={() => setCreateOpen(true)} data-testid="button-new-leave-request">
             <Plus className="me-2 h-4 w-4" aria-hidden />
             {tx("hr.newLeaveRequest")}
           </Button>
