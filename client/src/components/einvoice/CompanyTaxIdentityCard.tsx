@@ -3,7 +3,7 @@
  * seller ID type and number, structured address, Arabic legal name and address. Saves through
  * PUT /api/companies/:id/einvoicing/identity (validated on the server).
  */
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Save } from "lucide-react";
 import { SectionCard } from "@/components/ui/section-card";
 import { StatusBadge } from "@/components/ui/status-badge";
@@ -56,12 +56,22 @@ function hiddenKeys(groups: IdentityGroup[] | undefined): (keyof TaxIdentityForm
   return ALL_KEYS.filter((k) => !visible.has(k));
 }
 
+/** Raw company columns for the hidden fields (the identity view falls back, e.g. street to business address). */
+export interface RawCompanyIdentityFields {
+  legalName: string | null;
+  addressStreet: string | null;
+  addressCity: string | null;
+}
+
 export function CompanyTaxIdentityCard({
   companyId,
   groups,
+  rawCompany,
 }: {
   companyId: string;
   groups?: IdentityGroup[];
+  /** Raw columns of the company (from the page's company query); used for hidden fields. */
+  rawCompany?: RawCompanyIdentityFields;
 }) {
   const { t } = useTranslation();
   const { toast } = useToast();
@@ -70,6 +80,7 @@ export function CompanyTaxIdentityCard({
   const save = useSaveTaxIdentity(companyId);
   const [form, setForm] = useState<TaxIdentityForm>(() => formFromIdentity(undefined));
   const [dirty, setDirty] = useState(false);
+  const touched = useRef<Set<keyof TaxIdentityForm>>(new Set());
   const [errors, setErrors] = useState<Partial<Record<keyof TaxIdentityForm, string>>>({});
 
   useEffect(() => {
@@ -116,15 +127,27 @@ export function CompanyTaxIdentityCard({
         onSubmit={(e) => {
           e.preventDefault();
           setErrors({});
-          // Hidden fields are edited in the main company form: take their values from the latest
-          // server view (not the dirty-frozen local state) so that form's saves are never reverted.
+          // Only keys the user touched here come from local state. Every other key (visible or
+          // hidden, edited in the main company form) comes from fresh server data, so a stale card
+          // never reverts another form's save. Hidden street/legal name/city use the raw company
+          // columns: the identity view falls back (street to business address) and a save would
+          // otherwise copy that fallback into the column.
           const hiddenNow = hiddenKeys(groups);
           const latest = identity.data ? formFromIdentity(identity.data) : form;
-          const submitted = { ...form };
-          for (const k of hiddenNow) submitted[k] = latest[k];
+          const submitted = { ...latest };
+          for (const k of ALL_KEYS)
+            if (touched.current.has(k) && !hiddenNow.includes(k)) submitted[k] = form[k];
+          if (rawCompany) {
+            if (hiddenNow.includes("legalName")) submitted.legalName = rawCompany.legalName ?? "";
+            if (hiddenNow.includes("addressStreet"))
+              submitted.addressStreet = rawCompany.addressStreet ?? "";
+            if (hiddenNow.includes("addressCity"))
+              submitted.addressCity = rawCompany.addressCity ?? "";
+          }
           save.mutate(bodyFromForm(submitted, ALL_KEYS), {
             onSuccess: () => {
               setDirty(false);
+              touched.current.clear();
               toast({ title: t["einvoicing.taxId.saved"] });
             },
             onError: (err) => {
@@ -147,6 +170,7 @@ export function CompanyTaxIdentityCard({
           errors={errors}
           onChange={(patch) => {
             setDirty(true);
+            for (const k of Object.keys(patch)) touched.current.add(k as keyof TaxIdentityForm);
             setForm((f) => ({ ...f, ...patch }));
           }}
         />

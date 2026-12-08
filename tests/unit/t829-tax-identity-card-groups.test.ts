@@ -97,7 +97,7 @@ async function flush() {
   }
 }
 
-async function mountCard(groups?: readonly string[]) {
+async function mountCard(groups?: readonly string[], rawCompany?: unknown) {
   const { queryClient } = await import("../../client/src/lib/queryClient");
   queryClient.clear();
   const { CompanyTaxIdentityCard } =
@@ -107,7 +107,11 @@ async function mountCard(groups?: readonly string[]) {
       createElement(
         QueryClientProvider,
         { client: queryClient },
-        createElement(CompanyTaxIdentityCard, { companyId: "c-1", groups: groups as never })
+        createElement(CompanyTaxIdentityCard, {
+          companyId: "c-1",
+          groups: groups as never,
+          rawCompany: rawCompany as never,
+        })
       )
     );
   });
@@ -139,7 +143,12 @@ describe("T-829 company tax identity card groups", () => {
   });
 
   it("PUTs all 13 keys, hidden ones from fresh identity data while dirty", async () => {
-    const queryClient = await mountCard(GROUPS);
+    const raw = {
+      legalName: "Pearl Trading FZE",
+      addressStreet: "Tower 9",
+      addressCity: "Abu Dhabi",
+    };
+    const queryClient = await mountCard(GROUPS, raw);
     const tin = $("tin") as HTMLInputElement;
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
     await act(async () => {
@@ -171,5 +180,55 @@ describe("T-829 company tax identity card groups", () => {
     expect(body.addressStreet).toBe("Tower 9");
     expect(body.addressCity).toBe("Abu Dhabi");
     expect(body.emirate).toBe("dubai");
+  });
+
+  it("sends the raw NULL street, not the business-address fallback of the identity view", async () => {
+    await mountCard(GROUPS, {
+      legalName: "Pearl Trading LLC",
+      addressStreet: null,
+      addressCity: "Dubai",
+    });
+    const tin = $("tin") as HTMLInputElement;
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    await act(async () => {
+      setter.call(tin, "1009999999");
+      tin.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      container
+        .querySelector("form")!
+        .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    await flush();
+    expect(puts).toHaveLength(1);
+    expect(Object.keys(puts[0])).toHaveLength(13);
+    expect(puts[0].addressStreet).toBeNull();
+  });
+
+  it("keeps an emirate saved elsewhere: untouched keys come from fresh data", async () => {
+    const queryClient = await mountCard(GROUPS, {
+      legalName: "Pearl Trading LLC",
+      addressStreet: "Office 1",
+      addressCity: "Dubai",
+    });
+    const tin = $("tin") as HTMLInputElement;
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    await act(async () => {
+      setter.call(tin, "1009999999");
+      tin.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const { taxIdentityKey } = await import("../../client/src/components/einvoice/tax-identity");
+    await act(async () => {
+      queryClient.setQueryData(taxIdentityKey("c-1"), { ...IDENTITY, emirate: "sharjah" });
+    });
+    await flush();
+    await act(async () => {
+      container
+        .querySelector("form")!
+        .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    await flush();
+    expect(puts[0].emirate).toBe("sharjah");
+    expect(puts[0].einvoiceTin).toBe("1009999999");
   });
 });
