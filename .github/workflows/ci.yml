@@ -414,7 +414,8 @@ jobs:
   e2e-flows-books:
     name: Browser E2E · books pages (flows part 1/2)
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    # successful runs take 17-20 min; 25 timed out under load
+    timeout-minutes: 35
 
     services:
       postgres:
