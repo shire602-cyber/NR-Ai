@@ -400,6 +400,11 @@ describe("[WQ2 8.2] bill editor capture", () => {
     expect((page.querySelector('[name="bill_number"]') as HTMLInputElement).value).toBe("GOS-7781");
     expect(byTestId("capture-confidence-total")?.dataset.band).toBe("low");
     expect(byTestId("field-confidence-billDate")?.dataset.band).toBe("review");
+    // High-confidence fields carry no badge, in the list or beside the form field.
+    expect(byTestId("capture-confidence-supplier")).toBeNull();
+    expect(byTestId("field-confidence-supplier")).toBeNull();
+    expect(byTestId("bill-capture-all-clear")).toBeNull();
+    expect(byTestId("bill-capture-review-list")).not.toBeNull();
     expect(byTestId("bill-capture-result")?.textContent).toMatch(/found by TRN/);
     expect(byTestId("bill-capture-result")?.textContent).toMatch(/do not add up/);
     // Two lines came back, so the editor shows line items (Summary needs one line).
@@ -427,6 +432,42 @@ describe("[WQ2 8.2] bill editor capture", () => {
       /^data:application\/pdf;base64,/
     );
   });
+
+  it.each([
+    ["no checks", [], true],
+    ["a TRN_INVALID check", ["TRN_INVALID"], false],
+  ])(
+    "an all-High capture with %s: all-clear shown only when nothing needs a look",
+    async (_n, checks, clear) => {
+      const allHigh: BillCaptureResult = {
+        ...capture,
+        confidence: Object.fromEntries(
+          Object.keys(capture.confidence).map((k) => [k, "high"])
+        ) as BillCaptureResult["confidence"],
+        checks,
+      };
+      setFixtures({
+        [`${C}/bills/summary`]: null,
+        [`${C}/bills/aging`]: null,
+        [`${C}/vendors`]: [VENDOR],
+        "/api/ocr/status": { aiConfigured: true },
+      });
+      setResponse(`${C}/bills/capture`, allHigh);
+      const { default: BillPay } = await import("../../client/src/pages/BillPay");
+      await renderAt(BillPay, "/bill-pay/new");
+      await flushUntil(() => !!byTestId("bill-capture-panel"));
+      await dropFile(
+        byTestId("bill-capture-input") as HTMLInputElement,
+        new File(["%PDF-1.4 test"], "gos.pdf", { type: "application/pdf" })
+      );
+      await flushUntil(() => !!byTestId("bill-capture-result"));
+
+      expect(byTestId("bill-capture-review-list")).toBeNull();
+      expect(!!byTestId("bill-capture-all-clear")).toBe(clear);
+      expect(byTestId("capture-confidence-total")).toBeNull();
+      expect(byTestId("field-confidence-total")).toBeNull();
+    }
+  );
 
   it("the supplier type-ahead links the supplier record; Summary mode enters one amount", async () => {
     setFixtures({

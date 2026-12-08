@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { FileText, Loader2, RefreshCw, ScanText, Sparkles, X } from "lucide-react";
+import { CheckCircle, FileText, Loader2, RefreshCw, ScanText, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { FileDrop } from "@/components/ui/file-drop";
@@ -179,6 +179,9 @@ export function BillCapturePanel({
 
   const fieldLabel = (f: BillCaptureField) => t[`purchases.capture.field.${f}`];
   const hasDocument = !!file || !!storedAttachment;
+  const fieldsToCheck = result
+    ? BILL_CAPTURE_FIELDS.filter((f) => result.confidence[f] !== "high")
+    : [];
 
   return (
     <section
@@ -192,9 +195,11 @@ export function BillCapturePanel({
           <h2 id="bill-capture-title" className="text-h3 font-semibold text-foreground">
             {t["purchases.capture.title"]}
           </h2>
-          <p className="text-sm text-muted-foreground">
-            {aiAvailable ? t["purchases.capture.hint"] : t["purchases.capture.hintOff"]}
-          </p>
+          {(!result || reading) && (
+            <p className="text-sm text-muted-foreground">
+              {aiAvailable ? t["purchases.capture.hint"] : t["purchases.capture.hintOff"]}
+            </p>
+          )}
         </div>
       </div>
 
@@ -272,10 +277,6 @@ export function BillCapturePanel({
 
       {result && !reading && (
         <div className="space-y-3" data-testid="bill-capture-result">
-          <p className="flex items-center gap-2 text-sm font-medium text-foreground">
-            <Sparkles className="h-4 w-4 text-primary" aria-hidden />
-            {t["purchases.capture.filled"]}
-          </p>
           <p className="text-sm text-muted-foreground" dir="auto">
             {result.supplierMatch === "trn"
               ? formatMessage(t["purchases.capture.matchTrn"], { name: result.draft.vendor_name })
@@ -287,14 +288,38 @@ export function BillCapturePanel({
                     name: result.draft.vendor_name || "—",
                   })}
           </p>
-          <ul className="divide-y rounded-lg border text-sm">
-            {BILL_CAPTURE_FIELDS.map((f) => (
-              <li key={f} className="flex items-center justify-between gap-3 px-3 py-2">
-                <span className="text-muted-foreground">{fieldLabel(f)}</span>
-                <ConfidenceBadge band={result.confidence[f]} testId={`capture-confidence-${f}`} />
-              </li>
-            ))}
-          </ul>
+          {fieldsToCheck.length > 0 ? (
+            <div className="space-y-1.5" data-testid="bill-capture-review-list">
+              <h3
+                id="bill-capture-please-check"
+                className="text-xs font-medium text-muted-foreground"
+              >
+                {t["purchases.capture.pleaseCheck"]}
+              </h3>
+              <ul
+                aria-labelledby="bill-capture-please-check"
+                className="divide-y rounded-lg border text-sm"
+              >
+                {fieldsToCheck.map((f) => (
+                  <li key={f} className="flex items-center justify-between gap-3 px-3 py-2">
+                    <span className="text-muted-foreground">{fieldLabel(f)}</span>
+                    <ConfidenceBadge
+                      band={result.confidence[f]}
+                      testId={`capture-confidence-${f}`}
+                    />
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : result.checks.length === 0 && !error ? (
+            <p
+              className="flex items-center gap-2 text-sm font-medium text-success-subtle-foreground"
+              data-testid="bill-capture-all-clear"
+            >
+              <CheckCircle className="h-4 w-4 shrink-0" aria-hidden />
+              {t["purchases.capture.allClear"]}
+            </p>
+          ) : null}
           {result.checks.length > 0 && (
             <ul className="list-disc space-y-1 ps-5 text-sm text-warning-subtle-foreground">
               {result.checks.map((c) => (
