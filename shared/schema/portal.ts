@@ -310,7 +310,7 @@ export const paymentGatewayEvents = pgTable(
     // T-791: the needs-review list (listPaymentsNeedingReview) only reads outcome = 'needs_review'.
     needsReviewIdx: index("payment_gateway_events_needs_review_idx")
       .on(table.paymentLinkId)
-      .where(sql`${table.outcome} = 'needs_review'`),
+      .where(sql`outcome = 'needs_review'`),
   })
 );
 export type PaymentGatewayEvent = typeof paymentGatewayEvents.$inferSelect;
