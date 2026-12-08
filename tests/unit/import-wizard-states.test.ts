@@ -149,15 +149,15 @@ const baseJob = {
 };
 
 describe("import wizard states", () => {
-  it("shows empty history and a choose-file hint (en)", async () => {
+  it("hides empty history and shows a choose-file hint (en)", async () => {
     await mount("en");
-    expect(q("text-import-history-empty")).not.toBeNull();
+    expect(q("text-import-history-empty")).toBeNull();
     expect(q("text-import-choose-file")).not.toBeNull();
   });
 
-  it("shows empty history in Arabic with no English copy", async () => {
+  it("hides empty history in Arabic with no English copy", async () => {
     await mount("ar");
-    expect(q("text-import-history-empty")!.textContent).toContain("لا توجد عمليات استيراد");
+    expect(q("text-import-history-empty")).toBeNull();
     expect(q("text-import-choose-file")!.textContent).toContain("اختر ملف CSV");
   });
 
