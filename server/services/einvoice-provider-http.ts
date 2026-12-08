@@ -135,11 +135,20 @@ export interface AspMapping {
     uuidField?: string;
     reasonField?: string;
     extra?: Record<string, string>;
+    /**
+     * Header carrying the stable per-document idempotency key (the document uuid), so an
+     * ambiguous retry cannot create a second document at an ASP that honours it (T-790).
+     * Default "Idempotency-Key"; null turns it off.
+     */
+    idempotencyHeader?: string | null;
   };
   /** Dotted paths tried in order. */
   response: {
     id: string[];
     status: string[];
+    /** Where a status body echoes the invoice number / uuid (T-790 verifyDocument identity check). */
+    invoiceNumber?: string[];
+    uuid?: string[];
     message: string[];
     reasons: string[];
     reasonCode: string[];
@@ -172,6 +181,8 @@ export const DEFAULT_ASP_MAPPING: AspMapping = {
   response: {
     id: ["id", "documentId", "messageId", "data.id"],
     status: ["status", "event", "data.status"],
+    invoiceNumber: ["invoiceNumber", "number", "data.invoiceNumber"],
+    uuid: ["uuid", "data.uuid"],
     message: ["message", "detail", "error", "data.message"],
     reasons: ["errors", "validationErrors", "data.errors"],
     reasonCode: ["code", "ruleId", "id"],
@@ -307,20 +318,24 @@ export class HttpEInvoiceProvider implements EInvoiceProvider {
   private async request(
     ep: Endpoint,
     vars: Record<string, string>,
-    body?: { json?: unknown; xml?: string }
+    body?: { json?: unknown; xml?: string },
+    extraHeaders?: Record<string, string>
   ): Promise<{ ok: boolean; status: number; json: unknown; text: string }> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.cfg.timeoutMs);
     try {
       const res = await this.fetchImpl(this.url(ep, vars), {
         method: ep.method,
-        headers: this.headers(
-          body?.xml !== undefined
-            ? "application/xml"
-            : body?.json !== undefined
-              ? "application/json"
-              : null
-        ),
+        headers: {
+          ...this.headers(
+            body?.xml !== undefined
+              ? "application/xml"
+              : body?.json !== undefined
+                ? "application/json"
+                : null
+          ),
+          ...extraHeaders,
+        },
         body: body?.xml ?? (body?.json === undefined ? undefined : JSON.stringify(body.json)),
         signal: controller.signal,
       });
@@ -386,7 +401,14 @@ export class HttpEInvoiceProvider implements EInvoiceProvider {
 
     let r;
     try {
-      r = await this.request(this.mapping.endpoints.submit, { id: submission.uuid }, body);
+      const idempotencyHeader =
+        rq.idempotencyHeader === undefined ? "Idempotency-Key" : rq.idempotencyHeader;
+      r = await this.request(
+        this.mapping.endpoints.submit,
+        { id: submission.uuid },
+        body,
+        idempotencyHeader && submission.uuid ? { [idempotencyHeader]: submission.uuid } : undefined
+      );
     } catch (err) {
       // Transport failure. Retryable — never report this as delivered.
       const msg = (err as Error)?.message ?? "unknown";
@@ -474,7 +496,10 @@ export class HttpEInvoiceProvider implements EInvoiceProvider {
    * (no fallback to the requested id) with a recognised status that is not a failure, rejection or
    * cancellation. A typo, an empty body or an unknown status proves nothing.
    */
-  async verifyDocument(providerMessageId: string): Promise<EInvoiceProviderResult | null> {
+  async verifyDocument(
+    providerMessageId: string,
+    expected?: { invoiceNumber?: string | null; uuid?: string | null }
+  ): Promise<EInvoiceProviderResult | null> {
     let r;
     try {
       r = await this.request(this.mapping.endpoints.status, { id: providerMessageId });
@@ -483,6 +508,13 @@ export class HttpEInvoiceProvider implements EInvoiceProvider {
     }
     if (!r.ok) return null;
     if (str(pick(r.json, this.mapping.response.id)) !== providerMessageId) return null;
+    // T-790: deployment-wide credentials mean the id may belong to another company's document.
+    // Where the body exposes the invoice number or uuid, it must be this document's.
+    const echoedNumber = str(pick(r.json, this.mapping.response.invoiceNumber));
+    if (expected?.invoiceNumber && echoedNumber && echoedNumber !== expected.invoiceNumber)
+      return null;
+    const echoedUuid = str(pick(r.json, this.mapping.response.uuid));
+    if (expected?.uuid && echoedUuid && echoedUuid !== expected.uuid) return null;
     const raw = pick(r.json, this.mapping.response.status);
     const key = String(raw ?? "")
       .trim()
