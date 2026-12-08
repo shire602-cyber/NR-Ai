@@ -1729,7 +1729,7 @@ export const reportCatalog: ReportCatalogItem[] = [
     comparison: "As of date",
     automation: "Exposure flags",
     decisionQuestion: "How much currency exposure moved profit or balances?",
-    href: "/exchange-rates",
+    href: "/exchange-rates?tab=revaluation",
     commandIcon: "wallet",
     commandKeywords: "reports foreign currency exchange gains losses",
   },

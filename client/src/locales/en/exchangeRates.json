@@ -136,5 +136,9 @@
   "exchangeRates.historyLoadFailedBody": "Check your connection and try again.",
   "exchangeRates.historyRefreshFailedTitle": "Could not refresh revaluation history",
   "exchangeRates.historyRefreshFailedBody": "Showing the last history that loaded. It may be out of date.",
-  "exchangeRates.historyRefreshPausedBody": "Showing the last history that loaded. Refresh will resume automatically."
+  "exchangeRates.historyRefreshPausedBody": "Showing the last history that loaded. Refresh will resume automatically.",
+  "exchangeRates.tabRates": "Rates",
+  "exchangeRates.tabGainsRevaluation": "Gains and revaluation",
+  "exchangeRates.showConverter": "Open converter",
+  "exchangeRates.hideConverter": "Hide converter"
 }

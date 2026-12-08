@@ -489,7 +489,7 @@ export async function getCloseChecklist(
           ? `${revaluations} revaluation entr${revaluations === 1 ? "y" : "ies"} posted`
           : `${fxAccounts} account(s) hold foreign-currency balances; run the revaluation`,
     requiresSignOff: true,
-    actionHref: "/exchange-rates",
+    actionHref: "/exchange-rates?tab=revaluation",
     actionEndpoint: "POST /api/companies/:companyId/exchange-rates/revalue",
   });
 
