@@ -106,6 +106,21 @@ async function fetchLivemode(key: string): Promise<boolean> {
   return livemode;
 }
 
+/**
+ * The connected Stripe account id (acct_...) from /v1/account, or null when the
+ * key cannot read it (a restricted key without that permission, a transient
+ * error): the bank account then keeps the integration+mode key (T-784).
+ */
+async function fetchAccountId(key: string): Promise<string | null> {
+  try {
+    const res = await stripeGet(key, "/account");
+    const id = (res.body as { id?: unknown })?.id;
+    return typeof id === "string" && /^acct_[A-Za-z0-9]+$/.test(id) ? id : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function verifyStripeKey(key: string): Promise<{ name: string; livemode: boolean }> {
   if (!/^(sk|rk)_(live|test)_[A-Za-z0-9]{8,}$/.test(key)) {
     throw new PlatformAuthError("Not a Stripe secret or restricted key");
@@ -129,8 +144,9 @@ interface BalanceTransaction {
 
 /**
  * The Stripe balance bank account of THIS integration and currency (T-655).
- * Keyed on the integration id and the Stripe mode, stored in the dedicated
- * bank_accounts.provider_account_key as `stripe:<integrationId>:<live|test>`
+ * Keyed on the integration id, the Stripe mode and (when /v1/account is
+ * readable, T-784) the connected Stripe account id, stored in the dedicated
+ * bank_accounts.provider_account_key as `stripe:<integrationId>:<live|test>[:<acct_id>]`
  * (T-743; never in the user-editable account_number), so a bank account the
  * user created and named "Stripe" is never adopted and test and live keys on
  * one integration row (a reconnect) get separate accounts. Tenant-scoped on
@@ -149,10 +165,15 @@ export async function stripeBankAccount(
   integrationId: string,
   currency: string,
   label: string,
-  livemode: boolean
+  livemode: boolean,
+  stripeAccountId: string | null = null
 ): Promise<string> {
   const legacyKey = `stripe:${integrationId}`;
-  const key = `${legacyKey}:${livemode ? "live" : "test"}`;
+  const modeKey = `${legacyKey}:${livemode ? "live" : "test"}`;
+  // T-784: when the connected Stripe account is known the key includes it, so
+  // reconnecting the integration to another Stripe account starts a new bank
+  // account. The first sync of an account adopts the mode-only key (below).
+  const key = stripeAccountId ? `${modeKey}:${stripeAccountId}` : modeKey;
   // Serialise concurrent creators (and the legacy rewrite) for the same integration + currency.
   await pq(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`${legacyKey}:${currency}`], tx);
   const found = await pq<{ id: string }>(
@@ -161,6 +182,17 @@ export async function stripeBankAccount(
     tx
   );
   if (found.rows[0]) return found.rows[0].id;
+  if (stripeAccountId) {
+    // Adopt the mode-only key once; a later different account finds it gone.
+    const modeKeyed = await pq<{ id: string }>(
+      `UPDATE bank_accounts SET provider_account_key = $1, updated_at = now()
+        WHERE company_id = $2 AND provider_account_key = $3 AND currency = $4
+        RETURNING id`,
+      [key, companyId, modeKey, currency],
+      tx
+    );
+    if (modeKeyed.rows[0]) return modeKeyed.rows[0].id;
+  }
   const legacyKeyed = await pq<{ id: string }>(
     `UPDATE bank_accounts SET provider_account_key = $1, updated_at = now()
       WHERE company_id = $2 AND provider_account_key = $3 AND currency = $4
@@ -350,12 +382,14 @@ interface RunEnv {
   key: string;
   label: string;
   livemode: boolean;
+  /** Connected Stripe account id, null when the key cannot read /account. */
+  stripeAccountId: string | null;
   state: { pages: number };
   counts: SyncCounts;
 }
 
 async function importOne(env: RunEnv, bt: BalanceTransaction): Promise<boolean> {
-  const { ctx, label, livemode } = env;
+  const { ctx, label, livemode, stripeAccountId } = env;
   const currency = bt.currency.toUpperCase();
   const date = new Date(bt.created * 1000);
   // Ecommerce row, bank account, bank line(s) and the link commit together
@@ -383,7 +417,8 @@ async function importOne(env: RunEnv, bt: BalanceTransaction): Promise<boolean> 
       ctx.integration.id,
       currency,
       label,
-      livemode
+      livemode,
+      stripeAccountId
     );
     const lineId = await insertBankLine(
       tx,
@@ -478,6 +513,7 @@ export async function syncStripePayouts(ctx: AdapterContext): Promise<SyncCounts
     label: ctx.integration.externalAccountName || "Stripe",
     // From Stripe itself, so test and live data never share a bank account.
     livemode: await fetchLivemode(key),
+    stripeAccountId: await fetchAccountId(key),
     state: { pages: 0 },
     counts,
   };
