@@ -58,6 +58,7 @@ export const NOTIFICATION_TITLE_TEMPLATES: readonly CopyTemplate[] = [
   T("notification.deadlineDue.title", "Deadline due[ {dueDate}]"),
   T("notification.taskDue.title", "Task due[ {dueDate}]"),
   T("notification.invoiceOverdue.title", "Invoice {number} is overdue"),
+  T("notification.dunningReminder.title", "Reminder {level} for invoice {number}"),
   T("notification.vatReturnDue.title", "VAT return due {dueDate}"),
   T("notification.newSignIn.title", "New sign-in to your account"),
   T("notification.signInLocked.title", "Sign-in temporarily locked"),
@@ -134,6 +135,14 @@ export const NOTIFICATION_MESSAGE_TEMPLATES: readonly CopyTemplate[] = [
   T("notification.deadlineDueGeneric.message", "A compliance obligation is due[ on {dueDate}]."),
   T("notification.taskDue.message", "A task is due[ on {dueDate}]."),
   T("notification.invoiceOverdue.message", "Invoice {number} for {customer} was due on {dueDate}."),
+  T(
+    "notification.dunningReminder.message",
+    "Payment reminder {level} for invoice {number} is due for {customer}."
+  ),
+  T(
+    "notification.dunningNoContact.message",
+    "Invoice {number} has no customer contact; the customer cannot be reminded."
+  ),
   T(
     "notification.vatReturnDue.message",
     "The VAT return for the period ending {periodEnd} is due on {dueDate}."
