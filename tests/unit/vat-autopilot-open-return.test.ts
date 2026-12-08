@@ -15,6 +15,7 @@ import {
   renderPage,
   resetHarness,
   setFixtures,
+  setResponse,
   unmountPage,
 } from "./helpers/form-harness";
 import { loadLocale } from "../../client/src/lib/i18n";
@@ -137,6 +138,8 @@ async function openCalculated(status: string) {
     ],
     [`/api/vat/autopilot/calculate/${COMPANY_ID}`]: calc,
   });
+  // T-700: an owner (tax.submit) calculates with POST; the harness answers non-GET calls from here.
+  setResponse(`/api/vat/autopilot/calculate/${COMPANY_ID}`, calc);
   const mod = await import("../../client/src/pages/VATAutopilot");
   await renderPage(mod.VatPeriodsPanel);
   await flush(5);
