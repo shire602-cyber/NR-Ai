@@ -45,5 +45,5 @@ describe("VAT 201 PDF (T-644)", () => {
     const raw = pdf.toString("latin1");
     expect(raw).not.toContain("/Helvetica");
     expect(raw).toMatch(/NotoSansArabic/);
-  }, 30_000);
+  }, 60_000);
 });

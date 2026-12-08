@@ -170,7 +170,7 @@ describe("S4 VAT workpaper maker-checker sides (W5-D follow-up)", () => {
     expect(workpaperRequestSide("PATCH", "/abc/rows/r1")).toBe("prepare");
     expect(workpaperRequestSide("POST", "/abc/pull-from-books")).toBe("prepare");
     expect(workpaperRequestSide("POST", "/abc/generate-return")).toBe("review");
-    expect(workpaperRequestSide("PATCH", "/abc/status")).toBeNull();
+    expect(workpaperRequestSide("PATCH", "/abc/status")).toBe("transition");
     expect(statusSide("draft", "prepared")).toBe("prepare");
     expect(statusSide("prepared", "draft")).toBe("prepare");
     expect(statusSide("in_review", "draft")).toBe("prepare");

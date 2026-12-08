@@ -33,7 +33,7 @@ import type { LedgerTx } from "../ledger/types";
 import { has, resolve } from "../platform/service-registry";
 import type { FxGetRate } from "./fx";
 import { recordAudit } from "./audit.service";
-import { companyIsVatRegistered } from "../tax/vat-registration";
+import { companyIsVatRegisteredOn } from "../tax/vat-registration";
 import { uaeToday } from "@shared/uae-date";
 
 /** systemVat (B1: NC1): the VAT line this service derives; the kernel lets it sit on 1050 / 2020. */
@@ -284,7 +284,7 @@ export async function planReceiptJournal(
 
   // E3 (J2-r3): a company that is not VAT registered recovers no input VAT (it stays in the
   // expense) and does not self-account reverse-charge VAT (there is none to record).
-  const vatRegistered = await companyIsVatRegistered(receipt.companyId, tx);
+  const vatRegistered = await companyIsVatRegisteredOn(receipt.companyId, entryDate, tx);
   if (!vatRegistered && receipt.reverseCharge) {
     components = components.map((c) => ({ ...c, vatFils: 0 }));
   }
