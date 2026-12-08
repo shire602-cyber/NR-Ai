@@ -41,6 +41,7 @@ const IDENTITY = {
 
 let container: HTMLDivElement;
 let root: Root;
+let identityView: Record<string, unknown> = IDENTITY;
 let puts: Array<Record<string, unknown>> = [];
 
 const json = (body: unknown) =>
@@ -61,6 +62,7 @@ beforeAll(async () => {
 
 beforeEach(() => {
   puts = [];
+  identityView = IDENTITY;
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -70,9 +72,9 @@ beforeEach(() => {
       if (url.includes("/einvoicing/identity")) {
         if (method === "PUT") {
           puts.push(JSON.parse(String(init?.body)));
-          return json(IDENTITY);
+          return json(identityView);
         }
-        return json(IDENTITY);
+        return json(identityView);
       }
       return json([]);
     })
@@ -133,7 +135,7 @@ describe("T-829 company tax identity card groups", () => {
     expect(container.querySelector('[data-testid="tax-id-hidden-missing"]')).not.toBeNull();
   });
 
-  it("shows every field without groups (TaxReadyModal path) and no pointer", async () => {
+  it("shows every field without groups (no groups) and no pointer", async () => {
     await mountCard(undefined);
     expect($("legal-name")).not.toBeNull();
     expect($("street")).not.toBeNull();
@@ -178,11 +180,30 @@ describe("T-829 company tax identity card groups", () => {
       expect(puts[0]).not.toHaveProperty(k);
   });
 
-  it("without groups (TaxReadyModal path) sends only the keys touched there", async () => {
+  it("without groups (no groups) sends only the keys touched there", async () => {
     await mountCard(undefined);
     await type("legal-name", "Pearl Trading FZE");
     await submit();
     expect(puts).toHaveLength(1);
     expect(puts[0]).toEqual({ legalName: "Pearl Trading FZE" });
+  });
+
+  it("sends all four seller-ID keys when only the prefilled number is edited", async () => {
+    identityView = {
+      ...IDENTITY,
+      sellerIdType: null,
+      sellerIdNumber: null,
+      sellerLegalId: { type: "TL", number: "OLD" },
+    };
+    await mountCard(GROUPS);
+    await type("seller-id-number", "NEW-123");
+    await submit();
+    expect(puts).toHaveLength(1);
+    expect(puts[0]).toEqual({
+      sellerIdType: "TL",
+      sellerIdNumber: "NEW-123",
+      sellerIdCountry: null,
+      tradeLicenceAuthority: null,
+    });
   });
 });

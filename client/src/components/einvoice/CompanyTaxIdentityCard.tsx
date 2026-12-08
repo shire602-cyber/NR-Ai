@@ -121,7 +121,17 @@ export function CompanyTaxIdentityCard({
           // hidden key (legal name, street, city belong to the main company form), so a stale card
           // cannot revert another form's save or copy the identity view's fallbacks into a column.
           const hiddenNow = hiddenKeys(groups);
-          const keys = ALL_KEYS.filter((k) => touched.current.has(k) && !hiddenNow.includes(k));
+          // The seller ID is one unit: its type, number, country and authority are prefilled from
+          // a fallback (the profile trade licence) and validated and synced together on the
+          // server, so touching any of them sends all four from the form.
+          const unit = (GROUP_KEYS.sellerId as string[]).some((k) =>
+            touched.current.has(k as keyof TaxIdentityForm)
+          );
+          const keys = ALL_KEYS.filter(
+            (k) =>
+              (touched.current.has(k) || (unit && (GROUP_KEYS.sellerId as string[]).includes(k))) &&
+              !hiddenNow.includes(k)
+          );
           if (keys.length === 0) return;
           save.mutate(bodyFromForm(form, keys), {
             onSuccess: () => {
