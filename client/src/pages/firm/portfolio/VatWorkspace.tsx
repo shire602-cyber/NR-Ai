@@ -4,7 +4,8 @@ import { FileDrop } from "@/components/ui/file-drop";
 import { DatePicker } from "@/components/ui/date-picker";
 import { T } from "@/components/layout/T";
 import { VatWorkpaperReadOnlyNote } from "@/components/vat/VatWorkpaperReadOnlyNote";
-import { isWorkpaperReadOnly } from "@/lib/vat-workpaper-access";
+import { isWorkpaperReadOnly, workpaperLinkCan } from "@/lib/vat-workpaper-access";
+import { useFirmPermissions } from "@/hooks/useFirmPermissions";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import {
@@ -757,7 +758,14 @@ export function VatWorkspaceDialog({
 
   const detail = detailQuery.data;
   // T-760: a view-only client link keeps the workpaper readable; every write is refused by the server.
-  const readOnly = isWorkpaperReadOnly(detail?.accessLevel);
+  // T-779: each control follows the firm role capped at the link level (as the server does).
+  const { membership: firmMembership } = useFirmPermissions();
+  const linkCan = (permission: Parameters<typeof workpaperLinkCan>[2]) =>
+    workpaperLinkCan(firmMembership?.role, detail?.accessLevel, permission);
+  const readOnly = isWorkpaperReadOnly(detail?.accessLevel) || !linkCan("documents.write");
+  const canPostRows = linkCan("ledger.post");
+  const canGenerateReturn = linkCan("tax.submit");
+  const noLinkPermission = translateNow("components.vwLinkLacksPermission");
   const rows = detail?.rows ?? [];
   const totals = detail?.totals ?? detail?.workpaper.totalsSnapshot ?? {};
   const draftRows = rows.filter((row) => row.status === "draft");
@@ -1506,7 +1514,9 @@ export function VatWorkspaceDialog({
                                               "Post this sale to the ledger so it shows in the journal, P&L and balance sheet"
                                             )
                                           )}
-                                          disabled={readOnly || postRowMutation.isPending}
+                                          disabled={
+                                            readOnly || !canPostRows || postRowMutation.isPending
+                                          }
                                           onClick={() => postRowMutation.mutate(row.id)}
                                         >
                                           {vx("Post")}
@@ -1573,7 +1583,9 @@ export function VatWorkspaceDialog({
                                         className="text-destructive hover:text-destructive"
                                         aria-label={`Delete ${row.invoiceNumber || "VAT row"}`}
                                         title={vx("Delete this row")}
-                                        disabled={readOnly || deleteRowMutation.isPending}
+                                        disabled={
+                                          readOnly || !canPostRows || deleteRowMutation.isPending
+                                        }
                                         onClick={async () => {
                                           if (
                                             await confirm({
@@ -1897,7 +1909,9 @@ export function VatWorkspaceDialog({
                                       className="text-muted-foreground hover:text-destructive"
                                       aria-label={`Delete ${row.invoiceNumber || "draft VAT row"}`}
                                       title={vx("Delete this draft row")}
-                                      disabled={readOnly || deleteRowMutation.isPending}
+                                      disabled={
+                                        readOnly || !canPostRows || deleteRowMutation.isPending
+                                      }
                                       onClick={async () => {
                                         if (
                                           await confirm({
@@ -1949,7 +1963,14 @@ export function VatWorkspaceDialog({
                         <Button
                           size="sm"
                           onClick={() => generateMutation.mutate()}
-                          disabled={readOnly || !selectedWorkpaperId || generateMutation.isPending}
+                          title={canGenerateReturn ? undefined : noLinkPermission}
+                          data-testid="button-generate-return"
+                          disabled={
+                            readOnly ||
+                            !canGenerateReturn ||
+                            !selectedWorkpaperId ||
+                            generateMutation.isPending
+                          }
                         >
                           <FileText className="w-4 h-4 me-2" />
                           <T k="pages.generateReturn" />

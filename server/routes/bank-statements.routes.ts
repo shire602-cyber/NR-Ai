@@ -1135,6 +1135,97 @@ export function registerBankStatementRoutes(app: Express) {
     })
   );
 
+  /**
+   * T-776: per-period bank reconciliation aggregate for the Reports comparison. One SQL query with
+   * conditional aggregates for the current and previous range (counts and absolute values in major
+   * units, summed as integer fils); the page no longer loads every bank line.
+   */
+  app.get(
+    "/api/companies/:companyId/bank-statements/comparison-aggregate",
+    authMiddleware,
+    requireCustomer,
+    asyncHandler(async (req: Request, res: Response) => {
+      const { companyId } = req.params;
+      await assertAccess(req, companyId);
+      const parse = (key: string) => {
+        const raw = queryText(req.query[key]);
+        const parsed = raw ? zDate.safeParse(raw) : null;
+        if (!parsed || !parsed.success)
+          throw new DomainError("INVALID_REPORT_DATE", 400, { field: key });
+        return parsed.data;
+      };
+      const ranges = {
+        current: { from: parse("currentFrom"), to: parse("currentTo") },
+        previous: { from: parse("previousFrom"), to: parse("previousTo") },
+      };
+      const fils = sql`ROUND(ABS(${bankTransactions.amount}) * 100)`;
+      const date = sql`${bankTransactions.transactionDate}::date`;
+      const isRec = sql`${bankTransactions.isReconciled}`;
+      const isSug = sql`(NOT ${bankTransactions.isReconciled} AND ${bankTransactions.matchStatus} = 'suggested')`;
+      const periodCols = (name: "current" | "previous") => {
+        const r = ranges[name];
+        const inRange = sql`(${date} >= ${r.from}::date AND ${date} <= ${r.to}::date)`;
+        return {
+          total: sql<number>`(count(*) FILTER (WHERE ${inRange}))::int`,
+          recCount: sql<number>`(count(*) FILTER (WHERE ${inRange} AND ${isRec}))::int`,
+          recFils: sql<string>`COALESCE(SUM(${fils}) FILTER (WHERE ${inRange} AND ${isRec}), 0)::text`,
+          unrecCount: sql<number>`(count(*) FILTER (WHERE ${inRange} AND NOT ${isRec}))::int`,
+          unrecFils: sql<string>`COALESCE(SUM(${fils}) FILTER (WHERE ${inRange} AND NOT ${isRec}), 0)::text`,
+          sugCount: sql<number>`(count(*) FILTER (WHERE ${inRange} AND ${isSug}))::int`,
+          sugFils: sql<string>`COALESCE(SUM(${fils}) FILTER (WHERE ${inRange} AND ${isSug}), 0)::text`,
+        };
+      };
+      const cur = periodCols("current");
+      const prev = periodCols("previous");
+      const [agg] = await db
+        .select({
+          cTotal: cur.total,
+          cRecCount: cur.recCount,
+          cRecFils: cur.recFils,
+          cUnrecCount: cur.unrecCount,
+          cUnrecFils: cur.unrecFils,
+          cSugCount: cur.sugCount,
+          cSugFils: cur.sugFils,
+          pTotal: prev.total,
+          pRecCount: prev.recCount,
+          pRecFils: prev.recFils,
+          pUnrecCount: prev.unrecCount,
+          pUnrecFils: prev.unrecFils,
+          pSugCount: prev.sugCount,
+          pSugFils: prev.sugFils,
+        })
+        .from(bankTransactions)
+        .where(
+          and(
+            eq(bankTransactions.companyId, companyId),
+            isNull(bankTransactions.deletedAt),
+            isNull(bankTransactions.excludedAt)
+          )
+        );
+      const major = (f: string) => Number(fromFils(Number(f)));
+      res.json({
+        current: {
+          total: agg.cTotal,
+          reconciledCount: agg.cRecCount,
+          reconciledValue: major(agg.cRecFils),
+          unreconciledCount: agg.cUnrecCount,
+          unreconciledValue: major(agg.cUnrecFils),
+          suggestedCount: agg.cSugCount,
+          suggestedValue: major(agg.cSugFils),
+        },
+        previous: {
+          total: agg.pTotal,
+          reconciledCount: agg.pRecCount,
+          reconciledValue: major(agg.pRecFils),
+          unreconciledCount: agg.pUnrecCount,
+          unreconciledValue: major(agg.pUnrecFils),
+          suggestedCount: agg.pSugCount,
+          suggestedValue: major(agg.pSugFils),
+        },
+      });
+    })
+  );
+
   app.get(
     "/api/companies/:companyId/bank-statements/:tid/suggestions",
     authMiddleware,

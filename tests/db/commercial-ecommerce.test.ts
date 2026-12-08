@@ -506,6 +506,42 @@ describe("W5-B Stripe payouts adapter", () => {
     expect(row.sync_status).toBe("never");
   });
 
+  it("[T-783] a vault re-encrypt while a sync is running still ends the sync as success, not syncing", async () => {
+    const { setEcommerceHttpClient } = await import("../../server/services/ecommerce");
+    const { encryptSecret, decryptSecret } = await import("../../server/services/secret-vault");
+    const t = await h.createTenant();
+    let id = "";
+    let reencrypt = false;
+    setEcommerceHttpClient(async (url: string) => {
+      if (url.endsWith("/balance"))
+        return { status: 200, headers: {}, body: { object: "balance", livemode: false } };
+      if (reencrypt) {
+        reencrypt = false;
+        const [r] = await h.sql(`SELECT api_key FROM ecommerce_integrations WHERE id = $1`, [id]);
+        const fresh = encryptSecret(decryptSecret(r.api_key));
+        expect(fresh).not.toBe(r.api_key);
+        await h.sql(`UPDATE ecommerce_integrations SET api_key = $2 WHERE id = $1`, [id, fresh]);
+      }
+      return { status: 200, headers: {}, body: { data: [stripeTx("txn_re")], has_more: false } };
+    });
+    const c = await t.as.post(`/api/integrations/ecommerce/connect`, {
+      companyId: t.company.id,
+      platform: "stripe_payouts",
+      apiKey: "rk_test_reenc111111",
+    });
+    expect(c.status, c.text).toBe(201);
+    id = c.body.id;
+    reencrypt = true;
+    const s = await t.as.post(`/api/integrations/ecommerce/${id}/sync`);
+    expect(s.status, s.text).toBe(200);
+    const [row] = await h.sql(
+      `SELECT last_sync_at, sync_status FROM ecommerce_integrations WHERE id = $1`,
+      [id]
+    );
+    expect(row.sync_status).toBe("success");
+    expect(row.last_sync_at).not.toBeNull();
+  });
+
   it("[T-605] reconnecting with another key clears the saved cursor (and keeps other settings)", async () => {
     const s = cappedStripe(() => ({
       status: 200,

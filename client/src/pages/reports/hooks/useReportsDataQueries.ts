@@ -7,7 +7,7 @@ import {
   AgingReportItem,
   BalanceSheetReport,
   BalanceSummaryReport,
-  BankTransactionReportRow,
+  BankComparisonAggregate,
   BillAgingReport,
   BudgetPlanReportRow,
   CashFlowForecastReport,
@@ -713,10 +713,20 @@ export function useReportsDataQueries({
     ...reportQueryOptions,
     enabled: shouldLoadReportData("expenses-vendor", "expenses-category"),
   });
-  const { data: bankTransactions = [], isLoading: bankTransactionsLoading, isError: bankTransactionsIsError, refetch: bankTransactionsRefetch } = useQuery<
-    BankTransactionReportRow[]
-  >({
-    queryKey: ["/api/companies", selectedCompanyId, "bank-statements", "transactions"],
+  // T-776: the comparison reads a per-period SQL aggregate, never every bank line.
+  const bankComparisonParams = new URLSearchParams({
+    currentFrom: format(comparisonRanges.current.from, "yyyy-MM-dd"),
+    currentTo: format(comparisonRanges.current.to, "yyyy-MM-dd"),
+    previousFrom: format(comparisonRanges.previous.from, "yyyy-MM-dd"),
+    previousTo: format(comparisonRanges.previous.to, "yyyy-MM-dd"),
+  }).toString();
+  const { data: bankComparison = null, isLoading: bankComparisonLoading, isError: bankComparisonIsError, refetch: bankComparisonRefetch } = useQuery<BankComparisonAggregate>({
+    queryKey: ["/api/companies", selectedCompanyId, "bank-statements", "comparison-aggregate", bankComparisonParams],
+    queryFn: () =>
+      apiRequest(
+        "GET",
+        `/api/companies/${selectedCompanyId}/bank-statements/comparison-aggregate?${bankComparisonParams}`
+      ),
     ...reportQueryOptions,
     enabled: shouldLoadWorkflowData,
   });
@@ -892,7 +902,7 @@ export function useReportsDataQueries({
       vatReturns: vatReturnsIsError ? { retry: () => void vatReturnsRefetch() } : null,
       invoices: invoicesIsError ? { retry: () => void invoicesRefetch() } : null,
       receipts: receiptsIsError ? { retry: () => void receiptsRefetch() } : null,
-      bankTransactions: bankTransactionsIsError ? { retry: () => void bankTransactionsRefetch() } : null,
+      bankTransactions: bankComparisonIsError ? { retry: () => void bankComparisonRefetch() } : null,
       expenseClaims: expenseClaimsIsError ? { retry: () => void expenseClaimsRefetch() } : null,
       payrollRuns: payrollRunsIsError ? { retry: () => void payrollRunsRefetch() } : null,
       journalEntries: journalEntriesIsError ? { retry: () => void journalEntriesRefetch() } : null,
@@ -982,8 +992,8 @@ export function useReportsDataQueries({
     overdueLoading,
     receipts,
     receiptsLoading,
-    bankTransactions,
-    bankTransactionsLoading,
+    bankComparison,
+    bankComparisonLoading,
     expenseClaims,
     expenseClaimsLoading,
     expenseClaimSummary,
