@@ -193,7 +193,7 @@ export default function BalancesTab() {
                 to={dateRange.to ? format(dateRange.to, "yyyy-MM-dd") : undefined}
               />
               <Button asChild size="sm" variant="outline" className="min-h-11 md:min-h-8">
-                <Link href="/bill-pay?tab=summary">
+                <Link href="/bill-pay">
                   <T k="reportCenter.openBillPay" />
                 </Link>
               </Button>
@@ -445,7 +445,7 @@ export default function BalancesTab() {
                 <CardDescription>{t["balancesTab.currentOpenPayablesFromVendor"]}</CardDescription>
               </div>
               <Button asChild size="sm" variant="outline" className="min-h-11 md:min-h-8">
-                <Link href="/bill-pay?tab=summary">
+                <Link href="/bill-pay">
                   <T k="reportCenter.openBillPay" />
                 </Link>
               </Button>
