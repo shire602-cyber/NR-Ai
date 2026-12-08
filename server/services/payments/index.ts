@@ -47,6 +47,8 @@ import {
 } from "./types";
 import type { RecordInvoicePaymentService } from "../invoice-payment.service";
 import { toAccountingDate } from "@shared/accounting-date";
+import { invoiceHref } from "../../../shared/app-links";
+import { notificationCopy } from "../../../shared/server-copy";
 
 export * from "./types";
 export { setStripeFetch, signStripePayload, verifyStripeSignature } from "./stripe";
@@ -637,6 +639,45 @@ async function findPaymentByReference(
   return { liveId: live?.id ?? null, reversed: !live };
 }
 
+/**
+ * T-725: tell the company's staff that a gateway payment was held for review. Best-effort and
+ * called after the ledger transaction: a failure here is logged and never changes the outcome.
+ * The event key is per link and gateway reference, so a redelivered webhook does not notify twice.
+ */
+async function notifyPaymentNeedsReview(
+  link: PaymentLink,
+  adapter: PaymentProviderAdapter,
+  reference: string
+): Promise<void> {
+  try {
+    const [invoice] = await db
+      .select({ number: invoices.number })
+      .from(invoices)
+      .where(and(eq(invoices.id, link.invoiceId), eq(invoices.companyId, link.companyId)));
+    const number = invoice?.number ?? link.invoiceId;
+    const { notify } = await import("../notification-engine.service");
+    await notify({
+      companyId: link.companyId,
+      type: "payment.needs_review",
+      entityId: link.invoiceId,
+      eventKey: `${link.id}:${reference}`,
+      ...notificationCopy(
+        "notification.paymentNeedsReview.title",
+        "notification.paymentNeedsReview.message",
+        { number, provider: adapter.label.en }
+      ),
+      priority: "urgent",
+      actionUrl: invoiceHref(link.invoiceId),
+      relatedEntityType: "invoice",
+    });
+  } catch (err) {
+    log.error(
+      { linkId: link.id, reference, err: (err as Error)?.message },
+      "Could not notify the company of a gateway payment held for review"
+    );
+  }
+}
+
 async function applyPaidEvent(
   link: PaymentLink,
   event: VerifiedPaymentEvent,
@@ -688,7 +729,9 @@ async function applyPaidEvent(
   const recordPayment = resolve<RecordInvoicePaymentService>("invoices.recordPayment");
   const actor = await companyActor(link.companyId, link.createdBy);
   const depositAccountId = link.depositAccountId ?? (await ensureClearingAccount(link.companyId));
-  let result: { payment: { id: string }; invoice: { status: string } };
+  let settled:
+    | { kind: "reversed" }
+    | { kind: "linked" | "recorded"; id: string; invoiceStatus: string };
   try {
     // T-652: for every paid event the lookup and the write share one transaction under the
     // invoice row lock, so a stalled run that resumes after a reclaim cannot record a second
@@ -696,7 +739,7 @@ async function applyPaidEvent(
     // T-727: one Dubai business date for the reinstatement (ISO string) and the payment (UTC
     // midnight Date), so a run straddling Dubai midnight cannot split them across two days.
     const businessDate = toAccountingDate(new Date())!;
-    const settled = await withLedgerTx(async (tx) => {
+    settled = await withLedgerTx(async (tx) => {
       const inv = await lockInvoice(tx, link.invoiceId, link.companyId);
       const found = await findPaymentByReference(tx, link, reference);
       if (found.liveId) {
@@ -742,18 +785,6 @@ async function applyPaidEvent(
       });
       return { kind: "recorded" as const, id: out.payment.id, invoiceStatus: out.invoice.status };
     });
-    if (settled.kind === "reversed") {
-      // The payment for this reference was recorded and later reversed: do not re-post it or
-      // mark the link paid. A person decides.
-      log.warn(
-        { linkId: link.id, reference },
-        "Gateway payment was already recorded and reversed; link left for review"
-      );
-      // payment_links.status has no review value (no migration here): the link stays
-      // 'processing', which blocks a new paid event, and the event outcome says needs_review.
-      return { status: "needs_review" };
-    }
-    result = { payment: { id: settled.id }, invoice: { status: settled.invoiceStatus } };
   } catch (err) {
     await db
       .update(paymentLinks)
@@ -761,6 +792,23 @@ async function applyPaidEvent(
       .where(eq(paymentLinks.id, link.id));
     throw err;
   }
+  if (settled.kind === "reversed") {
+    // The payment for this reference was recorded and later reversed: do not re-post it or
+    // mark the link paid. A person decides.
+    log.warn(
+      { linkId: link.id, reference },
+      "Gateway payment was already recorded and reversed; link left for review"
+    );
+    // payment_links.status has no review value (no migration here): the link stays
+    // 'processing', which blocks a new paid event, and the event outcome says needs_review.
+    // Outside the try above: a notify failure must never reach the catch that resets the link.
+    await notifyPaymentNeedsReview(link, adapter, reference);
+    return { status: "needs_review" };
+  }
+  const result: { payment: { id: string }; invoice: { status: string } } = {
+    payment: { id: settled.id },
+    invoice: { status: settled.invoiceStatus },
+  };
 
   let feeFils: number | null = null;
   let feeEntryId: string | null = null;

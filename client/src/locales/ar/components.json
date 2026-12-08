@@ -282,6 +282,8 @@
   "components.srv.notification.invoicePaid.message": "الفاتورة {number} مسدّدة بالكامل.",
   "components.srv.notification.portalJoined.message": "قبل {email} دعوتك ويمكنه الآن الاطلاع على الفواتير الصادرة باسم {customer}.",
   "components.srv.notification.paymentReceived.title": "تم استلام دفعة[ للفاتورة {number}]",
+  "components.srv.notification.paymentNeedsReview.title": "دفعة إلكترونية قيد المراجعة: الفاتورة {number}",
+  "components.srv.notification.paymentNeedsReview.message": "تم استلام دفعة إلكترونية للفاتورة {number} عبر {provider}، لكن الدفعة المسجلة سابقًا لها كانت قد عُكست، لذلك لم تُرحَّل مرة أخرى. رابط الدفع محجوز للمراجعة.",
   "components.srv.notification.paymentReceived.message": "تم تسجيل دفعة بمبلغ {amount}[ على الفاتورة {number}].",
   "components.srv.notification.billApproved.title": "تم اعتماد فاتورة المورد {label}",
   "components.srv.notification.billApproved.message": "تم اعتماد فاتورة المورد {label} للدفع.",
@@ -340,6 +342,7 @@
   "components.srv.cashForecast.assumeNoExtrapolation": "لا تُستقرأ متوسطات أسبوعية تاريخية: تُسقط المستندات والبنود المجدولة فقط.",
   "components.srv.cashForecast.assumeDelay": "تتأخر جميع المقبوضات {days} يومًا.",
   "components.srv.cashForecast.assumeCtNeedsAed": "تقديرات ضريبة الشركات تتطلب أرقامًا بالدرهم الإماراتي؛ دفاتر هذه الشركة بعملة {currency}، لذلك لا تُتوقَّع أي دفعة لضريبة الشركات.",
+  "components.srv.cashForecast.assumeCtUnavailable": "تقدير ضريبة الشركات غير متاح ولم يُدرج.",
   "components.srv.cashForecast.item.invoice": "فاتورة {number} – {name}",
   "components.srv.cashForecast.item.bill": "فاتورة مورد {number} – {name}",
   "components.srv.cashForecast.item.recurringInvoice": "فاتورة متكررة – {name}",
@@ -1076,5 +1079,6 @@
   "components.vwChooseRowFirst": "اختر صف ضريبة لتحديثه أولًا.",
   "components.vwAmountInvalid": "تعذّرت قراءة مبلغ أو أكثر. أدخل رقمًا أو مجموعًا بسيطًا مثل 7800+1850.",
   "components.vwPasteBadAmounts": "تعذّرت قراءة مبلغ في الصف/الصفوف {rows}. لن يُستورد شيء حتى تصحّح المبلغ.",
-  "components.vwPasteUnknownCategory": "الفئة غير معروفة في الصف/الصفوف {rows}. لن يُستورد شيء حتى تصحّح نص الفئة أو تختار فئة افتراضية (تُستخدم عندما لا يحتوي النص الملصق على عمود للفئة)."
+  "components.vwPasteUnknownCategory": "الفئة غير معروفة في الصف/الصفوف {rows}. لن يُستورد شيء حتى تصحّح نص الفئة أو تختار فئة افتراضية (تُستخدم عندما لا يحتوي النص الملصق على عمود للفئة).",
+  "components.vwReadOnlyLink": "منحت هذه الشركة مكتبكم صلاحية العرض فقط، لذا فإن ورقة العمل هذه للقراءة فقط. اطلب من العميل رفع مستوى الصلاحية للتحضير أو التقديم."
 }

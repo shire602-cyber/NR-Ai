@@ -2,7 +2,7 @@
  * W5-B (R19-03, R19-09, R19-14): pure parts of the e-commerce adapters and the
  * OAuth contract of the accounting / POS connector skeletons (mocked HTTP).
  */
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   MAX_SYNC_PAGES as SHOPIFY_MAX_PAGES,
   normaliseShopDomain,
@@ -13,6 +13,7 @@ import {
   feeLineAmount,
   minorToMajor,
   syncStripePayouts,
+  withoutStripeCursors,
 } from "../../server/services/ecommerce/stripe-payouts";
 import { setEcommerceHttpClient } from "../../server/services/ecommerce/http";
 import {
@@ -30,26 +31,41 @@ vi.mock("../../server/services/connectors/draft-documents", () => ({
   createDraftInvoice: () => draftHook.create(),
 }));
 
+const DEFAULT_SETTINGS = '{"stripeSyncCursor":{"after":"txn_5","startedAt":1700000000000},"x":1}';
 const pqCalls = vi.hoisted(() => [] as { text: string; params: unknown[] }[]);
+// The settings row is stateful: saved cursors are what the next sync reads.
+const settingsStore = vi.hoisted(() => ({ value: null as string | null }));
 vi.mock("../../server/services/connectors/pq", () => ({
   pq: async (text: string, params: unknown[] = []) => {
     pqCalls.push({ text, params });
     if (text.includes("FOR UPDATE")) {
-      return {
-        rows: [
-          { settings: '{"stripeSyncCursor":{"after":"txn_5","startedAt":1700000000000},"x":1}' },
-        ],
-        rowCount: 1,
-      };
+      return { rows: [{ settings: settingsStore.value }], rowCount: 1 };
+    }
+    if (text.includes("UPDATE ecommerce_integrations SET settings")) {
+      settingsStore.value = params[0] as string | null;
     }
     return { rows: [], rowCount: 0 };
   },
 }));
 
+beforeEach(() => {
+  settingsStore.value = DEFAULT_SETTINGS;
+});
+
 afterEach(() => {
   setEcommerceHttpClient(null);
   pqCalls.length = 0;
 });
+
+/** Mock Stripe: /balance answers livemode, every other request goes to `handler`. */
+function mockStripe(handler: (url: string) => unknown) {
+  setEcommerceHttpClient((async (url: string) =>
+    url.endsWith("/balance")
+      ? { status: 200, headers: {}, body: { object: "balance", livemode: false } }
+      : handler(url)) as never);
+}
+
+const savedSettings = () => JSON.parse(settingsStore.value ?? "{}") as Record<string, any>;
 
 const XERO_ENV = {
   XERO_CLIENT_ID: "cid",
@@ -126,7 +142,7 @@ describe("W5-B e-commerce adapters", () => {
 
   it("[T-605] a resumed sync reads the tail, then a head pass from the interrupted start, then clears the cursor", async () => {
     const urls: string[] = [];
-    setEcommerceHttpClient(async (url: string) => {
+    mockStripe((url: string) => {
       urls.push(url);
       return onePage;
     });
@@ -142,7 +158,7 @@ describe("W5-B e-commerce adapters", () => {
 
   it("[T-605] a 4xx on the saved cursor drops it and restarts from the head", async () => {
     const urls: string[] = [];
-    setEcommerceHttpClient(async (url: string) => {
+    mockStripe((url: string) => {
       urls.push(url);
       return url.includes("starting_after=txn_5")
         ? { status: 400, headers: {}, body: {} }
@@ -168,7 +184,7 @@ describe("W5-B e-commerce adapters", () => {
         recordTransaction: async () => null,
       }) as never;
     let calls = 0;
-    setEcommerceHttpClient(async () => {
+    mockStripe(() => {
       calls++;
       return {
         status: 200,
@@ -194,7 +210,7 @@ describe("W5-B e-commerce adapters", () => {
     expect(counts.skipped).toBe(30);
 
     calls = 0;
-    setEcommerceHttpClient(async () => {
+    mockStripe(() => {
       calls++;
       return {
         status: 200,
@@ -217,6 +233,115 @@ describe("W5-B e-commerce adapters", () => {
     });
     await expect(syncStripePayouts(ctxFor())).rejects.toThrow(/more than/);
     expect(calls).toBe(MAX_SYNC_PAGES);
+  });
+
+  describe("[T-747] resume cursors", () => {
+    const ctxFrom = (settings: string | null): Parameters<typeof syncStripePayouts>[0] =>
+      ({
+        companyId: "c1",
+        credentials: { apiKey: ["rk", "test", "x".repeat(12)].join("_"), accessToken: null },
+        integration: { id: "i1", lastSyncAt: null, settings },
+        heartbeat: async () => undefined,
+        transaction: async (fn: (tx: unknown) => Promise<unknown>) => fn({}),
+        recordTransaction: async () => null,
+      }) as never;
+    const page = (id: string, hasMore: boolean) => ({
+      status: 200,
+      headers: {},
+      body: {
+        data: [{ id, amount: 1, fee: 0, net: 1, currency: "usd", type: "charge", created: 1 }],
+        has_more: hasMore,
+      },
+    });
+    const START = 1700000000000;
+    const tailOnly = `{"stripeSyncCursor":{"after":"txn_5","startedAt":${START}},"x":1}`;
+
+    it("a resumed run that hits the page cap again keeps the ORIGINAL startedAt in the tail cursor", async () => {
+      let n = 0;
+      mockStripe(() => page(`txn_t${++n}`, true));
+      await expect(syncStripePayouts(ctxFrom(tailOnly))).rejects.toThrow(
+        /progress was saved and the next sync continues/
+      );
+      expect(n).toBe(MAX_SYNC_PAGES);
+      const saved = savedSettings();
+      expect(saved.stripeSyncCursor).toEqual({
+        after: `txn_t${MAX_SYNC_PAGES}`,
+        startedAt: START,
+      });
+      expect(saved.stripeHeadCursor).toBeUndefined();
+      expect(saved.x).toBe(1);
+    });
+
+    it("a failure mid-head keeps the original startedAt and the head cursor, with no tail cursor", async () => {
+      let heads = 0;
+      mockStripe((url: string) => {
+        if (url.includes("starting_after=txn_5")) return page("txn_6", false);
+        heads++;
+        return heads === 1 ? page("txn_h1", true) : { status: 500, headers: {}, body: {} };
+      });
+      await expect(syncStripePayouts(ctxFrom(tailOnly))).rejects.toThrow();
+      const saved = savedSettings();
+      expect(saved.stripeSyncCursor).toBeUndefined();
+      expect(saved.stripeHeadCursor).toMatchObject({
+        after: "txn_h1",
+        gteUnix: START / 1000 - 3600,
+        startedAt: START,
+      });
+    });
+
+    it("a capped head pass saves its own cursor and the next sync continues it, then completes", async () => {
+      // Run 1: the tail finishes at once, the head pass never ends and hits the cap.
+      let n = 0;
+      mockStripe((url: string) =>
+        url.includes("starting_after=txn_5") ? page("txn_6", false) : page(`txn_h${++n}`, true)
+      );
+      await expect(syncStripePayouts(ctxFrom(tailOnly))).rejects.toThrow(
+        /progress was saved and the next sync continues/
+      );
+      const afterRun1 = savedSettings();
+      expect(afterRun1.stripeHeadCursor.after).toBe(`txn_h${n}`);
+      expect(afterRun1.stripeHeadCursor.startedAt).toBe(START);
+      expect(afterRun1.stripeSyncCursor).toBeUndefined();
+      const watermark = afterRun1.stripeHeadCursor.watermark as number;
+      expect(watermark).toBeGreaterThan(START);
+
+      // Run 2 reads only the head, from the saved position, and clears everything.
+      const urls: string[] = [];
+      mockStripe((url: string) => {
+        urls.push(url);
+        return page("txn_hlast", false);
+      });
+      const counts = await syncStripePayouts(ctxFrom(settingsStore.value));
+      expect(urls).toHaveLength(1);
+      expect(urls[0]).toContain(`starting_after=${afterRun1.stripeHeadCursor.after}`);
+      expect(urls[0]).toContain(`created[gte]=${START / 1000 - 3600}`);
+      expect(savedSettings()).toEqual({ x: 1 });
+      // lastSyncAt may only advance to where the head pass began, not to this run's start.
+      expect(counts.syncedThrough?.getTime()).toBe(watermark);
+    });
+
+    it("lastSyncAt is not advanced while a cursor remains (the run throws instead of returning)", async () => {
+      mockStripe(() => page("txn_x", true));
+      await expect(syncStripePayouts(ctxFrom(null))).rejects.toThrow(/more than/);
+      expect(savedSettings().stripeSyncCursor.after).toBe("txn_x");
+      // A clean fresh run returns no watermark override and leaves no cursor.
+      settingsStore.value = null;
+      mockStripe(() => page("txn_y", false));
+      const counts = await syncStripePayouts(ctxFrom(null));
+      expect(counts.syncedThrough).toBeUndefined();
+      expect(settingsStore.value).toBeNull();
+    });
+
+    it("[T-747c] new credentials drop both cursors and keep unrelated settings", () => {
+      const both = JSON.stringify({
+        stripeSyncCursor: { after: "a", startedAt: 1 },
+        stripeHeadCursor: { after: null, gteUnix: 1, startedAt: 1, watermark: 1 },
+        keep: 1,
+      });
+      expect(JSON.parse(withoutStripeCursors(both)!)).toEqual({ keep: 1 });
+      expect(withoutStripeCursors('{"stripeSyncCursor":{"after":"a","startedAt":1}}')).toBeNull();
+      expect(withoutStripeCursors(null)).toBeNull();
+    });
   });
 });
 

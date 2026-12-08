@@ -252,6 +252,10 @@ export const POLICY_RULES: readonly PolicyRule[] = [
   r("POST", "invoices/*/einvoice/submit", "tax.submit"),
   r("POST", "invoices/*/einvoice/resubmit", "tax.submit"),
   r("POST", "invoices/*/einvoice/confirm-environment", "tax.submit"),
+  // T-746: the operator's exits from needs_link (link the provider's document id, or release the
+  // document for resending). Neither transmits, but both decide what the ASP is believed to hold.
+  r("POST", "invoices/*/einvoice/link", "tax.submit"),
+  r("POST", "invoices/*/einvoice/release", "tax.submit"),
   // T-111: cancelling withdraws a document at the ASP, the same external tax act as submitting.
   r("POST", "invoices/*/einvoice/cancel", "tax.submit"),
   // T-111: return adjustments feed the VAT 201 boxes.

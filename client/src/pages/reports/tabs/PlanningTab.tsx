@@ -17,6 +17,7 @@ import {
 import { cn } from "@/lib/utils";
 import { Money } from "@/components/ui/money";
 import { useReportsPageContext } from "../context";
+import { useReportBaseCurrency } from "../useReportBaseCurrency";
 import { ReportBasisCaption } from "../ReportBasisCaption";
 import { SecondaryQueryError } from "../ReportQueryNotice";
 import { formatMessage, useTranslation, translateNow } from "@/lib/i18n";
@@ -25,8 +26,14 @@ import { budgetCategoryLabel } from "@/lib/budget-categories";
 import { describeCashForecastText, renderDescriptor } from "@shared/server-copy";
 
 export default function PlanningTab() {
-  const { hasFocusedReportSelection, planningLoading, planningReport, reportSectionClass, secondaryLoadErrors } =
-    useReportsPageContext();
+  const {
+    hasFocusedReportSelection,
+    planningLoading,
+    planningReport,
+    reportSectionClass,
+    secondaryLoadErrors,
+  } = useReportsPageContext();
+  const baseCurrency = useReportBaseCurrency();
   const { t } = useTranslation();
   const localizeInsight = (text: string) => {
     const d = describeCashForecastText(text);
@@ -34,9 +41,18 @@ export default function PlanningTab() {
   };
   return (
     <>
-      <SecondaryQueryError error={secondaryLoadErrors.budgetPlans} testId="planning-tab-budgets-error" />
-      <SecondaryQueryError error={secondaryLoadErrors.varianceReport} testId="planning-tab-variance-error" />
-      <SecondaryQueryError error={secondaryLoadErrors.cashFlowForecast} testId="planning-tab-forecast-error" />
+      <SecondaryQueryError
+        error={secondaryLoadErrors.budgetPlans}
+        testId="planning-tab-budgets-error"
+      />
+      <SecondaryQueryError
+        error={secondaryLoadErrors.varianceReport}
+        testId="planning-tab-variance-error"
+      />
+      <SecondaryQueryError
+        error={secondaryLoadErrors.cashFlowForecast}
+        testId="planning-tab-forecast-error"
+      />
       <div
         className={reportSectionClass(
           ["budget-actual", "cash-flow-forecast"],
@@ -54,7 +70,7 @@ export default function PlanningTab() {
               <Skeleton className="h-8 w-32" />
             ) : (
               <div className="tabular-nums text-kpi">
-                <Money amount={planningReport.budgetTotal} currency={"AED"} />
+                <Money amount={planningReport.budgetTotal} currency={baseCurrency} />
               </div>
             )}
           </CardContent>
@@ -71,7 +87,7 @@ export default function PlanningTab() {
               <Skeleton className="h-8 w-32" />
             ) : (
               <div className="tabular-nums text-kpi">
-                <Money amount={planningReport.actualTotal} currency={"AED"} />
+                <Money amount={planningReport.actualTotal} currency={baseCurrency} />
               </div>
             )}
           </CardContent>
@@ -89,7 +105,7 @@ export default function PlanningTab() {
             ) : (
               <div className="space-y-1">
                 <div className="tabular-nums text-kpi">
-                  <Money amount={planningReport.variance} currency={"AED"} />
+                  <Money amount={planningReport.variance} currency={baseCurrency} />
                 </div>
                 <Badge variant={planningReport.variance >= 0 ? "success" : "warning"} dot>
                   {planningReport.variance >= 0
@@ -113,7 +129,7 @@ export default function PlanningTab() {
             ) : (
               <div className="space-y-1">
                 <div className="tabular-nums text-kpi">
-                  <Money amount={planningReport.projectedEndingBalance} currency={"AED"} />
+                  <Money amount={planningReport.projectedEndingBalance} currency={baseCurrency} />
                 </div>
                 <Badge
                   variant={
@@ -185,13 +201,13 @@ export default function PlanningTab() {
                         {budgetCategoryLabel(t, line.category)}
                       </TableCell>
                       <TableCell data-numeric>
-                        <Money amount={line.totals.budget} currency={"AED"} />
+                        <Money amount={line.totals.budget} currency={baseCurrency} />
                       </TableCell>
                       <TableCell data-numeric>
-                        <Money amount={line.totals.actual} currency={"AED"} />
+                        <Money amount={line.totals.actual} currency={baseCurrency} />
                       </TableCell>
                       <TableCell data-numeric className=" font-medium">
-                        <Money amount={line.totals.variance} currency={"AED"} />
+                        <Money amount={line.totals.variance} currency={baseCurrency} />
                       </TableCell>
                       <TableCell data-numeric>
                         <Badge variant={line.totals.variance >= 0 ? "success" : "warning"} dot>
@@ -264,13 +280,13 @@ export default function PlanningTab() {
                           {reportDateRange(row.weekStart, row.weekEnd)}
                         </TableCell>
                         <TableCell data-numeric>
-                          <Money amount={row.expectedInflows} currency={"AED"} />
+                          <Money amount={row.expectedInflows} currency={baseCurrency} />
                         </TableCell>
                         <TableCell data-numeric>
-                          <Money amount={row.expectedOutflows} currency={"AED"} />
+                          <Money amount={row.expectedOutflows} currency={baseCurrency} />
                         </TableCell>
                         <TableCell data-numeric className=" font-medium">
-                          <Money amount={row.projectedBalance} currency={"AED"} />
+                          <Money amount={row.projectedBalance} currency={baseCurrency} />
                         </TableCell>
                       </TableRow>
                     ))}
@@ -310,7 +326,7 @@ export default function PlanningTab() {
                 <T k="reportCenter.cashMovement" />
               </div>
               <div className="tabular-nums text-2xl font-semibold">
-                <Money amount={planningReport.cashMovement} currency={"AED"} />
+                <Money amount={planningReport.cashMovement} currency={baseCurrency} />
               </div>
             </div>
             <div className="rounded-md border p-4">

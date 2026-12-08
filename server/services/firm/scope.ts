@@ -606,10 +606,12 @@ export async function assertFirmLinkAllowsWrite(
   ctx: FirmContext,
   companyIds: readonly string[],
   permission: Permission,
-  conn: Pick<typeof db, "select"> = db
+  conn: Pick<typeof db, "select"> = db,
+  /** "share" locks the link rows (FOR SHARE) so a concurrent downgrade waits for this tx. */
+  lock?: "share"
 ): Promise<void> {
   if (ctx.platformAdmin || companyIds.length === 0) return;
-  const links = (await conn
+  const linkQuery = conn
     .select({ companyId: firmClientLinks.companyId, accessLevel: firmClientLinks.accessLevel })
     .from(firmClientLinks)
     .where(
@@ -618,7 +620,11 @@ export async function assertFirmLinkAllowsWrite(
         inArray(firmClientLinks.companyId, [...companyIds]),
         linkInForceSql("firm_client_links")
       )
-    )) as Array<{ companyId: string; accessLevel: string }>;
+    );
+  const links = (await (lock ? linkQuery.for(lock) : linkQuery)) as Array<{
+    companyId: string;
+    accessLevel: string;
+  }>;
   const denied = links
     .filter((l) => !roleHasAnyPermission(companyRoleForLink(ctx.role, l.accessLevel), [permission]))
     .map((l) => l.companyId);
@@ -630,6 +636,29 @@ export async function assertFirmLinkAllowsWrite(
       "The client's link level does not allow this change"
     );
   }
+}
+
+/**
+ * T-760: the calling firm's link level (view / bookkeeping / full) for one company, or null when
+ * no link is in force (a legacy NR client has no link ceiling). For the read-only UI state only;
+ * writes are still decided by assertFirmLinkAllowsWrite.
+ */
+export async function firmLinkAccessLevel(
+  ctx: FirmContext,
+  companyId: string
+): Promise<string | null> {
+  const [link] = (await db
+    .select({ accessLevel: firmClientLinks.accessLevel })
+    .from(firmClientLinks)
+    .where(
+      and(
+        eq(firmClientLinks.firmId, ctx.firmId),
+        eq(firmClientLinks.companyId, companyId),
+        linkInForceSql("firm_client_links")
+      )
+    )
+    .limit(1)) as Array<{ accessLevel: string }>;
+  return link?.accessLevel ?? null;
 }
 
 /** Reuse the client scope in row-id queries without loading every client ID. */

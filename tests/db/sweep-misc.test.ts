@@ -224,6 +224,27 @@ describe("W2-D portal", () => {
     });
     expect(ok.status).toBe(201);
     const id = ok.body.id as string;
+    // T-677: a file uploaded through the document vault is archived by its download route.
+    const vaultRef = "/api/documents/11111111-2222-4333-8444-555555555555/download";
+    const withVault = await a.as.post(url, {
+      periodLabel: "Q2",
+      periodStart: "2026-04-01",
+      periodEnd: "2026-06-30",
+      filingDate: "2026-07-10",
+      taxAmount: 10,
+      paymentStatus: "paid",
+      fileUrl: vaultRef,
+    });
+    expect(withVault.status).toBe(201);
+    expect(withVault.body.fileUrl).toBe(vaultRef);
+    const otherApi = await a.as.post(url, {
+      periodLabel: "Q3",
+      periodStart: "2026-07-01",
+      periodEnd: "2026-09-30",
+      filingDate: "2026-10-10",
+      fileUrl: "/api/other/x",
+    });
+    expect(otherApi.status).toBe(400);
     expect(
       (await b.as.put(`/api/tax-returns-archive/${id}`, { periodLabel: "hijack" })).status
     ).toBe(404);

@@ -51,6 +51,7 @@ export const NOTIFICATION_TITLE_TEMPLATES: readonly CopyTemplate[] = [
   T("notification.einvoiceReviewInbound.title", "E-invoicing needs review for {company}"),
   T("notification.einvoiceReviewOutbound.title", "E-invoicing needs attention for {company}"),
   T("notification.paymentReceived.title", "Payment received[ for {number}]"),
+  T("notification.paymentNeedsReview.title", "Online payment held for review: invoice {number}"),
   T("notification.billApproved.title", "Bill approved {label}"),
   T("notification.billPaid.title", "Bill paid {label}"),
   T("notification.payrollApproved.title", "Payroll approved"),
@@ -122,6 +123,10 @@ export const NOTIFICATION_MESSAGE_TEMPLATES: readonly CopyTemplate[] = [
   T(
     "notification.paymentReceived.message",
     "A payment of {amount} was recorded[ against invoice {number}]."
+  ),
+  T(
+    "notification.paymentNeedsReview.message",
+    "An online payment for invoice {number} via {provider} was received, but the payment already recorded for it had been reversed, so it was not posted again. The payment link is held for review."
   ),
   T("notification.billApproved.message", "Bill {label} was approved for payment."),
   T("notification.billPaid.message", "Bill {label} was paid."),
@@ -780,6 +785,7 @@ export const CASH_FORECAST_TEMPLATES: readonly CopyTemplate[] = [
     "cashForecast.assumeCtNeedsAed",
     "Corporate tax estimates need AED figures; this company's books are in {currency}, so no corporate tax payment is projected."
   ),
+  T("cashForecast.assumeCtUnavailable", "Corporate tax estimate unavailable, not included."),
 ];
 
 /** Forecast line descriptions and notes (parsed on read; user data stays in the params). */
