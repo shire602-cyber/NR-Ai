@@ -102,14 +102,19 @@ jobs:
         continue-on-error: true
         run: npm run audit:dead-code
 
-  db:
-    name: DB harness · route matrix · concurrency · soak (real Postgres 16)
+  # DB harness layout (CI-FAST): `db-shard` runs tests/db as 4 vitest shards, each with its own Postgres
+  # service and migrated template; `db-rehearsal` runs the migration rehearsal and the UAE calendar step;
+  # `db` aggregates them under the original required check name so branch protection is unchanged.
+  db-shard:
+    name: DB harness shard ${{ matrix.shard }}/4
     # Pinned: Playwright has no Chromium build for ubuntu-latest (26.04) yet.
     runs-on: ubuntu-24.04
-    # Measured (successful runs 46399960867, 46383853471, 46357821469): 17.4, 17.0, 17.0 min,
-    # of which `npm run test:db` is ~15 min. Runs hit the old 25 min cap on slower runners
-    # (46468497474 was cancelled at 25:18), so 40 gave headroom over the slowest observed run; the P04/P05/P06 pilot rehearsals took it to 27 min, so 45.
-    timeout-minutes: 45
+    timeout-minutes: 25
+    strategy:
+      # One shard failing must not hide the others.
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
 
     services:
       postgres:
@@ -144,12 +149,51 @@ jobs:
       - name: Install dependencies
         run: npm ci --prefer-offline --no-audit
 
-      # One migrated template per run; a fresh database per test file; the real
-      # app booted through registerRoutes (tests/db/README.md). Includes the
-      # cross-tenant route matrix, concurrency, soak, golden books, migrations
-      # and the credit-note consolidation regression.
-      - name: npm run test:db
-        run: npm run test:db
+      # One migrated template per job (each shard has its own Postgres service); a fresh database
+      # per test file; the real app booted through registerRoutes (tests/db/README.md). Includes the
+      # cross-tenant route matrix, concurrency, soak, golden books, migrations and the credit-note
+      # consolidation regression. Files are split across shards by vitest --shard.
+      - name: npm run test:db (shard ${{ matrix.shard }}/4)
+        run: npm run test:db -- --shard=${{ matrix.shard }}/4
+
+  db-rehearsal:
+    name: DB harness · migration rehearsal and UAE calendar
+    # Pinned: Playwright has no Chromium build for ubuntu-latest (26.04) yet.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: muhasib
+          POSTGRES_DB: muhasib
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U muhasib"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      TEST_DATABASE_ADMIN_URL: postgres://muhasib@127.0.0.1:5432/postgres
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: package.json
+          cache: npm
+
+      - name: Install poppler-utils (pdftotext for PDF content tests)
+        run: sudo apt-get update && sudo apt-get install -y poppler-utils
+
+      - name: Install dependencies
+        run: npm ci --prefer-offline --no-audit
 
       - name: Migration rehearsal (disposable Postgres 16)
         run: npm run test:migration-rehearsal
@@ -158,6 +202,22 @@ jobs:
         env:
           TZ: Asia/Dubai
         run: npm run test:db -- tests/db/e3-vat-lifecycle-periods.test.ts tests/db/purchases-bills.test.ts
+
+  db:
+    name: DB harness · route matrix · concurrency · soak (real Postgres 16)
+    needs: [db-shard, db-rehearsal]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require every DB job to pass
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "needs results: $RESULTS"
+          for r in $RESULTS; do
+            if [ "$r" != "success" ]; then echo "A DB job did not succeed ($r)"; exit 1; fi
+          done
 
   e2e:
     name: Browser E2E · full route crawl
@@ -351,10 +411,10 @@ jobs:
 
   # Slow browser flows, in their own jobs so the crawl job above keeps its limit and they run in
   # parallel with it. Each job has its own Postgres, so the crawls' fixtures do not mix in.
-  e2e-flows:
-    name: Browser E2E · customer links, books pages, e-invoice client, dialog retry
+  e2e-flows-books:
+    name: Browser E2E · books pages (flows part 1/2)
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 25
 
     services:
       postgres:
@@ -436,12 +496,7 @@ jobs:
           done
           echo "Production server failed to boot"; tail -80 /tmp/server-prod.log; exit 1
 
-      - name: Customer links flow
-        if: ${{ !cancelled() }}
-        env:
-          BASE_URL: http://127.0.0.1:5003
-        run: npm run e2e:customer-links
-
+      # Split from e2e-flows (CI-FAST): books pages is the long flow, so it runs alone.
       - name: Books pages flow
         if: ${{ !cancelled() }}
         env:
@@ -450,6 +505,140 @@ jobs:
           # layouts, run all three locally.
           E2E_VIEWPORTS: android,desktop
         run: npm run e2e:books-pages
+
+      - name: Server log on failure
+        if: failure()
+        run: |
+          tail -100 /tmp/server.log || true
+          tail -100 /tmp/server-prod.log || true
+
+      - name: Upload failure screenshots
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-flows-books-failure-screenshots
+          path: tests/e2e/.artifacts/
+          include-hidden-files: true
+          if-no-files-found: ignore
+
+  e2e-flows-links:
+    name: Browser E2E · customer links, e-invoice client, dialog retry (flows part 2/2)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: muhasib
+          POSTGRES_DB: muhasib
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U muhasib"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      DATABASE_URL: postgres://muhasib@127.0.0.1:5432/muhasib
+      NODE_ENV: development
+      RL_API_MAX: "100000"
+      RL_READ_MAX: "100000"
+      RL_AUTH_MAX: "1000"
+      RL_SIGNUP_MAX: "100000"
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: package.json
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --prefer-offline --no-audit
+
+      - name: Generate ephemeral secrets
+        run: |
+          echo "SESSION_SECRET=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
+          echo "JWT_SECRET=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
+
+      - name: Install Chromium
+        run: npx playwright-core install --with-deps chromium
+
+      - name: Run migrations
+        run: npx tsx server/migrate.ts
+
+      - name: Start dev server (port 5000)
+        run: |
+          npm run dev > /tmp/server.log 2>&1 &
+          for i in $(seq 1 60); do
+            if curl -sf http://127.0.0.1:5000/health/ready > /dev/null; then exit 0; fi
+            sleep 2
+          done
+          echo "Server failed to become ready"; tail -50 /tmp/server.log; exit 1
+
+      # The customer-links, books-pages and e-invoice-client flows check production-build behaviour
+      # (FRONTEND_URL must equal the origin they browse), so they run on `npm start` on port 5003.
+      - name: Production build
+        run: npm run build
+
+      - name: Start production server (port 5003)
+        env:
+          PORT: "5003"
+          FRONTEND_URL: http://127.0.0.1:5003
+          CORS_ORIGIN: http://127.0.0.1:5003
+          ALLOW_LOCAL_STORAGE: "true"
+        run: |
+          redis_dir="$(mktemp -d)"
+          node tests/fixtures/redis-rest.mjs cert "$redis_dir"
+          export UPSTASH_REDIS_REST_TOKEN="$(openssl rand -hex 32)"
+          export UPSTASH_REDIS_REST_URL=https://127.0.0.1:5083
+          export NODE_EXTRA_CA_CERTS="$redis_dir/cert.pem"
+          node tests/fixtures/redis-rest.mjs serve "$redis_dir" 127.0.0.1 5083 > /tmp/redis-rest.log 2>&1 &
+          npm start > /tmp/server-prod.log 2>&1 &
+          for i in $(seq 1 60); do
+            if curl -sf http://127.0.0.1:5003/api/version > /dev/null; then echo "up"; exit 0; fi
+            sleep 2
+          done
+          echo "Production server failed to boot"; tail -80 /tmp/server-prod.log; exit 1
+
+      # Split from e2e-flows (CI-FAST): the three shorter flows share this job.
+      - name: Customer links flow
+        if: ${{ !cancelled() }}
+        env:
+          BASE_URL: http://127.0.0.1:5003
+        run: npm run e2e:customer-links
+
+      # Public portal links throttle failed token lookups per IP for 10 minutes (PORTAL_LIMITS in
+      # server/services/portal-access.service.ts). The customer-links flow probes bad tokens on
+      # purpose, so the e-invoice approver page would 429 right after it. Restart the production
+      # server and its Redis REST fixture (which hold that window) instead of loosening the limit.
+      - name: Reset portal throttle (restart production server)
+        if: ${{ !cancelled() }}
+        env:
+          PORT: "5003"
+          FRONTEND_URL: http://127.0.0.1:5003
+          CORS_ORIGIN: http://127.0.0.1:5003
+          ALLOW_LOCAL_STORAGE: "true"
+        run: |
+          fuser -k 5003/tcp 5083/tcp || true
+          sleep 3
+          redis_dir="$(mktemp -d)"
+          node tests/fixtures/redis-rest.mjs cert "$redis_dir"
+          export UPSTASH_REDIS_REST_TOKEN="$(openssl rand -hex 32)"
+          export UPSTASH_REDIS_REST_URL=https://127.0.0.1:5083
+          export NODE_EXTRA_CA_CERTS="$redis_dir/cert.pem"
+          node tests/fixtures/redis-rest.mjs serve "$redis_dir" 127.0.0.1 5083 > /tmp/redis-rest-2.log 2>&1 &
+          npm start > /tmp/server-prod-2.log 2>&1 &
+          for i in $(seq 1 60); do
+            if curl -sf http://127.0.0.1:5003/api/version > /dev/null; then echo "up"; exit 0; fi
+            sleep 2
+          done
+          echo "Production server failed to reboot"; tail -80 /tmp/server-prod-2.log; exit 1
 
       - name: E-invoice client flow
         if: ${{ !cancelled() }}
@@ -468,15 +657,32 @@ jobs:
         run: |
           tail -100 /tmp/server.log || true
           tail -100 /tmp/server-prod.log || true
+          tail -100 /tmp/server-prod-2.log || true
 
       - name: Upload failure screenshots
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: e2e-flows-failure-screenshots
+          name: e2e-flows-links-failure-screenshots
           path: tests/e2e/.artifacts/
           include-hidden-files: true
           if-no-files-found: ignore
+
+  e2e-flows:
+    name: Browser E2E · customer links, books pages, e-invoice client, dialog retry
+    needs: [e2e-flows-books, e2e-flows-links]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require both flow jobs to pass
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "needs results: $RESULTS"
+          for r in $RESULTS; do
+            if [ "$r" != "success" ]; then echo "A flow job did not succeed ($r)"; exit 1; fi
+          done
 
   # The full sweep (eight personas, both languages, a click on every control, phone width, command
   # palette) takes hours, so CI runs its load-and-check pass for the signed-in owners in English;

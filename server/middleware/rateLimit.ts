@@ -160,9 +160,12 @@ export function rateLimitIdentity(req: Request): RateLimitIdentity {
   if (cached) return cached;
   let identity: RateLimitIdentity | null = null;
   const header = req.headers.authorization;
-  const token =
-    getAccessTokenFromRequest(req) || (header?.startsWith("Bearer ") ? header.slice(7) : null);
-  if (token) {
+  // T-721: authentication falls through a bad cookie to a valid Bearer, so the identity does too.
+  const candidates = [
+    getAccessTokenFromRequest(req),
+    header?.startsWith("Bearer ") ? header.slice(7) : null,
+  ].filter((t, i, all): t is string => !!t && all.indexOf(t) === i);
+  for (const token of candidates) {
     try {
       const decoded = jwt.verify(token, getEnv().JWT_SECRET) as {
         userId?: unknown;
@@ -174,9 +177,10 @@ export function rateLimitIdentity(req: Request): RateLimitIdentity {
           userId: decoded.userId,
           key: `u:${decoded.userId}`,
         };
+        break;
       }
     } catch {
-      /* invalid or expired: falls back to the IP bucket */
+      /* invalid or expired: try the next credential, else the IP bucket */
     }
   }
   if (!identity) {
