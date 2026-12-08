@@ -1,7 +1,7 @@
 /**
  * T-776: the Reports bank comparison reads one SQL aggregate per period (reconciled, unreconciled,
  * suggested counts and absolute values), excludes deleted/excluded lines, validates its dates,
- * and another tenant's company is a 404. The bank list endpoints cap an unlimited request.
+ * and another tenant's company is a 404.
  */
 import { describe, expect, it } from "vitest";
 import { accountByCode, useHarness, type Tenant } from "./harness";
@@ -107,23 +107,5 @@ describe("T-776 bank comparison aggregate", () => {
     const res = await t.as.get(`${base(t)}/comparison-aggregate?${range}`);
     expect(res.status).toBe(200);
     expect((res.body as { current: Period }).current.total).toBe(0);
-  });
-
-  it("caps an unlimited list request at 500 lines", async () => {
-    const t = await h.createTenant({ name: "T776e" });
-    const b = await bank(t);
-    await h.sql(
-      `INSERT INTO bank_transactions
-         (company_id, bank_statement_account_id, bank_account_id, transaction_date, description,
-          amount, match_status, is_reconciled)
-       SELECT $1, $2, $3, '2026-03-01', 'bulk ' || g, 1.00, 'unmatched', false
-       FROM generate_series(1, 520) g`,
-      [t.company.id, b.id, b.gl]
-    );
-    for (const path of ["transactions", "unreconciled"]) {
-      const res = await t.as.get(`${base(t)}/${path}`);
-      expect((res.body as unknown[]).length).toBe(500);
-      expect(res.headers.get("x-total-count")).toBe("520");
-    }
   });
 });

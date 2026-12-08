@@ -382,7 +382,7 @@ function statementQuery(req: Request): ReconciliationStatementBody {
 
 /**
  * T-661: bank line lists are filtered, counted and paged in SQL (never all lines in Node).
- * Without `limit` a list returns the first BANK_LINES_MAX_PAGE matching lines from `offset` on (T-732: an `offset` alone is
+ * Without `limit` a list returns every matching line from `offset` on (T-732: an `offset` alone is
  * applied, never ignored); with `limit` (clamped to 1..BANK_LINES_MAX_PAGE) and `offset` it pages.
  * The cap applies only to paged requests (the default stays "all rows" because older callers
  * still read the bare array; the bank page, dashboard strip and counterpart lookup now page or
@@ -399,9 +399,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 function pageParams(req: Request): { limit: number | null; offset: number } {
   const int = (v: unknown) => (typeof v === "string" && /^\d+$/.test(v) ? Number(v) : null);
   const rawLimit = int(req.query.limit);
-  // T-776: no limit means the first BANK_LINES_MAX_PAGE rows, never the whole table.
-  const limit =
-    rawLimit === null ? BANK_LINES_MAX_PAGE : Math.min(Math.max(rawLimit, 1), BANK_LINES_MAX_PAGE);
+  const limit = rawLimit === null ? null : Math.min(Math.max(rawLimit, 1), BANK_LINES_MAX_PAGE);
   const offset = int(req.query.offset) ?? 0;
   if (!Number.isSafeInteger(offset) || offset > 2_147_483_647)
     throw new DomainError("INVALID_LIST_QUERY", 400, { field: "offset" }, "offset is out of range");
