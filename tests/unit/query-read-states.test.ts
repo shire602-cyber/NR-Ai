@@ -233,7 +233,8 @@ describe("ClientDashboard read states", () => {
     await mount(await load());
     const t = await catalog();
     expect(byTestId("client-documents-count")?.textContent).toBe("0");
-    expect(text()).toContain(t.en["pageLabels.noRecentUpdatesYet"]);
+    // Recent updates is hidden (internal journal memos), so its empty copy never renders.
+    expect(text()).not.toContain(t.en["pageLabels.noRecentUpdatesYet"]);
     expect(text()).toContain(t.en["pages.allClear"]);
     expect(text()).toContain(t.en["pageLabels.noUpcomingDeadlines"]);
   });
