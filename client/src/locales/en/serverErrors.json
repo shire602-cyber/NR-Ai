@@ -398,7 +398,6 @@
   "serverErrors.VAT_POSTING_AMOUNT_MISMATCH": "This row's VAT does not match the VAT rate on its taxable amount, so it cannot be posted. Correct the row, or enter the invoice or bill directly.",
   "serverErrors.VAT_RATE_MISMATCH": "The VAT amount does not match the VAT rate for this category. Correct the amount, or give a reason for the override.",
   "serverErrors.VAT_PRE_REGISTRATION_EXCLUDED": "Some documents are dated before the VAT registration date and are not on this return. Eligible pre-registration input tax can be claimed with an input correction return adjustment.",
-
   "serverErrors.VAT_FX_RATE_STALE": "This return was converted to AED at the latest official CBUAE rate before the supply date, because none is published for that date. Check the rate before filing.",
   "serverErrors.VAT_FX_RATE_UNOFFICIAL": "No official CBUAE rate is available within 7 days of the supply date, so the company's own rate or another non-official stored rate was used. Add the official rate or confirm this one before filing.",
   "serverErrors.INSUFFICIENT_DATA": "Add invoices, vendor bills or scheduled cash items before generating a forecast.",
@@ -1332,5 +1331,24 @@
   "serverErrors.REVIEW_REQUIRED": "The workpaper must be reviewed before it can be marked as filed.",
   "serverErrors.RETURN_NOT_GENERATED": "Generate the VAT return from the reviewed workpaper before marking it as filed.",
   "serverErrors.VAT_WORKPAPER_STATUS_CHANGED": "The workpaper was changed by someone else. Reload the page and try again.",
-  "serverErrors.INVALID_LIST_QUERY": "The list could not be filtered with those options. Clear the filters and try again."
+  "serverErrors.INVALID_LIST_QUERY": "The list could not be filtered with those options. Clear the filters and try again.",
+  "serverErrors.OCR_TIMEOUT": "Reading this receipt took too long. Try again, or enter the details by hand.",
+  "serverErrors.PLATFORM_UNREACHABLE": "We could not reach the store platform. Nothing was connected or synced. Try again in a few minutes.",
+  "serverErrors.PLATFORM_ERROR": "The store platform returned an error. Check your connection details and try again.",
+  "serverErrors.INVALID_SHOP_DOMAIN": "Enter your store's address in the form your-store.myshopify.com.",
+  "serverErrors.ACCESS_TOKEN_REQUIRED": "Enter the access token for your store to connect it.",
+  "serverErrors.API_KEY_REQUIRED": "Enter the API key for your store to connect it.",
+  "serverErrors.SYNC_IN_PROGRESS": "A sync is already running for this connection. Wait for it to finish, then try again.",
+  "serverErrors.ACUBE_VALIDATION": "The e-invoicing provider rejected this invoice. Check the invoice details and send it again.",
+  "serverErrors.ACUBE_AUTH_FAILED": "We could not sign in to the e-invoicing provider. Contact support so the connection can be fixed.",
+  "serverErrors.TRANSPORT_ERROR": "We could not reach the e-invoicing provider. The invoice was not sent. Try again in a few minutes.",
+  "serverErrors.ACUBE_UNAVAILABLE": "The e-invoicing provider is not available right now. Try again in a few minutes.",
+  "serverErrors.ACUBE_DOCUMENT_ID_MISMATCH": "The e-invoicing provider answered for a different document, so the result was not used. Contact support.",
+  "serverErrors.CUT_OVER_REQUIRED": "Choose the cut-over date for this import.",
+  "serverErrors.IMPORT_ALREADY_COMMITTED": "This import has already been completed. It cannot be changed or run again.",
+  "serverErrors.IMPORT_HAS_ERRORS": "This import has errors. Fix them, then complete the import.",
+  "serverErrors.PAYMENT_PROVIDER_ERROR": "The payment provider could not complete this request. Try again in a few minutes.",
+  "serverErrors.SUBSCRIPTION_NOT_FOUND": "We could not find a subscription for this company.",
+  "serverErrors.NO_PAID_SUBSCRIPTION": "This company has no paid subscription yet. Start one through checkout first.",
+  "serverErrors.NON_VAT_FEE": "The receipt shows a tourism, municipality or service charge. Check the amounts against the receipt."
 }
