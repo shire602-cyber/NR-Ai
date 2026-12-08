@@ -124,7 +124,7 @@ describe("Anthropic chat adapter request shape", () => {
     );
     expect(params).toMatchObject({
       model: "claude-haiku-5-5",
-      max_tokens: 300,
+      max_tokens: 4096,
       system: "Be brief.",
       messages: [{ role: "user", content: "hi" }],
       output_config: { effort: "low" },
@@ -135,6 +135,14 @@ describe("Anthropic chat adapter request shape", () => {
     expect(
       buildAnthropicRequest({ model: "claude-sonnet-5-5", messages: [] }, "nl").params
     ).toMatchObject({ output_config: { effort: "medium" } });
+  });
+  it("floors max_tokens: 4096 for Haiku, 8192 for Sonnet, never lowers a larger value", () => {
+    const max = (model: string, max_tokens?: number) =>
+      buildAnthropicRequest({ model, messages: [], max_tokens }, "nl").params.max_tokens;
+    expect(max("claude-haiku-5-5", 200)).toBe(4096);
+    expect(max("claude-sonnet-5-5", 800)).toBe(8192);
+    expect(max("claude-sonnet-5-5", 20000)).toBe(20000);
+    expect(max("claude-haiku-5-5")).toBe(4096);
   });
   it("never ends the messages with an assistant prefill for JSON mode", () => {
     const { params, jsonMode } = buildAnthropicRequest(

@@ -18,6 +18,8 @@ import { ANTHROPIC_EFFORT, DEFAULT_ANTHROPIC_MODELS, type AiTask } from "./model
 type AnyRecord = Record<string, unknown>;
 
 const DEFAULT_MAX_TOKENS = 4096;
+export const HAIKU_MAX_TOKENS_FLOOR = 4096;
+export const MAX_TOKENS_FLOOR = 8192;
 const JSON_MODE_INSTRUCTION =
   "Respond with a single valid JSON object and nothing else: no prose before or after it and no code fences.";
 
@@ -158,12 +160,19 @@ export function buildAnthropicRequest(openaiParams: AnyRecord, task: AiTask | un
     };
   }
 
-  const maxTokens =
+  const requestedMax =
     (typeof openaiParams.max_tokens === "number" ? openaiParams.max_tokens : undefined) ??
     (typeof openaiParams.max_completion_tokens === "number"
       ? openaiParams.max_completion_tokens
       : undefined) ??
     DEFAULT_MAX_TOKENS;
+  // Thinking tokens count against max_tokens on Claude, and callers pass small values tuned for
+  // non-thinking OpenAI models. Floor it so an answer is not cut off before any text; billing
+  // counts only generated tokens, so the floor costs nothing extra.
+  const maxTokens = Math.max(
+    requestedMax,
+    /haiku/i.test(model) ? HAIKU_MAX_TOKENS_FLOOR : MAX_TOKENS_FLOOR
+  );
 
   const params: Anthropic.MessageCreateParamsNonStreaming = {
     model,
