@@ -572,6 +572,7 @@ export function useReportsWorkspaceState() {
     dateRange,
     setDateRange,
     balanceSheetAsOf,
+    balanceSheetAsOfChoice,
     setBalanceSheetAsOf: setBalanceSheetAsOfChoice,
     isExporting,
     setIsExporting,

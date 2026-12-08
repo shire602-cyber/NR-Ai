@@ -78,3 +78,25 @@ export function effectiveBalanceSheetAsOf(
 export function balanceSheetAsOfParams(asOf: string): string {
   return `?asOf=${asOf}&compareTo=prior_year_end`;
 }
+
+// One merge of current and prior-year-end lines, shared by the tab and the exports.
+export {
+  mergeBalanceSheetRows,
+  priorSectionLines,
+  type BalanceSheetLine,
+  type BalanceSheetMergedRow,
+} from "@/lib/balance-sheet-comparison";
+
+/**
+ * The single as-of date of the balance sheet in the workspace report pack. The user's chosen
+ * as-of date wins; otherwise the pack period's end, never later than the UAE day (today when
+ * the period has no end). The pack's other sheets keep the period.
+ */
+export function workspacePackBalanceSheetAsOf(
+  chosen: string | null | undefined,
+  periodEnd: string | null | undefined,
+  today: string = uaeToday()
+): string {
+  if (parseAsOfDate(chosen)) return effectiveBalanceSheetAsOf(chosen, today);
+  return effectiveBalanceSheetAsOf(periodEnd, today);
+}
