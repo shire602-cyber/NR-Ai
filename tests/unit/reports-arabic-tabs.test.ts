@@ -538,7 +538,9 @@ describe("Reports in Arabic: no English UI text", () => {
     expect(englishLines()).toEqual([]);
     const text = container.textContent ?? "";
     expect(text).not.toMatch(/zero_rated|standard_rated|Nov|Dec/);
-    expect(text).toContain("18 ديسمبر 2026");
+    // T-855: the invoice-status tab links to /invoices and /payment-chasing, in Arabic.
+    expect(container.querySelector('a[href="/invoices"]')?.textContent).toContain("فتح الفواتير");
+    expect(container.querySelector('a[href="/payment-chasing"]')).not.toBeNull();
   });
 
   it("expenses by vendor and category, claims", async () => {
