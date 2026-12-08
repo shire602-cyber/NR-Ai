@@ -82,6 +82,16 @@ async function render() {
     root.render(createElement(QueryClientProvider, { client }, createElement(CostCenters)));
     await new Promise((resolve) => setTimeout(resolve, 20));
   });
+  openProfitability();
+}
+
+// The P&L section lives on the Profitability tab; Radix unmounts inactive tabs.
+function openProfitability() {
+  act(() => {
+    container
+      .querySelector<HTMLElement>('[data-testid="tab-cost-centers-profitability"]')
+      ?.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }));
+  });
 }
 
 const heading = () => container.querySelector("#cc-pl-title")?.textContent ?? "";
