@@ -7,6 +7,7 @@
  * Idempotent by balance-transaction id.
  */
 import { pq, type Queryable } from "../connectors/pq";
+import { decryptSecret } from "../secret-vault";
 import { ecommerceHttp } from "./http";
 import { PlatformAuthError, PlatformError, type AdapterContext, type SyncCounts } from "./types";
 
@@ -321,7 +322,18 @@ async function saveState(ctx: AdapterContext, next: SyncState): Promise<void> {
     if (!cur.rows[0]) return;
     // The key was replaced since this sync started (a reconnect reset the cursors for
     // the new account): this run's position belongs to the old one, so do not write it.
-    if ((cur.rows[0].api_key ?? null) !== (ctx.integration.apiKey ?? null)) return;
+    // Same ciphertext, or (after a vault re-encrypt, which only changes the random IV)
+    // the same decrypted key, means no reconnect happened.
+    const storedKey = cur.rows[0].api_key ?? null;
+    if (storedKey !== (ctx.integration.apiKey ?? null)) {
+      let sameKey = false;
+      try {
+        sameKey = decryptSecret(storedKey) === (ctx.credentials.apiKey ?? null);
+      } catch {
+        sameKey = false;
+      }
+      if (!sameKey) return;
+    }
     const settings = parseSettings(cur.rows[0].settings);
     if (next.tail) settings[CURSOR_KEY] = next.tail;
     else delete settings[CURSOR_KEY];
