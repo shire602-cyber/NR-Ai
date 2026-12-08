@@ -33,7 +33,7 @@ const cand = (raw: Partial<AutopilotReceiptCandidate["raw"]> = {}): AutopilotRec
 
 describe("T-775 skipReasonOn201", () => {
   it("audits an ordinary receipt", async () => {
-    expect(await skipReasonOn201(cand(), new Set())).toBeNull();
+    expect(await skipReasonOn201(cand(), { eliminateTrns: new Set() })).toBeNull();
   });
 
   it("skips a receipt whose supplier TRN the VAT group eliminates (trimmed, as the engine does)", async () => {
@@ -41,18 +41,25 @@ describe("T-775 skipReasonOn201", () => {
       { trn_vat_number: " 100200000000003 " },
       { trn_vat_number: null },
     ]);
-    expect(await skipReasonOn201(cand(), trns)).toBe("intraGroup");
-    expect(await skipReasonOn201(cand({ supplierTrn: "100999999999999" }), trns)).toBe(
-      "intraGroup"
-    );
-    expect(await skipReasonOn201(cand({ supplierTrn: "100555555555555" }), trns)).toBeNull();
-    expect(await skipReasonOn201(cand({ supplierTrn: null }), trns)).toBeNull();
+    expect(await skipReasonOn201(cand(), { eliminateTrns: trns })).toBe("intraGroup");
+    expect(
+      await skipReasonOn201(cand({ supplierTrn: "100999999999999" }), { eliminateTrns: trns })
+    ).toBe("intraGroup");
+    expect(
+      await skipReasonOn201(cand({ supplierTrn: "100555555555555" }), { eliminateTrns: trns })
+    ).toBeNull();
+    expect(await skipReasonOn201(cand({ supplierTrn: null }), { eliminateTrns: trns })).toBeNull();
   });
 
-  it("skips reverse-charge and zero-VAT (not reportable) receipts", async () => {
-    expect(await skipReasonOn201(cand({ reverseCharge: true }), new Set())).toBe(
-      "notStandardInput"
-    );
-    expect(await skipReasonOn201(cand({ vatAmount: 0 }), new Set())).toBe("notStandardInput");
+  it("keeps reverse-charge receipts (the engine recovers their VAT in Box 10) and skips zero-VAT ones", async () => {
+    const none = { eliminateTrns: new Set<string>() };
+    expect(await skipReasonOn201(cand({ reverseCharge: true }), none)).toBeNull();
+    expect(await skipReasonOn201(cand({ vatAmount: 0 }), none)).toBe("notReportable");
+  });
+
+  it("skips a receipt dated before the registration date", async () => {
+    const scope = { eliminateTrns: new Set<string>(), registrationDate: "2026-04-01" };
+    expect(await skipReasonOn201(cand(), scope)).toBe("beforeRegistration");
+    expect(await skipReasonOn201(cand(), { ...scope, registrationDate: "2026-03-10" })).toBeNull();
   });
 });

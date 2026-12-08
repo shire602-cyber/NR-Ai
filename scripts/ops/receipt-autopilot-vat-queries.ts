@@ -77,7 +77,7 @@ export interface AutopilotVatAudit {
   /** Candidates where both the ledger and the VAT 201 equal today's rules (not listed in rows). */
   unchanged: number;
   /** Candidates the VAT 201 does not count as plain input VAT (see skipReasonOn201); not audited. */
-  skipped: { intraGroup: number; notStandardInput: number };
+  skipped: { intraGroup: number; notReportable: number; beforeRegistration: number };
   /** Sum of the VAT 201 overstatement over the listed rows, per company (base currency fils). */
   vat201OverstatementFilsByCompany: Record<string, number>;
 }
@@ -284,27 +284,30 @@ export async function vat201RecoverableOf(c: AutopilotReceiptCandidate): Promise
 }
 
 /**
- * Why the VAT 201 does not count this receipt as plain recoverable input VAT, or null when it does.
- * Same rules as server/tax/vat-engine.ts collectReceipts: a counterparty TRN eliminated by the
- * company's VAT group is skipped (isEliminatedTrn), and a receipt whose purchaseKindFor is not
- * "standard" (reverse charge, or not reportable) is reported on other boxes or not at all, so the
- * "recoverable" comparison does not apply to it.
+ * Why the VAT 201 does not count this receipt's input VAT at all, or null when it does. Same rules
+ * as server/tax/vat-engine.ts collectReceipts: a counterparty TRN eliminated by the VAT group
+ * (isEliminatedTrn); a receipt purchaseKindFor calls not_reportable (no VAT); and, outside a group,
+ * a receipt dated before the VAT registration date (T-555). Reverse-charge receipts are kept: the
+ * engine still recovers their VAT (Box 10), the same recoverable figure compared here.
  */
 export async function skipReasonOn201(
   c: AutopilotReceiptCandidate,
-  eliminateTrns: ReadonlySet<string>
-): Promise<"intraGroup" | "notStandardInput" | null> {
+  scope: { eliminateTrns: ReadonlySet<string>; registrationDate?: string | null }
+): Promise<"intraGroup" | "notReportable" | "beforeRegistration" | null> {
   const [{ isEliminatedTrn }, { purchaseKindFor }] = await Promise.all([
     import("../../server/tax/vat-engine"),
     import("../../server/tax/vat-boxes"),
   ]);
-  if (isEliminatedTrn(c.raw.supplierTrn, eliminateTrns)) return "intraGroup";
+  if (isEliminatedTrn(c.raw.supplierTrn, scope.eliminateTrns)) return "intraGroup";
+  if (scope.registrationDate && c.date && c.date < scope.registrationDate) {
+    return "beforeRegistration";
+  }
   const kind = purchaseKindFor({
     supplyType: "standard_rated",
     vatFils: await vat201RecoverableOf(c),
     reverseCharge: c.raw.reverseCharge,
   });
-  return kind === "standard" ? null : "notStandardInput";
+  return kind === "not_reportable" ? "notReportable" : null;
 }
 
 /**
@@ -328,16 +331,16 @@ export async function auditReceiptAutopilotVat(
   const rows: AutopilotVatAuditRow[] = [];
   const byCompany: Record<string, number> = {};
   let unchanged = 0;
-  const skipped = { intraGroup: 0, notStandardInput: 0 };
-  const { loadEliminationTrns } = await import("../../server/tax/vat-engine");
-  const trnsByCompany = new Map<string, Set<string>>();
+  const skipped = { intraGroup: 0, notReportable: 0, beforeRegistration: 0 };
+  const { loadVatAuditScope } = await import("../../server/tax/vat-engine");
+  const scopes = new Map<string, Awaited<ReturnType<typeof loadVatAuditScope>>>();
   for (const c of candidates) {
-    let trns = trnsByCompany.get(c.companyId);
-    if (!trns) {
-      trns = await loadEliminationTrns(c.companyId);
-      trnsByCompany.set(c.companyId, trns);
+    let scope = scopes.get(c.companyId);
+    if (!scope) {
+      scope = await loadVatAuditScope(c.companyId);
+      scopes.set(c.companyId, scope);
     }
-    const skip = await skipReasonOn201(c, trns);
+    const skip = await skipReasonOn201(c, scope);
     if (skip) {
       skipped[skip] += 1;
       continue;

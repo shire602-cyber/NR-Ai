@@ -2353,17 +2353,45 @@ export function isEliminatedTrn(trn: unknown, eliminateTrns: ReadonlySet<string>
 }
 
 /**
- * The TRNs the VAT 201 eliminates for a company, exactly as computeVat201 decides: only when the
- * company files for a configured VAT group (representative with member authority). Empty otherwise.
+ * The VAT 201 scope of a company for read-only audits, as the engine decides it: the TRNs eliminated
+ * when the company is in a configured VAT group (as representative, or as a member of a group whose
+ * representative has member authority), and, for a company outside a group, the registration date
+ * before which documents are not reported (T-555). Today's group, not a filed return's frozen one.
  */
-export async function loadEliminationTrns(companyId: string, tx?: LedgerTx): Promise<Set<string>> {
-  const group = await loadVatGroupForRepresentative(companyId, tx);
-  if (!group?.memberAuthority) return new Set();
-  const { rows } = await ledgerQueryable(tx).query(
-    `SELECT id, trn_vat_number FROM companies WHERE id = ANY($1::uuid[])`,
-    [group.memberIds]
-  );
-  return groupEliminationTrns(group, rows as Array<{ trn_vat_number: string | null }>);
+export async function loadVatAuditScope(
+  companyId: string,
+  tx?: LedgerTx
+): Promise<{ eliminateTrns: Set<string>; registrationDate: string | null }> {
+  const q = ledgerQueryable(tx);
+  let group = await loadVatGroupForRepresentative(companyId, tx);
+  if (!group) {
+    const {
+      rows: [t],
+    } = await q.query("SELECT to_regclass('public.vat_group_members') AS t");
+    if (t?.t) {
+      const {
+        rows: [m],
+      } = await q.query(
+        `SELECT g.representative_company_id AS rep
+           FROM vat_group_members m JOIN vat_groups g ON g.id = m.group_id
+          WHERE m.company_id = $1 LIMIT 1`,
+        [companyId]
+      );
+      if (m?.rep) group = await loadVatGroupForRepresentative(String(m.rep), tx);
+    }
+  }
+  if (group?.memberAuthority) {
+    const { rows } = await q.query(
+      `SELECT id, trn_vat_number FROM companies WHERE id = ANY($1::uuid[])`,
+      [group.memberIds]
+    );
+    return {
+      eliminateTrns: groupEliminationTrns(group, rows as Array<{ trn_vat_number: string | null }>),
+      registrationDate: null,
+    };
+  }
+  const company = await loadVatCompany(companyId, tx);
+  return { eliminateTrns: new Set(), registrationDate: company.registrationDate };
 }
 
 /** The group path ignores member registration dates: group membership governs the scope (T-555). */
