@@ -214,11 +214,17 @@ describe("T-627 one journal entry, one bank line", () => {
       [t.company.id]
     );
     expect(live1.map((r) => r.bank_transaction_id)).toEqual([ids[1]]);
-    const [lineA] = await h.sql<{ is_reconciled: boolean }>(
-      `SELECT is_reconciled FROM bank_transactions WHERE id = $1`,
-      [ids[0]]
-    );
+    const [lineA] = await h.sql<{
+      is_reconciled: boolean;
+      matched_type: string | null;
+      match_status: string;
+    }>(`SELECT is_reconciled, matched_type, match_status FROM bank_transactions WHERE id = $1`, [
+      ids[0],
+    ]);
     expect(lineA.is_reconciled).toBe(false);
+    // T-713: the 'processing' claim is released and the status restored.
+    expect(lineA.matched_type).toBeNull();
+    expect(lineA.match_status).toBe("unmatched");
     const entryId = await entryOf();
     const [e] = await h.sql<{ reversed_by_entry_id: string | null }>(
       `SELECT reversed_by_entry_id FROM journal_entries WHERE id = $1`,
