@@ -203,19 +203,6 @@ export function useReportsWorkspaceState() {
         ? (reportCategoryAr[category] ?? reportViewerCategoryLabel(category))
         : reportViewerCategoryLabel(category);
 
-    const statementCenterOption: ReportViewerOption = {
-      id: "financial-statements-center",
-      label: isAr ? (t as any).financialStatementsCenter : "Financial Statements Center",
-      description: isAr
-        ? (t as any).financialStatementsCenterDesc
-        : "Open the clean statement workspace for P&L, Balance Sheet, and Cash Flow.",
-      category: "Financial Statements",
-      categoryLabel: catLabel("Financial Statements"),
-      status: "live",
-      order: -1,
-      href: "/financial-statements",
-    };
-
     const catalogOptions = readyReportCatalog.map((report, index): ReportViewerOption => {
       const persona = reportViewerPersonaForReport(report, effectiveReportPersona);
       const category = reportViewerCategoryForReport(report);
@@ -247,14 +234,14 @@ export function useReportsWorkspaceState() {
       };
     });
 
-    return [statementCenterOption, ...catalogOptions].sort((a, b) => {
+    return catalogOptions.sort((a, b) => {
       const categoryDelta =
         reportViewerCategoryRank(a.category) - reportViewerCategoryRank(b.category);
       if (categoryDelta !== 0) return categoryDelta;
       if (a.order !== b.order) return a.order - b.order;
       return a.label.localeCompare(b.label);
     });
-  }, [effectiveReportPersona, locale, t]);
+  }, [effectiveReportPersona, locale]);
   const reportViewerOptionById = useMemo(
     () => new Map(reportViewerOptions.map((option) => [option.id, option])),
     [reportViewerOptions]
