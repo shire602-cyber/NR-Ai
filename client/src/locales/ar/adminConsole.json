@@ -267,6 +267,7 @@
   "activityLog.action.delete": "حذف",
   "activityLog.action.void": "تم الإلغاء",
   "activityLog.action.view": "عرض",
+  "activityLog.action.verify": "تم التحقق",
   "activityLog.action.login": "تسجيل دخول",
   "activityLog.action.logout": "تسجيل خروج",
   "activityLog.entity.user": "مستخدم",
