@@ -101,6 +101,8 @@ const submission = {
   xml: built.xml,
   documentType: built.documentType ?? undefined,
 };
+/** Test deadline for tests that wait out a real 500 ms provider timeout under CI load. */
+const STALL_TEST_TIMEOUT_MS = 30_000;
 const ACUBE_ID = "01a0ab23-24d8-7787-bd01-883b1b089b00";
 
 describe("A-Cube over loopback HTTP", () => {
@@ -257,74 +259,86 @@ describe("A-Cube over loopback HTTP", () => {
     });
   });
 
-  it("bounds a stalled login body and does not send an invoice without authenticating", async () => {
-    const { url, seen } = await loopback([
-      { method: "POST", path: "/login", status: 200, stall: true },
-    ]);
-    const result = await acube(url, { ACUBE_TIMEOUT_MS: "500" }).submit(submission);
-    expect(result).toMatchObject({ status: "failed", errorCode: "ACUBE_AUTH_FAILED" });
-    expect(seen.map(({ path }) => path)).toEqual(["/login"]);
-  });
+  // The stall is real: the client aborts after ACUBE_TIMEOUT_MS (500 ms here, ~0.5 s locally), over a
+  // real socket, so fake timers cannot drive it. Under the loaded CI unit-test run (jsdom suites in
+  // parallel) the abort was starved past vitest's 5 s default (run 48137805638). The bound stays at
+  // 500 ms; only the test's own deadline is raised, well above the worst case.
+  it(
+    "bounds a stalled login body and does not send an invoice without authenticating",
+    async () => {
+      const { url, seen } = await loopback([
+        { method: "POST", path: "/login", status: 200, stall: true },
+      ]);
+      const result = await acube(url, { ACUBE_TIMEOUT_MS: "500" }).submit(submission);
+      expect(result).toMatchObject({ status: "failed", errorCode: "ACUBE_AUTH_FAILED" });
+      expect(seen.map(({ path }) => path)).toEqual(["/login"]);
+    },
+    STALL_TEST_TIMEOUT_MS
+  );
 
-  it("reconciles a timed-out submit against the exact source instead of matching duplicate numbers", async () => {
-    const otherId = randomUUID();
-    const outgoing = fixture("acube", "list-outgoing");
-    const { url, seen } = await loopback([
-      { method: "POST", path: "/login", status: 200, body: { token: randomUUID() } },
-      { ...fixture("acube", "submit-invoice-201"), stall: true },
-      { ...outgoing, status: 503, body: { detail: "Outage" } },
-      { ...outgoing, body: { "hydra:member": {} } },
-      {
-        ...outgoing,
-        body: [
-          {
-            uuid: otherId,
-            status: "delivered",
-            invoiceNumber: submission.invoiceNumber,
-            direction: "outgoing",
-          },
-          {
-            uuid: ACUBE_ID,
-            status: "valid",
-            invoiceNumber: submission.invoiceNumber,
-            direction: "outgoing",
-          },
-        ],
-      },
-      {
-        method: "GET",
-        path: `/invoices/${otherId}/source`,
-        status: 200,
-        text: "<Invoice/>",
-        contentType: "application/xml",
-      },
-      {
-        method: "GET",
-        path: `/invoices/${ACUBE_ID}/source`,
-        status: 200,
-        text: submission.xml,
-        contentType: "application/xml",
-      },
-    ]);
-    const provider = acube(url, { ACUBE_TIMEOUT_MS: "500" });
-    expect(await provider.submit(submission)).toMatchObject({
-      status: "failed",
-      errorCode: "TRANSPORT_ERROR",
-    });
-    await expect(provider.lookupSubmission(submission)).rejects.toMatchObject({
-      code: "ACUBE_UNAVAILABLE",
-    });
-    await expect(provider.lookupSubmission(submission)).rejects.toMatchObject({
-      code: "ACUBE_UNAVAILABLE",
-    });
-    expect(await provider.lookupSubmission(submission)).toMatchObject({
-      providerMessageId: ACUBE_ID,
-      status: "submitted",
-    });
-    expect(
-      seen.filter(({ method, path }) => method === "POST" && path === "/invoices")
-    ).toHaveLength(1);
-  });
+  it(
+    "reconciles a timed-out submit against the exact source instead of matching duplicate numbers",
+    async () => {
+      const otherId = randomUUID();
+      const outgoing = fixture("acube", "list-outgoing");
+      const { url, seen } = await loopback([
+        { method: "POST", path: "/login", status: 200, body: { token: randomUUID() } },
+        { ...fixture("acube", "submit-invoice-201"), stall: true },
+        { ...outgoing, status: 503, body: { detail: "Outage" } },
+        { ...outgoing, body: { "hydra:member": {} } },
+        {
+          ...outgoing,
+          body: [
+            {
+              uuid: otherId,
+              status: "delivered",
+              invoiceNumber: submission.invoiceNumber,
+              direction: "outgoing",
+            },
+            {
+              uuid: ACUBE_ID,
+              status: "valid",
+              invoiceNumber: submission.invoiceNumber,
+              direction: "outgoing",
+            },
+          ],
+        },
+        {
+          method: "GET",
+          path: `/invoices/${otherId}/source`,
+          status: 200,
+          text: "<Invoice/>",
+          contentType: "application/xml",
+        },
+        {
+          method: "GET",
+          path: `/invoices/${ACUBE_ID}/source`,
+          status: 200,
+          text: submission.xml,
+          contentType: "application/xml",
+        },
+      ]);
+      const provider = acube(url, { ACUBE_TIMEOUT_MS: "500" });
+      expect(await provider.submit(submission)).toMatchObject({
+        status: "failed",
+        errorCode: "TRANSPORT_ERROR",
+      });
+      await expect(provider.lookupSubmission(submission)).rejects.toMatchObject({
+        code: "ACUBE_UNAVAILABLE",
+      });
+      await expect(provider.lookupSubmission(submission)).rejects.toMatchObject({
+        code: "ACUBE_UNAVAILABLE",
+      });
+      expect(await provider.lookupSubmission(submission)).toMatchObject({
+        providerMessageId: ACUBE_ID,
+        status: "submitted",
+      });
+      expect(
+        seen.filter(({ method, path }) => method === "POST" && path === "/invoices")
+      ).toHaveLength(1);
+    },
+    STALL_TEST_TIMEOUT_MS
+  );
 
   it("keeps A-Cube login sessions apart across companies and password rotations", async () => {
     const tokens = [randomUUID(), randomUUID(), randomUUID()];
