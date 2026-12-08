@@ -15,15 +15,22 @@ import type {
   ChatCompletionContentPart,
   ChatCompletionMessageParam,
 } from "openai/resources/chat/completions";
-import type { ValidationIssue } from "../../../shared/receipt-confidence";
+import { REVIEW_BAND_MIN, type ValidationIssue } from "../../../shared/receipt-confidence";
 import { createLogger } from "../../config/logger";
 import { formatProviderFailures, summarizeOcrProviderError } from "../ocr-provider-clients";
 import { DATA_BLOCK_INSTRUCTION, wrapUserData } from "./data-blocks";
-import { resolveOcrModel } from "./model-router";
+import { toAnthropicSchema } from "./anthropic-chat-adapter";
+import {
+  ANTHROPIC_EFFORT,
+  ANTHROPIC_OCR_ESCALATION_MODEL,
+  DEFAULT_ANTHROPIC_OCR_MODEL,
+  resolveOcrModel,
+} from "./model-router";
 import { createRedactor, isRedactionEnabled, namesPresentInMessages, restoreDeep } from "./redact";
 import {
-  ANTHROPIC_RECEIPT_TOOL,
+  RECEIPT_JSON_SCHEMA,
   VALID_RECEIPT_CATEGORIES,
+  normalizeModelConfidence,
   openAiReceiptResponseFormat,
   readPrintedAmount,
   receiptExtractionSchema,
@@ -136,8 +143,11 @@ async function callAnthropic(
     {
       model,
       max_tokens: 1500,
-      tools: [ANTHROPIC_RECEIPT_TOOL as unknown as Anthropic.Tool],
-      tool_choice: { type: "tool", name: ANTHROPIC_RECEIPT_TOOL.name },
+      // Structured outputs (no forced tool_choice, no sampling parameters).
+      output_config: {
+        effort: ANTHROPIC_EFFORT.ocr,
+        format: { type: "json_schema", schema: toAnthropicSchema(RECEIPT_JSON_SCHEMA) as never },
+      },
       messages: [{ role: "user", content }],
     },
     signal ? { signal } : undefined
@@ -146,12 +156,17 @@ async function callAnthropic(
     inputTokens: response?.usage?.input_tokens,
     outputTokens: response?.usage?.output_tokens,
   });
+  // Check the stop reason before reading the content.
+  if (response?.stop_reason === "refusal")
+    throw new Error("Anthropic declined to read the document");
+  if (response?.stop_reason === "max_tokens") throw new Error("Anthropic extraction was cut off");
   const blocks = response?.content ?? [];
+  // No tools are sent, but recorded tool-use answers (eval fixtures) are still read.
   const toolUse = blocks.find((b): b is Anthropic.ToolUseBlock => b?.type === "tool_use");
   if (toolUse) return toolUse.input;
   const text = blocks.find((b): b is Anthropic.TextBlock => b?.type === "text");
   if (text) return text.text;
-  throw new Error("Unexpected Anthropic response (no tool_use or text block)");
+  throw new Error("Unexpected Anthropic response (no text block)");
 }
 
 async function callOpenAi(
@@ -303,10 +318,39 @@ export async function extractReceipt(args: {
 
   if (clients.anthropic) {
     const model = resolveOcrModel("anthropic", args.env);
-    try {
-      return await attempt("anthropic", model, (fb) =>
-        callAnthropic(clients.anthropic!, model, input, { ...ctx, task: "ocr" }, fb, signal)
+    const run = (m: string) =>
+      attempt("anthropic", m, (fb) =>
+        callAnthropic(clients.anthropic!, m, input, { ...ctx, task: "ocr" }, fb, signal)
       );
+    // The default (cheap) model gets one escalation to Sonnet when its answer fails validation or
+    // is low-confidence. An explicit AI_MODEL_OCR choice is respected as is.
+    const escalate = model === DEFAULT_ANTHROPIC_OCR_MODEL;
+    try {
+      let outcome: ExtractionOutcome | null = null;
+      let firstError: unknown;
+      try {
+        outcome = await run(model);
+      } catch (err) {
+        signal?.throwIfAborted();
+        if (errorCode(err) === "AI_QUOTA_EXCEEDED" || !escalate) throw err;
+        firstError = err;
+      }
+      const weak =
+        !outcome ||
+        outcome.issues.some((i) => i.severity === "error") ||
+        normalizeModelConfidence(outcome.data.confidence) < REVIEW_BAND_MIN;
+      if (outcome && !(escalate && weak)) return outcome;
+      try {
+        const better = await run(ANTHROPIC_OCR_ESCALATION_MODEL);
+        const errorCount = (o: ExtractionOutcome) =>
+          o.issues.filter((i) => i.severity === "error").length;
+        return outcome && errorCount(outcome) < errorCount(better) ? outcome : better;
+      } catch (err) {
+        signal?.throwIfAborted();
+        if (errorCode(err) === "AI_QUOTA_EXCEEDED") throw err;
+        if (outcome) return outcome;
+        throw firstError ?? err;
+      }
     } catch (err) {
       signal?.throwIfAborted();
       if (errorCode(err) === "AI_QUOTA_EXCEEDED") throw err;

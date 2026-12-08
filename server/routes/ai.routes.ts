@@ -6,7 +6,7 @@ import {
 import type { AiTask } from "../services/ai/model-router";
 import type { Express, Request, Response } from "express";
 import type OpenAI from "openai";
-import { createOpenAI, resolveOpenAiChatKey } from "../services/ai/openai-client";
+import { createChatClient } from "../services/ai/chat-client";
 import { loadCompanyRedactNames } from "../services/ai/redact-names";
 import { aiStatementImportBody } from "../../shared/validators/banking";
 import { asyncHandler } from "../middleware/errorHandler";
@@ -71,12 +71,12 @@ import {
 // =============================================
 
 function createOpenAIClient(): OpenAI | null {
-  const apiKey = resolveOpenAiChatKey(getEnv());
-  if (!apiKey) {
-    log.warn("No usable OPENAI_API_KEY — AI chat features will be disabled");
+  const chat = createChatClient(getEnv());
+  if (!chat) {
+    log.warn("No usable OPENAI_API_KEY or ANTHROPIC_API_KEY — AI chat features will be disabled");
     return null;
   }
-  return createOpenAI(apiKey);
+  return chat.client;
 }
 
 /** Company id the client named (body, params or query), if any. */
