@@ -7,7 +7,7 @@ export const ARABIC_FONT_URL = "/fonts/NotoSansArabic-Regular.ttf";
 export const ARABIC_FONT_FAMILY = "NotoSansArabic";
 const ARABIC_FONT_FILE = "NotoSansArabic-Regular.ttf";
 
-const ARABIC_RE = /[؀-ۿݐ-ݿﭐ-﷿ﹰ-﻿]/;
+const ARABIC_RE = /[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF]/;
 /** True when jsPDF's built-in Helvetica cannot draw the text (it has no Arabic glyphs). */
 export const hasArabic = (text: string): boolean => ARABIC_RE.test(text);
 

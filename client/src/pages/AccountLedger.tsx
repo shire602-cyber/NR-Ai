@@ -66,7 +66,6 @@ import {
   WifiOff,
 } from "lucide-react";
 import { accountDisplayName } from "@/lib/account-name";
-import { parseCalendarDate } from "@/lib/format-date";
 import { buildAccountLedgerCsv } from "./account-ledger/csv";
 import {
   fetchArabicFontBase64,
