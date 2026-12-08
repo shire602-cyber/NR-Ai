@@ -6,19 +6,23 @@
  * company + invoice, and the authoritative check runs in `storage.recordInvoicePayment` under the
  * invoice row lock, so two concurrent requests with one key cannot both insert.
  *
- * T-722: the receipt row does not outlive a same-day void (the row is deleted) or a payment-account
- * repair (re-recorded without the key; the repair does not carry it forward). So the key is also
+ * T-722: the receipt row does not outlive a same-day void (the row is deleted). So the key is also
  * remembered in a claim row in `usage_counters` (reserved period `idem`, the same no-schema pattern as the invoice quota
  * claims), written in the same transaction as the payment. A repeat whose receipt row is gone but
  * whose claim remains is refused (409), never recorded a second time.
+ *
+ * T-757: the payment-account repair carries the key onto the re-recorded receipt, so a retry after
+ * a repair replays the moved receipt (the 72-hour claim is only the fallback for a voided one).
+ * The claim window applies to a voided or moved receipt that has no keyed row left to replay.
  */
 import { createHash } from "node:crypto";
-import { and, eq, notInArray, sql } from "drizzle-orm";
+import { and, desc, eq, notInArray, sql } from "drizzle-orm";
 import { toFils } from "@shared/money";
 import { invoicePayments, invoices, type Invoice, type InvoicePayment } from "@shared/schema";
 import type { db } from "../db";
 import { DomainError } from "../errors";
 import { PAYMENT_REVERSAL_METHOD } from "../reporting/settlement";
+import { isMispostedPaymentAccount } from "./payment-account-misposting";
 import { markPaymentReversals, type MarkedPayment } from "./payment-reversal-markers";
 
 type Queryable = typeof db;
@@ -26,6 +30,12 @@ type Queryable = typeof db;
 const NOTES_PREFIX = "idempotency-key:";
 
 export const idempotencyNotes = (key: string): string => `${NOTES_PREFIX}${key}`;
+
+/** The key held in a receipt's notes, or null (T-757: the payment-account repair carries it). */
+export const keyOfIdempotencyNotes = (notes: string | null | undefined): string | null =>
+  notes && notes.startsWith(NOTES_PREFIX) && notes.length > NOTES_PREFIX.length
+    ? notes.slice(NOTES_PREFIX.length)
+    : null;
 
 const CLAIM_PERIOD = "idem";
 const CLAIM_PREFIX = "idem:pay:";
@@ -103,7 +113,7 @@ export async function findKeyedPayment(
     paymentAccountId: string;
   }
 ): Promise<IdempotentPaymentResult | null> {
-  const [payment] = await exec
+  const keyed = await exec
     .select()
     .from(invoicePayments)
     .where(
@@ -114,7 +124,19 @@ export async function findKeyedPayment(
         notInArray(invoicePayments.method, NON_RECEIPT_METHODS)
       )
     )
-    .limit(1);
+    .orderBy(desc(invoicePayments.createdAt))
+    .limit(10);
+  // T-757: a repair after a cross-day void leaves the voided original and the live re-recorded
+  // receipt under one key: replay the live one.
+  let payment: InvoicePayment | undefined = keyed[0];
+  if (keyed.length > 1) {
+    const { rows } = await exec.execute<{ reference: string }>(sql`
+      SELECT reference FROM invoice_payments
+       WHERE company_id = ${input.companyId} AND invoice_id = ${input.invoiceId}
+         AND method = ${PAYMENT_REVERSAL_METHOD}`);
+    const voided = new Set(rows.map((r) => r.reference));
+    payment = keyed.find((k) => !voided.has(k.id)) ?? keyed[0];
+  }
   if (!payment) {
     // T-722: the receipt is gone (voided same day, or re-recorded by a repair) but the key was
     // used: refuse rather than post a second payment.
@@ -131,7 +153,13 @@ export async function findKeyedPayment(
   if (
     toFils(Number(payment.amount), { rounding: "halfUp" }) !==
       toFils(Number(input.amount), { rounding: "halfUp" }) ||
-    payment.paymentAccountId !== input.paymentAccountId
+    (payment.paymentAccountId !== input.paymentAccountId &&
+      // T-757: the repair moved the receipt off a wrong account; the retry names the old one.
+      !(
+        payment.paymentAccountId &&
+        !(await isMispostedPaymentAccount(exec, input.companyId, payment.paymentAccountId)) &&
+        (await isMispostedPaymentAccount(exec, input.companyId, input.paymentAccountId))
+      ))
   ) {
     throw new DomainError(
       "IDEMPOTENCY_KEY_REUSED",

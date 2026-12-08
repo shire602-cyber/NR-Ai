@@ -120,6 +120,8 @@ export interface OpenApiOperation {
   body?: ZodTypeAny;
   pathParams?: string[];
   responseDescription: string;
+  /** Optional 409 response (T-757: idempotency conflicts). */
+  conflictDescription?: string;
 }
 
 export function buildOpenApiDocument(ops: OpenApiOperation[], scopes: readonly string[]) {
@@ -156,6 +158,7 @@ export function buildOpenApiDocument(ops: OpenApiOperation[], scopes: readonly s
         "401": { description: "API_KEY_REQUIRED / API_KEY_INVALID / API_KEY_EXPIRED" },
         "403": { description: `INSUFFICIENT_SCOPE (needs ${op.scope}) or TIER_LOCKED` },
         "404": { description: "Not found in the key's company" },
+        ...(op.conflictDescription ? { "409": { description: op.conflictDescription } } : {}),
         "429": { description: "API_KEY_RATE_LIMITED (see Retry-After)" },
       },
     };
