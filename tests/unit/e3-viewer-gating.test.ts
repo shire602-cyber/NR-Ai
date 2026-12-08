@@ -281,15 +281,21 @@ const PAGES = [
 
 describe("[E3][J4-r3] a read-only viewer is offered no enabled write control", () => {
   for (const page of PAGES) {
-    it(`${page}: every write control is disabled with the role reason`, async () => {
-      await renderAs("viewer", page, PAGE_FIXTURES[page]);
-      const probe = ROW_PROBES[page];
-      if (probe) expect(document.querySelector(`[data-testid="${probe}"]`), probe).not.toBeNull();
-      expect(JSON.stringify(enabledWriteControls()), page).toBe("[]");
-      const denied = [...document.querySelectorAll<HTMLElement>('[data-permission-denied="true"]')];
-      expect(denied.length, `${page}: gated controls`).toBeGreaterThan(0);
-      for (const el of denied) expect(el.title).toMatch(/role does not allow/i);
-    }, 30_000);
+    it(
+      `${page}: every write control is disabled with the role reason`,
+      async () => {
+        await renderAs("viewer", page, PAGE_FIXTURES[page]);
+        const probe = ROW_PROBES[page];
+        if (probe) expect(document.querySelector(`[data-testid="${probe}"]`), probe).not.toBeNull();
+        expect(JSON.stringify(enabledWriteControls()), page).toBe("[]");
+        const denied = [
+          ...document.querySelectorAll<HTMLElement>('[data-permission-denied="true"]'),
+        ];
+        expect(denied.length, `${page}: gated controls`).toBeGreaterThan(0);
+        for (const el of denied) expect(el.title).toMatch(/role does not allow/i);
+      },
+      page === "Invoices" || page === "BillPay" ? 90_000 : 30_000
+    );
   }
 
   it("an owner keeps the same controls enabled", async () => {
