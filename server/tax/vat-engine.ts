@@ -1439,7 +1439,7 @@ async function collectReceipts(
     [companyId, from, to]
   );
   for (const r of rows) {
-    if (r.supplier_trn && eliminateTrns.has(String(r.supplier_trn).trim())) continue;
+    if (isEliminatedTrn(r.supplier_trn, eliminateTrns)) continue;
     const bookRate = rateText(r.currency, r.exchange_rate, baseCurrency) ?? "1";
     const split: Array<{ amount: unknown; vatAmount?: unknown }> =
       Array.isArray(r.lines) && r.lines.length > 0
@@ -2337,6 +2337,35 @@ interface LedgerVat {
 
 // ─── VAT groups ──────────────────────────────────────────────────────────
 
+/** The TRNs whose documents a VAT group eliminates: the group TRN and every member's own TRN. */
+export function groupEliminationTrns(
+  group: Pick<VatGroupInfo, "groupTrn">,
+  memberRows: Array<{ trn_vat_number: string | null }>
+): Set<string> {
+  const trns = new Set<string>([group.groupTrn]);
+  for (const r of memberRows) if (r.trn_vat_number) trns.add(String(r.trn_vat_number).trim());
+  return trns;
+}
+
+/** The engine's elimination rule for a document counterparty TRN (receipts, bills, notes). */
+export function isEliminatedTrn(trn: unknown, eliminateTrns: ReadonlySet<string>): boolean {
+  return !!trn && eliminateTrns.has(String(trn).trim());
+}
+
+/**
+ * The TRNs the VAT 201 eliminates for a company, exactly as computeVat201 decides: only when the
+ * company files for a configured VAT group (representative with member authority). Empty otherwise.
+ */
+export async function loadEliminationTrns(companyId: string, tx?: LedgerTx): Promise<Set<string>> {
+  const group = await loadVatGroupForRepresentative(companyId, tx);
+  if (!group?.memberAuthority) return new Set();
+  const { rows } = await ledgerQueryable(tx).query(
+    `SELECT id, trn_vat_number FROM companies WHERE id = ANY($1::uuid[])`,
+    [group.memberIds]
+  );
+  return groupEliminationTrns(group, rows as Array<{ trn_vat_number: string | null }>);
+}
+
 /** The group path ignores member registration dates: group membership governs the scope (T-555). */
 async function computeGroup(
   input: ComputeVatInput,
@@ -2348,9 +2377,7 @@ async function computeGroup(
     `SELECT id, trn_vat_number FROM companies WHERE id = ANY($1::uuid[])`,
     [group.memberIds]
   );
-  const trns = new Set<string>([group.groupTrn]);
-  for (const r of rows as Array<{ trn_vat_number: string | null }>)
-    if (r.trn_vat_number) trns.add(String(r.trn_vat_number).trim());
+  const trns = groupEliminationTrns(group, rows as Array<{ trn_vat_number: string | null }>);
   const parts: VatComputation[] = [];
   for (const memberId of group.memberIds) {
     const memberCompany = memberId === company.id ? company : await loadVatCompany(memberId, tx);

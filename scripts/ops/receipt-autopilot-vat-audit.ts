@@ -89,7 +89,9 @@ try {
       );
     }
     console.error(
-      `${audit.rows.length} receipts differ from today's rules; ${audit.unchanged} already match. Nothing was written.`
+      `${audit.rows.length} receipts differ from today's rules; ${audit.unchanged} already match; ` +
+        `skipped as the VAT 201 does not count them as plain input VAT: ${audit.skipped.intraGroup} intra-group (TRN eliminated), ` +
+        `${audit.skipped.notStandardInput} reverse-charge or not reportable. Nothing was written.`
     );
   }
 } finally {
