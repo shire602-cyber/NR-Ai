@@ -30,7 +30,11 @@ import { BooksStatusStrip } from "@/components/reports/BooksStatusStrip";
 import { ReportWorkspaceTab, personaFilters, reportWorkspaceTabs } from "../shared";
 import { SiGooglesheets } from "react-icons/si";
 import { formatMessage, useI18n } from "@/lib/i18n";
-import { pdfLanguageOptions, statementDownloadPath } from "../model/statementDownloads";
+import {
+  pdfLanguageOptions,
+  statementDownloadPath,
+  statementLang,
+} from "../model/statementDownloads";
 import { T } from "@/components/layout/T";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { evidenceSectionHref } from "@/lib/evidenceLinks";
@@ -51,21 +55,22 @@ const SERVER_PDF_REPORTS = new Set([
   "general-ledger",
   "ar-aging",
   "ap-aging",
+  "vat-summary",
 ]);
 
 export default function ReportsHeader() {
-  // R1: Google Sheets export is offered only when the platform connection exists; while the
-  // status is unknown the item stays enabled and the server answers with GOOGLE_SHEETS_NOT_CONNECTED.
+  // Google Sheets export is offered only when the platform connection is active.
   const { data: integrationStatus } = useQuery<{ googleSheets?: { connected?: boolean } }>({
     queryKey: ["/api/integrations/status"],
   });
   const { gate: sheetsGate } = useCompanyPermission();
-  const sheetsConnected = integrationStatus?.googleSheets?.connected !== false;
+  const sheetsConnected = integrationStatus?.googleSheets?.connected === true;
   const {
     activeReportViewerOption,
     activeReportWorkflowGapFilterLabel,
     activeReportWorkspaceTab,
     backToReportsHref,
+    balanceSheet,
     balanceSheetAsOf,
     dateRange,
     handleExportExcel,
@@ -105,6 +110,19 @@ export default function ReportsHeader() {
     if (dateRange.to) pdfParams.set("to", format(dateRange.to, "yyyy-MM-dd"));
   }
   const pdfRange = pdfParams.toString() ? `&${pdfParams.toString()}` : "";
+  const equityParams = new URLSearchParams();
+  if (balanceSheetAsOf) {
+    // Changes in equity runs from the fiscal year start the server reported (else 1 Jan) to the as-of date.
+    equityParams.set(
+      "from",
+      balanceSheet?.statement?.fiscalYearStart ?? `${balanceSheetAsOf.slice(0, 4)}-01-01`
+    );
+    equityParams.set("to", balanceSheetAsOf);
+  } else {
+    if (dateRange.from) equityParams.set("from", format(dateRange.from, "yyyy-MM-dd"));
+    if (dateRange.to) equityParams.set("to", format(dateRange.to, "yyyy-MM-dd"));
+  }
+  const equityRange = equityParams.toString() ? `&${equityParams.toString()}` : "";
   return (
     <>
       <PageHeader
@@ -153,24 +171,59 @@ export default function ReportsHeader() {
                 <FileSpreadsheet className="w-4 h-4 me-2" />
                 <T k="reportCenter.exportToExcel" />
               </DropdownMenuItem>
-              <DropdownMenuItem
-                onClick={handleExportGoogleSheets}
-                disabled={!sheetsConnected}
-                {...sheetsGate("settings.company")}
-                data-testid="menu-export-sheets"
-              >
-                <SiGooglesheets className="w-4 h-4 me-2" aria-hidden />
-                <T k="reportCenter.exportToGoogleSheets" />
-              </DropdownMenuItem>
-              {!sheetsConnected && (
-                <DropdownMenuItem asChild data-testid="menu-export-sheets-connect">
-                  <Link href="/integrations-hub">
-                    <span className="text-xs text-muted-foreground">
-                      <T k="reportCenter.sheetsNotConnected" />
-                    </span>
-                  </Link>
+              {sheetsConnected ? (
+                <DropdownMenuItem
+                  onClick={handleExportGoogleSheets}
+                  {...sheetsGate("settings.company")}
+                  data-testid="menu-export-sheets"
+                >
+                  <SiGooglesheets className="w-4 h-4 me-2" aria-hidden />
+                  <T k="reportCenter.exportToGoogleSheets" />
                 </DropdownMenuItem>
-              )}
+              ) : null}
+              {focusedReportId === "balance-sheet" && selectedCompanyId ? (
+                <>
+                  <DropdownMenuSeparator />
+                  {pdfLanguageOptions(locale).map((option) => (
+                    <DropdownMenuItem
+                      key={`changes-in-equity-${option.lang}`}
+                      asChild
+                      data-testid={`menu-export-changes-in-equity-pdf-${option.lang}`}
+                    >
+                      <a
+                        href={apiUrl(
+                          statementDownloadPath(
+                            `/api/companies/${selectedCompanyId}/reports/statements/changes-in-equity`,
+                            "pdf",
+                            option.lang,
+                            equityRange
+                          )
+                        )}
+                        download
+                      >
+                        <FileText className="w-4 h-4 me-2" />
+                        {`${t["reportCenter.changesInEquity"]} — ${t[option.labelKey]}`}
+                      </a>
+                    </DropdownMenuItem>
+                  ))}
+                  <DropdownMenuItem asChild data-testid="menu-export-changes-in-equity-excel">
+                    <a
+                      href={apiUrl(
+                        statementDownloadPath(
+                          `/api/companies/${selectedCompanyId}/reports/statements/changes-in-equity`,
+                          "xlsx",
+                          statementLang(locale),
+                          equityRange
+                        )
+                      )}
+                      download
+                    >
+                      <FileSpreadsheet className="w-4 h-4 me-2" />
+                      {`${t["reportCenter.changesInEquity"]} — ${t["reportCenter.downloadExcel"]}`}
+                    </a>
+                  </DropdownMenuItem>
+                </>
+              ) : null}
             </DropdownMenuContent>
           </DropdownMenu>
         }

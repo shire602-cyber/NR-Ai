@@ -2,11 +2,10 @@
 // Split out of Reports.tsx (W5-A, R20-09); state comes from useReportsPage via context.
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { DollarSign, TrendingDown, TrendingUp } from "lucide-react";
-import { ProfitLossSections, StatementDownloads } from "../StatementParts";
+import { ProfitLossSections } from "../StatementParts";
 import { Skeleton } from "@/components/ui/skeleton";
 import { T } from "@/components/layout/T";
 import { Table, TableBody, TableCell, TableRow } from "@/components/ui/table";
-import { format } from "date-fns";
 import { useTranslation } from "@/lib/i18n";
 import { formatDateRange } from "@/lib/format-date";
 import { Money } from "@/components/ui/money";
@@ -16,8 +15,7 @@ import { reportQueryState } from "../model/reportQueryState";
 import { ReportBody } from "../ReportQueryNotice";
 
 export default function ProfitLossTab() {
-  const { dateRange, plFetchStatus, profitLoss, reportLoadErrors, selectedCompanyId, t } =
-    useReportsPageContext();
+  const { dateRange, plFetchStatus, profitLoss, reportLoadErrors, t } = useReportsPageContext();
   const { locale } = useTranslation();
   const baseCurrency = useReportBaseCurrency();
   const state = reportQueryState(profitLoss, plFetchStatus, reportLoadErrors.pl?.error);
@@ -92,21 +90,13 @@ export default function ProfitLossTab() {
       </div>
 
       <Card>
-        <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3">
-          <div className="space-y-1.5">
-            <CardTitle>{t.profitLoss}</CardTitle>
-            <CardDescription>
-              {dateRange.from && dateRange.to
-                ? formatDateRange(dateRange.from, dateRange.to, locale)
-                : t["reportCenter.allTime"]}
-            </CardDescription>
-          </div>
-          <StatementDownloads
-            companyId={selectedCompanyId}
-            kind="profit-loss"
-            from={dateRange.from ? format(dateRange.from, "yyyy-MM-dd") : undefined}
-            to={dateRange.to ? format(dateRange.to, "yyyy-MM-dd") : undefined}
-          />
+        <CardHeader>
+          <CardTitle>{t.profitLoss}</CardTitle>
+          <CardDescription>
+            {dateRange.from && dateRange.to
+              ? formatDateRange(dateRange.from, dateRange.to, locale)
+              : t["reportCenter.allTime"]}
+          </CardDescription>
         </CardHeader>
         <CardContent>
           <ReportBody
