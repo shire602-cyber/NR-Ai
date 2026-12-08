@@ -81,6 +81,8 @@ const envSchema = z.object({
 
   // === AI / Anthropic (used for OCR vision if set) ===
   ANTHROPIC_API_KEY: z.string().optional(),
+  // Chat provider when both keys exist (default: OpenAI if its key is usable, else Anthropic).
+  AI_PROVIDER: z.string().optional(),
 
   // === Google Sheets Integration ===
   GOOGLE_SERVICE_ACCOUNT_EMAIL: z.string().email().optional(),

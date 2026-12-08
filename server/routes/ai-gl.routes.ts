@@ -15,7 +15,7 @@ import {
 } from "../services/autonomous-gl.service";
 import { createLogger } from "../config/logger";
 import { getEnv } from "../config/env";
-import { resolveOpenAiChatKey } from "../services/ai/openai-client";
+import { isChatAiConfigured } from "../services/ai/chat-client";
 import { buildLimiter, limiterProfiles } from "../middleware/rateLimit";
 import { publicAiError } from "../services/ai/usage-meter";
 import { errorCode } from "../errors";
@@ -249,7 +249,7 @@ export function registerAIGLRoutes(app: Express) {
       res.json({
         message: `Scanned ${scanResult.scanned} transactions. Classified ${scanResult.classified} (${scanResult.ruleMatched} by rules, ${scanResult.aiClassified} by AI). Drafted ${postResult.posted} for review.`,
         // T-537: lets the client say "AI is not switched on" instead of "0 categorised".
-        scan: { ...scanResult, aiAvailable: Boolean(resolveOpenAiChatKey(getEnv())) },
+        scan: { ...scanResult, aiAvailable: isChatAiConfigured(getEnv()) },
         autoPost: postResult,
       });
     })
