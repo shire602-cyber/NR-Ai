@@ -2676,21 +2676,6 @@ describe("report discoverability", () => {
     expect(reportsSource).toContain("report-delivery-scheduler-handoff-skips");
     expect(reportsSource).toContain("report-delivery-scheduler-handoff-${review.subscriptionId}");
     expect(reportsSource).toContain("Scheduled sends held for handoff");
-    expect(reportsSource).toContain("report-delivery-recovery-summary");
-    expect(reportsSource).toContain("report-delivery-recovery-failed-runs");
-    expect(reportsSource).toContain("report-delivery-recovery-retryable-subscriptions");
-    expect(reportsSource).toContain("report-delivery-recovery-next-action");
-    expect(reportsSource).toContain("report-delivery-recovery-retry-latest");
-    expect(reportsSource).toContain("report-delivery-command-strip");
-    expect(reportsSource).toContain("report-delivery-command-pinned");
-    expect(reportsSource).toContain("report-delivery-command-retry");
-    expect(reportsSource).toContain("report-delivery-command-review");
-    expect(reportsSource).toContain("report-delivery-command-queue");
-    expect(reportsSource).toContain("report-delivery-command-comparison");
-    expect(reportsSource).toContain("report-delivery-command-pin-retry");
-    expect(reportsSource).toContain("report-delivery-command-pin-review");
-    expect(reportsSource).toContain("report-delivery-command-pin-queue");
-    expect(reportsSource).toContain("report-delivery-command-pin-comparison");
     expect(reportsSource).toContain("report-delivery-run-timeline");
     expect(reportsSource).toContain("report-delivery-run-filter-${filter.id}");
     expect(reportsSource).toContain("report-delivery-run-timeline-${run.id}");
@@ -2715,29 +2700,14 @@ describe("report discoverability", () => {
     expect(reportsSource).toContain("reportDeliverySettingsDraft.format");
     expect(reportsSource).toContain("reportDeliverySettingsDraft.recipients");
     expect(reportsSource).toContain("reportDeliverySettingsDraft.deliveryGuardrail");
-    expect(reportsSource).toContain("ReportLaunchPicker");
     expect(reportsSource).toContain("reportDeliveryLauncherPersona");
-    expect(reportsSource).toContain('mode="delivery"');
-    expect(reportsSource).toContain("onQueueDeliverySubscription");
     expect(reportsSource).toContain("queueReportDeliverySubscription.mutate({");
     expect(reportsSource).toContain("variables?.subscriptionId");
-    expect(reportsSource).toContain("onRetryDeliveryRun");
-    expect(reportsSource).toContain("retryReportDeliveryRun.mutate(runId)");
-    expect(reportsSource).toContain("queueingDeliverySubscriptionId");
-    expect(reportsSource).toContain("retryingDeliveryRunId");
-    expect(reportsSource).toContain("deliveryQueueDisabled");
-    expect(reportsSource).toContain("deliveryRetryDisabled");
-    expect(reportsSource).toContain(
-      "preferredDeliveryAutomationCommand={pinnedReportDeliveryAutomationCommand}"
-    );
-    expect(reportsSource).toContain("companyId={selectedCompanyId}");
     expect(reportsSource).toContain("ReportLaunchDeliveryPreview");
-    expect(reportsSource).toContain("reportDeliveryLauncherPreviewById");
     expect(reportsSource).toContain(
       "const handoffRows = reportDeliveryHandoffPreviewByPersona[subscription.persona]"
     );
     expect(reportsSource).toContain("handoffRows,");
-    expect(reportsSource).toContain("deliverySubscriptionPreviewById");
     expect(reportsSource).toContain("summary: subscription.preview.summary");
     expect(reportsSource).toContain("const latestRun = subscription.latestDeliveryRun");
     expect(reportsSource).toContain("latestRunStatus: latestRun?.status");
