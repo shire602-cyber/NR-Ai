@@ -1406,7 +1406,9 @@ export function useCustomerDashboardModel() {
     toast,
     selectedCompanyId,
     companyName: selectedCompany?.name as string | undefined,
-    company: selectedCompany as { trnVatNumber?: string | null } | undefined,
+    company: selectedCompany as
+      | { trnVatNumber?: string | null; baseCurrency?: string | null }
+      | undefined,
     preferredReportPersona,
     setDashboardReportPersona,
     reportWorkflowPreferenceRevision,
