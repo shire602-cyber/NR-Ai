@@ -613,6 +613,33 @@ jobs:
           BASE_URL: http://127.0.0.1:5003
         run: npm run e2e:customer-links
 
+      # Public portal links throttle failed token lookups per IP for 10 minutes (PORTAL_LIMITS in
+      # server/services/portal-access.service.ts). The customer-links flow probes bad tokens on
+      # purpose, so the e-invoice approver page would 429 right after it. Restart the production
+      # server and its Redis REST fixture (which hold that window) instead of loosening the limit.
+      - name: Reset portal throttle (restart production server)
+        if: ${{ !cancelled() }}
+        env:
+          PORT: "5003"
+          FRONTEND_URL: http://127.0.0.1:5003
+          CORS_ORIGIN: http://127.0.0.1:5003
+          ALLOW_LOCAL_STORAGE: "true"
+        run: |
+          fuser -k 5003/tcp 5083/tcp || true
+          sleep 3
+          redis_dir="$(mktemp -d)"
+          node tests/fixtures/redis-rest.mjs cert "$redis_dir"
+          export UPSTASH_REDIS_REST_TOKEN="$(openssl rand -hex 32)"
+          export UPSTASH_REDIS_REST_URL=https://127.0.0.1:5083
+          export NODE_EXTRA_CA_CERTS="$redis_dir/cert.pem"
+          node tests/fixtures/redis-rest.mjs serve "$redis_dir" 127.0.0.1 5083 > /tmp/redis-rest-2.log 2>&1 &
+          npm start > /tmp/server-prod-2.log 2>&1 &
+          for i in $(seq 1 60); do
+            if curl -sf http://127.0.0.1:5003/api/version > /dev/null; then echo "up"; exit 0; fi
+            sleep 2
+          done
+          echo "Production server failed to reboot"; tail -80 /tmp/server-prod-2.log; exit 1
+
       - name: E-invoice client flow
         if: ${{ !cancelled() }}
         env:
@@ -630,6 +657,7 @@ jobs:
         run: |
           tail -100 /tmp/server.log || true
           tail -100 /tmp/server-prod.log || true
+          tail -100 /tmp/server-prod-2.log || true
 
       - name: Upload failure screenshots
         if: failure()
