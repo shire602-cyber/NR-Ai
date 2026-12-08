@@ -34,6 +34,8 @@ import { assertPeriodNotLocked } from "./period-lock.service";
 import { planReceiptJournal } from "./receipt-posting.service";
 import { saveReceiptVatTreatment } from "../tax/vat-recovery";
 import { withLedgerTx } from "../ledger";
+import { and, eq } from "drizzle-orm";
+import { receipts } from "../../shared/schema";
 import { recordAudit } from "./audit.service";
 import {
   classifyReceipt,
@@ -389,6 +391,20 @@ export async function runAutopilot(
       classification,
     });
   } catch (err: unknown) {
+    // T-596: a concurrent manual post won the receipt lock. The receipt is posted (one entry
+    // only), so it is neither failed nor queued for review.
+    const already = alreadyPostedEntryId(err);
+    if (already !== undefined) {
+      log.info({ receiptId: receipt.id }, "Auto-post skipped: receipt already posted");
+      return {
+        receiptId: receipt.id,
+        classification,
+        journalEntryId: already,
+        autoPosted: false,
+        queuedForReview: false,
+        classificationId: classificationRow.id,
+      };
+    }
     log.error(
       { err: errorMessage(err) || err, receiptId: receipt.id },
       "Auto-post failed before JE creation — leaving receipt for manual review"
@@ -430,11 +446,7 @@ export async function runAutopilot(
   // post-JE failures for repair.
   try {
     await storage.updateReceipt(receipt.id, companyId, {
-      posted: true,
       autoPosted: true,
-      journalEntryId,
-      accountId: expenseAccountId,
-      paymentAccountId,
     });
   } catch (err: unknown) {
     log.error(
@@ -643,6 +655,7 @@ export async function autoPostManualReceipt(args: {
       classification,
     });
   } catch (err: unknown) {
+    if (alreadyPostedEntryId(err) !== undefined) return skip("already_posted");
     log.error(
       { err: errorMessage(err) || err, receiptId: receipt.id },
       "Manual auto-post failed before JE creation - leaving receipt for manual review"
@@ -670,11 +683,7 @@ export async function autoPostManualReceipt(args: {
 
   try {
     await storage.updateReceipt(receipt.id, companyId, {
-      posted: true,
       autoPosted: true,
-      journalEntryId,
-      accountId: expenseAccountId,
-      paymentAccountId,
     });
   } catch (err: unknown) {
     log.error(
@@ -715,6 +724,13 @@ interface AutoPostInput {
   classification: ClassificationResult;
 }
 
+/** The journal entry id (or null) when err is the RECEIPT_POSTED 409; undefined for any other error. */
+function alreadyPostedEntryId(err: unknown): string | null | undefined {
+  if (!(err instanceof DomainError) || err.code !== "RECEIPT_POSTED") return undefined;
+  const d = err.details as { journalEntryId?: string | null } | undefined;
+  return d?.journalEntryId ?? null;
+}
+
 async function autoPostJournalEntry(input: AutoPostInput): Promise<string> {
   const {
     companyId,
@@ -744,9 +760,23 @@ async function autoPostJournalEntry(input: AutoPostInput): Promise<string> {
   // the expense, only the recoverable share hits Input VAT, and the treatment is saved for the
   // VAT 201 (Box 9). The total is always net + VAT from the receipt row, so it balances.
   const merchantLabel = typeof ocr.merchant === "string" ? ocr.merchant : "";
-  const receipt = await storage.getReceipt(receiptId, companyId);
-  if (!receipt) throw new DomainError("RECEIPT_NOT_FOUND", 404);
   const entry = await withLedgerTx(async (tx) => {
+    // T-596: lock the receipt first (like postReceipt) so a concurrent manual post is seen, and
+    // plan from the locked row rather than one read before the transaction.
+    const [receipt] = await tx
+      .select()
+      .from(receipts)
+      .where(and(eq(receipts.id, receiptId), eq(receipts.companyId, companyId)))
+      .for("update");
+    if (!receipt) throw new DomainError("RECEIPT_NOT_FOUND", 404);
+    if (receipt.posted) {
+      throw new DomainError(
+        "RECEIPT_POSTED",
+        409,
+        { receiptId: receipt.id, journalEntryId: receipt.journalEntryId },
+        "Receipt has already been posted"
+      );
+    }
     const plan = await planReceiptJournal(receipt, { expenseAccountId, paymentAccountId }, tx);
     // Kernel post through the same atomic receipt claim as a manual post (source "receipt",
     // sourceId = receipt id): the receipt is marked posted in the same transaction, a concurrent
@@ -756,7 +786,8 @@ async function autoPostJournalEntry(input: AutoPostInput): Promise<string> {
         receiptId,
         companyId,
         userId: uploadedBy,
-        accountId: plan.expenseAccountId ?? expenseAccountId,
+        // A split receipt (plan.expenseAccountId null) keeps its own header account.
+        accountId: plan.expenseAccountId ?? receipt.accountId ?? null,
         paymentAccountId,
         exchangeRate: plan.exchangeRate,
         exchangeRateSource: plan.exchangeRateSource,

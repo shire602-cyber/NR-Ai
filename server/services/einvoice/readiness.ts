@@ -19,7 +19,7 @@ import {
   products,
   type Company,
 } from "../../../shared/schema";
-import { validateForEInvoicing } from "../einvoice.service";
+import { buyerEndpointDefault, validateForEInvoicing } from "../einvoice.service";
 import { getLegalEntity } from "./legal-entities";
 import { companyProviderHealth } from "./providers/company-provider";
 import { einvoicingScope, EINVOICE_TIMELINE } from "./scope";
@@ -202,13 +202,40 @@ function contactIssues(
  * warning only; it does not change what is sent or pick a scheme for B2C/foreign buyers.
  */
 export function contactsMissingBuyerEndpoint<
-  T extends { id: string; trnNumber: string | null; isCustomer?: boolean | null },
+  T extends {
+    id: string;
+    trnNumber: string | null;
+    isCustomer?: boolean | null;
+    country?: string | null;
+  },
 >(contacts: T[], endpoints: Array<{ contactId: string; participantId: string | null }>): T[] {
   const withEndpoint = new Set(
     endpoints.filter((e) => !!e.participantId?.trim()).map((e) => e.contactId)
   );
   return contacts.filter(
-    (x) => x.isCustomer !== false && !x.trnNumber?.trim() && !withEndpoint.has(x.id)
+    (x) =>
+      x.isCustomer !== false &&
+      !x.trnNumber?.trim() &&
+      !withEndpoint.has(x.id) &&
+      !contactGetsDefaultEndpoint(x)
+  );
+}
+
+/**
+ * T-723: a no-TRN, no-endpoint contact is not missing an endpoint when the UBL builder fills in
+ * the predefined one (T-717). Uses the builder's own predicate (buyerEndpointDefault); a blank
+ * country counts as AE like loadEInvoiceBuyer. A foreign contact only defaults on an export
+ * invoice, which depends on the invoice lines, so it stays flagged here.
+ */
+function contactGetsDefaultEndpoint(contact: { country?: string | null }): boolean {
+  const country = contact.country?.trim();
+  const stub = { source: "invoice", customerTrn: null } as unknown as Parameters<
+    typeof buyerEndpointDefault
+  >[0];
+  return (
+    buyerEndpointDefault(stub, [], {
+      customer: { country: country && country.toUpperCase() !== "UAE" ? country : "AE" },
+    }) !== null
   );
 }
 

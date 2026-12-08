@@ -3,6 +3,7 @@ import { cn } from "@/lib/utils";
 import { formatMoneyParts, formatPercentDelta } from "@/lib/format-money";
 import { useTranslation } from "@/lib/i18n";
 import { TableCell } from "@/components/ui/table";
+import { useMoneyCurrency } from "@/components/ui/money-currency";
 
 export interface MoneyProps extends Omit<React.HTMLAttributes<HTMLSpanElement>, "children"> {
   /** Amount in major units (e.g. 1250.5 = AED 1,250.50). `null` renders an em dash. */
@@ -37,7 +38,7 @@ export interface MoneyProps extends Omit<React.HTMLAttributes<HTMLSpanElement>, 
  */
 export function Money({
   amount,
-  currency = "AED",
+  currency: currencyProp,
   tone = "none",
   positive = false,
   showCurrency = true,
@@ -47,6 +48,8 @@ export function Money({
   ...props
 }: MoneyProps) {
   const { locale } = useTranslation();
+  const contextCurrency = useMoneyCurrency();
+  const currency = currencyProp ?? contextCurrency;
   if (amount === null || amount === undefined || Number.isNaN(Number(amount))) {
     return (
       <span className={cn("money text-muted-foreground", className)} {...props}>

@@ -88,7 +88,7 @@ beforeEach(() => {
     const url = String(input);
     if (url.includes("/api/csrf-token")) return json({ csrfToken: "x" });
     if (/\/api\/companies$/.test(url)) return json([{ id: "c-1", name: "Oasis" }]);
-    if (url.endsWith("/bank-statements/transactions"))
+    if (url.includes("/bank-statements/transactions?"))
       return json([
         tx,
         {

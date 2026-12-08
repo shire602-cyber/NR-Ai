@@ -23,6 +23,7 @@ import { Money } from "@/components/ui/money";
 import { localizeJournalLine } from "@/lib/journal-memo";
 import { formatReportDate, ledgerDetailPageSize, reportCodeLabel } from "../shared";
 import { useReportsPageContext } from "../context";
+import { useReportBaseCurrency } from "../useReportBaseCurrency";
 import { SecondaryQueryError } from "../ReportQueryNotice";
 import { StatementDownloads } from "../StatementParts";
 import { LedgerCapNotice } from "../LedgerCapNotice";
@@ -47,6 +48,7 @@ export default function LedgerTab() {
     setLedgerDetailPage,
     selectedCompanyId,
   } = useReportsPageContext();
+  const baseCurrency = useReportBaseCurrency();
   return (
     <>
       <SecondaryQueryError
@@ -96,7 +98,7 @@ export default function LedgerTab() {
             ) : (
               <div className="space-y-1">
                 <div className="tabular-nums text-kpi">
-                  <Money amount={ledgerReport.difference} currency={"AED"} />
+                  <Money amount={ledgerReport.difference} currency={baseCurrency} />
                 </div>
                 <Badge variant={ledgerReport.difference < 0.005 ? "success" : "warning"} dot>
                   {ledgerReport.difference < 0.005
@@ -203,10 +205,10 @@ export default function LedgerTab() {
                         </TableCell>
                         <TableCell data-numeric>{row.lineCount}</TableCell>
                         <TableCell data-numeric>
-                          <Money amount={row.debit} currency={"AED"} />
+                          <Money amount={row.debit} currency={baseCurrency} />
                         </TableCell>
                         <TableCell data-numeric>
-                          <Money amount={row.credit} currency={"AED"} />
+                          <Money amount={row.credit} currency={baseCurrency} />
                         </TableCell>
                       </TableRow>
                     ))}
@@ -261,7 +263,7 @@ export default function LedgerTab() {
                       <TableCell data-numeric>{row.entryCount}</TableCell>
                       <TableCell data-numeric>{row.lineCount}</TableCell>
                       <TableCell data-numeric>
-                        <Money amount={row.amountAed} currency={"AED"} />
+                        <Money amount={row.amountAed} currency={baseCurrency} />
                       </TableCell>
                       <TableCell data-numeric>
                         <Badge variant={row.needsReview ? "warning" : "success"} dot>
@@ -391,10 +393,12 @@ export default function LedgerTab() {
                             : "-"}
                         </TableCell>
                         <TableCell data-numeric>
-                          {line.debit > 0 ? formatCurrency(line.debit, "AED", locale) : "-"}
+                          {line.debit > 0 ? formatCurrency(line.debit, baseCurrency, locale) : "-"}
                         </TableCell>
                         <TableCell data-numeric>
-                          {line.credit > 0 ? formatCurrency(line.credit, "AED", locale) : "-"}
+                          {line.credit > 0
+                            ? formatCurrency(line.credit, baseCurrency, locale)
+                            : "-"}
                         </TableCell>
                         <TableCell>
                           {line.hasForeignCurrency ? (

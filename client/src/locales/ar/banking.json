@@ -194,5 +194,8 @@
   "banking.match.err.BANK_MATCH_AMOUNT_REQUIRED": "أدخل المبلغ بعملة المستند. أو سجّل الدفعة على المستند بسعر صرفه، ثم طابق حركة البنك مع تلك الدفعة.",
   "banking.match.err.BANK_MATCH_AMOUNT_MISMATCH": "المبلغ بهذا السعر لا يساوي حركة البنك. راجع المبلغ والسعر، أو سجّل الدفعة على المستند أولًا ثم طابق الحركة مع تلك الدفعة.",
   "banking.match.err.BANK_MATCH_SPLIT_FOREIGN": "لا يمكن أن يتضمن التوزيع مستندًا بعملة أخرى. سجّل الدفعة على ذلك المستند بسعر صرفه، ثم طابق حركة البنك مع تلك الدفعة.",
-  "banking.match.err.BANK_MATCH_CURRENCY_MISMATCH": "عملة هذا الحساب البنكي لا تطابق عملة المستند. طابق الحركة مع مستند بعملة الحساب البنكي أو بعملة الأساس."
+  "banking.match.err.BANK_MATCH_CURRENCY_MISMATCH": "عملة هذا الحساب البنكي لا تطابق عملة المستند. طابق الحركة مع مستند بعملة الحساب البنكي أو بعملة الأساس.",
+  "banking.line.counterpartRange": "الحركات من {from} إلى {to}.",
+  "banking.line.counterpartAllDates": "عرض كل التواريخ",
+  "banking.line.counterpartLoadMore": "تحميل المزيد"
 }

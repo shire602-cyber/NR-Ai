@@ -251,6 +251,23 @@ describe("T-652 payment gateway event lease", () => {
       [inv.id]
     );
     expect(receiptsAfter.length).toBe(receiptsBefore.length);
+    // T-725: the company's staff are told, once per link and gateway reference.
+    const held = await h.sql(
+      `SELECT user_id, priority, action_url, event_key FROM notifications
+        WHERE company_id = $1 AND event_key LIKE $2`,
+      [t.company.id, `payment.needs_review:${link.id}:%`]
+    );
+    expect(held.length).toBeGreaterThan(0);
+    expect(held.every((n: { priority: string }) => n.priority === "urgent")).toBe(true);
+    expect(held[0].action_url).toBe(`/invoices?open=${inv.id}`);
+    // A second delivery of the same event does not notify again.
+    await crash(link.id, eventId, 30);
+    expect((await post()).body.status).toBe("needs_review");
+    const heldAgain = await h.sql(
+      `SELECT id FROM notifications WHERE company_id = $1 AND event_key LIKE $2`,
+      [t.company.id, `payment.needs_review:${link.id}:%`]
+    );
+    expect(heldAgain.length).toBe(held.length);
   });
 
   it("a stalled run that resumes after its event was reclaimed does not record a second payment", async (ctx) => {

@@ -52,15 +52,6 @@ export function daysBetween(a: Date, b: Date): number {
   return dayKeyDiff(calendarDateKey(a), calendarDateKey(b));
 }
 
-/**
- * Same, for real instants (a send time, "now"): the Dubai day of the instant (`uaeToday`), not
- * `calendarDateKey`, which would read an instant at 23:59:59Z as the UTC day.
- */
-function instantDaysBetween(a: Date, b: Date): number {
-  if (Number.isNaN(a.getTime()) || Number.isNaN(b.getTime())) return 0;
-  return dayKeyDiff(uaeToday(a), uaeToday(b));
-}
-
 function dayKeyDiff(fromDay: string, toDay: string): number {
   const start = Date.parse(fromDay);
   const end = Date.parse(toDay);
@@ -109,22 +100,24 @@ export function detectMissingDocuments(
   return out;
 }
 
-// Given the current level and recent send history, return the next level
-// to send. The escalation also takes into account how overdue the doc is —
-// a long-overdue requirement skips ahead even if no chases have been sent.
-export function nextChaseLevel(previousLevel: ChaseLevel | null, daysOverdue: number): ChaseLevel {
-  // Always honor the time-based floor first.
-  let floor: ChaseLevel = "friendly";
+// Time-based floor for a requirement N days overdue (0 or less: still "friendly").
+function escalationFloor(daysOverdue: number): ChaseLevel {
   for (const t of ESCALATION_THRESHOLDS) {
-    if (daysOverdue >= t.daysOverdue) {
-      floor = t.level;
-      break;
-    }
+    if (daysOverdue >= t.daysOverdue) return t.level;
   }
-  if (previousLevel === null) return floor;
+  return "friendly";
+}
+
+// Given the current level and recent send history, return the next level
+// to send. A requirement that is not yet overdue (daysOverdue <= 0) is always
+// chased at the floor ("friendly"): the pre-due reminders (30/14/7/0) must not
+// escalate by themselves. Once overdue, the level climbs one step per send but
+// never below the time-based floor, capped at final.
+export function nextChaseLevel(previousLevel: ChaseLevel | null, daysOverdue: number): ChaseLevel {
+  const floor = escalationFloor(daysOverdue);
+  if (daysOverdue <= 0 || previousLevel === null) return floor;
   const idxPrev = CHASE_LEVELS.indexOf(previousLevel);
   const idxFloor = CHASE_LEVELS.indexOf(floor);
-  // Take the higher of "previous + 1" and the time-based floor, capped at final.
   const next = Math.min(CHASE_LEVELS.length - 1, Math.max(idxPrev + 1, idxFloor));
   return CHASE_LEVELS[next];
 }
@@ -155,10 +148,17 @@ export function serializeReminderDays(days: readonly number[]): string {
   return [...days].sort((a, b) => b - a).join(",");
 }
 
-// Decide whether we should chase a requirement right now. The caller passes
-// the most recent chase (if any) and the schedule from the linked compliance
-// event. We chase when: (a) a reminder offset just became due, AND (b) we
-// have not yet sent at that offset.
+// Number of overdue escalation stages (14/30/60 days) reached at `daysOverdue`.
+function overdueStage(daysOverdue: number): number {
+  return ESCALATION_THRESHOLDS.filter((t) => t.daysOverdue > 0 && daysOverdue >= t.daysOverdue)
+    .length;
+}
+
+// Decide whether we should chase a requirement right now. A chase fires only
+// when something new has been crossed since the last chase: (a) before/at the
+// due date, a reminder offset (30/14/7/0) that was not yet reached at the last
+// chase; (b) after it, a new overdue escalation stage (14/30/60 days). Nothing
+// else re-fires, so the queue is not repopulated daily.
 export function shouldChaseNow(
   requirement: { dueDate: Date | string; status: string; receivedAt: Date | string | null },
   lastChase: { sentAt: Date | string; chaseLevel: ChaseLevel } | null,
@@ -175,9 +175,13 @@ export function shouldChaseNow(
   const dueOffsets = dueReminderOffsets(dUntil, reminderDays);
   if (dueOffsets.length === 0) return false;
   if (!lastChase) return true;
-  // Don't re-send within 24h of the last chase regardless of offset.
-  const sinceLast = instantDaysBetween(new Date(lastChase.sentAt), now);
-  return sinceLast >= 1;
+  const sentAt = new Date(lastChase.sentAt);
+  if (Number.isNaN(sentAt.getTime())) return true;
+  const dUntilThen = daysUntil(requirement.dueDate, sentAt);
+  const offsetsThen = dueReminderOffsets(dUntilThen, reminderDays);
+  // Reached offsets are the ones >= days-until-due, so the smallest is the latest crossed.
+  if (offsetsThen.length === 0 || Math.min(...dueOffsets) < Math.min(...offsetsThen)) return true;
+  return overdueStage(Math.max(0, -dUntil)) > overdueStage(Math.max(0, -dUntilThen));
 }
 
 // Render a friendly WhatsApp/email body. Templates live here so the

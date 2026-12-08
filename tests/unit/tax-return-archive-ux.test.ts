@@ -342,6 +342,48 @@ describe("tax return archive page (Arabic)", () => {
     expect(document.body.textContent).toContain(firmAr["firm.loadFailedTitle"]);
     expect(document.body.textContent).not.toContain(ar["compliance.taxArchiveAddYourFirstReturn"]);
   });
+
+  it("T-677: uploads the PDF first and archives the returned vault reference", async () => {
+    archive.load = async () => [];
+    const stored = "/api/documents/11111111-2222-4333-8444-555555555555/download";
+    const fetchMock = vi.fn(
+      async () =>
+        new Response(JSON.stringify({ id: "doc-1", fileUrl: stored, fileName: "q1.pdf" }), {
+          status: 201,
+        })
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    await renderPage(TaxReturnArchive);
+
+    await click(byTestId("button-add-return"));
+    await type(byTestId("input-period-label"), "Q1 2026");
+    await pickDate(byTestId("input-period-start"), 1);
+    await pickDate(byTestId("input-period-end"), 28);
+    await pickDate(byTestId("input-filing-date"), 28);
+    const input = byTestId("input-return-file") as HTMLInputElement;
+    const pdf = new File(["%PDF-1.4"], "q1.pdf", { type: "application/pdf" });
+    Object.defineProperty(input, "files", { value: [pdf], configurable: true });
+    await act(async () => {
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    vi.mocked(apiRequest).mockClear();
+    await click(byTestId("button-confirm-add"));
+    await flush();
+
+    // The file went to the document upload endpoint as multipart, before the archive POST.
+    const uploads = fetchMock.mock.calls.filter(([u]) => String(u).includes("/documents"));
+    expect(uploads).toHaveLength(1);
+    const [url, init] = uploads[0] as unknown as [string, RequestInit];
+    expect(url).toContain(`/api/companies/${COMPANY_ID}/documents`);
+    expect(init.method).toBe("POST");
+    expect((init.body as FormData).get("file")).toBeInstanceOf(File);
+    // The archive row stores the server-returned reference, not a made-up /uploads path.
+    expect(apiRequest).toHaveBeenCalledWith(
+      "POST",
+      URL,
+      expect.objectContaining({ fileUrl: stored, fileName: "q1.pdf" })
+    );
+  });
 });
 
 describe("tax return archive catalogs", () => {

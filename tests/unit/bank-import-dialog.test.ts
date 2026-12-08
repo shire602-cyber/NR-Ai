@@ -557,7 +557,17 @@ describe("bank reconciliation query states", () => {
     matchReason: "",
     matchedDescription: "Cached invoice",
   };
-  const TRANSACTIONS_KEY = ["/api/companies", "c-1", "bank-statements", "transactions"];
+  const TRANSACTIONS_KEY = [
+    "/api/companies",
+    "c-1",
+    "bank-statements",
+    "transactions",
+    "page",
+    "all",
+    "open",
+    "",
+    0,
+  ];
   const SUGGESTIONS_KEY = ["/api/companies", "c-1", "bank-statements", "t-1", "suggestions"];
   const failure = () =>
     new Response(JSON.stringify({ message: "Nope" }), {
@@ -580,7 +590,7 @@ describe("bank reconciliation query states", () => {
     vi.mocked(fetch).mockImplementation(async (input, init) => {
       const url = String(input);
       if (goOffline && /\/api\/companies$/.test(url)) onlineManager.setOnline(false);
-      if (url.endsWith("/bank-statements/transactions")) return server.transactions();
+      if (url.includes("/bank-statements/transactions?")) return server.transactions();
       if (url.endsWith("/suggestions")) return server.suggestions();
       return original(input, init);
     });

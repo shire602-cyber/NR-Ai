@@ -52,6 +52,7 @@
   "portal.eventType.payroll.approved": "اعتماد الرواتب",
   "portal.eventType.compliance.deadline_due": "اقتراب موعد امتثال",
   "portal.eventType.task.due": "مهمة مستحقة",
+  "portal.eventType.payment.needs_review": "دفعة إلكترونية قيد المراجعة",
   "portal.inAppNotifications": "إشعارات داخل التطبيق",
   "portal.invoiceNumber": "رقم الفاتورة",
   "portal.level": "المستوى",

@@ -101,7 +101,35 @@ vi.mock("../../server/tax/vat-recovery", () => ({
 }));
 vi.mock("../../server/ledger", async () => {
   const actual = await vi.importActual<any>("../../server/ledger");
-  return { ...actual, withLedgerTx: vi.fn(async (fn: any) => fn({})) };
+  // T-596: the autopilot locks the receipt inside the tx (select().from().where().for("update")).
+  // The fake tx serves that read from the in-memory receipts, matching on the id param in the
+  // drizzle predicate (the company is single-tenant here).
+  const collectParams = (chunk: any, out: unknown[] = []): unknown[] => {
+    if (chunk && Array.isArray(chunk.queryChunks)) {
+      for (const c of chunk.queryChunks) collectParams(c, out);
+    } else if (
+      chunk &&
+      typeof chunk === "object" &&
+      "value" in chunk &&
+      !Array.isArray(chunk.value)
+    ) {
+      out.push(chunk.value);
+    }
+    return out;
+  };
+  const fakeTx = {
+    select: () => ({
+      from: () => ({
+        where: (pred: any) => ({
+          for: async () => {
+            const params = collectParams(pred);
+            return db.receipts.filter((r) => params.includes(r.id));
+          },
+        }),
+      }),
+    }),
+  };
+  return { ...actual, withLedgerTx: vi.fn(async (fn: any) => fn(fakeTx)) };
 });
 vi.mock("../../server/db", () => ({ pool: { query: vi.fn(async () => ({ rows: [] })) } }));
 // T-119: the webhook resolves routable senders from the firm-wide live-client set via Drizzle
