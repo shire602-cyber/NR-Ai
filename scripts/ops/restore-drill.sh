@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SELF-HOSTING ONLY (docker compose stack, dumps from scripts/ops/backup.sh). It does not apply to Railway:
+# for the Railway database use scripts/ops/railway-restore-drill.sh (docs/BACKUP_RESTORE_DRILL.md).
 # Restore drill: decrypts the newest encrypted database dump, restores it into a throwaway Postgres 16
 # container, checks it, and records how long recovery took (your measured RTO) in restore-drill.log.
 # Run on a machine that is NOT the production server where possible. Needs docker and age.

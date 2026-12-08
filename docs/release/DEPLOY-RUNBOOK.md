@@ -44,7 +44,12 @@ Release state and remaining defects: [RELEASE-REGISTER-2026-11-25.md](RELEASE-RE
 
 ## 1. Pre-deploy: verified backup
 
-1. Confirm Railway Postgres snapshots are enabled; note the retention window.
+1. Confirm Railway Postgres snapshots are enabled; note the retention window. A snapshot
+   restore is in place (it overwrites the live volume), so it is not an isolated test:
+   verify restorability with the dump below, restored into a separate scratch database
+   (`scripts/ops/railway-restore-drill.sh`, see the "Railway restore drill" section of
+   [docs/BACKUP_RESTORE_DRILL.md](../BACKUP_RESTORE_DRILL.md)). `scripts/ops/restore-drill.sh`
+   is for the self-hosted stack only.
 2. Immediately before deploy take a manual dump and verify it restores (see
    [docs/BACKUP_RESTORE_DRILL.md](../BACKUP_RESTORE_DRILL.md)):
    ```
@@ -504,8 +509,15 @@ boot logs a `TOKEN_ENCRYPTION_KEY is unset` warning and `/health` (authenticated
 with the `SESSION_SECRET` fallback (same cipher, tried second), and new writes use the new key.
 Old ciphertext is **not** re-encrypted automatically (values already prefixed `enc:v1:` are kept as
 they are, and MFA TOTP secrets, webhook secrets, backup snapshots and e-invoice credentials are written
-once). After the key is set, run the re-encrypt script inside the deployed environment (for example
-`railway run npx tsx scripts/ops/reencrypt-vault.ts`) so it sees the same variables as the app. It is
+once). After the key is set, run the re-encrypt script **inside the running Railway service**: `railway ssh`
+into the app service, then `node dist/reencrypt-vault.js` (dry run) and later `node dist/reencrypt-vault.js --apply`.
+`npm run build` bundles the script to `dist/reencrypt-vault.js` (tsx is a devDependency and the image ships
+only `dist`), so no checkout or `npx tsx` is needed there. Inside the service it uses the service's private
+`DATABASE_URL` and its own `TOKEN_ENCRYPTION_KEY`, so it sees exactly what the app sees. Do **not** use
+`railway run` from a laptop: it injects the private `*.railway.internal` `DATABASE_URL`, which does not
+resolve outside Railway (switching to `DATABASE_PUBLIC_URL` would work, but only from a checkout of the exact
+deployed commit, with the production key on a laptop; avoid it). After each deploy that should carry it, run the
+dry run on **staging** first and record the counts (evidence row below), then repeat on production. It is
 read-only by default: it prints the database host and name and which keys are present (booleans
 only), then counts. Run that dry run first and check the mix looks right (some `reencrypted`, and
 `failed=0`), then repeat with `--apply`. `--apply` is refused when neither
@@ -632,6 +644,19 @@ customer's): `BASE_URL=https://<host> PROBE_COMPANY_ID=<id> PROBE_OWNER_EMAIL=..
 (plus the `PROBE_*` account variables listed in its header; credentials are never printed). It
 covers reconciliation roles, duplicate receipts, disabled intake routes and firm-staff access
 (rehearsed in CI by `tests/db/pilot-p04-p06-rehearsal.test.ts`).
+
+### Vault re-encrypt dry run (T-716, staging first)
+
+Needs a deployed commit that contains `dist/reencrypt-vault.js` (T-716) and `TOKEN_ENCRYPTION_KEY` set on the
+service. On the **staging** app service run `railway ssh`, then `node dist/reencrypt-vault.js` (no `--apply`).
+It prints the target host and database name, which keys are present (booleans only) and counts per column,
+never values. Paste the `total:` line into the table, then repeat on production before launch. `--apply` is
+a separate, later step (see section 3); it must be finished before any `SESSION_SECRET` rotation.
+
+| Date | Environment | Commit | scanned | reencrypted (would rewrite) | alreadyPrimary | failed | conflict | By |
+| ---- | ----------- | ------ | ------- | --------------------------- | -------------- | ------ | -------- | -- |
+| \_   | staging     |        |         |                             |                |        |          |    |
+| \_   | production  |        |         |                             |                |        |          |    |
 
 ### Pilot exclusion probe (P03)
 

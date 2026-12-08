@@ -9,9 +9,13 @@
 //
 // Default: READ ONLY (dry run, counts only). Writing needs --apply.
 //
-// Usage (run inside the deployed environment, e.g. `railway run`, so it sees the app's env):
-//   npx tsx scripts/ops/reencrypt-vault.ts            # dry run: check the mix looks right
-//   npx tsx scripts/ops/reencrypt-vault.ts --apply    # write
+// Usage on Railway: run it INSIDE the running service (`railway ssh`). The image ships the bundle
+// dist/reencrypt-vault.js (an esbuild step of `npm run build`; tsx is a devDependency and is not in
+// the image), so it uses the service's private DATABASE_URL and its own TOKEN_ENCRYPTION_KEY:
+//   node dist/reencrypt-vault.js            # dry run: check the mix looks right
+//   node dist/reencrypt-vault.js --apply    # write
+// From a checkout (dev or CI) it runs as `npx tsx scripts/ops/reencrypt-vault.ts [--apply]`.
+// `railway run` from a laptop does not work: it injects the private *.railway.internal DATABASE_URL.
 // Re-run --apply until reencrypted=0, conflict=0 and failed=0.
 //
 // Safety: plaintext (unprefixed) values are never changed; each row is its own short
@@ -291,7 +295,15 @@ async function main(): Promise<void> {
   process.exit(exitCodeFor(report));
 }
 
-if (/reencrypt-vault\.[cm]?[jt]s$/.test(process.argv[1] ?? "")) {
+/**
+ * True when this file is the entry point: the tsx source (scripts/ops/reencrypt-vault.ts) or the
+ * bundle shipped in the image (dist/reencrypt-vault.js). Importing the module (tests) is never a run.
+ */
+export function isDirectExecution(argv1: string | undefined): boolean {
+  return /(^|[\\/])reencrypt-vault\.[cm]?[jt]s$/.test(argv1 ?? "");
+}
+
+if (isDirectExecution(process.argv[1])) {
   main().catch((err) => {
     console.error("reencrypt-vault failed:", err instanceof Error ? err.name : "error");
     process.exit(1);
