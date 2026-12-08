@@ -854,7 +854,7 @@
   "reportCenter.text.ctTaxable": "Taxable income",
   "reportCenter.text.ctTaxableNote": "Income before applying the zero-rate band.",
   "reportCenter.text.ctBand": "Less: zero-rate band",
-  "reportCenter.text.ctBandNote": "Threshold returned by the Corporate Tax calculation endpoint.",
+  "reportCenter.text.ctBandNote": "Threshold used for this calculation.",
   "reportCenter.text.ctAbove": "Income above zero-rate band",
   "reportCenter.text.ctAboveNote": "Positive income above the zero-rate band before applying the returned rate.",
   "reportCenter.text.ctPayable": "Corporate tax payable",

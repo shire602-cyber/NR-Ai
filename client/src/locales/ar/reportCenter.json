@@ -854,7 +854,7 @@
   "reportCenter.text.ctTaxable": "الدخل الخاضع للضريبة",
   "reportCenter.text.ctTaxableNote": "الدخل قبل تطبيق شريحة النسبة الصفرية.",
   "reportCenter.text.ctBand": "ناقصًا: شريحة النسبة الصفرية",
-  "reportCenter.text.ctBandNote": "الحد الذي يعيده احتساب ضريبة الشركات.",
+  "reportCenter.text.ctBandNote": "الحد المستخدم في هذا الاحتساب.",
   "reportCenter.text.ctAbove": "الدخل فوق شريحة النسبة الصفرية",
   "reportCenter.text.ctAboveNote": "الدخل الموجب فوق شريحة النسبة الصفرية قبل تطبيق النسبة المحسوبة.",
   "reportCenter.text.ctPayable": "ضريبة الشركات المستحقة",
