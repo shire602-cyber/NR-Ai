@@ -17,8 +17,10 @@ const h = useHarness();
 
 async function untilBlocked(): Promise<void> {
   for (let i = 0; i < 100; i++) {
+    // A row-lock wait is an ungranted transactionid lock, whose pg_locks.database is NULL, so
+    // filtering pg_locks by database never sees it. pg_stat_activity reports it as a Lock wait.
     const waiting = await h.sql(
-      `SELECT 1 FROM pg_locks WHERE NOT granted AND database = (SELECT oid FROM pg_database WHERE datname = current_database()) LIMIT 1`
+      `SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND pid <> pg_backend_pid() LIMIT 1`
     );
     if (waiting.length > 0) return;
     await new Promise((r) => setTimeout(r, 50));
