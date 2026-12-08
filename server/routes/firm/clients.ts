@@ -25,7 +25,7 @@ import {
   withFirmClientProvisioning,
   type FirmClientTransaction,
 } from "../../services/firm/clients.service";
-import type { FirmContext } from "../../services/firm/scope";
+import { assertFirmLinkAllowsWrite, type FirmContext } from "../../services/firm/scope";
 import { companyIdsEligibleForNrTable } from "../../services/firm/nr-vat-group-scope";
 import { requireFirmCompanyMfa } from "../../services/security/policy";
 import { firmContextOf, getAccessibleCompanyIds } from "../../middleware/rbac";
@@ -357,6 +357,11 @@ export const handlePutFirmClients = async (req: Request, res: Response) => {
 
   if (!(await canAccessClient(req, res, companyId))) {
     return denyClientAccess(res, companyId);
+  }
+  // T-703: a view-level link is read-only, so it cannot edit the client company's own data. The
+  // firm's own service scope (firm-side data) is not the client's books and stays editable.
+  if (Object.keys(companyPatch).length > 0) {
+    await assertFirmLinkAllowsWrite(firmContextOf(res), [companyId], "documents.write");
   }
 
   const company = await storage.getCompany(companyId);

@@ -98,7 +98,9 @@ export const SignupPlanStep = forwardRef<HTMLHeadingElement, SignupPlanStepProps
           <p className="mt-2 text-caption text-muted-foreground">
             <WhenPriced fallback={null}>
               {() =>
-                formatMessage(t["marketing.signupYearlyNote"], { percent: yearlySavePercent() })
+                yearlySavePercent() > 0
+                  ? formatMessage(t["marketing.signupYearlyNote"], { percent: yearlySavePercent() })
+                  : null
               }
             </WhenPriced>
           </p>

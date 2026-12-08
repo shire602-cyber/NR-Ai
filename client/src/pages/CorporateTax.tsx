@@ -449,11 +449,21 @@ export default function CorporateTax() {
   // Adjusting state during render (as useCtCalculation does) keeps the figures from flashing.
   if (calculation && lastCalc?.calc !== calculation) {
     setLastCalc({ key: periodKey, calc: calculation });
+  } else if (!calculation && lastCalc && lastCalc.key !== periodKey) {
+    // T-607: a period change drops the kept figures instead of leaving them parked in state.
+    setLastCalc(null);
   }
   const shownCalculation =
     calculation ?? (lastCalc && lastCalc.key === periodKey ? lastCalc.calc : null);
   const ledgerFiguresStale =
     !hasManualWorkpaper && (!calculation || deductions !== settledDeductions);
+
+  // T-607: an explicit Calculate click is never silent (it must toast), even if a silent
+  // deduction refetch was flagged and then superseded or failed.
+  const handleCalculate = () => {
+    silentRefetch.current = false;
+    calculate();
+  };
 
   // Re-request the server figures when the settled deduction changes after a calculation.
   const hadCalculation = useRef(false);
@@ -1040,7 +1050,7 @@ export default function CorporateTax() {
               />
             </div>
             <Button
-              onClick={calculate}
+              onClick={handleCalculate}
               disabled={nonAedBase || isCalculating || !periodStart || !periodEnd}
               className="w-full md:w-auto md:justify-self-end"
             >
@@ -1061,6 +1071,15 @@ export default function CorporateTax() {
           {/* Calculation Results */}
           {adjustedCalculation && (
             <div className="space-y-4">
+              {ledgerFiguresStale && (
+                <div
+                  role="status"
+                  data-testid="ct-figures-stale"
+                  className="rounded-md border border-warning/40 bg-warning/10 p-3 text-sm"
+                >
+                  <T k="corporateTaxScreen.figuresOutOfDate" />
+                </div>
+              )}
               {isEmptyCalculation(shownCalculation, hasManualWorkpaper) && (
                 <div
                   role="status"

@@ -354,6 +354,11 @@ export interface PayrollLineInput extends WageComponents {
   overtimeFils?: number;
   overtimeHours?: number;
   overtimeMultiplier?: string | null;
+  /**
+   * Monthly basic the overtime hourly rate is priced on (T-599b). Overtime is paid on the full
+   * contractual basic even in a prorated month (joiner / leaver); defaults to `basicFils`.
+   */
+  overtimeBasisFils?: number;
   generalDeductionsFils?: number;
   unpaidLeaveDays?: number;
   /** Monthly gratuity accrual for the line (fils), computed by the caller as a true-up. */
@@ -392,7 +397,12 @@ export function calculatePayrollLine(
   const multiplier = input.overtimeMultiplier ?? params.overtime.normalMultiplier;
   const overtimeFils =
     (input.overtimeFils ?? 0) +
-    overtimePayFils(input.basicFils, input.overtimeHours ?? 0, multiplier, params);
+    overtimePayFils(
+      input.overtimeBasisFils ?? input.basicFils,
+      input.overtimeHours ?? 0,
+      multiplier,
+      params
+    );
   const unpaid = unpaidLeaveDeductionFils(w, input.unpaidLeaveDays ?? 0, params);
   const grossPayFils =
     w.basicFils + w.housingFils + w.transportFils + w.otherFils + overtimeFils - unpaid;
