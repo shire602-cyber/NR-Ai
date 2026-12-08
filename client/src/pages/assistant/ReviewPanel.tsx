@@ -58,7 +58,12 @@ interface AccountOption {
   type: string;
 }
 
-type Filter = "all" | "bank" | "checks";
+interface AnomalyCountResult {
+  anomalies?: unknown[];
+  summary?: { total?: number };
+}
+
+type Filter = "bank" | "checks";
 
 // The classifier's reason is shown only when it explains a suggestion; server notes about
 // configuration (e.g. a provider not being set up) are operator copy and never shown. Known
@@ -90,12 +95,16 @@ export default function ReviewPanel() {
   const { t, locale } = useTranslation();
   const { toast } = useToast();
   const { companyId } = useDefaultCompany();
-  const [filter, setFilter] = useState<Filter>("all");
+  const [filter, setFilter] = useState<Filter>("bank");
   const [editing, setEditing] = useState<QueueItem | null>(null);
   const [accountId, setAccountId] = useState("");
 
   const queueKey = ["/api/companies", companyId, "ai-gl", "queue?status=pending_review"];
   const pending = useQuery<QueueItem[]>({ queryKey: queueKey, enabled: !!companyId });
+  const checks = useQuery<AnomalyCountResult>({
+    queryKey: [`/api/companies/${companyId}/anomalies`],
+    enabled: !!companyId,
+  });
   const accounts = useQuery<AccountOption[]>({
     queryKey: ["/api/companies", companyId, "accounts"],
     enabled: !!companyId && !!editing,
@@ -156,15 +165,15 @@ export default function ReviewPanel() {
   });
 
   const bankItems = pending.data ?? [];
-  const showBank = filter !== "checks";
+  const checksCount = checks.data?.summary?.total ?? checks.data?.anomalies?.length ?? 0;
+  const showBank = filter === "bank";
   // Checks have their own run action and summary (WP-D), so they get their own filter.
   const showChecks = filter === "checks";
   const loading = pending.isLoading;
 
   const filters: Array<{ id: Filter; label: string; count: number }> = [
-    { id: "all", label: t["assistant.filterAll"], count: 0 },
     { id: "bank", label: t["assistant.filterBank"], count: bankItems.length },
-    { id: "checks", label: t["assistant.filterChecks"], count: 0 },
+    { id: "checks", label: t["assistant.filterChecks"], count: checksCount },
   ];
 
   return (
@@ -190,7 +199,19 @@ export default function ReviewPanel() {
               data-testid={`review-filter-${f.id}`}
             >
               {f.label}
-              {f.count > 0 && <span className="tabular-nums">{f.count}</span>}
+              {f.count > 0 && (
+                <span
+                  className={cn(
+                    "inline-flex min-w-5 items-center justify-center rounded-full px-1.5 py-0.5 text-xs font-medium leading-none tabular-nums",
+                    filter === f.id
+                      ? "bg-card text-foreground"
+                      : "bg-secondary text-secondary-foreground"
+                  )}
+                  data-testid={`review-filter-${f.id}-count`}
+                >
+                  {f.count}
+                </span>
+              )}
             </button>
           ))}
         </div>
