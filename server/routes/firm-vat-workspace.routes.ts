@@ -486,7 +486,7 @@ export function registerFirmVatWorkspaceRoutes(app: Express): void {
         return res.status(400).json({ message: "Invalid VAT workpaper row id" });
       const detail = await requireWorkpaperWriteAccess(req, res, parsedParams.data.id);
       if (!detail) return;
-      // T-617: deleting a posted row reverses its journal, so it needs ledger.post on the link.
+      // T-617: deleting a posted row reverses its journal, so it needs ledger.post on the link; the service rechecks for every row.
       // The service checks it on the row it loads, inside its transaction (T-703).
       const result = await deleteVatWorkpaperRow(
         parsedParams.data.id,

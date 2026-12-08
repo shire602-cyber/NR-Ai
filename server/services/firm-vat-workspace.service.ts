@@ -967,8 +967,8 @@ export async function deleteVatWorkpaperRow(
   workpaperId: string,
   rowId: string,
   /**
-   * T-703: called inside the transaction, on the row this call loaded, before a posted row's
-   * journal is reversed (the firm route checks the link's ledger.post level here).
+   * T-703: called inside the transaction, on the row this call loaded, for every row, before
+   * anything is changed (the firm route re-checks the link here).
    */
   authorizePostedRow?: (tx: LedgerTx) => Promise<void>
 ) {
@@ -981,7 +981,7 @@ export async function deleteVatWorkpaperRow(
         .where(and(eq(vatWorkpaperRows.id, rowId), eq(vatWorkpaperRows.workpaperId, workpaperId)))
         .limit(1);
       if (!existing) throw new NotFoundError("VAT workpaper row");
-      if (existing.journalEntryId && authorizePostedRow) await authorizePostedRow(tx);
+      if (authorizePostedRow) await authorizePostedRow(tx);
 
       // C1 (RM5): a posted manual row lives on as its invoice or bill; that document is corrected
       // through its own flow (void / credit note), so the row is kept while the document is live.
