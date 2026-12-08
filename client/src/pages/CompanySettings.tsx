@@ -46,6 +46,7 @@ import { companyPreferencesSchema } from "@shared/schema-values";
 import { Building2, Save, Upload } from "lucide-react";
 import { WpsSettingsCard } from "./payroll/WpsTab";
 import { CompanyTaxIdentityCard } from "@/components/einvoice/CompanyTaxIdentityCard";
+import type { IdentityGroup } from "@/components/einvoice/TaxIdentityFields";
 
 const CURRENCY_OPTIONS = [
   { value: "AED", label: "AED — UAE dirham" },
@@ -105,6 +106,16 @@ const DATE_FORMAT_OPTIONS = [
   { value: "DD/MM/YYYY", label: "DD/MM/YYYY (e.g. 27/04/2026)" },
   { value: "MM/DD/YYYY", label: "MM/DD/YYYY (e.g. 04/27/2026)" },
   { value: "YYYY-MM-DD", label: "YYYY-MM-DD (e.g. 2026-04-27)" },
+];
+
+// Legal name, street, city and emirate are edited in the main company form above (same columns
+// on `companies`); keep the e-invoicing-only fields (TIN, seller ID, district, PO box, Arabic).
+const COMPANY_SETTINGS_TAX_IDENTITY_GROUPS: IdentityGroup[] = [
+  "arabic",
+  "tin",
+  "sellerId",
+  "addressDistrict",
+  "poBox",
 ];
 
 /**
@@ -1115,8 +1126,13 @@ export default function CompanySettings() {
           </form>
         </Form>
 
-        {/* WQ5: e-invoicing identity (TIN, seller ID, structured and Arabic address). */}
-        {companyId && <CompanyTaxIdentityCard companyId={companyId} />}
+        {/* WQ5: e-invoicing identity (TIN, seller ID, district, PO box and Arabic fields). */}
+        {companyId && (
+          <CompanyTaxIdentityCard
+            companyId={companyId}
+            groups={COMPANY_SETTINGS_TAX_IDENTITY_GROUPS}
+          />
+        )}
 
         {/* W3-D: WPS / MOL settings used by the payroll SIF (SCR record). */}
         {companyId && <WpsSettingsCard companyId={companyId} />}

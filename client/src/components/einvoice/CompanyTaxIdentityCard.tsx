@@ -11,7 +11,7 @@ import { Button } from "@/components/ui/button";
 import { useTranslation } from "@/lib/i18n";
 import { useToast } from "@/hooks/use-toast";
 import { useCompanyPermission } from "@/hooks/useCompanyPermission";
-import { TaxIdentityFields } from "./TaxIdentityFields";
+import { TaxIdentityFields, type IdentityGroup } from "./TaxIdentityFields";
 import {
   bodyFromForm,
   formFromIdentity,
@@ -37,7 +37,13 @@ const ALL_KEYS: (keyof TaxIdentityForm)[] = [
   "emirate",
 ];
 
-export function CompanyTaxIdentityCard({ companyId }: { companyId: string }) {
+export function CompanyTaxIdentityCard({
+  companyId,
+  groups,
+}: {
+  companyId: string;
+  groups?: IdentityGroup[];
+}) {
   const { t } = useTranslation();
   const { toast } = useToast();
   const { gate } = useCompanyPermission();
@@ -105,6 +111,7 @@ export function CompanyTaxIdentityCard({ companyId }: { companyId: string }) {
           idPrefix="company-tax-id"
           form={form}
           view={identity.data}
+          groups={groups}
           errors={errors}
           onChange={(patch) => {
             setDirty(true);
