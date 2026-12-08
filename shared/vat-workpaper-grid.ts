@@ -279,11 +279,18 @@ export function evaluateAmountStrict(input: string | number | null | undefined):
 
   // Normalise Arabic-Indic digits and the Arabic decimal/thousands marks.
   const ARABIC = "٠١٢٣٤٥٦٧٨٩";
-  const s = raw
+  const spaced = raw
     .replace(/[٠-٩]/g, (d) => String(ARABIC.indexOf(d)))
     .replace(/٫/g, ".") // Arabic decimal separator
     .replace(/aed|د\.إ|dhs?/gi, "")
-    .replace(/[,،٬\s]/g, "");
+    .replace(/\s/g, "");
+  // A comma is only a thousands separator: "1,250" or "1,250.50". A decimal
+  // comma ("12,50"), a comma after the dot ("1.250,50") or uneven groups
+  // would silently read as the wrong number, so they are unreadable.
+  for (const run of spaced.match(/[0-9.,،٬]+/g) ?? []) {
+    if (/[,،٬]/.test(run) && !/^[0-9]{1,3}(?:[,،٬][0-9]{3})+(?:\.[0-9]*)?$/.test(run)) return bad;
+  }
+  const s = spaced.replace(/[,،٬]/g, "");
   if (!s) return bad;
 
   // Only digits, decimal points and the four operators / parentheses are valid.

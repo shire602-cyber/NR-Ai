@@ -4,6 +4,7 @@
  * terminate/archive instead), and a terminate workflow.
  */
 import { DomainError } from "../../errors";
+import { withLedgerTx } from "../../ledger";
 import { createLogger } from "../../config/logger";
 import { fromFils, sumFils, toFils } from "../../../shared/money";
 import type { EmployeeCreateBody, EmployeePatchBody } from "../../../shared/validators/payroll";
@@ -376,11 +377,18 @@ export async function terminateEmployee(
   terminationDate: string,
   reason: string
 ): Promise<Row> {
-  const updated = await q1<Row>(
-    `UPDATE employees SET status = 'terminated', termination_date = $3::date, termination_reason = $4
-      WHERE id = $1 AND company_id = $2 AND status <> 'terminated' RETURNING *`,
-    [employeeId, companyId, terminationDate, reason]
-  );
+  // T-594: under the company payroll lock (calculate / approve / settle take it too) and stamped
+  // with clock_timestamp(), so approval can tell the termination came after a calculation.
+  const updated = await withLedgerTx(async (tx) => {
+    await q(`SELECT pg_advisory_xact_lock(hashtext('payroll-run:' || $1::text))`, [companyId], tx);
+    return q1<Row>(
+      `UPDATE employees SET status = 'terminated', termination_date = $3::date,
+              termination_reason = $4, terminated_at = clock_timestamp()
+        WHERE id = $1 AND company_id = $2 AND status <> 'terminated' RETURNING *`,
+      [employeeId, companyId, terminationDate, reason],
+      tx
+    );
+  });
   if (!updated) {
     const exists = await q1(`SELECT status FROM employees WHERE id = $1 AND company_id = $2`, [
       employeeId,

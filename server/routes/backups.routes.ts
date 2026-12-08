@@ -397,7 +397,7 @@ export function registerBackupRoutes(app: Express) {
         warning:
           mode === "replace"
             ? "Replace rolls the accounting tables represented in the backup back to their saved state. A pre-restore backup is taken automatically."
-            : "Merge only adds records that are missing. Edited records keep their current values and nothing is deleted.",
+            : "Merge only adds records that are missing. Edited records keep their current values and nothing is deleted. Child rows (such as lines) that were deleted live under a parent that still exists are not re-added.",
       });
     })
   );

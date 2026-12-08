@@ -2,7 +2,7 @@ import { execFile } from "child_process";
 import fs from "fs";
 import os from "os";
 import path from "path";
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { generateInvoicePDF } from "../../server/services/pdf-invoice.service";
 import { generateQuotePDF } from "../../server/services/pdf-quote.service";
 import { generatePurchaseOrderPDF } from "../../server/services/pdf-purchase-order.service";
@@ -21,6 +21,9 @@ import type { Company } from "../../shared/schema";
  * bidi-scrambled ("0199 555 4 971+"), Arabic labels ran into Latin values, payslips printed
  * "09/2026", receipts used another font and printed OCR text.
  */
+
+// Font embedding makes full-PDF renders slow on CI runners (T-758).
+vi.setConfig({ testTimeout: 60_000 });
 
 const company = (locale: "en" | "ar" = "en") =>
   ({

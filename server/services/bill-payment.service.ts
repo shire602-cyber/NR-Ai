@@ -77,7 +77,7 @@ import {
 import { resolveVendor } from "./vendor.service";
 import { assertNotOwnTrn } from "./bill-capture.service";
 import { recostBillAssetsForDebitNote } from "./fixed-assets/index";
-import { companyIsVatRegistered } from "../tax/vat-registration";
+import { companyIsVatRegisteredOn } from "../tax/vat-registration";
 import {
   afterBillPosted,
   lockDocumentProducts,
@@ -726,7 +726,7 @@ async function writeLines(tx: LedgerTx, billId: string, lines: Array<Record<stri
   // re-written lines. A line pairs with its predecessor only when (description, account) is
   // unique on both sides; anything else keeps the name fallback in syncBillAssets.
   const key = (l: { description: string; account_id: string | null }) =>
-    `${l.account_id ?? ""} ${l.description}`;
+    `${l.account_id ?? ""}\u0000${l.description}`;
   const count = (arr: Array<{ description: string; account_id: string | null }>) => {
     const m = new Map<string, number>();
     for (const l of arr) m.set(key(l), (m.get(key(l)) ?? 0) + 1);
@@ -1440,6 +1440,14 @@ export async function voidBillPayment(args: {
     if (p.kind === "reversal") throw new DomainError("PAYMENT_IS_REVERSAL", 409);
     if (p.status !== "active") throw new DomainError("PAYMENT_ALREADY_VOIDED", 409);
     if (!args.allowBankMatched) {
+      // T-713: lock the payment's journal entry before the claims query so a concurrent journal
+      // match (which locks the same entry) cannot commit between this check and the reversal.
+      await txRows(
+        tx,
+        `SELECT id FROM journal_entries
+          WHERE company_id = $1 AND source = $3 AND source_id = $2 FOR UPDATE`,
+        [args.companyId, args.paymentId, BILL_PAYMENT_JE_SOURCE]
+      );
       // T-437: a payment matched to a bank line is released only by unmatching that line, else the
       // reconciled line is stranded on a voided payment and the later unmatch fails with 409.
       const claims = await txRows<{ id: string }>(
@@ -1791,11 +1799,18 @@ export async function createDebitNote(args: {
   req?: Request;
   /** Run inside the caller's ledger transaction (inbound credit note conversion). */
   tx?: LedgerTx;
-}) {
+}): Promise<{ debitNote: Record<string, unknown> & { id: string }; journalEntryId: string }> {
   const { companyId, input } = args;
+  // T-701: a linked note reads the bill's VAT and posted entry under the bill's row lock, so a
+  // concurrent bill edit / re-post cannot change them between the read and the note's posting.
+  // Open the transaction here and re-enter with it; the bill is locked before the first read.
+  if (input.bill_id && !args.tx) {
+    return withLedgerTx((tx) => createDebitNote({ ...args, tx }));
+  }
   // Inside a caller's transaction (inbound credit note conversion) every read below runs on that
   // transaction: a pool read would wait on the connection the caller holds (T-077).
   const readTx = args.tx;
+  if (input.bill_id && readTx) await lockBill(readTx, input.bill_id, companyId);
   let vendorName = input.vendor_name ?? null;
   let vendorId = input.vendor_id ?? null;
   let billVat: DebitNoteBillVat | null = null;
@@ -1918,8 +1933,17 @@ export async function createDebitNote(args: {
   const accounts = await loadCompanyAccounts(companyId, readTx);
   const inputVat = accounts.find((a) => a.isVatAccount && a.vatType === "input" && usable(a));
   const general = await ensureAccountByCode(companyId, ACCOUNT_CODES.GENERAL_EXPENSE, readTx);
+  // T-701: a supplier-VAT bill that posted no VAT (zero-rated, exempt, or booked while the
+  // company was unregistered) has no VAT to reverse, so a note line never defaults to 5% on it.
+  // Reverse-charge and import bills keep their own treatment in planDebitNoteVat.
+  const billPostedNoSupplierVat =
+    !!billVat &&
+    !billVat.reverseCharge &&
+    !billVat.isImport &&
+    billVat.vatFils <= 0 &&
+    postedRegistered !== true;
   const lineCalcs = input.lines.map((l) => {
-    const vat = l.vat_rate === 0 ? 0 : mulRate(l.amount, "0.05");
+    const vat = l.vat_rate === 0 || billPostedNoSupplierVat ? 0 : mulRate(l.amount, "0.05");
     if (l.account_id && !usable(accounts.find((a) => a.id === l.account_id))) {
       throw new DomainError("ACCOUNT_NOT_FOUND", 404, { accountId: l.account_id });
     }
@@ -1934,7 +1958,8 @@ export async function createDebitNote(args: {
   const subtotal = sumFils(lineCalcs.map((l) => l.amount));
   // T-615: a linked note mirrors its bill's posting; a stand-alone note uses the registration
   // predicate bill posting uses (planBillJournal).
-  const vatRegistered = postedRegistered ?? (await companyIsVatRegistered(companyId, readTx));
+  const vatRegistered =
+    postedRegistered ?? (await companyIsVatRegisteredOn(companyId, input.note_date, readTx));
   const vatPlan = planDebitNoteVat(
     lineCalcs.map((l) => ({ amountFils: l.amount, vatFils: l.vatFils })),
     billVat,
@@ -2654,6 +2679,23 @@ function advance(dateIso: string, frequency: string): string {
   return advanceRunDate(dateIso, frequency) ?? (advanceRunDate(dateIso, "monthly") as string);
 }
 
+/**
+ * T-707: a recurring template never links to a purchase-order line, so a run cannot re-bill one.
+ * Stripped on save and again on run (rows saved before this change may still carry the link).
+ */
+function stripPoLineLinks<T extends Record<string, unknown>>(template: T): T {
+  const items = template.line_items;
+  if (!Array.isArray(items)) return template;
+  return {
+    ...template,
+    line_items: items.map((l) => {
+      if (!l || typeof l !== "object") return l;
+      const { purchase_order_line_id: _po, ...rest } = l as Record<string, unknown>;
+      return rest;
+    }),
+  };
+}
+
 export async function createRecurringBill(
   companyId: string,
   actorId: string,
@@ -2669,7 +2711,7 @@ export async function createRecurringBill(
   );
   // T-464: the template keeps an offset (due_in_days), not a fixed due date, so each occurrence
   // gets its own due date. The template JSON holds it; there is no column.
-  const template: Record<string, unknown> = { ...input.template };
+  const template: Record<string, unknown> = stripPoLineLinks({ ...input.template });
   if (input.template.due_date && input.template.due_in_days === undefined) {
     const offset = daysBetween(input.next_run_on, input.template.due_date);
     if (offset < 0) {
@@ -2723,7 +2765,8 @@ export async function runRecurringBill(
   const dueInDays = typeof t.due_in_days === "number" ? t.due_in_days : null;
   // T-464: the stored rate is the day the template was saved; resolveDocRate fetches the rate for
   // runOn (and the run fails and retries when a foreign currency has none).
-  const { due_in_days: _drop, exchange_rate: _staleRate, ...template } = t;
+  const { due_in_days: _drop, exchange_rate: _staleRate, ...rawTemplate } = t;
+  const template = stripPoLineLinks(rawTemplate);
   let due: string | null = (template.due_date as string | null) ?? null;
   let needsTerms = false;
   if (dueInDays !== null) {
