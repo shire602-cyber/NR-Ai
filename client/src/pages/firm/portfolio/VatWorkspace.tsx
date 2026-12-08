@@ -92,6 +92,7 @@ import {
 } from "./helpers";
 import { translateNow, formatMessage } from "@/lib/i18n";
 import { useConfirm } from "@/components/ConfirmDialog";
+import { vatWorkpaperTiles } from "@/lib/vat-workpaper-tiles";
 import { failedDownloadMessage } from "@/lib/validation-messages";
 
 const VX_AR: Record<string, string> = {
@@ -761,8 +762,7 @@ export function VatWorkspaceDialog({
   const sourceBackedRows = approvedRows.filter(
     (row) => row.sourceMethod !== "manual" || row.invoiceNumber || row.counterpartyName
   );
-  const outputVat = Number(totals.box8TotalVat ?? 0);
-  const inputVat = Number(totals.box11TotalVat ?? 0);
+  const { outputVat, inputVat } = vatWorkpaperTiles(totals);
   const payableVat = Number(totals.box14PayableTax ?? 0);
   // T-086: the workpaper's Box 14 is its own sum; the VAT 201 engine figure is shown beside it.
   const engineBox14 = detail?.engineBox14PayableTax ?? null;

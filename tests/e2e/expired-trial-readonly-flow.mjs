@@ -60,7 +60,7 @@ try {
     frequency: period.frequency,
   });
   const calculationPath = `/api/vat/autopilot/calculate/${companyId}`;
-  const { periodId } = await api("GET", `${calculationPath}?${query}`);
+  const { periodId } = await api("POST", calculationPath, Object.fromEntries(query));
   assert(periodId, "Expected a saved VAT snapshot");
   const snapshot = async () =>
     (await db.query("SELECT * FROM vat_return_periods WHERE id = $1", [periodId])).rows[0];
@@ -139,7 +139,8 @@ try {
     await page.getByTestId(`button-select-vat-period-${start}`).click();
     const preview = await previewEvent;
     assert(preview.ok());
-    assert.equal(new URL(preview.url()).searchParams.get("persist"), "false");
+    // T-700: the expired-trial preview is a GET, which never saves a snapshot.
+    assert.equal(preview.request().method(), "GET");
     await page.getByText("Box 14", { exact: false }).waitFor();
     assert(await page.getByRole("button", { name: "Add manual adjustment" }).isDisabled());
     assert(await page.getByTestId("button-mark-ready").isDisabled());
