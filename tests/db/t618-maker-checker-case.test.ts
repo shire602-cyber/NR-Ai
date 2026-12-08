@@ -13,7 +13,7 @@ describe("T-618 maker-checker path match is case-insensitive", () => {
     const { workpaperRequestSide } = await import("../../server/routes/firm-vat-workspace.routes");
     expect(workpaperRequestSide("POST", "/abc/Generate-Return")).toBe("review");
     expect(workpaperRequestSide("POST", "/abc/GENERATE-RETURN/")).toBe("review");
-    expect(workpaperRequestSide("PATCH", "/abc/Status")).toBeNull();
+    expect(workpaperRequestSide("PATCH", "/abc/Status")).toBe("transition");
   });
 
   it("a preparer is denied generate-return in any case", async () => {

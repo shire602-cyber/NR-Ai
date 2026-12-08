@@ -857,6 +857,9 @@ async function applyPaidEvent(
     // T-652: for every paid event the lookup and the write share one transaction under the
     // invoice row lock, so a stalled run that resumes after a reclaim cannot record a second
     // payment for the same gateway reference (recordPayment itself has no reference idempotency).
+    // T-727: one Dubai business date for the reinstatement (ISO string) and the payment (UTC
+    // midnight Date), so a run straddling Dubai midnight cannot split them across two days.
+    const businessDate = toAccountingDate(new Date())!;
     settled = await withLedgerTx(async (tx) => {
       const inv = await lockInvoice(tx, link.invoiceId, link.companyId);
       const found = await findPaymentByReference(tx, link, reference);
@@ -876,7 +879,7 @@ async function applyPaidEvent(
           await reinstateWriteOffs({
             companyId: link.companyId,
             invoiceId: inv.id,
-            date: todayDubai(),
+            date: businessDate.businessDate,
             reason: "Bad debt recovered: payment received",
             userId: actor,
             neededFils: amountFils,
@@ -891,7 +894,7 @@ async function applyPaidEvent(
         amount: Number(fromFils(amountFils)),
         // F06: the Dubai business date (UTC midnight), not the raw instant, which the posting
         // path reads as a UTC date and so booked 00:00-04:00 Dubai receipts to the day before.
-        date: toAccountingDate(new Date())!.date,
+        date: businessDate.date,
         method: "online",
         reference,
         notes: `Online payment via ${adapter.label.en} (link ${link.id})`,

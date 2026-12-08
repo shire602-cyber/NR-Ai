@@ -129,10 +129,10 @@ it("shows VAT boxes in preview mode with no adjustment or status actions", async
     dueDate: "2026-10-28",
     frequency: "quarterly",
   };
-  const calculations: URL[] = [];
+  const calculations: { url: URL; method: string }[] = [];
   vi.stubGlobal(
     "fetch",
-    vi.fn(async (input: string) => {
+    vi.fn(async (input: string, init?: RequestInit) => {
       const url = new URL(input, "http://localhost");
       if (url.pathname.includes("/periods/")) {
         return Response.json([
@@ -152,7 +152,7 @@ it("shows VAT boxes in preview mode with no adjustment or status actions", async
         ]);
       }
       if (url.pathname.includes("/calculate/")) {
-        calculations.push(url);
+        calculations.push({ url, method: init?.method ?? "GET" });
         return Response.json({
           period,
           periodId: null,
@@ -188,7 +188,10 @@ it("shows VAT boxes in preview mode with no adjustment or status actions", async
     await waitFor(() => expect(select()).not.toBeNull());
     await act(async () => select()!.click());
     await waitFor(() => expect(container.textContent).toContain("Box 14"));
-    expect(calculations.map((url) => url.searchParams.get("persist"))).toEqual(["false"]);
+    // T-700: the preview is read-only. It only issues GET calculate requests and never persists.
+    expect(calculations.length).toBeGreaterThan(0);
+    expect(calculations.every((c) => c.method === "GET")).toBe(true);
+    expect(calculations.some((c) => c.url.searchParams.get("persist") === "true")).toBe(false);
     expect(button(container, "Add manual adjustment").disabled).toBe(true);
     expect(
       container.querySelector<HTMLButtonElement>('[data-testid="button-mark-ready"]')?.disabled

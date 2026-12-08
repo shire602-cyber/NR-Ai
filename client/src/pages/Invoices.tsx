@@ -2726,7 +2726,11 @@ export default function Invoices() {
                   <div key={invoice.id} className="flex items-start gap-3 px-card py-4">
                     <div className="min-w-0 flex-1">
                       <div className="flex items-baseline justify-between gap-3">
-                        <p dir="auto" className="truncate text-sm font-medium text-foreground">
+                        <p
+                          dir="auto"
+                          translate="no"
+                          className="truncate text-sm font-medium text-foreground"
+                        >
                           {invoice.customerName}
                         </p>
                         <Money
@@ -2895,7 +2899,9 @@ export default function Invoices() {
                             </span>
                           </TableCell>
                           <TableCell data-truncate="" title={invoice.customerName}>
-                            <span dir="auto">{invoice.customerName}</span>
+                            <span dir="auto" translate="no">
+                              {invoice.customerName}
+                            </span>
                           </TableCell>
                           <TableCell data-nowrap="" className="text-muted-foreground">
                             {formatDate(invoice.date, locale)}
