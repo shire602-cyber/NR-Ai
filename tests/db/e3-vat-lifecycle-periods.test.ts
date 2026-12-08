@@ -44,7 +44,9 @@ it.each(["filed", "amended"])(
       filingRecorded: true,
     });
     const { loadReturnLifecycle } = await import("../../server/services/vat-autopilot.service");
-    const period = (await loadReturnLifecycle([t.company.id])).get(t.company.id)?.get("2026-09-30");
+    const period = (await loadReturnLifecycle([t.company.id]))
+      .get(t.company.id)
+      ?.get("2026-07-01|2026-09-30");
     expect(period).toMatchObject({ returnId: original.id, filed: true });
   }
 );

@@ -165,7 +165,21 @@ describe("X6d e-invoicing readiness checklist", () => {
     };
     const before = await read();
     expect(before.item.count).toBe(0);
-    const contact = await t.as.post(`${base}/customer-contacts`, { name: "Walk-in Trading" });
+    // T-723: a no-TRN contact with a blank or AE country gets the UBL builder's default endpoint,
+    // so it is not counted as missing one.
+    for (const country of [undefined, "AE"]) {
+      const ae = await t.as.post(`${base}/customer-contacts`, {
+        name: `Local Walk-in ${country ?? "blank"}`,
+        ...(country ? { country } : {}),
+      });
+      expect(ae.status, ae.text).toBeLessThan(300);
+    }
+    expect((await read()).item.count).toBe(0);
+    // A foreign no-TRN buyer has no default endpoint, so it is still flagged.
+    const contact = await t.as.post(`${base}/customer-contacts`, {
+      name: "Walk-in Trading",
+      country: "US",
+    });
     expect(contact.status, contact.text).toBeLessThan(300);
     const warned = await read();
     expect(warned.item.advisory).toBe(true);

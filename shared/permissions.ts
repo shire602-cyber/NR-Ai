@@ -54,6 +54,7 @@ export const PERMISSIONS = [
   "period.lock",
   "period.unlock",
   "migration.approve",
+  "claims.read_all",
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -77,11 +78,20 @@ export const ROLE_PERMISSIONS: Record<CompanyRole, readonly Permission[]> = {
     "payroll.manage",
     "tax.submit",
     "period.lock",
+    "claims.read_all",
   ],
-  bookkeeper: ["reports.read", "documents.write", "ledger.post"],
-  approver: ["reports.read", "documents.approve", "payments.release", "payroll.approve"],
+  // T-698: claims.read_all is the company-wide read of expense claims (an employee holds
+  // reports.read, so that cannot gate it); employees see only their own claims.
+  bookkeeper: ["reports.read", "documents.write", "ledger.post", "claims.read_all"],
+  approver: [
+    "reports.read",
+    "documents.approve",
+    "payments.release",
+    "payroll.approve",
+    "claims.read_all",
+  ],
   employee: ["reports.read", "documents.write"],
-  viewer: ["reports.read"],
+  viewer: ["reports.read", "claims.read_all"],
 };
 
 export function isCompanyRole(value: unknown): value is CompanyRole {

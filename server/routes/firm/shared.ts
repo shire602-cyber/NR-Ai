@@ -33,6 +33,7 @@ import {
 import {
   canAccessFirmClient,
   isFirmClient,
+  NR_FIRM_ID,
   resolveFirmContext,
   type FirmContext,
 } from "../../services/firm/scope";
@@ -637,15 +638,21 @@ export async function upsertClientServicePlan(
   const servicePayload = JSON.stringify(normalizedServices);
   const engagementType = engagementTypeForServices(normalizedServices);
 
+  // T-786: only the NR firm adopts legacy NULL-firm rows (they predate firms and are NR's own
+  // clients); any other firm leaves them alone and gets its own engagement.
+  const mayAdoptLegacy = firmId === NR_FIRM_ID;
+  const firmScope = mayAdoptLegacy
+    ? or(eq(engagements.firmId, firmId), isNull(engagements.firmId))
+    : eq(engagements.firmId, firmId);
+
   const [existing] = await exec
     .select()
     .from(engagements)
     .where(
       and(
         eq(engagements.companyId, companyId),
-        // T-759: another firm's engagement is never touched; a legacy row with no firm is
-        // adopted (T-449), the firm's own row preferred.
-        or(eq(engagements.firmId, firmId), isNull(engagements.firmId)),
+        // T-759: another firm's engagement is never touched.
+        firmScope,
         eq(engagements.status, "active")
       )
     )
@@ -666,14 +673,11 @@ export async function upsertClientServicePlan(
         firmId: sql`COALESCE(${engagements.firmId}, ${firmId})`,
         updatedAt: new Date(),
       })
-      .where(
-        and(
-          eq(engagements.id, existing.id),
-          or(eq(engagements.firmId, firmId), isNull(engagements.firmId))
-        )
-      )
+      .where(and(eq(engagements.id, existing.id), firmScope))
       .returning();
-    return servicePlanFromEngagement(updated as EngagementSummaryRow);
+    // T-785c: another writer may have adopted the NULL-firm row between the select and the
+    // update; then nothing matched, so fall through and insert this firm's own engagement.
+    if (updated) return servicePlanFromEngagement(updated as EngagementSummaryRow);
   }
 
   const [created] = await exec

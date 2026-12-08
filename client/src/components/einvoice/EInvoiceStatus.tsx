@@ -68,6 +68,7 @@ import "./einvoice-theme.css";
 
 const EInvoiceHistory = lazy(() => import("./EInvoiceHistory"));
 const EInvoiceTrackingNotice = lazy(() => import("./EInvoiceTrackingNotice"));
+const NeedsLinkActions = lazy(() => import("./NeedsLinkActions"));
 
 // ─── Checklist ─────────────────────────────────────────────────────────
 
@@ -697,6 +698,11 @@ export function EInvoicePanel({ invoiceId, onEdit, compact, className }: EInvoic
               { provider: providerName || "ASP" }
             )}
           </p>
+          {delivery.status === "needs_link" && transmission.operatorRecoveryAvailable && (
+            <Suspense>
+              <NeedsLinkActions invoiceId={invoiceId} onDone={invalidate} />
+            </Suspense>
+          )}
         </div>
       )}
 

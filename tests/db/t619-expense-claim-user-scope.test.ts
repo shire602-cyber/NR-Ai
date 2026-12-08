@@ -102,14 +102,30 @@ describe("T-619 expense claim user scope", () => {
       expect(summary.body.all.submitted.count).toBe(1);
     }
 
-    // A bookkeeper (reports.read, no approve) is own-only, scope "own".
-    const bkList = await bookkeeper.as.get(base);
-    expect(ids(bkList)).not.toContain(id);
-    expect(bkList.headers.get("x-expense-claims-scope")).toBe("own");
-    const bkSummary = await bookkeeper.as.get(`${base}/summary`);
-    expect(bkSummary.body.scope).toBe("own");
-    expect(bkSummary.body.all).toEqual({});
-    expect((await bookkeeper.as.get(`/api/expense-claims/${id}`)).status).toBe(404);
+    // T-698: claims.read_all widens the list and summary only (scope "all"). Read-one, the
+    // receipt and every mutation still need documents.approve or ownership.
+    const viewer = await h.createTenant({ name: "Viewer" });
+    await join(owner, viewer, "viewer");
+    for (const who of [bookkeeper, viewer]) {
+      const list = await who.as.get(base);
+      expect(ids(list)).toContain(id);
+      expect(list.headers.get("x-expense-claims-scope")).toBe("all");
+      const summary = await who.as.get(`${base}/summary`);
+      expect(summary.body.scope).toBe("all");
+      expect(summary.body.all.submitted.count).toBe(1);
+      expect((await who.as.get(`/api/expense-claims/${id}`)).status).toBe(404);
+      const receipt = await who.as.get(receiptUrl);
+      expect(receipt.status).toBe(404);
+      expect(receipt.body.code).toBe("NOT_FOUND");
+      // No documents.approve: the central RBAC policy answers 403 (not a route 404).
+      expect((await who.as.post(`/api/expense-claims/${id}/approve`, {})).status).toBe(403);
+    }
+    // PATCH: the bookkeeper reaches the route (documents.write) and gets the strict 404; the
+    // viewer has no documents.write, so the policy answers 403.
+    expect((await bookkeeper.as.patch(`/api/expense-claims/${id}`, { title: "x" })).status).toBe(
+      404
+    );
+    expect((await viewer.as.patch(`/api/expense-claims/${id}`, { title: "x" })).status).toBe(403);
 
     const approved = await approver.as.post(`/api/expense-claims/${id}/approve`, {});
     expect(approved.status, approved.text).toBe(200);

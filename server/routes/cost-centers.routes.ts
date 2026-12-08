@@ -20,6 +20,7 @@ import {
   parseReportDate,
   profitAndLoss,
 } from "../reporting";
+import { budgetLineFilsInRange } from "../services/budget-variance.service";
 import { fromFils } from "../../shared/money";
 import {
   createCostCenterBody,
@@ -33,20 +34,10 @@ import {
 const logger = createLogger("cost-centers-routes");
 
 export const UNALLOCATED_ROW_ID = "unallocated";
-const MONTH_COLUMNS = [
-  "jan",
-  "feb",
-  "mar",
-  "apr",
-  "may",
-  "jun",
-  "jul",
-  "aug",
-  "sep",
-  "oct",
-  "nov",
-  "dec",
-];
+const planDates = (r: Record<string, unknown>) => ({
+  start_date: r.plan_start as Date | string,
+  end_date: r.plan_end as Date | string,
+});
 
 async function assertAccess(req: Request, companyId: string): Promise<void> {
   await assertCompanyReachable(req.user!, companyId);
@@ -173,7 +164,7 @@ async function costCenterProfitability(
   if (budgetId) {
     const b = await pool.query(
       `SELECT bl.*, COALESCE(bl.cost_center_id, bp.cost_center_id) AS cc, a.type AS account_type,
-              EXTRACT(YEAR FROM bp.start_date)::int AS y
+              bp.start_date AS plan_start, bp.end_date AS plan_end
          FROM budget_lines bl
          JOIN budget_plans bp ON bp.id = bl.budget_id
          LEFT JOIN accounts a ON a.id = bl.account_id
@@ -189,14 +180,8 @@ async function costCenterProfitability(
     }
     for (const r of b.rows as Array<Record<string, string | number | null>>) {
       const key = (r.cc as string | null) ?? UNALLOCATED_ROW_ID;
-      const y = Number(r.y);
-      let sumFils = 0;
-      MONTH_COLUMNS.forEach((col, i) => {
-        const iso = `${y}-${String(i + 1).padStart(2, "0")}-15`;
-        if ((from && iso < from.slice(0, 7) + "-01") || (to && iso.slice(0, 7) > to.slice(0, 7)))
-          return;
-        sumFils += Math.round(Number(r[col] ?? 0) * 100);
-      });
+      // Each month column sits in its real calendar year (an October plan runs into next year).
+      const sumFils = budgetLineFilsInRange(r, planDates(r), { from, to });
       const e = budget.get(key) ?? { income: 0, expense: 0 };
       if (r.account_type === "income") e.income += sumFils;
       else e.expense += sumFils;

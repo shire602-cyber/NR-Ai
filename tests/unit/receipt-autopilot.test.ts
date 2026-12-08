@@ -106,9 +106,23 @@ vi.mock("../../server/tax/vat-recovery", () => ({
     vatTreatmentSaves.push(t);
   }),
 }));
+// The autopilot locks the receipt row (select ... for update) inside the ledger tx (T-596). The fake
+// tx answers that one chain with the in-memory receipt (the most recently created one).
+const fakeTx = () => ({
+  select: () => ({
+    from: () => ({
+      where: () => ({
+        for: async () => {
+          const r = state.receipts[state.receipts.length - 1];
+          return r ? [r] : [];
+        },
+      }),
+    }),
+  }),
+});
 vi.mock("../../server/ledger", async () => {
   const actual = await vi.importActual<any>("../../server/ledger");
-  return { ...actual, withLedgerTx: vi.fn(async (fn: any) => fn({})) };
+  return { ...actual, withLedgerTx: vi.fn(async (fn: any) => fn(fakeTx())) };
 });
 
 vi.mock("../../server/db", () => ({

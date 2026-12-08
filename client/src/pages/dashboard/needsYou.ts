@@ -17,8 +17,9 @@ export interface InvoiceLike {
   due_date?: string | null;
 }
 
-export interface BankLineLike {
-  isReconciled?: boolean | null;
+/** The `/bank-statements/report` summary: counts come from a SQL aggregate, not a line list. */
+export interface BankReportLike {
+  summary?: { unreconciledCount?: number | null } | null;
 }
 
 export interface PayrollRunLike {
@@ -49,7 +50,7 @@ export function countOverdueInvoices(invoices: InvoiceLike[] | undefined, todayI
 export function buildNeedsYouChips(
   input: {
     invoices?: InvoiceLike[];
-    bankLines?: BankLineLike[];
+    bankReport?: BankReportLike | null;
     payrollRuns?: PayrollRunLike[];
     vatStatus?: VatStatusLike | null;
     todayIso: string;
@@ -72,9 +73,7 @@ export function buildNeedsYouChips(
       ),
     });
   }
-  const bankToReview = Array.isArray(input.bankLines)
-    ? input.bankLines.filter((line) => !line.isReconciled).length
-    : 0;
+  const bankToReview = Number(input.bankReport?.summary?.unreconciledCount ?? 0) || 0;
   if (bankToReview > 0) {
     chips.push({
       id: "bank-review",

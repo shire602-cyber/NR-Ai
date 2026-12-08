@@ -28,6 +28,7 @@ import { format } from "date-fns";
 import { formatDateRange } from "@/lib/format-date";
 import { Money } from "@/components/ui/money";
 import { useReportsPageContext } from "../context";
+import { useReportBaseCurrency } from "../useReportBaseCurrency";
 import { ReportBasisCaption } from "../ReportBasisCaption";
 import { SecondaryQueryError } from "../ReportQueryNotice";
 import { StatementDownloads } from "../StatementParts";
@@ -54,6 +55,7 @@ export default function SalesTab() {
     statusSummary,
     selectedCompanyId,
   } = useReportsPageContext();
+  const baseCurrency = useReportBaseCurrency();
   return (
     <>
       <div
@@ -73,7 +75,7 @@ export default function SalesTab() {
               <Skeleton className="h-8 w-32" />
             ) : (
               <div className="tabular-nums text-kpi">
-                <Money amount={invoiceStatusReport.invoiceValueAed} currency={"AED"} />
+                <Money amount={invoiceStatusReport.invoiceValueAed} currency={baseCurrency} />
               </div>
             )}
           </CardContent>
@@ -183,7 +185,7 @@ export default function SalesTab() {
                     <T k="reportCenter.current" />
                   </div>
                   <div className="tabular-nums text-2xl font-semibold">
-                    <Money amount={receivableAgingSummary.current} currency={"AED"} />
+                    <Money amount={receivableAgingSummary.current} currency={baseCurrency} />
                   </div>
                 </div>
                 <div className="rounded-md border p-4">
@@ -191,13 +193,13 @@ export default function SalesTab() {
                     <T k="reportCenter.overdue" />
                   </div>
                   <div className="tabular-nums text-2xl font-semibold">
-                    <Money amount={receivableAgingSummary.overdue} currency={"AED"} />
+                    <Money amount={receivableAgingSummary.overdue} currency={baseCurrency} />
                   </div>
                 </div>
                 <div className="rounded-md border p-4">
                   <div className="text-xs text-muted-foreground">{t["screens.aging90plus"]}</div>
                   <div className="tabular-nums text-2xl font-semibold">
-                    <Money amount={receivableAgingSummary.over90} currency={"AED"} />
+                    <Money amount={receivableAgingSummary.over90} currency={baseCurrency} />
                   </div>
                 </div>
                 <div className="rounded-md border p-4">
@@ -205,7 +207,7 @@ export default function SalesTab() {
                     <T k="reportCenter.totalReceivable" />
                   </div>
                   <div className="tabular-nums text-2xl font-semibold">
-                    <Money amount={receivableAgingSummary.total} currency={"AED"} />
+                    <Money amount={receivableAgingSummary.total} currency={baseCurrency} />
                   </div>
                 </div>
               </div>
@@ -234,22 +236,22 @@ export default function SalesTab() {
                       <TableRow key={row.id}>
                         <TableCell className="font-medium">{row.name}</TableCell>
                         <TableCell data-numeric>
-                          <Money amount={row.current} currency={"AED"} />
+                          <Money amount={row.current} currency={baseCurrency} />
                         </TableCell>
                         <TableCell data-numeric>
-                          <Money amount={row.days30} currency={"AED"} />
+                          <Money amount={row.days30} currency={baseCurrency} />
                         </TableCell>
                         <TableCell data-numeric>
-                          <Money amount={row.days60} currency={"AED"} />
+                          <Money amount={row.days60} currency={baseCurrency} />
                         </TableCell>
                         <TableCell data-numeric>
-                          <Money amount={row.days90} currency={"AED"} />
+                          <Money amount={row.days90} currency={baseCurrency} />
                         </TableCell>
                         <TableCell data-numeric>
-                          <Money amount={row.over90} currency={"AED"} />
+                          <Money amount={row.over90} currency={baseCurrency} />
                         </TableCell>
                         <TableCell data-numeric className=" font-medium">
-                          <Money amount={row.total} currency={"AED"} />
+                          <Money amount={row.total} currency={baseCurrency} />
                         </TableCell>
                       </TableRow>
                     ))}
@@ -350,13 +352,13 @@ export default function SalesTab() {
                         {row.quantity.toLocaleString(locale, { maximumFractionDigits: 2 })}
                       </TableCell>
                       <TableCell data-numeric className=" font-medium">
-                        <Money amount={row.amountAed} currency={"AED"} />
+                        <Money amount={row.amountAed} currency={baseCurrency} />
                       </TableCell>
                       <TableCell data-numeric>
-                        <Money amount={row.vatAed} currency={"AED"} />
+                        <Money amount={row.vatAed} currency={baseCurrency} />
                       </TableCell>
                       <TableCell data-numeric>
-                        <Money amount={row.averageUnitPriceAed} currency={"AED"} />
+                        <Money amount={row.averageUnitPriceAed} currency={baseCurrency} />
                       </TableCell>
                     </TableRow>
                   ))}
@@ -410,7 +412,7 @@ export default function SalesTab() {
                       </TableCell>
                       <TableCell data-numeric>{row.count}</TableCell>
                       <TableCell data-numeric className=" font-medium">
-                        <Money amount={row.amountAed} currency={"AED"} />
+                        <Money amount={row.amountAed} currency={baseCurrency} />
                       </TableCell>
                     </TableRow>
                   ))}
@@ -459,7 +461,7 @@ export default function SalesTab() {
                         <TableCell className="font-medium">{row.customerName}</TableCell>
                         <TableCell data-numeric>{row.invoiceCount}</TableCell>
                         <TableCell data-numeric className=" font-medium">
-                          <Money amount={row.amountAed} currency={"AED"} />
+                          <Money amount={row.amountAed} currency={baseCurrency} />
                         </TableCell>
                       </TableRow>
                     ))}
@@ -618,7 +620,7 @@ export default function SalesTab() {
                         <Money amount={invoice.total ?? 0} currency={invoice.currency || "AED"} />
                       </TableCell>
                       <TableCell data-numeric className=" font-medium">
-                        <Money amount={amountInAed(invoice)} currency={"AED"} />
+                        <Money amount={amountInAed(invoice)} currency={baseCurrency} />
                       </TableCell>
                       <TableCell data-numeric>
                         <Button asChild size="sm" variant="outline">

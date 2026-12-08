@@ -87,6 +87,18 @@ const CALLS: Call[] = [
     target: "invoice",
   },
   {
+    label: "invoice einvoice link",
+    method: "post",
+    path: invoice("einvoice/link"),
+    target: "invoice",
+  },
+  {
+    label: "invoice einvoice release",
+    method: "post",
+    path: invoice("einvoice/release"),
+    target: "invoice",
+  },
+  {
     label: "invoice einvoice cancel",
     method: "post",
     path: invoice("einvoice/cancel"),

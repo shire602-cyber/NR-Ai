@@ -63,6 +63,28 @@ Neutral code never falls back to a provider's error code or locale key: when a p
 code of its own the workflow records `EINVOICE_VALIDATION` / `EINVOICE_DELIVERY_FAILED`, and the
 neutral cards use `einvoicing.notConnected`.
 
+## When the provider may already hold a document (needs_link)
+
+Applies to every provider except the mock one (T-709, T-746). When a dispatched submission ends
+without an answer (timeout, 5xx, a worker that died after its claim) the document gets the sticky
+`validation.submission.mayHaveLanded` flag. The flag, not the last error code, blocks a resend; only
+the operator release clears it. A document with the flag retries while attempts remain and then
+becomes `needs_link`; 401/402/408/429 answers on such a retry never make it resendable.
+
+- HTTP 408/429 are `PROVIDER_THROTTLED` (request not processed: retryable, never ambiguous).
+- HTTP 409 on a fresh send is a rejection (`PROVIDER_CONFLICT`). After an ambiguous attempt the
+  provider most likely holds the document: an id in the 409 body is adopted as a link, otherwise the
+  document becomes `needs_link`.
+- A poll answered 404/410 is `PROVIDER_DOCUMENT_NOT_FOUND`. A submitted document the provider has not
+  recognised in 3 consecutive polls over more than 24h becomes `needs_link` with
+  `EINVOICE_PROVIDER_DOC_MISSING`; the recorded id stays until an operator action replaces it.
+- Operator exits (both need `tax.submit` and transmit nothing): `POST /api/invoices/:id/einvoice/link`
+  (one read-only status lookup of the typed id on the pinned provider, then the guarded adoption) and
+  `POST /api/invoices/:id/einvoice/release` (the operator confirmed the provider does not hold it:
+  `delivery_failed`, flag cleared, any stale id kept as `previousProviderMessageId`, audited).
+- Code: `server/services/einvoice/recovery.ts`, `workflow.ts` (`interpretSubmitResult`),
+  `client/src/components/einvoice/NeedsLinkActions.tsx`.
+
 ## What discarding a provider really takes
 
 A provider is not only its own files. Besides deleting them, a discard edits a short list of

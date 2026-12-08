@@ -293,7 +293,7 @@ describe("R01-02 central permission policy", () => {
     const r = await v.as.get(`/api/companies/${a.company.id}/team/me`);
     expect(r.status).toBe(200);
     expect(r.body.role).toBe("viewer");
-    expect(r.body.permissions).toEqual(["reports.read"]);
+    expect(r.body.permissions).toEqual(["reports.read", "claims.read_all"]);
     expect(r.body.grantableRoles).toEqual([]);
   });
 });

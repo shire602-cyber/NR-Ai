@@ -156,7 +156,20 @@ describe("T-620 calculate never overwrites a filed VAT period", () => {
 
   it("an amended return freezes the period snapshot too", async () => {
     const { t, url, periodId, returnId } = await filedTenant(true);
-    await h.sql("UPDATE vat_returns SET status = 'amended' WHERE id = $1", [returnId]);
+    // Amend through the real route: the open amendment draft makes the original "amended".
+    const amend = await t.as.post(`/api/vat-returns/${returnId}/amend`, {
+      reason: "Late purchase invoice",
+    });
+    expect(amend.status, amend.text).toBe(201);
+    const drafts = await h.sql<{ status: string }>(
+      "SELECT status FROM vat_returns WHERE amends_return_id = $1",
+      [returnId]
+    );
+    expect(drafts.map((d) => d.status)).toEqual(["draft"]);
+    // The filed original stays the period's effective return while its amendment is open.
+    const { loadReturnLifecycle } = await import("../../server/services/vat-autopilot.service");
+    const life = (await loadReturnLifecycle([t.company.id])).get(t.company.id);
+    expect(life?.get("2026-01-01|2026-03-31")).toMatchObject({ returnId, filed: true });
     const before = await readPeriod(periodId!);
     const calc = await persistCalc(t, url);
     expect(calc.status, calc.text).toBe(200);

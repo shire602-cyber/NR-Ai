@@ -5,6 +5,7 @@
  * amount + vatAmount, exactly as the receipts list shows them. OCR text is never printed.
  */
 import type { Company, Receipt } from "../../shared/schema";
+import { filsToNumber, sumFils, tryToFils } from "../../shared/money";
 import { pdfLocale } from "./pdf-fonts";
 import { bi, companyDetails, date, Ledger, money, sellerIdentity } from "./pdf-ledger";
 
@@ -45,6 +46,34 @@ function receiptTotals(ledger: Ledger, r: ReceiptLike, width?: number) {
   ledger.totals(rows, { label: bi("Total", "الإجمالي"), value: money(total(r), cur) }, { width });
 }
 
+interface CurrencyTotals {
+  currency: string;
+  vat: number;
+  total: number;
+}
+
+/**
+ * Totals per receipt currency. Receipt amounts are stored in the receipt's own currency and are
+ * never converted here, so amounts of different currencies are never added into one figure.
+ * Sums run in integer fils.
+ */
+export function receiptTotalsByCurrency(receipts: ReceiptLike[]): CurrencyTotals[] {
+  const fils = (v: number | null | undefined) => tryToFils(v ?? 0, { rounding: "halfUp" }) ?? 0;
+  const groups = new Map<string, { vat: number[]; total: number[] }>();
+  for (const r of receipts) {
+    const currency = (r.currency || "AED").toUpperCase();
+    const g = groups.get(currency) ?? { vat: [], total: [] };
+    g.vat.push(fils(r.vatAmount));
+    g.total.push(fils(r.amount) + fils(r.vatAmount));
+    groups.set(currency, g);
+  }
+  return Array.from(groups, ([currency, g]) => ({
+    currency,
+    vat: filsToNumber(sumFils(g.vat)),
+    total: filsToNumber(sumFils(g.total)),
+  }));
+}
+
 /** One receipt on an A5 page. */
 export function renderReceiptPdf(r: ReceiptLike, company: Company): Promise<Buffer> {
   const ledger = new Ledger({
@@ -72,9 +101,7 @@ export function renderReceiptsExportPdf(
     locale: pdfLocale(company),
     info: { Title: "Expense receipts", Author: company.name },
   });
-  const totalSubtotal = receipts.reduce((sum, r) => sum + (r.amount ?? 0), 0);
-  const totalVat = receipts.reduce((sum, r) => sum + (r.vatAmount ?? 0), 0);
-  const totalAmount = totalSubtotal + totalVat;
+  const byCurrency = receiptTotalsByCurrency(receipts);
   const range =
     filters.from && filters.to
       ? `${date(filters.from)} – ${date(filters.to)}`
@@ -117,10 +144,34 @@ export function renderReceiptsExportPdf(
     })),
     { size: 8.5 }
   );
-  ledger.totals(
-    totalVat > 0 ? [{ label: bi("Total VAT", "إجمالي الضريبة"), value: money(totalVat) }] : [],
-    { label: bi("Total", "الإجمالي"), value: money(totalAmount) }
-  );
+  if (byCurrency.length <= 1) {
+    const only = byCurrency[0] ?? { currency: "AED", vat: 0, total: 0 };
+    ledger.totals(
+      only.vat > 0
+        ? [{ label: bi("Total VAT", "إجمالي الضريبة"), value: money(only.vat, only.currency) }]
+        : [],
+      { label: bi("Total", "الإجمالي"), value: money(only.total, only.currency) }
+    );
+  } else {
+    // Mixed currencies: one total per currency, never a single summed figure.
+    ledger.totals(
+      byCurrency.flatMap((t) => [
+        ...(t.vat > 0
+          ? [
+              {
+                label: bi(`Total VAT (${t.currency})`, `إجمالي الضريبة (${t.currency})`),
+                value: money(t.vat, t.currency),
+              },
+            ]
+          : []),
+        {
+          label: bi(`Total (${t.currency})`, `الإجمالي (${t.currency})`),
+          value: money(t.total, t.currency),
+          bold: true,
+        },
+      ])
+    );
+  }
 
   for (const r of receipts) {
     ledger.doc.addPage();
