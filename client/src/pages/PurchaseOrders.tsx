@@ -127,6 +127,11 @@ type PoPayload = {
   }>;
 };
 
+// Statuses in which each lifecycle action is valid (same rules the menu used to disable on).
+const RECEIVABLE = ["approved", "partially_received"];
+const CONVERTIBLE = ["approved", "partially_received", "received"];
+const CANCELLABLE = ["draft", "sent", "approved"];
+
 const PO_COPY = {
   en: {
     cancel: "Cancel order",
@@ -530,26 +535,23 @@ export default function PurchaseOrders() {
             description={t["forms.section.documentDesc"]}
           >
             <FormGrid>
-              <FormField
-                control={form.control}
-                name="number"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>
-                      <T k="pageLabels.poNumber" />
-                    </FormLabel>
-                    <FormControl>
-                      <Input
-                        {...field}
-                        ltr={!!editingPO}
-                        value={editingPO ? field.value : pc.numberAssigned}
-                        readOnly
-                      />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
+              {editingPO && (
+                <FormField
+                  control={form.control}
+                  name="number"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>
+                        <T k="pageLabels.poNumber" />
+                      </FormLabel>
+                      <FormControl>
+                        <Input {...field} ltr readOnly />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+              )}
               <FormField
                 control={form.control}
                 name="currency"
@@ -815,7 +817,7 @@ export default function PurchaseOrders() {
                       <FormItem>
                         <FormLabel className={lineLabelClass}>{t["forms.col.vat"]}</FormLabel>
                         <Select
-                          value={String(field.value * 100)}
+                          value={Number(field.value) > 0 ? "5" : "0"}
                           onValueChange={(val) => field.onChange(parseFloat(val) / 100)}
                         >
                           <FormControl>
@@ -826,7 +828,6 @@ export default function PurchaseOrders() {
                           <SelectContent>
                             <SelectItem value="0">0%</SelectItem>
                             <SelectItem value="5">5%</SelectItem>
-                            <SelectItem value="10">10%</SelectItem>
                           </SelectContent>
                         </Select>
                       </FormItem>
@@ -1018,69 +1019,76 @@ export default function PurchaseOrders() {
                     collapseOnMobile
                     menu={
                       <>
-                        <DropdownMenuItem
-                          onClick={() => updateStatusMutation.mutate({ id: po.id, status: "sent" })}
-                          disabled={po.status !== "draft" || !can("documents.write")}
-                        >
-                          <Send aria-hidden />
-                          {t["screens.markSent"]}
-                        </DropdownMenuItem>
-                        <DropdownMenuItem
-                          onClick={() =>
-                            updateStatusMutation.mutate({ id: po.id, status: "approved" })
-                          }
-                          {...gateApproval("documents.approve", po.createdBy)}
-                          disabled={
-                            po.status !== "sent" ||
-                            "disabled" in gateApproval("documents.approve", po.createdBy)
-                          }
-                          data-testid={`menu-approve-po-${po.id}`}
-                        >
-                          <CheckCircle aria-hidden />
-                          <T k="pages.approve" />
-                        </DropdownMenuItem>
-                        <DropdownMenuItem
-                          onClick={() =>
-                            updateStatusMutation.mutate({ id: po.id, status: "received" })
-                          }
-                          disabled={po.status !== "approved" && po.status !== "partially_received"}
-                        >
-                          <PackageCheck aria-hidden />
-                          {pc.receiveAll}
-                        </DropdownMenuItem>
-                        <DropdownMenuItem
-                          onClick={() =>
-                            updateStatusMutation.mutate({ id: po.id, status: "billed" })
-                          }
-                          disabled={
-                            !["approved", "partially_received", "received"].includes(po.status)
-                          }
-                        >
-                          <FileText aria-hidden />
-                          {pc.convert}
-                        </DropdownMenuItem>
-                        <DropdownMenuSeparator />
-                        <DropdownMenuItem
-                          onClick={() =>
-                            updateStatusMutation.mutate({ id: po.id, status: "cancelled" })
-                          }
-                          disabled={!["draft", "sent", "approved"].includes(po.status)}
-                        >
-                          <Ban aria-hidden />
-                          {pc.cancel}
-                        </DropdownMenuItem>
-                        <DropdownMenuItem
-                          className="text-destructive focus:text-destructive"
-                          onClick={async () => {
-                            if (await confirm({ description: t["screens.confirmDeletePo"] })) {
-                              deleteMutation.mutate(po.id);
+                        {po.status === "draft" && (
+                          <DropdownMenuItem
+                            onClick={() =>
+                              updateStatusMutation.mutate({ id: po.id, status: "sent" })
                             }
-                          }}
-                          disabled={po.status !== "draft"}
-                        >
-                          <Trash2 aria-hidden />
-                          <T k="pages.delete" />
-                        </DropdownMenuItem>
+                            disabled={!can("documents.write")}
+                          >
+                            <Send aria-hidden />
+                            {t["screens.markSent"]}
+                          </DropdownMenuItem>
+                        )}
+                        {po.status === "sent" && (
+                          <DropdownMenuItem
+                            onClick={() =>
+                              updateStatusMutation.mutate({ id: po.id, status: "approved" })
+                            }
+                            {...gateApproval("documents.approve", po.createdBy)}
+                            disabled={"disabled" in gateApproval("documents.approve", po.createdBy)}
+                            data-testid={`menu-approve-po-${po.id}`}
+                          >
+                            <CheckCircle aria-hidden />
+                            <T k="pages.approve" />
+                          </DropdownMenuItem>
+                        )}
+                        {RECEIVABLE.includes(po.status) && (
+                          <DropdownMenuItem
+                            onClick={() =>
+                              updateStatusMutation.mutate({ id: po.id, status: "received" })
+                            }
+                          >
+                            <PackageCheck aria-hidden />
+                            {pc.receiveAll}
+                          </DropdownMenuItem>
+                        )}
+                        {CONVERTIBLE.includes(po.status) && (
+                          <DropdownMenuItem
+                            onClick={() =>
+                              updateStatusMutation.mutate({ id: po.id, status: "billed" })
+                            }
+                          >
+                            <FileText aria-hidden />
+                            {pc.convert}
+                          </DropdownMenuItem>
+                        )}
+                        {(CANCELLABLE.includes(po.status) || po.status === "draft") && (
+                          <DropdownMenuSeparator />
+                        )}
+                        {CANCELLABLE.includes(po.status) && (
+                          <DropdownMenuItem
+                            onClick={() =>
+                              updateStatusMutation.mutate({ id: po.id, status: "cancelled" })
+                            }
+                          >
+                            <Ban aria-hidden />
+                            {pc.cancel}
+                          </DropdownMenuItem>
+                        )}
+                        {po.status === "draft" && (
+                          <DropdownMenuItem
+                            className="text-destructive focus:text-destructive"
+                            onClick={async () => {
+                              if (await confirm({ description: t["screens.confirmDeletePo"] })) {
+                                deleteMutation.mutate(po.id);
+                              }
+                            }}
+                          >
+                            <Trash2 aria-hidden />
+                            <T k="pages.delete" />
+                          </DropdownMenuItem>
+                        )}
                       </>
                     }
                   >
