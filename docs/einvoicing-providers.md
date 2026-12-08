@@ -205,3 +205,18 @@ more than one provider may stay.
 Env to unset: `ACUBE_*`.
 
 After discarding: `npm run check`, `npm test`, `npm run test:db`, `npm run build`.
+
+## Generic HTTP adapter mapping (T-790)
+
+The HTTP adapter (`server/services/einvoice-provider-http.ts`) is configured by an optional mapping
+file (`EINVOICE_ASP_MAPPING_FILE`). Its credentials are deployment-wide: every company posts to the
+same ASP account.
+
+- `request.idempotencyHeader` (default `Idempotency-Key`; `null` turns it off): the key sent on submit
+  is `<uuid>:<sha256 of the XML>`, so a regenerated document (same uuid, new bytes) never replays an
+  old answer.
+- `response.invoiceNumber` / `response.uuid` (opt-in, no default): dotted paths where the ASP's status
+  body echoes the invoice number / uuid. When set and the body carries a value, `verifyDocument`
+  (operator link, 409 auto-adopt) rejects a document whose echoed value differs. Prefer a mapping that
+  echoes the uuid: without it the cross-company duplicate check is first-come-first-served (the first
+  invoice to adopt a provider document id keeps it).
