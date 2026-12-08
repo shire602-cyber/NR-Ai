@@ -54,6 +54,7 @@ import {
 import { useMemo } from "react";
 import { ACTIVITY_LOG_REPORT_CAP } from "../model/activityLogCap";
 import { EMPTY_JOURNAL_ENTRIES, fetchJournalPage, type JournalPage } from "../model/journalPage";
+import { balanceSheetAsOfParams } from "../model/balanceSheetAsOf";
 import { useQuery } from "@tanstack/react-query";
 import type { ReportsWorkspaceStateState } from "./useReportsWorkspaceState";
 
@@ -61,6 +62,7 @@ type UseReportsDataQueriesDeps = Pick<
   ReportsWorkspaceStateState,
   | "accessibleCompanies"
   | "activeReportWorkspaceTab"
+  | "balanceSheetAsOf"
   | "dateRange"
   | "hasFocusedReportSelection"
   | "selectedCompanyId"
@@ -70,6 +72,7 @@ type UseReportsDataQueriesDeps = Pick<
 export function useReportsDataQueries({
   accessibleCompanies,
   activeReportWorkspaceTab,
+  balanceSheetAsOf,
   dateRange,
   hasFocusedReportSelection,
   selectedCompanyId,
@@ -79,6 +82,9 @@ export function useReportsDataQueries({
     dateRange.from && dateRange.to
       ? `?startDate=${format(dateRange.from, "yyyy-MM-dd")}&endDate=${format(dateRange.to, "yyyy-MM-dd")}`
       : "";
+  // Balance sheet: a snapshot as of one date. In as-of mode the query carries `asOf` (no
+  // startDate, so equity shows fiscal-year-to-date earnings); otherwise it follows the range.
+  const balanceSheetParams = balanceSheetAsOf ? balanceSheetAsOfParams(balanceSheetAsOf) : dateParams;
   const salesProductServiceParams = dateParams;
   const trialBalanceParams =
     dateRange.from && dateRange.to
@@ -177,7 +183,7 @@ export function useReportsDataQueries({
     error: bsError,
     refetch: bsRefetch,
   } = useQuery<BalanceSheetReport>({
-    queryKey: ["/api/companies", selectedCompanyId, "reports", "balance-sheet", dateParams],
+    queryKey: ["/api/companies", selectedCompanyId, "reports", "balance-sheet", balanceSheetParams],
     ...reportQueryOptions,
     enabled: shouldLoadReportData("balance-sheet"),
   });
