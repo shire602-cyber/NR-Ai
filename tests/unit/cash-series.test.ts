@@ -119,7 +119,7 @@ describe.each(["en", "ar"] as const)("CASH-SERIES (%s)", (locale) => {
     expect(card.textContent).toContain("CS-2026-00004");
 
     await type(byTestId("numbering-prefix-cash_sale"), "pos");
-    await submit(byTestId("numbering-save-cash_sale"));
+    await submit(byTestId("numbering-save"));
     const puts = apiCalls("PUT");
     expect(puts.map((c) => c.url)).toEqual([`${C}/numbering/cash_sale`]);
     expect(puts[0].body).toEqual({ prefix: "pos", padding: 5, yearlyReset: true });
