@@ -6,10 +6,8 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeAll, describe, expect, it } from "vitest";
-import {
-  isWorkpaperReadOnly,
-  VatWorkpaperReadOnlyNote,
-} from "../../client/src/components/vat/VatWorkpaperReadOnlyNote";
+import { VatWorkpaperReadOnlyNote } from "../../client/src/components/vat/VatWorkpaperReadOnlyNote";
+import { isWorkpaperReadOnly } from "../../client/src/lib/vat-workpaper-access";
 import { loadLocale } from "../../client/src/lib/i18n";
 
 describe("T-760 read-only workpaper note", () => {

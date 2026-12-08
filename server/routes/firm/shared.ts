@@ -20,7 +20,7 @@ import {
   vatCohortFromPeriodStart,
   zOptionalClientTrn,
 } from "../../services/firm-clients.service";
-import { and, count, desc, eq, inArray, max, sql } from "drizzle-orm";
+import { and, count, desc, eq, inArray, isNull, max, or, sql } from "drizzle-orm";
 import {
   bankTransactions,
   engagements,
@@ -584,8 +584,11 @@ export function servicePlanFromEngagement(
 
 export async function loadActiveServicePlans(
   companyIds: string[],
-  /** T-759: when given, only this firm's engagements count (another firm's plan is not shown). */
-  firmId?: string
+  /**
+   * T-759: only this firm's engagements count (another firm's plan is not shown). Legacy rows
+   * with no firm (T-449, firm deletes) still count, the firm's own row preferred.
+   */
+  firmId: string
 ): Promise<Map<string, ClientServicePlan>> {
   const planMap = new Map<string, ClientServicePlan>();
   if (companyIds.length === 0) return planMap;
@@ -605,10 +608,14 @@ export async function loadActiveServicePlans(
       and(
         inArray(engagements.companyId, companyIds),
         eq(engagements.status, "active"),
-        firmId ? eq(engagements.firmId, firmId) : undefined
+        or(eq(engagements.firmId, firmId), isNull(engagements.firmId))
       )
     )
-    .orderBy(desc(engagements.updatedAt), desc(engagements.createdAt))) as EngagementSummaryRow[];
+    .orderBy(
+      sql`(${engagements.firmId} IS NULL)`,
+      desc(engagements.updatedAt),
+      desc(engagements.createdAt)
+    )) as EngagementSummaryRow[];
 
   for (const row of rows) {
     if (!planMap.has(row.companyId)) {
@@ -636,12 +643,17 @@ export async function upsertClientServicePlan(
     .where(
       and(
         eq(engagements.companyId, companyId),
-        // T-759: another firm linked to the same company has its own engagement.
-        eq(engagements.firmId, firmId),
+        // T-759: another firm's engagement is never touched; a legacy row with no firm is
+        // adopted (T-449), the firm's own row preferred.
+        or(eq(engagements.firmId, firmId), isNull(engagements.firmId)),
         eq(engagements.status, "active")
       )
     )
-    .orderBy(desc(engagements.updatedAt), desc(engagements.createdAt))
+    .orderBy(
+      sql`(${engagements.firmId} IS NULL)`,
+      desc(engagements.updatedAt),
+      desc(engagements.createdAt)
+    )
     .limit(1);
 
   if (existing) {
@@ -651,9 +663,15 @@ export async function upsertClientServicePlan(
         engagementType,
         servicesIncluded: servicePayload,
         accountManagerId: existing.accountManagerId ?? userId,
+        firmId: sql`COALESCE(${engagements.firmId}, ${firmId})`,
         updatedAt: new Date(),
       })
-      .where(and(eq(engagements.id, existing.id), eq(engagements.firmId, firmId)))
+      .where(
+        and(
+          eq(engagements.id, existing.id),
+          or(eq(engagements.firmId, firmId), isNull(engagements.firmId))
+        )
+      )
       .returning();
     return servicePlanFromEngagement(updated as EngagementSummaryRow);
   }

@@ -51,10 +51,8 @@ import { failedDownloadMessage } from "@/lib/validation-messages";
 import { Money } from "@/components/ui/money";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { vatWorkpaperTiles } from "@/lib/vat-workpaper-tiles";
-import {
-  isWorkpaperReadOnly,
-  VatWorkpaperReadOnlyNote,
-} from "@/components/vat/VatWorkpaperReadOnlyNote";
+import { VatWorkpaperReadOnlyNote } from "@/components/vat/VatWorkpaperReadOnlyNote";
+import { isWorkpaperReadOnly } from "@/lib/vat-workpaper-access";
 import { resolveSelectedId } from "@/lib/selection";
 import {
   defaultVatAmount,

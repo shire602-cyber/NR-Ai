@@ -122,3 +122,54 @@ describe("T-760 in-transaction link recheck", () => {
     }
   });
 });
+
+describe("T-760 the route's recheck callback refuses inside the service transaction", () => {
+  async function setup(label: string) {
+    const owner = await practice(label);
+    const companyId = await linkedClient(owner, `${label} client`, "full");
+    const wp = await workpaperWithRow(owner, companyId);
+    const { resolveFirmContext } = await import("../../server/services/firm/scope");
+    const { recheckLinkInTx } = await import("../../server/routes/firm-vat-workspace.routes");
+    const ctx = (await resolveFirmContext({ id: owner.user.id }))!;
+    return { owner, companyId, ctx, recheckLinkInTx, ...wp };
+  }
+
+  it("a link downgraded to view after the early check: row post writes nothing", async () => {
+    const t = await setup("T760d");
+    const { postVatWorkpaperRowToLedger } =
+      await import("../../server/services/firm-vat-workspace.service");
+    await h.sql(`UPDATE firm_client_links SET access_level = 'view' WHERE company_id = $1`, [
+      t.companyId,
+    ]);
+    await expect(
+      postVatWorkpaperRowToLedger(t.wpId, t.rowId, t.userId, (tx) =>
+        t.recheckLinkInTx(t.ctx, t.companyId, "ledger.post", tx)
+      )
+    ).rejects.toMatchObject({ code: "FIRM_LINK_READ_ONLY" });
+    expect(
+      await n(`SELECT count(*)::int AS n FROM journal_entries WHERE company_id = $1`, t.companyId)
+    ).toBe(0);
+  });
+
+  it("a link revoked after the early check: generate-return is a 404 and writes nothing", async () => {
+    const t = await setup("T760e");
+    const prepared = await t.owner.as.patch(`/api/firm/vat-workpapers/${t.wpId}/status`, {
+      status: "prepared",
+    });
+    expect(prepared.status, prepared.text).toBe(200);
+    const { generateVatReturnFromWorkpaper } =
+      await import("../../server/services/firm-vat-workspace.service");
+    await h.sql(
+      `UPDATE firm_client_links SET status = 'revoked', revoked_at = now() WHERE company_id = $1`,
+      [t.companyId]
+    );
+    await expect(
+      generateVatReturnFromWorkpaper(t.wpId, t.userId, (tx) =>
+        t.recheckLinkInTx(t.ctx, t.companyId, "tax.submit", tx)
+      )
+    ).rejects.toMatchObject({ statusCode: 404 });
+    expect(
+      await n(`SELECT count(*)::int AS n FROM vat_returns WHERE company_id = $1`, t.companyId)
+    ).toBe(0);
+  });
+});

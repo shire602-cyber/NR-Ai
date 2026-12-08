@@ -13,6 +13,7 @@ import { vatWorkpapers } from "@shared/schema";
 import { denyClientAccess } from "./firm/shared";
 import {
   assertFirmLinkAllowsWrite,
+  type FirmContext,
   firmLinkAccessLevel,
   isFirmClient,
 } from "../services/firm/scope";
@@ -286,6 +287,24 @@ async function assertLinkAllowsWorkpaperWrite(res: Response, companyId: string):
   await assertFirmLinkAllowsWrite(firmContextOf(res), [companyId], "documents.write");
 }
 
+/**
+ * T-760: the link recheck run inside a service transaction, with the link rows share-locked.
+ * A downgrade is refused by assertFirmLinkAllowsWrite; a revoked or expired link drops out of its
+ * query, so the client scope is checked too and the company becomes a 404 (as on the read routes).
+ */
+export async function recheckLinkInTx(
+  ctx: FirmContext,
+  companyId: string,
+  permission: Parameters<typeof assertFirmLinkAllowsWrite>[2],
+  tx: unknown
+): Promise<void> {
+  const conn = tx as Parameters<typeof assertFirmLinkAllowsWrite>[3];
+  await assertFirmLinkAllowsWrite(ctx, [companyId], permission, conn, "share");
+  if (!ctx.platformAdmin && !(await isFirmClient(ctx, companyId, conn, "share"))) {
+    throw new NotFoundError("VAT workpaper");
+  }
+}
+
 async function requireWorkpaperWriteAccess(req: Request, res: Response, workpaperId: string) {
   const detail = await requireWorkpaperAccess(req, res, workpaperId);
   if (!detail) return null;
@@ -472,14 +491,7 @@ export function registerFirmVatWorkspaceRoutes(app: Express): void {
       const result = await deleteVatWorkpaperRow(
         parsedParams.data.id,
         parsedParams.data.rowId,
-        (tx) =>
-          assertFirmLinkAllowsWrite(
-            firmContextOf(res),
-            [detail.workpaper.companyId],
-            "ledger.post",
-            tx as unknown as Parameters<typeof assertFirmLinkAllowsWrite>[3],
-            "share"
-          )
+        (tx) => recheckLinkInTx(firmContextOf(res), detail.workpaper.companyId, "ledger.post", tx)
       );
       await recordAudit({
         userId: req.user?.id,
@@ -515,14 +527,7 @@ export function registerFirmVatWorkspaceRoutes(app: Express): void {
         parsedParams.data.rowId,
         req.user!.id,
         // T-760: recheck inside the transaction, with the link row share-locked.
-        (tx) =>
-          assertFirmLinkAllowsWrite(
-            firmContextOf(res),
-            [detail.workpaper.companyId],
-            "ledger.post",
-            tx as unknown as Parameters<typeof assertFirmLinkAllowsWrite>[3],
-            "share"
-          )
+        (tx) => recheckLinkInTx(firmContextOf(res), detail.workpaper.companyId, "ledger.post", tx)
       );
       await recordAudit({
         userId: req.user?.id,
@@ -873,14 +878,7 @@ export function registerFirmVatWorkspaceRoutes(app: Express): void {
         parsed.data.id,
         req.user!.id,
         // T-760: recheck inside the transaction, with the link row share-locked.
-        (tx) =>
-          assertFirmLinkAllowsWrite(
-            firmContextOf(res),
-            [detail.workpaper.companyId],
-            "tax.submit",
-            tx as unknown as Parameters<typeof assertFirmLinkAllowsWrite>[3],
-            "share"
-          )
+        (tx) => recheckLinkInTx(firmContextOf(res), detail.workpaper.companyId, "tax.submit", tx)
       );
       await recordAudit({
         userId: req.user?.id,

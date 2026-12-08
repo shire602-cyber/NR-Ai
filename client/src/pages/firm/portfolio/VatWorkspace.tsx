@@ -3,10 +3,8 @@ import { MAX_UPLOAD_BYTES } from "@shared/upload-limits";
 import { FileDrop } from "@/components/ui/file-drop";
 import { DatePicker } from "@/components/ui/date-picker";
 import { T } from "@/components/layout/T";
-import {
-  isWorkpaperReadOnly,
-  VatWorkpaperReadOnlyNote,
-} from "@/components/vat/VatWorkpaperReadOnlyNote";
+import { VatWorkpaperReadOnlyNote } from "@/components/vat/VatWorkpaperReadOnlyNote";
+import { isWorkpaperReadOnly } from "@/lib/vat-workpaper-access";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import {

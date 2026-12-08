@@ -1,10 +1,6 @@
 // T-760: a client who linked the firm at "view" level keeps the workpaper readable but not editable.
 import { T } from "@/components/layout/T";
-
-/** True when the caller firm's link to this client is view-only (writes are refused by the server). */
-export function isWorkpaperReadOnly(accessLevel: string | null | undefined): boolean {
-  return accessLevel === "view";
-}
+import { isWorkpaperReadOnly } from "@/lib/vat-workpaper-access";
 
 export function VatWorkpaperReadOnlyNote({ accessLevel }: { accessLevel?: string | null }) {
   if (!isWorkpaperReadOnly(accessLevel)) return null;
