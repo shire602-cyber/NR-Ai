@@ -72,7 +72,6 @@ function withQueryClient(child: ReturnType<typeof createElement>) {
 
 async function fakeModel(locale: "en" | "ar") {
   const { t } = await import("../../client/src/lib/i18n");
-  const mutation = { isPending: false, variables: undefined, mutate: () => undefined };
   return {
     t: t[locale],
     locale,
@@ -84,12 +83,6 @@ async function fakeModel(locale: "en" | "ar") {
     monthlyTrends: [],
     trendsLoading: false,
     selectedCompanyId: null,
-    preferredReportWorkspace: { persona: "owner" },
-    dashboardPinnedDeliveryAutomationCommand: null,
-    queueDashboardReportDeliverySubscription: mutation,
-    retryDashboardReportDeliveryRun: mutation,
-    dashboardReportDeliveryLauncherPreviewById: {},
-    queueDashboardReportDeliverySubscriptionWithHandoffGuard: () => undefined,
     periodChoice: { preset: "month" },
     setPeriodChoice: () => undefined,
     stats: undefined,
@@ -131,7 +124,6 @@ describe("F7 Arabic runtime render guard (R18-02)", () => {
   it("[R18-02] dashboard header actions, recent activity and chart empty states are Arabic", async () => {
     // D2b: the quick-action cards moved into the header (primary, outline and the ⋯ menu).
     const { DashboardHero } = await import("../../client/src/pages/dashboard/DashboardHero");
-    const { DashboardActions } = await import("../../client/src/pages/dashboard/DashboardActions");
     const { DashboardRecent } = await import("../../client/src/pages/dashboard/DashboardRecent");
     const { DashboardCharts } = await import("../../client/src/pages/dashboard/DashboardCharts");
     await setLocale("ar");
@@ -144,7 +136,6 @@ describe("F7 Arabic runtime render guard (R18-02)", () => {
             null,
             createElement(DashboardHero, { m }),
             createElement(DashboardCharts, { m }),
-            createElement(DashboardActions, { m }),
             createElement(DashboardRecent, { m })
           )
         )

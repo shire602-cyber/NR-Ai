@@ -65,7 +65,6 @@ describe("D2b CTO checkpoint guards", () => {
     expect(picker).toContain("compact ? reports.slice(0, 5) : reports");
     expect(picker).toContain("components.launchViewAll");
     expect(picker).not.toContain("uppercase");
-    expect(read("client/src/pages/dashboard/DashboardActions.tsx")).toContain("compact");
   });
 
   it("6: charts are thin, brand for revenue, neutral dashed for expenses (spec 2.7 chartTheme)", () => {
@@ -113,7 +112,6 @@ describe("D2b CTO checkpoint guards", () => {
   });
 
   it("12: expand chevrons never mirror in RTL; KPI figures use the h1 step", () => {
-    expect(read("client/src/pages/dashboard/ReportWorkspaceToggle.tsx")).toContain("ChevronDown");
     // WP-A: the More sheet's chevrons are lucide ChevronRight with rtl:rotate-180 (they point
     // into the row in both directions); the old collapsible summary chevron was deleted.
     expect(read("client/src/components/MobileNav.tsx")).toContain(
