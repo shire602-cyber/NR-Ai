@@ -8,6 +8,7 @@
 
 import { and, asc, desc, eq, gte, lte, ne, sql } from "drizzle-orm";
 import { db } from "../db";
+import { isScopedIdPair } from "../tenancy";
 import { calendarDateKey, uaeToday } from "@shared/uae-date";
 import {
   documentRequirements,
@@ -597,6 +598,111 @@ export async function recordChaseSend(input: {
         )
       );
     return row;
+  });
+}
+
+/**
+ * Manual chase send, idempotent per requirement and Dubai day (T-781). The requirement row is
+ * locked (`FOR UPDATE`) for the whole transaction, so two concurrent or double-clicked sends run
+ * one after the other and the level is computed from history that already includes the first.
+ * A chase for the same requirement already sent today (Dubai) is returned instead of inserting
+ * another: with no override that is the latest chase of the day (the escalation steps apart days,
+ * not clicks); with an override it is a chase at that same level. `null` = requirement not found
+ * for this company (another tenant's row is indistinguishable from a missing one).
+ */
+export async function sendChaseOnce(input: {
+  companyId: string;
+  requirementId: string;
+  companyName: string;
+  channel: ChaseChannel;
+  overrideLevel?: ChaseLevel;
+  overrideMessage?: string;
+  recipientPhone?: string | null;
+  recipientEmail?: string | null;
+  now?: Date;
+}): Promise<{
+  chase: DocumentChase;
+  created: boolean;
+  whatsappLink: string | null;
+} | null> {
+  if (!isScopedIdPair(input.companyId, input.requirementId)) return null;
+  const now = input.now ?? new Date();
+  return await db.transaction(async (tx) => {
+    const [requirement] = await tx
+      .select()
+      .from(documentRequirements)
+      .where(
+        and(
+          eq(documentRequirements.companyId, input.companyId),
+          eq(documentRequirements.id, input.requirementId)
+        )
+      )
+      .for("update");
+    if (!requirement) return null;
+
+    const history = await tx
+      .select()
+      .from(documentChases)
+      .where(
+        and(
+          eq(documentChases.companyId, input.companyId),
+          eq(documentChases.requirementId, input.requirementId)
+        )
+      )
+      .orderBy(desc(documentChases.sentAt), desc(documentChases.createdAt));
+
+    const today = uaeToday(now);
+    const sentToday = history.filter((c) => uaeToday(c.sentAt) === today);
+    const phone = input.recipientPhone ?? null;
+    const existing = input.overrideLevel
+      ? sentToday.find((c) => c.chaseLevel === input.overrideLevel)
+      : sentToday[0];
+    if (existing) {
+      return {
+        chase: existing,
+        created: false,
+        whatsappLink: whatsappDeepLink(existing.recipientPhone ?? phone, existing.messageContent),
+      };
+    }
+
+    const overdue = Math.max(0, -daysUntil(requirement.dueDate, now));
+    const lastLevel = history[0]?.chaseLevel as ChaseLevel | undefined;
+    const level = input.overrideLevel ?? nextChaseLevel(lastLevel ?? null, overdue);
+    const message =
+      input.overrideMessage ??
+      renderChaseMessage(
+        level,
+        requirement.documentType,
+        requirement.dueDate,
+        input.companyName,
+        overdue
+      );
+    const [row] = await tx
+      .insert(documentChases)
+      .values({
+        companyId: input.companyId,
+        requirementId: input.requirementId,
+        chaseLevel: level,
+        sentVia: input.channel,
+        sentAt: now,
+        messageContent: message,
+        recipientPhone: phone,
+        recipientEmail: input.recipientEmail ?? null,
+      })
+      .returning();
+    await tx
+      .update(documentRequirements)
+      .set({
+        status: sql`CASE WHEN status = 'received' OR status = 'waived' THEN status ELSE 'requested' END`,
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(documentRequirements.companyId, input.companyId),
+          eq(documentRequirements.id, input.requirementId)
+        )
+      );
+    return { chase: row, created: true, whatsappLink: whatsappDeepLink(phone, message) };
   });
 }
 
