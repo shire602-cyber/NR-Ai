@@ -631,7 +631,6 @@ export default function BillPay() {
 
   const invalidateBills = () => {
     queryClient.invalidateQueries({ queryKey: ["/api/companies", companyId, "bills"] });
-    queryClient.invalidateQueries({ queryKey: ["/api/companies", companyId, "bills", "summary"] });
     queryClient.invalidateQueries({ queryKey: ["/api/companies", companyId, "bills", "aging"] });
     queryClient.invalidateQueries({
       queryKey: ["/api/companies", companyId, "bills", "all-payments"],
