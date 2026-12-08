@@ -435,6 +435,77 @@ describe("W5-B Stripe payouts adapter", () => {
     expect(done.last_sync_at).not.toBeNull();
   });
 
+  it("[T-747] a finished multi-run head pass sets lastSyncAt to its watermark, not the run start", async () => {
+    await mockPlatform((url) =>
+      url.endsWith("/balance")
+        ? { status: 200, body: { object: "balance", livemode: false } }
+        : { status: 200, body: { data: [stripeTx("txn_wm")], has_more: false } }
+    );
+    const t = await h.createTenant();
+    const c = await t.as.post(`/api/integrations/ecommerce/connect`, {
+      companyId: t.company.id,
+      platform: "stripe_payouts",
+      apiKey: "rk_test_wmwmwmwm1234",
+    });
+    expect(c.status, c.text).toBe(201);
+    const watermark = Date.parse("2026-01-01T00:00:00Z");
+    const started = watermark - 2 * 86400000;
+    await h.sql(`UPDATE ecommerce_integrations SET settings = $2 WHERE id = $1`, [
+      c.body.id,
+      JSON.stringify({
+        stripeHeadCursor: {
+          after: "txn_prev",
+          gteUnix: Math.floor(started / 1000) - 3600,
+          startedAt: started,
+          watermark,
+        },
+      }),
+    ]);
+    const s = await t.as.post(`/api/integrations/ecommerce/${c.body.id}/sync`);
+    expect(s.status, s.text).toBe(200);
+    const [row] = await h.sql(
+      `SELECT settings, (extract(epoch from last_sync_at) * 1000)::bigint AS ms FROM ecommerce_integrations WHERE id = $1`,
+      [c.body.id]
+    );
+    expect(row.settings).toBeNull();
+    expect(Number(row.ms)).toBe(watermark);
+  });
+
+  it("[T-747] a key change while a sync is running is not overwritten by that sync", async () => {
+    const { setEcommerceHttpClient } = await import("../../server/services/ecommerce");
+    const t = await h.createTenant();
+    let reconnected = true; // the first connect must not trigger the mid-sync reconnect
+    setEcommerceHttpClient(async (url: string) => {
+      if (url.endsWith("/balance"))
+        return { status: 200, headers: {}, body: { object: "balance", livemode: false } };
+      if (!reconnected) {
+        reconnected = true;
+        const r = await t.as.post(`/api/integrations/ecommerce/connect`, {
+          companyId: t.company.id,
+          platform: "stripe_payouts",
+          apiKey: "rk_test_midmidmid222",
+        });
+        expect(r.status, r.text).toBe(201);
+      }
+      return { status: 200, headers: {}, body: { data: [stripeTx("txn_mid")], has_more: false } };
+    });
+    const c = await t.as.post(`/api/integrations/ecommerce/connect`, {
+      companyId: t.company.id,
+      platform: "stripe_payouts",
+      apiKey: "rk_test_midmidmid111",
+    });
+    expect(c.status, c.text).toBe(201);
+    reconnected = false;
+    const s = await t.as.post(`/api/integrations/ecommerce/${c.body.id}/sync`);
+    expect(s.status, s.text).toBe(200);
+    const [row] = await h.sql(
+      `SELECT last_sync_at, sync_status FROM ecommerce_integrations WHERE id = $1`,
+      [c.body.id]
+    );
+    expect(row.last_sync_at).toBeNull();
+    expect(row.sync_status).toBe("never");
+  });
+
   it("[T-605] reconnecting with another key clears the saved cursor (and keeps other settings)", async () => {
     const s = cappedStripe(() => ({
       status: 200,
@@ -579,14 +650,16 @@ describe("W5-B Stripe payouts adapter", () => {
   it("[T-743] migration 0177 moves exact stripe:<uuid> numbers to provider_account_key, once, and is re-runnable", async () => {
     const t = await h.createTenant();
     const integ = "00000000-0000-4000-8000-0000000000bb";
-    const ins = async (name: string, number: string | null, created: string) =>
+    const ins = async (name: string, number: string | null, created: string, bank = "Stripe") =>
       (
         await h.sql(
           `INSERT INTO bank_accounts (company_id, name_en, bank_name, account_number, currency, is_active, opening_balance, created_at)
-           VALUES ($1, $2, 'Stripe', $3, 'AED', true, 0, $4) RETURNING id`,
-          [t.company.id, name, number, created]
+           VALUES ($1, $2, $5, $3, 'AED', true, 0, $4) RETURNING id`,
+          [t.company.id, name, number, created, bank]
         )
       )[0].id as string;
+    // A user account that pasted the same number, older than the Stripe-named one.
+    const userCopy = await ins("user pasted", `stripe:${integ}`, "2025-12-01", "Emirates NBD");
     const oldest = await ins("oldest", `stripe:${integ}`, "2026-01-01");
     const dupe = await ins("hand-copied duplicate", `stripe:${integ}`, "2026-02-01");
     const typed = await ins("user typed", "stripe:my-own-number", "2026-01-01");
@@ -610,6 +683,11 @@ describe("W5-B Stripe payouts adapter", () => {
     expect(byId(first, oldest)).toMatchObject({
       account_number: null,
       provider_account_key: `stripe:${integ}`,
+    });
+    // The Stripe-named account wins over an older user account with the same number.
+    expect(byId(first, userCopy)).toMatchObject({
+      account_number: `stripe:${integ}`,
+      provider_account_key: null,
     });
     // Duplicates, typed numbers and plain numbers are untouched.
     expect(byId(first, dupe)).toMatchObject({

@@ -313,12 +313,15 @@ interface SyncState {
 /** Re-read the settings row under a lock and change only the two cursor keys. */
 async function saveState(ctx: AdapterContext, next: SyncState): Promise<void> {
   await ctx.transaction(async (tx) => {
-    const cur = await pq<{ settings: string | null }>(
-      `SELECT settings FROM ecommerce_integrations WHERE id = $1 AND company_id = $2 FOR UPDATE`,
+    const cur = await pq<{ settings: string | null; api_key?: string | null }>(
+      `SELECT settings, api_key FROM ecommerce_integrations WHERE id = $1 AND company_id = $2 FOR UPDATE`,
       [ctx.integration.id, ctx.companyId],
       tx
     );
     if (!cur.rows[0]) return;
+    // The key was replaced since this sync started (a reconnect reset the cursors for
+    // the new account): this run's position belongs to the old one, so do not write it.
+    if ((cur.rows[0].api_key ?? null) !== (ctx.integration.apiKey ?? null)) return;
     const settings = parseSettings(cur.rows[0].settings);
     if (next.tail) settings[CURSOR_KEY] = next.tail;
     else delete settings[CURSOR_KEY];

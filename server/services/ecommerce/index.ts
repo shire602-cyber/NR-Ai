@@ -60,6 +60,13 @@ function mapPlatformError(err: unknown): never {
   throw err;
 }
 
+/** The stored credential is still the ciphertext a running sync started with (no reconnect since). */
+function sameCredential(integration: EcommerceIntegration) {
+  return integration.apiKey === null
+    ? isNull(ecommerceIntegrations.apiKey)
+    : eq(ecommerceIntegrations.apiKey, integration.apiKey);
+}
+
 /** Verify credentials with the platform, then store an encrypted, connected integration. */
 export async function connectIntegration(
   companyId: string,
@@ -121,7 +128,14 @@ export async function connectIntegration(
       )
     );
   if (existing) {
-    const keyChanged = decryptSecret(existing.apiKey) !== (input.apiKey ?? null);
+    // After a vault key rotation the old ciphertext may be unreadable: a reconnect is
+    // the recovery path, so an unreadable old key counts as changed.
+    let keyChanged = true;
+    try {
+      keyChanged = decryptSecret(existing.apiKey) !== (input.apiKey ?? null);
+    } catch {
+      keyChanged = true;
+    }
     const [row] = await db
       .update(ecommerceIntegrations)
       .set({
@@ -334,10 +348,13 @@ export async function syncIntegration(
     // A resumed run that finished an earlier run's head pass is only complete up
     // to where that head pass began; the next sync re-reads from there.
     const watermark = syncedThrough && syncedThrough < startedAt ? syncedThrough : startedAt;
+    // Only while the credential is still the one this sync ran with: a reconnect
+    // with a new key mid-sync reset lastSyncAt, and this run's watermark belongs
+    // to the old account.
     await db
       .update(ecommerceIntegrations)
       .set({ syncStatus: "success", lastSyncAt: watermark, syncError: null, updatedAt: new Date() })
-      .where(eq(ecommerceIntegrations.id, integration.id));
+      .where(and(eq(ecommerceIntegrations.id, integration.id), sameCredential(integration)));
     return { ...counts, status: "success" };
   } catch (err) {
     const auth = err instanceof PlatformAuthError;
@@ -349,7 +366,7 @@ export async function syncIntegration(
         ...(auth ? { connectionStatus: "error", isActive: false } : {}),
         updatedAt: new Date(),
       })
-      .where(eq(ecommerceIntegrations.id, integration.id));
+      .where(and(eq(ecommerceIntegrations.id, integration.id), sameCredential(integration)));
     log.warn(
       { integrationId: integration.id, err: (err as Error).message },
       "E-commerce sync failed"
