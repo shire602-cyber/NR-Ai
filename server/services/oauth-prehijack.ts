@@ -14,6 +14,9 @@ import { refreshSessions, users } from "../../shared/schema";
 import { linkAuthIdentity, type OAuthIdentityProfile } from "./oauth.service";
 import { recordAudit } from "./audit.service";
 import { disconnectUserSockets } from "./socket-revocation";
+import { createLogger } from "../config/logger";
+
+const log = createLogger("oauth-prehijack");
 
 export interface UnverifiedResetResult {
   reset: boolean;
@@ -78,14 +81,19 @@ export async function resetUnverifiedAccountAndLink(
     disconnectUserSockets(userId);
     // Outside the transaction: recordAudit uses the pool.
     for (const key of result.revokedKeys) {
-      await recordAudit({
-        userId: null,
-        companyId: key.companyId,
-        action: "api_key.revoke",
-        entityType: "api_key",
-        entityId: key.id,
-        extra: { reason: "oauth_link_unverified_reset", creatorId: userId },
-      });
+      // The reset has committed: an audit failure must not fail the OAuth callback.
+      try {
+        await recordAudit({
+          userId: null,
+          companyId: key.companyId,
+          action: "api_key.revoke",
+          entityType: "api_key",
+          entityId: key.id,
+          extra: { reason: "oauth_link_unverified_reset", creatorId: userId },
+        });
+      } catch (error) {
+        log.error({ error, keyId: key.id }, "api_key.revoke audit failed after OAuth reset");
+      }
     }
   }
   return result;

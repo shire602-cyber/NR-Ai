@@ -486,7 +486,7 @@ describe("R05-21 per-task model routing", () => {
   });
 
   it("R05-21 AI_MODEL_OCR routes to the provider its name belongs to", () => {
-    expect(resolveOcrModel("anthropic", {})).toBe("claude-sonnet-4-6");
+    expect(resolveOcrModel("anthropic", {})).toBe("claude-haiku-5-5");
     expect(resolveOcrModel("openai", {})).toBe("gpt-4o");
     expect(resolveOcrModel("anthropic", { AI_MODEL_OCR: "claude-opus-9" })).toBe("claude-opus-9");
     expect(resolveOcrModel("openai", { AI_MODEL_OCR: "claude-opus-9" })).toBe("gpt-4o");
