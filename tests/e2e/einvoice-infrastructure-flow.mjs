@@ -888,7 +888,9 @@ async function sendInvoice(browser, persona) {
     const listReporting = page
       .getByTestId(`einvoice-indicator-${invoiceId}`)
       .filter({ visible: true });
-    await listReporting.and(page.getByText(copies[lang].reportByOrOverdue)).waitFor();
+    // T-893: the badge wraps its label in a span, so match the badge by its text content
+    // (`.and(getByText())` would need the badge itself to be the innermost text element).
+    await listReporting.filter({ hasText: copies[lang].reportByOrOverdue }).waitFor();
     await assertUnclippedOutcome(
       page.getByTestId(`einvoice-indicator-${invoiceId}`).filter({ visible: true }),
       `${lang} issuer invoice list at 360px`
