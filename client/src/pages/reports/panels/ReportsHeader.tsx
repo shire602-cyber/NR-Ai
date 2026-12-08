@@ -40,6 +40,7 @@ import ReportsModeTabs from "./ReportsModeTabs";
 import { apiUrl } from "@/lib/api";
 import { format } from "date-fns";
 import { useQuery } from "@tanstack/react-query";
+import { BalanceSheetAsOfFilter } from "./BalanceSheetAsOfFilter";
 
 /** Catalog reports the server renders as a PDF (server/services/report-render STATEMENT_KINDS). */
 const SERVER_PDF_REPORTS = new Set([
@@ -65,6 +66,7 @@ export default function ReportsHeader() {
     activeReportWorkflowGapFilterLabel,
     activeReportWorkspaceTab,
     backToReportsHref,
+    balanceSheetAsOf,
     dateRange,
     handleExportExcel,
     handleExportGoogleSheets,
@@ -84,6 +86,7 @@ export default function ReportsHeader() {
     reportWorkflowContextShareHref,
     resetReportWorkflowContext,
     selectedCompanyId,
+    setBalanceSheetAsOf,
     setDateRange,
     setReportPersonaFilter,
     setReportWorkspaceTab,
@@ -94,8 +97,13 @@ export default function ReportsHeader() {
   const pdfKind =
     focusedReportId && SERVER_PDF_REPORTS.has(focusedReportId) ? focusedReportId : null;
   const pdfParams = new URLSearchParams();
-  if (dateRange.from) pdfParams.set("from", format(dateRange.from, "yyyy-MM-dd"));
-  if (dateRange.to) pdfParams.set("to", format(dateRange.to, "yyyy-MM-dd"));
+  if (balanceSheetAsOf) {
+    // Balance sheet: one as-of date, so the PDF matches the screen.
+    pdfParams.set("to", balanceSheetAsOf);
+  } else {
+    if (dateRange.from) pdfParams.set("from", format(dateRange.from, "yyyy-MM-dd"));
+    if (dateRange.to) pdfParams.set("to", format(dateRange.to, "yyyy-MM-dd"));
+  }
   const pdfRange = pdfParams.toString() ? `&${pdfParams.toString()}` : "";
   return (
     <>
@@ -296,8 +304,17 @@ export default function ReportsHeader() {
               </div>
             ) : null}
             <div className="space-y-1.5">
-              <Label>{(t as any).period ?? "Period"}</Label>
-              <DateRangeFilter dateRange={dateRange} onDateRangeChange={setDateRange} />
+              {balanceSheetAsOf ? (
+                <>
+                  <Label>{t["reportCenter.bsAsOf.label"]}</Label>
+                  <BalanceSheetAsOfFilter asOf={balanceSheetAsOf} onChange={setBalanceSheetAsOf} />
+                </>
+              ) : (
+                <>
+                  <Label>{(t as any).period ?? "Period"}</Label>
+                  <DateRangeFilter dateRange={dateRange} onDateRangeChange={setDateRange} />
+                </>
+              )}
             </div>
           </div>
         </section>

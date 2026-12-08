@@ -12,6 +12,8 @@ import { describe, expect, it } from "vitest";
 import { useHarness, type Tenant } from "./harness";
 
 const h = useHarness();
+/** Rounds per race test (T-745): a single race can pass by timing alone. */
+const RACE_ROUNDS = 5;
 const base = (t: Tenant) => `/api/companies/${t.company.id}`;
 
 async function setup(side: "out" | "in") {
@@ -148,34 +150,45 @@ describe("T-713 reverse paths lock the payment entry before the bank-claim check
 
   it("bill: void racing a journal match never leaves a live match on a reversed entry", async (ctx) => {
     ctx.skip(!h.concurrencySupported);
-    const { t, lineId, glId } = await setup("out");
-    const { billId, paymentId, entryId } = await billPayment(t, glId);
-    const [v, m] = await Promise.all([
-      t.as.post(`/api/bills/${billId}/payments/${paymentId}/void`, {}),
-      journalMatch(t, lineId, entryId),
-    ]);
-    const summary = `${v.status} ${v.text} | ${m.status} ${m.text}`;
-    const reversed = (await reversedBy(entryId)) !== null;
-    const live = (await liveMatches(entryId)).length;
-    expect(reversed && live > 0, summary).toBe(false);
-    expect(v.status === 200 ? !m.status || m.status >= 400 : v.status === 409, summary).toBe(true);
+    // One race can pass by luck of timing: repeat it, each round on a fresh payment.
+    for (let round = 0; round < RACE_ROUNDS; round++) {
+      const { t, lineId, glId } = await setup("out");
+      const { billId, paymentId, entryId } = await billPayment(t, glId);
+      const [v, m] = await Promise.all([
+        t.as.post(`/api/bills/${billId}/payments/${paymentId}/void`, {}),
+        journalMatch(t, lineId, entryId),
+      ]);
+      const summary = `round ${round}: ${v.status} ${v.text} | ${m.status} ${m.text}`;
+      const reversed = (await reversedBy(entryId)) !== null;
+      const live = (await liveMatches(entryId)).length;
+      expect(reversed && live > 0, summary).toBe(false);
+      // Exactly one side wins: the void (match refused) or the match (void refused 409).
+      expect(
+        v.status === 200 ? m.status >= 400 : v.status === 409 && m.status === 201,
+        summary
+      ).toBe(true);
+      expect(reversed, summary).toBe(v.status === 200);
+    }
   });
 
   it("invoice: reversal racing a journal match never leaves a live match on a reversed entry", async (ctx) => {
     ctx.skip(!h.concurrencySupported);
-    const { t, lineId, glId } = await setup("in");
-    const { paymentId, entryId } = await invoicePayment(t, glId);
-    const [rev, m] = await Promise.all([
-      reverseInvoice(t, paymentId).then(
-        (r) => ({ ok: r.reversed }),
-        () => ({ ok: false })
-      ),
-      journalMatch(t, lineId, entryId),
-    ]);
-    const summary = `${JSON.stringify(rev)} | ${m.status} ${m.text}`;
-    const reversed = (await reversedBy(entryId)) !== null;
-    const live = (await liveMatches(entryId)).length;
-    expect(reversed && live > 0, summary).toBe(false);
-    expect(rev.ok ? m.status >= 400 : m.status === 201, summary).toBe(true);
+    for (let round = 0; round < RACE_ROUNDS; round++) {
+      const { t, lineId, glId } = await setup("in");
+      const { paymentId, entryId } = await invoicePayment(t, glId);
+      const [rev, m] = await Promise.all([
+        reverseInvoice(t, paymentId).then(
+          (r) => ({ ok: r.reversed }),
+          () => ({ ok: false })
+        ),
+        journalMatch(t, lineId, entryId),
+      ]);
+      const summary = `round ${round}: ${JSON.stringify(rev)} | ${m.status} ${m.text}`;
+      const reversed = (await reversedBy(entryId)) !== null;
+      const live = (await liveMatches(entryId)).length;
+      expect(reversed && live > 0, summary).toBe(false);
+      expect(rev.ok ? m.status >= 400 : m.status === 201, summary).toBe(true);
+      expect(reversed, summary).toBe(rev.ok);
+    }
   });
 });

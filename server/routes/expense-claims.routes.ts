@@ -134,14 +134,20 @@ interface ClaimRow {
   currency: string;
 }
 
-/** T-619: approvers (documents.approve) see every claim; everyone else only their own. */
+/** T-619/T-698: roles holding claims.read_all see every claim; everyone else only their own. */
 async function canSeeAllClaims(req: Request, companyId: string): Promise<boolean> {
+  return userHoldsCompanyPermission(req.user!.id, companyId, "claims.read_all", req.user);
+}
+
+/** Single-claim reads (read-one, receipt) keep the narrower documents.approve exception. */
+async function canOpenAnyClaim(req: Request, companyId: string): Promise<boolean> {
   return userHoldsCompanyPermission(req.user!.id, companyId, "documents.approve", req.user);
 }
 
 /**
  * Load a claim the caller may act on. With `ownOnly` (employee-facing reads and draft mutations)
- * a claim submitted by someone else is a 404 unless the caller holds documents.approve. "strict"
+ * a claim submitted by someone else is a 404 unless the caller holds documents.approve
+ * (claims.read_all widens only the list and summary, T-698). "strict"
  * (patch, submit, delete) has no approver exception: the maker of a claim is never an approver
  * acting for someone else.
  */
@@ -159,7 +165,7 @@ async function loadClaim(
   if (
     opts.ownOnly &&
     claim.submitted_by !== req.user!.id &&
-    (opts.ownOnly === "strict" || !(await canSeeAllClaims(req, claim.company_id)))
+    (opts.ownOnly === "strict" || !(await canOpenAnyClaim(req, claim.company_id)))
   ) {
     throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
   }

@@ -183,6 +183,7 @@ Moved verbatim from AGENTS.md (indexed there). Lines are normative engineering n
   journal attachments) and companies per user (403 `COMPANY_LIMIT_REACHED`). They apply when
   `costCapsEnforced()` is true (`BILLING_ENFORCEMENT=true`, or production, or
   `COST_CAPS_ENFORCEMENT=true`); `COST_CAPS_ENFORCEMENT=false` switches them off for a dev database.
+  AI allowance per plan (T-719, `AI_ALLOWANCE` in shared/plans.ts): credits 50/300/500 (Starter/Professional/Enterprise), 1,500 (Managed, Practice), trial 100; E-invoicing and no plan 0 = AI refused, never unlimited. The monthly AI cost cap in USD is plan-aware (`aiCostCapUsdPerMonth` 2/6/10/30, trial 2): `ai_usage_limits` row > plan > `AI_MONTHLY_COST_CAP_USD` > built-in default (`usage-meter.ts`), and applies to every caller of a company (NR firm staff included). The owner is notified at 80% and 100% of the month's credits once per month (`ai.allowance`, event key `<companyId>:<yyyy-mm>:<80|100>`).
   Each code has Arabic copy in `forms.serverErrors.<CODE>`. While Stripe is not configured
   `/billing/subscription` returns `checkoutAvailable: false` and the app shows "Contact us to
   upgrade" (mailto support@muhasib.ai); checkout itself answers 503 `STRIPE_NOT_CONFIGURED`.

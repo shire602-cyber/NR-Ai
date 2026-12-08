@@ -1,0 +1,224 @@
+name: Backup rehearsal
+
+# T-714 / T-715 / T-716. Proves the Railway backup kit end to end on a throwaway Postgres 16 service, with no
+# real data and no real secrets:
+#   1. scripts/ops/railway-restore-drill.sh: dump the migrated + seeded "source" database, restore it into an
+#      empty "scratch" database, check counts, the ledger balance query, the migrations ledger, and boot the
+#      app on the copy (/health/ready).
+#   2. scripts/ops/railway-backup.sh: encrypted dump (throwaway age key generated in this job) into a local
+#      directory standing in for the bucket; then decrypt, verify the checksum and pg_restore it into a third
+#      database and compare every table's row count with the source (the "one restore of such a dump").
+#   3. The dist/reencrypt-vault.js bundle (same esbuild flags as `npm run build`) runs a dry run against the
+#      migrated database.
+# The owner's production drill uses the same scripts with the read-only role URL; see docs/BACKUP_RESTORE_DRILL.md.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - scripts/ops/railway-restore-drill.sh
+      - scripts/ops/railway-backup.sh
+      - scripts/ops/backup-rehearsal-seed.sql
+      - scripts/ops/reencrypt-vault.ts
+      - .github/workflows/backup-rehearsal.yml
+      - .github/workflows/nightly-db-backup.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backup-rehearsal-${{ github.ref }}
+  cancel-in-progress: true
+
+# An explicit shell gives `bash -eo pipefail`; the default `bash -e` would let a failing pipe look green.
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  rehearse:
+    name: Dump, restore, encrypted dump, vault bundle
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: muhasib
+          POSTGRES_DB: muhasib
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U muhasib"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      NODE_ENV: development
+      PG_BIN: /usr/lib/postgresql/16/bin
+      ADMIN_URL: postgres://muhasib@127.0.0.1:5432/postgres
+      SOURCE_URL: postgres://muhasib@127.0.0.1:5432/rehearsal_source
+      SCRATCH_URL: postgres://muhasib@127.0.0.1:5432/rehearsal_scratch
+      RESTORED_URL: postgres://muhasib@127.0.0.1:5432/rehearsal_restored
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: package.json
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --prefer-offline --no-audit
+
+      - name: Generate ephemeral secrets
+        run: |
+          echo "SESSION_SECRET=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
+          echo "JWT_SECRET=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
+
+      - name: Install PostgreSQL 16 client (PGDG) and age
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y curl ca-certificates age
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -fsSo /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          . /etc/os-release
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt ${VERSION_CODENAME}-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list >/dev/null
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client-16
+          echo "$PG_BIN" >> "$GITHUB_PATH"
+          "$PG_BIN/pg_dump" --version
+          age --version
+          age-keygen --version || true
+
+      - name: Create databases, migrate the source, seed it
+        env:
+          DATABASE_URL: ${{ env.SOURCE_URL }}
+        run: |
+          for db in rehearsal_source rehearsal_scratch rehearsal_restored; do
+            psql "$ADMIN_URL" -v ON_ERROR_STOP=1 -c "CREATE DATABASE $db"
+          done
+          npx tsx server/migrate.ts
+          psql "$SOURCE_URL" -v ON_ERROR_STOP=1 -f scripts/ops/backup-rehearsal-seed.sql
+
+      - name: Helper to compare every table's row count
+        run: |
+          cat > "$RUNNER_TEMP/compare-counts.sh" <<'SH'
+          #!/usr/bin/env bash
+          # usage: compare-counts.sh <url-a> <url-b>; exits 1 on any difference. Prints counts only.
+          set -euo pipefail
+          a="$1"; b="$2"; bad=0; n=0
+          for t in $(psql "$a" -Atq -c "SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY 1"); do
+            ca=$(psql "$a" -Atq -c "SELECT count(*) FROM public.\"$t\"")
+            cb=$(psql "$b" -Atq -c "SELECT count(*) FROM public.\"$t\"")
+            n=$((n + 1))
+            if [ "$ca" != "$cb" ]; then echo "MISMATCH $t: $ca vs $cb"; bad=1; fi
+          done
+          echo "compared $n public tables"
+          [ "$n" -gt 50 ] || { echo "too few tables compared"; exit 1; }
+          exit "$bad"
+          SH
+          chmod +x "$RUNNER_TEMP/compare-counts.sh"
+
+      - name: Restore drill, source to scratch, with app boot on the copy
+        env:
+          SOURCE_DATABASE_URL: ${{ env.SOURCE_URL }}
+          SCRATCH_DATABASE_URL: ${{ env.SCRATCH_URL }}
+          DRILL_EVIDENCE_FILE: ${{ runner.temp }}/drill-evidence.txt
+          DRILL_BOOT_APP: "1"
+          DRILL_APP_CMD: node_modules/.bin/tsx server/index.ts
+        run: |
+          bash scripts/ops/railway-restore-drill.sh
+          grep -Eq '^result: +ok$' "$DRILL_EVIDENCE_FILE"
+          grep -Eq '^app_boot: +ok' "$DRILL_EVIDENCE_FILE"
+          grep -Eq 'unbalanced_companies.*: 0 ' "$DRILL_EVIDENCE_FILE"
+          "$RUNNER_TEMP/compare-counts.sh" "$SOURCE_URL" "$SCRATCH_URL"
+          {
+            echo '### Restore drill evidence (synthetic data)'
+            echo '```'
+            cat "$DRILL_EVIDENCE_FILE"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Drill refuses unsafe targets
+        env:
+          SOURCE_DATABASE_URL: ${{ env.SOURCE_URL }}
+        run: |
+          # same database as source
+          if SCRATCH_DATABASE_URL="$SOURCE_URL" bash scripts/ops/railway-restore-drill.sh; then
+            echo "drill accepted scratch == source"; exit 1
+          fi
+          # scratch already holds the restored copy, so it is not empty
+          if SCRATCH_DATABASE_URL="$SCRATCH_URL" bash scripts/ops/railway-restore-drill.sh; then
+            echo "drill accepted a non-empty scratch database"; exit 1
+          fi
+          echo "refusals ok"
+
+      - name: Nightly dump path, encrypted dump into a local bucket stand-in
+        env:
+          SOURCE_DATABASE_URL: ${{ env.SOURCE_URL }}
+        run: |
+          set -euo pipefail
+          age-keygen -o "$RUNNER_TEMP/rehearsal-age.key" 2>/dev/null
+          RECIPIENT=$(age-keygen -y "$RUNNER_TEMP/rehearsal-age.key")
+          export BACKUP_AGE_RECIPIENT="$RECIPIENT"
+          BUCKET="$RUNNER_TEMP/bucket"
+          # residency guard: anything but "uae", or nothing, must fail and write nothing
+          if BACKUP_REGION=eu bash scripts/ops/railway-backup.sh --local-dir "$BUCKET"; then echo "accepted non-UAE region"; exit 1; fi
+          if env -u BACKUP_REGION bash scripts/ops/railway-backup.sh --local-dir "$BUCKET"; then echo "accepted unset region"; exit 1; fi
+          # a private identity is never accepted as the recipient
+          if BACKUP_REGION=uae BACKUP_AGE_RECIPIENT="AGE-SECRET-KEY-NOT-A-RECIPIENT" bash scripts/ops/railway-backup.sh --local-dir "$BUCKET"; then echo "accepted a non-recipient"; exit 1; fi
+          [ -z "$(find "$BUCKET" -type f 2>/dev/null)" ] || { echo "guards wrote files"; exit 1; }
+          # an old object that the 30-day prune must remove
+          mkdir -p "$BUCKET/muhasib/db"
+          echo old > "$BUCKET/muhasib/db/20200101T000000Z.dump.age"
+          touch -d '40 days ago' "$BUCKET/muhasib/db/20200101T000000Z.dump.age"
+          export BACKUP_REGION=uae BACKUP_OUTPUT_FILE="$RUNNER_TEMP/backup-out.txt"
+          bash scripts/ops/railway-backup.sh --local-dir "$BUCKET" | tee "$RUNNER_TEMP/backup-log.txt"
+          [ ! -e "$BUCKET/muhasib/db/20200101T000000Z.dump.age" ] || { echo "retention prune did not remove the old object"; exit 1; }
+          KEY=$(sed -n 's/^key=//p' "$BACKUP_OUTPUT_FILE")
+          [ -f "$BUCKET/$KEY" ] && [ -f "$BUCKET/$KEY.sha256" ]
+          # ciphertext, not a plaintext custom-format dump
+          if head -c 5 "$BUCKET/$KEY" | grep -q PGDMP; then echo "dump is not encrypted"; exit 1; fi
+          echo "BUCKET_KEY=$KEY" >> "$GITHUB_ENV"
+
+      - name: Restore from the encrypted dump (checksum, decrypt, pg_restore, compare)
+        run: |
+          set -euo pipefail
+          BUCKET="$RUNNER_TEMP/bucket"
+          cd "$BUCKET/$(dirname "$BUCKET_KEY")"
+          FILE=$(basename "$BUCKET_KEY")
+          sha256sum -c "$FILE.sha256"
+          # a corrupted copy must fail the checksum
+          cp "$FILE" "$RUNNER_TEMP/corrupt.dump.age"
+          printf 'x' >> "$RUNNER_TEMP/corrupt.dump.age"
+          if (cd "$RUNNER_TEMP" && sed 's/ .*$/  corrupt.dump.age/' "$BUCKET/$BUCKET_KEY.sha256" | sha256sum -c -); then echo "corrupt copy passed"; exit 1; fi
+          age -d -i "$RUNNER_TEMP/rehearsal-age.key" -o "$RUNNER_TEMP/restored.dump" "$FILE"
+          [ "$(head -c 5 "$RUNNER_TEMP/restored.dump")" = "PGDMP" ]
+          pg_restore --no-owner --no-privileges --exit-on-error -d "$RESTORED_URL" "$RUNNER_TEMP/restored.dump"
+          "$RUNNER_TEMP/compare-counts.sh" "$SOURCE_URL" "$RESTORED_URL"
+          {
+            echo '### Encrypted dump restore (synthetic data)'
+            echo '```'
+            cat "$RUNNER_TEMP/backup-log.txt"
+            echo "decrypted, checksum verified, pg_restore --exit-on-error into a third database, all public table counts equal the source"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Vault re-encrypt bundle (dist/reencrypt-vault.js), dry run only
+        run: |
+          set -euo pipefail
+          NODE_ENV=production npx esbuild scripts/ops/reencrypt-vault.ts --platform=node --target=node20 --packages=external --bundle --format=esm --minify --outfile=dist/reencrypt-vault.js '--define:process.env.NODE_ENV="production"'
+          # no DATABASE_URL: starts and exits 2 cleanly
+          set +e
+          env -u DATABASE_URL node dist/reencrypt-vault.js
+          code=$?
+          set -e
+          [ "$code" = "2" ]
+          TOKEN_ENCRYPTION_KEY="$(openssl rand -hex 32)" DATABASE_URL="$SOURCE_URL" node dist/reencrypt-vault.js | tee "$RUNNER_TEMP/reencrypt-dry.txt"
+          grep -q 'Mode: DRY RUN' "$RUNNER_TEMP/reencrypt-dry.txt"
+          grep -q '^total: scanned=0 ' "$RUNNER_TEMP/reencrypt-dry.txt"

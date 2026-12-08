@@ -42,6 +42,22 @@ describe("T-740 MFA pending token single-use gate", () => {
     expect(replay.status, replay.text).toBe(401);
     expect(replay.body.code).toBe("MFA_TOKEN_INVALID");
     expect(replay.body.token).toBeUndefined();
+
+    // T-787: a sequential replay is refused at the blacklist pre-check, before verifySecondFactor,
+    // so codes[1] is NOT consumed and nothing extra is audited: only the winner's use (codes[0]).
+    // (The concurrent race below is where a loser burns a code; the route audits that case.)
+    const used = await h.sql(
+      `SELECT id FROM audit_logs WHERE user_id = $1 AND action = 'mfa.recovery_code_used'`,
+      [t.user.id]
+    );
+    expect(used).toHaveLength(1);
+
+    // The refused replay did not burn codes[1]: it still works with a fresh pending token.
+    const again = await h.anon.post("/api/auth/mfa/verify-login", {
+      mfaToken: await pendingToken(t),
+      code: codes[1],
+    });
+    expect(again.status, again.text).toBe(200);
   });
 
   it("concurrent verifications with the same pending token and different recovery codes: one session", async (ctx) => {

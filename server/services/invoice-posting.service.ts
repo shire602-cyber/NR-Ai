@@ -1444,46 +1444,23 @@ async function originalLegs(
     const remainingForeign = isAr
       ? f(r.fdebit) - f(r.fcredit) - (f(p?.fcredit) - f(p?.fdebit))
       : f(r.fcredit) - f(r.fdebit) - (f(p?.fdebit) - f(p?.fcredit));
+    const role =
+      isAr || isVat
+        ? null
+        : revenueRoleForCode(String(r.code), (r.is_system_account as unknown) === true);
+    const nonStandard = role !== null && role !== "standard_sales";
     return {
       accountId: String(r.account_id),
       costCenterId: r.cost_center_id ?? null,
       kind: isAr ? "ar" : isVat ? "vat" : "revenue",
-      role:
-        isAr || isVat
-          ? null
-          : revenueRoleForCode(String(r.code), (r.is_system_account as unknown) === true),
+      role,
       altRoles:
-        !isAr &&
-        !isVat &&
-        hasStandardLines &&
-        revenueRoleForCode(String(r.code), (r.is_system_account as unknown) === true) !==
-          "standard_sales" &&
-        !classRoles.has(
-          revenueRoleForCode(String(r.code), (r.is_system_account as unknown) === true)
-        )
-          ? ["standard_sales"]
-          : undefined,
+        nonStandard && hasStandardLines && !classRoles.has(role) ? ["standard_sales"] : undefined,
       sharedRoles:
-        !isAr &&
-        !isVat &&
-        hasStandardLines &&
-        revenueRoleForCode(String(r.code), (r.is_system_account as unknown) === true) !==
-          "standard_sales" &&
-        classRoles.has(
-          revenueRoleForCode(String(r.code), (r.is_system_account as unknown) === true)
-        )
-          ? ["standard_sales"]
-          : undefined,
+        nonStandard && hasStandardLines && classRoles.has(role) ? ["standard_sales"] : undefined,
       remainingBase,
       remainingForeign,
-      splits:
-        !isAr &&
-        !isVat &&
-        hasStandardLines &&
-        revenueRoleForCode(String(r.code), (r.is_system_account as unknown) === true) !==
-          "standard_sales"
-          ? true
-          : undefined,
+      splits: nonStandard && hasStandardLines ? true : undefined,
       reservedBase: reserves.get(key(r.account_id, r.cost_center_id))?.base ?? 0,
       reservedForeign: reserves.get(key(r.account_id, r.cost_center_id))?.foreign ?? 0,
     };

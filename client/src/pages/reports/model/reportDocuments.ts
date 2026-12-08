@@ -4,7 +4,9 @@ import type { BadgeProps } from "@/components/ui/badge";
 import { translateNow } from "@/lib/i18n";
 import type { DateRange } from "@/components/DateRangeFilter";
 import { format } from "date-fns";
-import { parseCalendarDate } from "@/lib/format-date";
+import { calendarDayKey, parseCalendarDate } from "@/lib/format-date";
+import { tryToFils } from "@shared/money";
+import { depreciationFor, type AssetCalcInput } from "@shared/fixed-asset-depreciation";
 import type {
   ActivityLogReportRow,
   ActivityLogRiskLevel,
@@ -236,11 +238,44 @@ export function depreciationStatusVariant(
   return "info";
 }
 
+const amountToFils = (value: number): number => tryToFils(value, { rounding: "halfUp" }) ?? 0;
+const fromFilsNumber = (fils: number): number => fils / 100;
+
+/**
+ * Server-calc input for a report row (T-691). The report row carries cost, accumulated and net
+ * book value only: a net book value that is not cost - accumulated means a revaluation (above)
+ * or an impairment (below) happened, so the server's re-based rule is used for it.
+ */
+export function scheduleCalcInput(
+  asset: Pick<
+    FixedAssetValuationRow,
+    "purchaseCost" | "salvageValue" | "accumulatedDepreciation" | "netBookValue" | "purchase_date"
+  >,
+  purchaseDate: Date,
+  method: string,
+  usefulLifeYears: number | null
+): AssetCalcInput {
+  const costFils = amountToFils(asset.purchaseCost);
+  const accumulatedFils = amountToFils(asset.accumulatedDepreciation);
+  const delta = amountToFils(asset.netBookValue) - (costFils - accumulatedFils);
+  return {
+    costFils,
+    salvageFils: amountToFils(asset.salvageValue),
+    revaluationFils: delta > 0 ? delta : 0,
+    impairmentFils: delta < 0 ? -delta : 0,
+    usefulLifeYears,
+    method,
+    purchaseDate: calendarDayKey(purchaseDate),
+    accumulatedFils,
+    isDepreciable: true,
+  };
+}
+
 export function calculateDepreciationScheduleRow(
   asset: FixedAssetValuationRow,
   periodDate: Date
 ): DepreciationScheduleRow {
-  const purchaseDate = new Date(asset.purchase_date);
+  const purchaseDate = parseCalendarDate(asset.purchase_date);
   const purchaseMonth = Number.isNaN(purchaseDate.getTime())
     ? null
     : startOfReportMonth(purchaseDate);
@@ -317,22 +352,16 @@ export function calculateDepreciationScheduleRow(
   }
 
   const monthsRemaining = Math.max(1, usefulLifeMonths - monthsElapsed);
-  const currentNetBookValue = Math.max(0, asset.purchaseCost - asset.accumulatedDepreciation);
-  let monthlyDepreciation =
-    method === "declining_balance"
-      ? (currentNetBookValue * (2 / (usefulLifeMonths / 12))) / 12
-      : remainingDepreciable / monthsRemaining;
-  let prorationFactor = 1;
-
-  if (monthsElapsed === 0) {
-    prorationFactor =
-      (daysInReportMonth(purchaseDate) - purchaseDate.getDate() + 1) /
-      daysInReportMonth(purchaseDate);
-    monthlyDepreciation *= prorationFactor;
-  }
-
-  monthlyDepreciation = roundReportAmount(
-    Math.min(Math.max(0, monthlyDepreciation), remainingDepreciable)
+  // T-691: the same integer-fils rule the depreciation run posts (fixed monthly amount, exact
+  // remainder in the last month), not a re-derived average of what is left.
+  const calc = depreciationFor(
+    scheduleCalcInput(asset, purchaseDate, method, usefulLifeYears),
+    periodDate.getFullYear(),
+    periodDate.getMonth() + 1
+  );
+  const prorationFactor = calc.prorationFactor;
+  const monthlyDepreciation = roundReportAmount(
+    Math.min(fromFilsNumber(calc.amountFils), remainingDepreciable)
   );
   const projectedAccumulatedDepreciation = roundReportAmount(
     asset.accumulatedDepreciation + monthlyDepreciation

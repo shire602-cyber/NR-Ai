@@ -180,7 +180,7 @@ describe("AU5 subscription lifecycle", () => {
       plan_id: "professional",
       billing_cycle: "yearly",
       max_companies: 3,
-      ai_credits_per_month: 500,
+      ai_credits_per_month: 300,
       max_storage_mb: 25_600,
     });
   });
@@ -245,7 +245,7 @@ describe("AU5 subscription lifecycle", () => {
       plan_id: "professional",
       billing_cycle: "yearly",
       max_companies: 3,
-      ai_credits_per_month: 500,
+      ai_credits_per_month: 300,
       max_storage_mb: 25_600,
     });
   });

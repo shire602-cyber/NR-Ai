@@ -429,6 +429,8 @@ const VALIDATION_REFUSAL_CODES = new Set([
   "ACUBE_VALIDATION",
   "ACUBE_BAD_REQUEST",
   "EINVOICE_VALIDATION",
+  // A fresh HTTP 409 is a refusal of the document, recorded as before it had its own code.
+  "PROVIDER_CONFLICT",
 ]);
 
 /**

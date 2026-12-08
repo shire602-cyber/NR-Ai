@@ -1233,6 +1233,13 @@
    "when": 1795713730688,
    "tag": "0176_payroll_settlement_reversed_at",
    "breakpoints": false
+  },
+  {
+   "idx": 176,
+   "version": "7",
+   "when": 1795713740688,
+   "tag": "0177_bank_accounts_provider_key",
+   "breakpoints": false
   }
  ]
 }

@@ -13,6 +13,9 @@
  * ("insufficient data") instead of inventing weekly averages.
  */
 import { pool } from "../db";
+import { createLogger } from "../config/logger";
+import { prepareSalesLines } from "./invoice-lifecycle";
+import type { SupplyType } from "../../shared/vat-classification";
 import { DomainError } from "../errors";
 import { cashForecastCopy, type CopyDescriptor } from "../../shared/server-copy";
 import {
@@ -118,6 +121,7 @@ export interface CashFlowForecastResult {
 }
 
 const fils = (n: number) => Math.round(n * 100);
+const log = createLogger("cashflow-forecast");
 
 export function stepDate(date: IsoDate, frequency: string): IsoDate | null {
   switch (frequency) {
@@ -172,6 +176,37 @@ async function loadScheduledItems(companyId: string, from: IsoDate, to: IsoDate)
   return out;
 }
 
+/**
+ * T-669: one run's gross (VAT inclusive, in the template currency, not converted) of a
+ * recurring-invoice template. Stored lines carry
+ * unit prices in major units; the line discount is applied before VAT, through the same
+ * prepareSalesLines / computeSalesDocument path that prices the invoice itself. A template that
+ * does not price (bad JSON shape, invalid discount: a DomainError) contributes nothing and
+ * is logged with the template id; any other error is rethrown.
+ */
+export function recurringInvoiceGross(lines: unknown, templateId?: string): number {
+  if (!Array.isArray(lines)) return 0;
+  try {
+    const { totals } = prepareSalesLines(
+      lines.map((l: Record<string, unknown>) => ({
+        description: "",
+        quantity: Number(l.quantity) || 0,
+        unitPrice: fils(Number(l.unitPrice) || 0),
+        vatRate: typeof l.vatRate === "number" ? l.vatRate : undefined,
+        vatSupplyType: (l.vatSupplyType as SupplyType | null | undefined) ?? null,
+        discountType:
+          l.discountType === "amount" || l.discountType === "percent" ? l.discountType : null,
+        discountValue: l.discountType ? Number(l.discountValue) || 0 : null,
+      }))
+    );
+    return aed(totals.totalFils);
+  } catch (err) {
+    if (!(err instanceof DomainError)) throw err;
+    log.warn({ templateId, error: err.message }, "recurring invoice template does not price");
+    return 0;
+  }
+}
+
 async function loadRecurringInvoices(companyId: string, today: IsoDate, to: IsoDate) {
   const { rows } = await db.query(
     `SELECT id, customer_name, frequency, ${localDate("next_run_date")} AS next_run,
@@ -181,19 +216,13 @@ async function loadRecurringInvoices(companyId: string, today: IsoDate, to: IsoD
   );
   const out: ForecastItem[] = [];
   for (const r of rows) {
-    let lines: Array<{ quantity?: number; unitPrice?: number; vatRate?: number }> = [];
+    let lines: unknown;
     try {
       lines = JSON.parse(String(r.lines_json));
     } catch {
       continue;
     }
-    if (!Array.isArray(lines)) continue;
-    let gross = 0;
-    for (const l of lines) {
-      const net = (Number(l.quantity) || 0) * (Number(l.unitPrice) || 0);
-      gross += net * (1 + (l.vatRate ?? 0.05));
-    }
-    gross = aed(fils(gross));
+    const gross = recurringInvoiceGross(lines, String(r.id));
     if (gross <= 0) continue;
     let run: IsoDate | null = String(r.next_run);
     let guard = 0;
@@ -325,6 +354,7 @@ async function loadTaxDues(companyId: string, today: IsoDate, to: IsoDate) {
   const out: ForecastItem[] = [];
   /** Base currency when a due CT estimate was withheld because it is not AED (T-377). */
   let ctWithheldBase: string | null = null;
+  let ctUnavailable = false;
   const [accounts, totals, fy] = await Promise.all([
     loadAccounts(companyId),
     accountTotals(companyId, { to: today }),
@@ -395,10 +425,20 @@ async function loadTaxDues(companyId: string, today: IsoDate, to: IsoDate) {
   } else if (ctRows.length > 0) {
     const ytdFrom = fiscalYearStart(today, fy.fiscalYearStartMonth);
     // T-739: the dashboard's computation (losses b/f, interest c/f, prior SBR cap, QFZP).
-    const { liability: ct } = await ctLedgerPreview(companyId, ytdFrom, today, 0, {
+    // T-742: a CT read error omits the CT item (as the dashboard does), never fails the forecast.
+    const ct = await ctLedgerPreview(companyId, ytdFrom, today, 0, {
       baseCurrency: baseCurrencyOf(fy),
-    });
-    if (ct.taxPayable > 0) {
+    })
+      .then((p) => p.liability)
+      .catch((err: unknown) => {
+        log.warn(
+          { companyId, error: err instanceof Error ? err.message : String(err) },
+          "forecast CT estimate unavailable"
+        );
+        ctUnavailable = true;
+        return null;
+      });
+    if (ct && ct.taxPayable > 0) {
       const r = ctRows[0];
       out.push({
         kind: "corporate_tax",
@@ -413,7 +453,7 @@ async function loadTaxDues(companyId: string, today: IsoDate, to: IsoDate) {
       });
     }
   }
-  return { items: out, ctWithheldBase };
+  return { items: out, ctWithheldBase, ctUnavailable };
 }
 
 async function resolveCashAccounts(companyId: string, today: IsoDate, accountIds: string[]) {
@@ -527,6 +567,9 @@ export async function generateCashFlowForecast(
     assumptionCopy.push(
       cashForecastCopy("cashForecast.assumeCtNeedsAed", { currency: taxDues.ctWithheldBase })
     );
+  }
+  if (taxDues.ctUnavailable) {
+    assumptionCopy.push(cashForecastCopy("cashForecast.assumeCtUnavailable"));
   }
   for (const a of opts.adjustments ?? []) {
     items.push({

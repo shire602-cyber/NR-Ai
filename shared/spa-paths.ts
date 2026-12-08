@@ -153,6 +153,7 @@ export const SPA_PATHS = [
   "/firm/email-intake",
   "/firm/analytics",
   "/firm/pipeline",
+  "/firm/einvoicing-appointments",
 ] as const;
 
 const patterns = SPA_PATHS.map((path) => path.toLowerCase().split("/"));

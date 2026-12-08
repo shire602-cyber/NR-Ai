@@ -1,6 +1,7 @@
 import { uaeTodayAsLocalDate } from "@/lib/uae-calendar";
 import { invoiceRowActions } from "@/lib/invoice-row-actions";
 import { T } from "@/components/layout/T";
+import { PaymentsNeedingReviewCard } from "@/components/invoices/PaymentsNeedingReviewCard";
 import { useState, useEffect, useCallback, useMemo, useRef, lazy, Suspense } from "react";
 import { useQuery, useMutation, useInfiniteQuery } from "@tanstack/react-query";
 import { Link, useLocation, useRoute } from "wouter";
@@ -2510,6 +2511,10 @@ export default function Invoices() {
             </>
           }
         />
+      )}
+
+      {!editorOpen && selectedCompanyId && canDo("ledger.post") && (
+        <PaymentsNeedingReviewCard companyId={selectedCompanyId} />
       )}
 
       {selectedCompanyId && depositsOpen && (

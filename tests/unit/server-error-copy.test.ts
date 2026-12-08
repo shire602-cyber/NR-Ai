@@ -28,9 +28,19 @@ function walk(dir: string, out: string[] = []): string[] {
   return out;
 }
 
-/** Files whose errors never reach a customer's screen: admin/firm consoles, webhooks, providers. */
+/**
+ * Files whose errors never reach a customer's screen: admin consoles, webhooks, providers.
+ * `firm` is deliberately NOT in this list: see FIRM_FILE below.
+ */
 const INTERNAL_FILE =
-  /(admin|firm|platform|internal|webhook|cron|scheduler|outbox|public-api|ecommerce|stripe|ocr|backup|migration-import|socket|telemetry|health|jobs|einvoice-provider|acube)/i;
+  /(admin|platform|internal|webhook|cron|scheduler|outbox|public-api|ecommerce|stripe|ocr|backup|migration-import|socket|telemetry|health|jobs|einvoice-provider|acube)/i;
+
+/**
+ * Firm-management files are internal unless a customer-reachable server file imports them at run
+ * time (T-710: `routes/vat.routes.ts` calls `services/firm-vat-workspace.service.ts`, so the
+ * codes that service throws reach a customer's screen).
+ */
+const FIRM_FILE = /firm/i;
 
 /** Codes in customer files that only machines see (inbound webhooks, provider callbacks, feeds). */
 const MACHINE_ONLY = new Set([
@@ -48,6 +58,48 @@ const MACHINE_ONLY = new Set([
   "PRICE_BOOK_NOT_LOADED", // programmer invariant (price read before the book loads), never an API code
 ]);
 
+/** Resolved server/shared files that `src` imports at run time (type-only imports are skipped). */
+function runtimeImports(file: string, src: string): string[] {
+  const out: string[] = [];
+  const re =
+    /(?:^|\n)\s*(?:import|export)\s+(?!type\b)[^;]*?from\s*["']([^"']+)["']|\bimport\(\s*["']([^"']+)["']\s*\)/g;
+  for (const m of src.matchAll(re)) {
+    const spec = m[1] ?? m[2];
+    let base: string | null = null;
+    if (spec.startsWith(".")) base = path.resolve(path.dirname(file), spec);
+    else if (spec.startsWith("@shared/")) base = path.join(ROOT, "shared", spec.slice(8));
+    if (!base) continue;
+    for (const cand of [base + ".ts", path.join(base, "index.ts")]) {
+      if (fs.existsSync(cand)) {
+        out.push(cand);
+        break;
+      }
+    }
+  }
+  return out;
+}
+
+/** Firm-named files that a customer-reachable (non-internal, non-firm) file imports at run time. */
+function reachableFirmFiles(files: string[]): Set<string> {
+  const reached = new Set<string>();
+  for (const file of files) {
+    const rel = path.relative(ROOT, file);
+    // server/routes.ts only registers the firm route modules; it never calls their handlers.
+    if (
+      INTERNAL_FILE.test(rel) ||
+      FIRM_FILE.test(rel) ||
+      (path.basename(rel) === "routes.ts" && path.dirname(rel) === "server")
+    ) {
+      continue;
+    }
+    for (const dep of runtimeImports(file, fs.readFileSync(file, "utf8"))) {
+      const depRel = path.relative(ROOT, dep);
+      if (!INTERNAL_FILE.test(depRel) && FIRM_FILE.test(depRel)) reached.add(dep);
+    }
+  }
+  return reached;
+}
+
 function collectCodes(): Map<string, string[]> {
   const codes = new Map<string, string[]>();
   const add = (code: string, file: string) => {
@@ -55,9 +107,12 @@ function collectCodes(): Map<string, string[]> {
     list.push(path.relative(ROOT, file));
     codes.set(code, list);
   };
-  for (const file of [...walk(path.join(ROOT, "server")), ...walk(path.join(ROOT, "shared"))]) {
+  const files = [...walk(path.join(ROOT, "server")), ...walk(path.join(ROOT, "shared"))];
+  const firmReached = reachableFirmFiles(files);
+  for (const file of files) {
     const rel = path.relative(ROOT, file);
     if (INTERNAL_FILE.test(rel)) continue;
+    if (FIRM_FILE.test(rel) && !firmReached.has(file)) continue;
     const src = fs.readFileSync(file, "utf8");
     for (const m of src.matchAll(/\bcode:\s*["'`]([A-Z][A-Z0-9_]{2,})["'`]/g)) add(m[1], file);
     for (const m of src.matchAll(
@@ -82,6 +137,14 @@ describe("[G3] every customer-reachable error code has English and Arabic copy",
     expect(codes.size).toBeGreaterThan(500);
     expect(codes.has("ALREADY_MEMBER")).toBe(true);
     expect(codes.has("COST_CENTER_NOT_FOUND")).toBe(true);
+  });
+
+  it("scans a firm-named file that a customer route imports (T-710) but not firm-only files", () => {
+    // vat.routes.ts imports firm-vat-workspace.service.ts, so the codes only it throws are scanned.
+    const vatWorkspace = codes.get("ROW_OUTSIDE_PERIOD") ?? [];
+    expect(vatWorkspace.map((f) => path.basename(f))).toContain("firm-vat-workspace.service.ts");
+    // firm-bulk.routes.ts is registered by server/routes.ts only: still skipped.
+    expect(codes.has("BULK_OCR_FAILED")).toBe(false);
   });
 
   it("each code has specific en and ar copy", () => {

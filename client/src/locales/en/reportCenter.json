@@ -1019,5 +1019,15 @@
   "reportCenter.deliveryNeedsCompanyRetry": "Select a company before retrying delivery.",
   "reportCenter.deliverySettingsSavedToast": "Report delivery settings saved",
   "reportCenter.deliveryHandoffGapsQueueAgain": "{title} has review gaps in the accountant handoff. Click queue again to send with those gaps acknowledged.",
-  "reportCenter.expenseClaimsOwnScopeNotice": "Showing only your expense claims."
+  "reportCenter.expenseClaimsOwnScopeNotice": "Showing only your expense claims.",
+  "reportCenter.bsAsOf.label": "As of",
+  "reportCenter.bsAsOf.presetsAria": "Balance sheet as-of date",
+  "reportCenter.bsAsOf.today": "Today",
+  "reportCenter.bsAsOf.endOfLastMonth": "End of last month",
+  "reportCenter.bsAsOf.endOfLastQuarter": "End of last quarter",
+  "reportCenter.bsAsOf.endOfLastYear": "End of last year",
+  "reportCenter.bsAsOf.pickDate": "Pick a date",
+  "reportCenter.bsAsOf.heading": "As of {date}",
+  "reportCenter.bsAsOf.equityNote": "Equity includes current-year earnings from the start of the fiscal year to this date.",
+  "reportCenter.bsAsOf.priorYearEndColumn": "Prior year end ({date})"
 }

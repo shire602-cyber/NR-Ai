@@ -2,8 +2,15 @@ import { MAX_UPLOAD_BYTES } from "@shared/upload-limits";
 import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { accountDisplayName } from "@/lib/account-name";
 import { localizeServerWarning } from "@/lib/validation-messages";
-import { useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { useQuery, useMutation, useMutationState, onlineManager } from "@tanstack/react-query";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import {
+  keepPreviousData,
+  useQueries,
+  useQuery,
+  useMutation,
+  useMutationState,
+  onlineManager,
+} from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { FileDrop } from "@/components/ui/file-drop";
@@ -30,6 +37,18 @@ import {
   transferNeedsOtherAmount,
 } from "./bank-reconciliation/foreign-match-logic";
 import { TransferOtherAmount } from "./bank-reconciliation/TransferOtherAmount";
+import {
+  BANK_PAGE_SIZE,
+  bankLinesKey,
+  bankLinesUrl,
+  counterpartsKey,
+  counterpartsUrl,
+  counterpartWindow,
+  COUNTERPART_LIMIT,
+  fetchBankLines,
+  isBankLinesKey,
+  type BankLinesPage,
+} from "./bank-reconciliation/bank-lines-query";
 import {
   Select,
   SelectContent,
@@ -68,6 +87,7 @@ import { effectiveCompanyId } from "@/lib/activeCompany";
 import { useDefaultCompany } from "@/hooks/useDefaultCompany";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { formatCurrency } from "@/lib/format";
+import { fromFils } from "@shared/money";
 import {
   Upload,
   FileText,
@@ -85,6 +105,8 @@ import {
   Check,
   BarChart3,
   Eye,
+  ChevronLeft,
+  ChevronRight,
 } from "lucide-react";
 import { T } from "@/components/layout/T";
 import { cn } from "@/lib/utils";
@@ -316,6 +338,9 @@ const isKnownOffline = () => !onlineManager.isOnline();
 // Match/unmatch writes outstanding per company; the last one to settle refreshes the list.
 const rowWritesInFlight = new Map<string, number>();
 
+const NO_ROWS: BankTransaction[] = [];
+const SEARCH_DEBOUNCE_MS = 300;
+
 // ─── Main Component ─────────────────────────────────────────────────────────
 
 export default function BankReconciliation() {
@@ -353,6 +378,9 @@ function CompanyBankReconciliation({ company }: { company: ReturnType<typeof use
   const [reportDialogOpen, setReportDialogOpen] = useState(false);
   const [selectedTransaction, setSelectedTransaction] = useState<BankTransaction | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
+  // The page number belongs to the filters it was chosen under: a filter change restarts at 0.
+  const [pageState, setPageState] = useState({ sig: "", page: 0 });
   const [showReconciled, setShowReconciled] = useState(false);
   const [importFile, setImportFile] = useState<File | null>(null);
   const latestPreviewRequest = useRef(0);
@@ -402,19 +430,48 @@ function CompanyBankReconciliation({ company }: { company: ReturnType<typeof use
     (!statementPreview.requiresChoice || acknowledgeAmbiguity)
   );
 
-  const transactionsKey = ["/api/companies", companyId, "bank-statements", "transactions"];
+  // T-732: one page of lines at a time; the account, reconciled toggle and search run in SQL.
+  // A typed search waits for a short pause; clearing it applies at once.
+  const effectiveSearch = searchQuery.trim() === "" ? "" : debouncedSearch;
+  const filterSig = `${selectedBankAccount}|${showReconciled}|${effectiveSearch}`;
+  const page = pageState.sig === filterSig ? pageState.page : 0;
+  const lineFilter = {
+    bankAccountId: selectedBankAccount,
+    showReconciled,
+    search: effectiveSearch,
+    page,
+  };
   const {
-    data: transactions,
+    data: pageData,
     isLoading: isLoadingTransactions,
     error: transactionsError,
     isSuccess: transactionsSuccess,
+    isPlaceholderData,
     fetchStatus: transactionsFetchStatus,
     refetch: refetchTransactions,
-  } = useQuery<BankTransaction[]>({
-    queryKey: transactionsKey,
+  } = useQuery<BankLinesPage<BankTransaction>>({
+    queryKey: bankLinesKey(companyId, lineFilter),
+    queryFn: ({ signal }) =>
+      fetchBankLines<BankTransaction>(bankLinesUrl(companyId!, lineFilter), signal),
     enabled: !!companyId,
+    placeholderData: keepPreviousData,
   });
   const transactionsPaused = transactionsFetchStatus === "paused";
+  useEffect(() => {
+    const next = searchQuery.trim();
+    if (next === "") return;
+    const timer = setTimeout(() => setDebouncedSearch(next), SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
+  // Rows leaving the last page (reconciled or deleted) can leave it past the end: step back.
+  // (Adjusting our own state during render, the documented alternative to an effect.)
+  if (page > 0 && pageData && !isPlaceholderData && pageData.rows.length === 0) {
+    setPageState({ sig: filterSig, page: page - 1 });
+  }
+  const updateSearch = (value: string) => {
+    setSearchQuery(value);
+    if (value.trim() === "") setDebouncedSearch("");
+  };
 
   const {
     data: matchSuggestions,
@@ -449,7 +506,8 @@ function CompanyBankReconciliation({ company }: { company: ReturnType<typeof use
       "report",
       selectedBankAccount || "all",
     ],
-    enabled: !!companyId && reportDialogOpen,
+    // T-732: also feeds the header counts and totals (SQL aggregate), so it loads with the page.
+    enabled: !!companyId,
     queryFn: async ({ signal }) => {
       const params = new URLSearchParams();
       if (selectedBankAccount) params.set("bankAccountId", selectedBankAccount);
@@ -462,62 +520,38 @@ function CompanyBankReconciliation({ company }: { company: ReturnType<typeof use
   // ─── Derived state ────────────────────────────────────────────────────────
 
   // Paused with nothing cached while disconnected: say offline, never an empty import.
-  const transactionsOffline =
-    knownOffline && transactionsPaused && !transactions && !transactionsError;
+  const transactionsOffline = knownOffline && transactionsPaused && !pageData && !transactionsError;
 
-  // One normalized query drives both the row filter and the search-empty state.
-  const normalizedSearch = searchQuery.trim().toLowerCase();
+  // The rows of the current page (the server already applied the account, reconciled and search
+  // filters) and the full filtered count from X-Total-Count.
+  // A line reconciled by an optimistic write leaves the open view at once, before the refetch.
+  const pageRows = pageData?.rows ?? NO_ROWS;
+  const filteredTransactions = showReconciled
+    ? pageRows
+    : pageRows.filter((tx) => !tx.isReconciled);
+  const totalLines = pageData?.total ?? 0;
+  const pageCount = Math.max(1, Math.ceil(totalLines / BANK_PAGE_SIZE));
 
-  // Rows visible for the selected account and reconciled toggle, before the search.
-  const viewTransactions = useMemo(() => {
-    if (!transactions) return [];
-    return transactions.filter((tx) => {
-      if (!showReconciled && tx.isReconciled) return false;
-      if (selectedBankAccount && tx.bankStatementAccountId !== selectedBankAccount) return false;
-      return true;
-    });
-  }, [transactions, showReconciled, selectedBankAccount]);
-
-  const filteredTransactions = useMemo(() => {
-    if (!normalizedSearch) return viewTransactions;
-    return viewTransactions.filter(
-      (tx) =>
-        tx.description.toLowerCase().includes(normalizedSearch) ||
-        tx.reference?.toLowerCase().includes(normalizedSearch) ||
-        String(Math.abs(tx.amount)).includes(normalizedSearch)
-    );
-  }, [viewTransactions, normalizedSearch]);
+  // Header counts and totals come from the /report SQL aggregate, never from the loaded rows.
+  const stats = {
+    total: reportData?.summary?.totalTransactions ?? 0,
+    reconciled: reportData?.summary?.reconciledCount ?? 0,
+    unreconciled: reportData?.summary?.unreconciledCount ?? 0,
+    // The search on the Suggestions tab is the live count once it has run.
+    suggested: scanSuggested ?? reportData?.summary?.suggestedCount ?? 0,
+    totalAmount: reportData?.amounts?.netAmount ?? 0,
+  };
 
   // The search (not the data) emptied a view that otherwise had visible rows.
+  const viewHasLines = showReconciled ? stats.total > 0 : stats.unreconciled > 0;
   const searchEmptiedView =
-    normalizedSearch !== "" && viewTransactions.length > 0 && filteredTransactions.length === 0;
+    effectiveSearch !== "" && filteredTransactions.length === 0 && viewHasLines;
 
   const allReconciledHidden =
     !showReconciled &&
-    viewTransactions.length === 0 &&
-    (transactions ?? []).some(
-      (tx) =>
-        tx.isReconciled &&
-        (!selectedBankAccount || tx.bankStatementAccountId === selectedBankAccount)
-    );
-
-  const stats = useMemo(() => {
-    if (!transactions)
-      return { total: 0, reconciled: 0, unreconciled: 0, suggested: 0, totalAmount: 0 };
-    const reconciled = transactions.filter((t) => t.isReconciled).length;
-    const suggested = transactions.filter(
-      (t) => !t.isReconciled && t.matchStatus === "suggested"
-    ).length;
-    const totalAmount = transactions.reduce((s, t) => s + t.amount, 0);
-    return {
-      total: transactions.length,
-      reconciled,
-      unreconciled: transactions.length - reconciled,
-      // The search on the Suggestions tab is the live count once it has run.
-      suggested: scanSuggested ?? suggested,
-      totalAmount,
-    };
-  }, [transactions, scanSuggested]);
+    filteredTransactions.length === 0 &&
+    // Every row of the page was just reconciled, or the report says nothing open is left.
+    (pageRows.length > 0 || (stats.unreconciled === 0 && stats.reconciled > 0));
 
   // ─── Mutations ────────────────────────────────────────────────────────────
 
@@ -585,9 +619,15 @@ function CompanyBankReconciliation({ company }: { company: ReturnType<typeof use
   // Unmatch a reconciled one. With no cached list there is no state to contradict the request.
   const canWriteRow = (id: string, reconciled: boolean) => {
     if (hasBankRowWriteInFlight(companyId, id)) return false;
-    const rows = queryClient.getQueryData<BankTransaction[]>(transactionsKey);
-    if (!rows) return true;
-    const row = rows.find((x) => x.id === id);
+    // T-732: the state lives in the mounted line lists (the page and any counterpart list).
+    const lists = queryClient
+      .getQueryCache()
+      .findAll({ predicate: (q) => isBankLinesKey(companyId)(q.queryKey) })
+      .filter((q) => q.getObserversCount() > 0)
+      .map((q) => q.state.data as BankLinesPage<BankTransaction> | undefined)
+      .filter((d): d is BankLinesPage<BankTransaction> => !!d);
+    if (lists.length === 0) return true;
+    const row = lists.flatMap((d) => d.rows).find((x) => x.id === id);
     return !!row && !!row.isReconciled === reconciled;
   };
   const startUnmatch = (id: string) => {
@@ -626,27 +666,45 @@ function CompanyBankReconciliation({ company }: { company: ReturnType<typeof use
     await queryClient.cancelQueries({
       queryKey: ["/api/companies", companyId, "bank-statements"],
     });
-    const queryKey = transactionsKey;
-    const previousRow = queryClient
-      .getQueryData<BankTransaction[]>(queryKey)
-      ?.find((tx) => tx.id === transactionId);
+    // Every cached list that holds the row (pages of other filters, counterpart lists) gets it.
+    const isLines = (q: { queryKey: readonly unknown[] }) => isBankLinesKey(companyId)(q.queryKey);
+    const previous = queryClient
+      .getQueryCache()
+      .findAll({ predicate: isLines })
+      .flatMap((q) => {
+        const row = (q.state.data as BankLinesPage<BankTransaction> | undefined)?.rows.find(
+          (tx) => tx.id === transactionId
+        );
+        return row ? [{ queryKey: q.queryKey, row }] : [];
+      });
     // An absent list stays absent: returning undefined creates no cache entry.
-    queryClient.setQueryData<BankTransaction[]>(queryKey, (old) =>
-      old?.map((tx) => (tx.id === transactionId ? { ...tx, ...patch } : tx))
+    queryClient.setQueriesData<BankLinesPage<BankTransaction>>(
+      { predicate: isLines },
+      (old) =>
+        old && {
+          ...old,
+          rows: old.rows.map((tx) => (tx.id === transactionId ? { ...tx, ...patch } : tx)),
+        }
     );
-    return { queryKey, previousRow };
+    return { previous };
   };
   const restoreTransactionRow = async (
     context: Awaited<ReturnType<typeof patchTransactionRow>> | undefined
   ) => {
-    const previousRow = context?.previousRow;
-    if (!context || !previousRow) return;
-    // A read started during the write must not land on top of the rollback. The final refresh
-    // may be deferred by another pending write, so nothing else would correct it for a while.
-    await queryClient.cancelQueries({ queryKey: context.queryKey, exact: true });
-    queryClient.setQueryData<BankTransaction[]>(context.queryKey, (old) =>
-      old?.map((tx) => (tx.id === previousRow.id ? previousRow : tx))
-    );
+    if (!context) return;
+    for (const { queryKey, row: previousRow } of context.previous) {
+      // A read started during the write must not land on top of the rollback. The final refresh
+      // may be deferred by another pending write, so nothing else would correct it for a while.
+      await queryClient.cancelQueries({ queryKey, exact: true });
+      queryClient.setQueryData<BankLinesPage<BankTransaction>>(
+        queryKey,
+        (old) =>
+          old && {
+            ...old,
+            rows: old.rows.map((tx) => (tx.id === previousRow.id ? previousRow : tx)),
+          }
+      );
+    }
   };
 
   const matchMutation = useMutation({
@@ -899,7 +957,10 @@ function CompanyBankReconciliation({ company }: { company: ReturnType<typeof use
   // The dialog's line is read from the current list, not the row captured when it opened, so a
   // rolled-back or optimistic row is never resurrected from a stale copy.
   const dialogLine = selectedTransaction
-    ? (transactions?.find((x) => x.id === selectedTransaction.id) ?? null)
+    ? (pageRows.find((x) => x.id === selectedTransaction.id) ??
+      // While the page is refetching (or paused) the row may be absent for a moment; keep the
+      // dialog's own copy rather than dropping its actions. It is gone once the read settles.
+      (transactionsFetchStatus === "fetching" ? selectedTransaction : null))
     : null;
 
   const handleOpenMatch = (transaction: BankTransaction) => {
@@ -980,6 +1041,20 @@ function CompanyBankReconciliation({ company }: { company: ReturnType<typeof use
       />
 
       {/* ── Summary: exceptions first. Spec 2.6: no KPI row while there are no bank lines. ── */}
+      {/* The figures are a server aggregate: never show 0s while it loads or after it failed. */}
+      {reportData === undefined && reportError ? (
+        <ErrorState compact testId="error-bank-summary" onRetry={() => void refetchReport()} />
+      ) : reportData === undefined && reportFetchStatus === "fetching" ? (
+        <div
+          className="mobile-keep-cols grid grid-cols-2 gap-4 lg:grid-cols-4"
+          aria-busy="true"
+          data-testid="bank-summary-loading"
+        >
+          {[0, 1, 2, 3].map((i) => (
+            <Skeleton key={i} className="h-24 w-full" />
+          ))}
+        </div>
+      ) : null}
       {stats.total > 0 && (
         <div className="mobile-keep-cols grid grid-cols-2 gap-4 lg:grid-cols-4">
           <StatCard
@@ -1047,7 +1122,7 @@ function CompanyBankReconciliation({ company }: { company: ReturnType<typeof use
                     placeholder={t.search}
                     aria-label={t.search}
                     value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
+                    onChange={(e) => updateSearch(e.target.value)}
                     className="h-9 ps-9"
                     data-testid="input-search"
                   />
@@ -1096,6 +1171,7 @@ function CompanyBankReconciliation({ company }: { company: ReturnType<typeof use
                 onRetry: () => {
                   if (accountsError) void refetchAccounts();
                   if (transactionsError) void refetchTransactions();
+                  if (reportError) void refetchReport();
                 },
               }}
               // A paused or failed load is never "empty"; cached rows stay with a notice.
@@ -1109,10 +1185,58 @@ function CompanyBankReconciliation({ company }: { company: ReturnType<typeof use
                       : transactionsError
                         ? "error"
                         : transactionsSuccess
-                          ? "empty"
+                          ? // Pick the empty state only once the report says what exists.
+                            reportData !== undefined
+                            ? "empty"
+                            : reportError
+                              ? "error"
+                              : "loading"
                           : "loading"
               }
               columnLabels={[t.date, t.description, t.amount, t.status]}
+              footer={
+                // A page past the end after a refresh (rows removed) still offers "previous".
+                totalLines > BANK_PAGE_SIZE || page > 0 ? (
+                  <>
+                    <span data-testid="bank-lines-range">
+                      {formatMessage(t["screens.showingRange"], {
+                        from: page * BANK_PAGE_SIZE + 1,
+                        to: Math.min((page + 1) * BANK_PAGE_SIZE, totalLines),
+                        total: totalLines,
+                      })}
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <Button
+                        variant="outline"
+                        size="icon-sm"
+                        onClick={() =>
+                          setPageState({ sig: filterSig, page: Math.max(0, page - 1) })
+                        }
+                        disabled={page === 0}
+                        aria-label={t["screens.previousPage"]}
+                        data-testid="button-bank-prev-page"
+                      >
+                        <ChevronLeft className="rtl:-scale-x-100" aria-hidden />
+                      </Button>
+                      <span className="tabular-nums text-foreground">
+                        {page + 1} / {pageCount}
+                      </span>
+                      <Button
+                        variant="outline"
+                        size="icon-sm"
+                        onClick={() =>
+                          setPageState({ sig: filterSig, page: Math.min(pageCount - 1, page + 1) })
+                        }
+                        disabled={page >= pageCount - 1}
+                        aria-label={t["screens.nextPage"]}
+                        data-testid="button-bank-next-page"
+                      >
+                        <ChevronRight className="rtl:-scale-x-100" aria-hidden />
+                      </Button>
+                    </div>
+                  </>
+                ) : undefined
+              }
               empty={
                 // X5 (J1 L6): lines exist but every one is reconciled (and hidden) — say so.
                 searchEmptiedView
@@ -1123,7 +1247,7 @@ function CompanyBankReconciliation({ company }: { company: ReturnType<typeof use
                       action: {
                         label: t["banking.clearSearch"],
                         variant: "outline",
-                        onClick: () => setSearchQuery(""),
+                        onClick: () => updateSearch(""),
                       },
                       testId: "empty-state-bank-search",
                     }
@@ -1674,7 +1798,6 @@ function CompanyBankReconciliation({ company }: { company: ReturnType<typeof use
                   ?.find((c) => c.id === companyId)
                   ?.baseCurrency?.toUpperCase() || "AED"
               }
-              transactions={transactions ?? []}
               onDone={() => {
                 setMatchDialogOpen(false);
                 setSelectedTransaction(null);
@@ -2044,7 +2167,7 @@ function CompanyBankReconciliation({ company }: { company: ReturnType<typeof use
                 : t["banking.report.descriptionAll"]}
             </DialogDescription>
           </DialogHeader>
-          {reportData ? (
+          {reportData?.summary && reportData.amounts ? (
             <div className="space-y-4">
               {/* A paused or failed refresh keeps the last loaded totals, with a notice. */}
               {reportPaused ? (
@@ -2241,7 +2364,6 @@ function BankLineActions({
   companyId,
   transaction,
   bankAccounts,
-  transactions,
   canSubmit,
   isRowBusy,
   canUseCounterpart,
@@ -2255,7 +2377,6 @@ function BankLineActions({
   isRowBusy: (id: string) => boolean;
   canUseCounterpart: (id: string) => boolean;
   bankAccounts: BankAccount[];
-  transactions: BankTransaction[];
   onDone: () => void;
 }) {
   const { t, locale } = useTranslation();
@@ -2279,7 +2400,8 @@ function BankLineActions({
     { id: "", amount: "" },
   ]);
   const [otherAccount, setOtherAccount] = useState("");
-  const [counterpart, setCounterpart] = useState("none");
+  // The chosen counterpart belongs to the account and window it was picked under (T-780).
+  const [counterpartChoice, setCounterpartChoice] = useState({ sig: "", id: "none" });
   const [otherAmount, setOtherAmount] = useState("");
   const [reason, setReason] = useState("");
 
@@ -2309,7 +2431,59 @@ function BankLineActions({
   const otherCurrency = (
     bankAccounts.find((a) => a.id === otherAccount)?.currency || baseCurrency
   ).toUpperCase();
-  const counterparts = transactions.filter(
+  // T-732: the candidates come from a targeted query (the other account's open lines on the
+  // opposite side, with the exact amount in the same currency), not from a loaded full list.
+  const counterpartDirection = transaction.amount > 0 ? "debit" : "credit";
+  const counterpartAmount = otherCurrency !== lineCurrency ? "" : fromFils(bankFils);
+  // Across currencies there is no exact amount to narrow by, so the search is limited to a
+  // window around the line's date (and the picker says when more lines exist than it shows).
+  const crossCurrency = otherCurrency !== lineCurrency;
+  // "Show all dates" drops the window; the page count belongs to the account and window chosen.
+  const [allDates, setAllDates] = useState(false);
+  const [cpPaging, setCpPaging] = useState({ sig: "", pages: 1 });
+  const cpSig = `${otherAccount}|${allDates}`;
+  const cpPages = cpPaging.sig === cpSig ? cpPaging.pages : 1;
+  const counterpart = counterpartChoice.sig === cpSig ? counterpartChoice.id : "none";
+  const setCounterpart = (id: string) => setCounterpartChoice({ sig: cpSig, id });
+  const cpWindow =
+    crossCurrency && !allDates ? counterpartWindow(transaction.transactionDate) : undefined;
+  const counterpartQueries = useQueries({
+    queries: Array.from({ length: cpPages }, (_, i) => ({
+      queryKey: counterpartsKey(
+        companyId,
+        otherAccount,
+        counterpartDirection,
+        counterpartAmount,
+        cpWindow,
+        i * COUNTERPART_LIMIT
+      ),
+      queryFn: ({ signal }: { signal?: AbortSignal }) =>
+        fetchBankLines<BankTransaction>(
+          counterpartsUrl(
+            companyId,
+            otherAccount,
+            counterpartDirection,
+            counterpartAmount,
+            cpWindow,
+            i * COUNTERPART_LIMIT
+          ),
+          signal
+        ),
+      enabled: mode === "transfer" && !!otherAccount,
+    })),
+  });
+  // Pages can overlap when lines change between reads: list each line once.
+  const counterpartRows = [
+    ...new Map(
+      counterpartQueries.flatMap((q) => q.data?.rows ?? []).map((r) => [r.id, r])
+    ).values(),
+  ];
+  const cpFetching = counterpartQueries.some((q) => q.isFetching);
+  const counterpartTotal = counterpartQueries[0]?.data?.total ?? 0;
+  const counterpartPage = counterpartQueries[0]?.data
+    ? { rows: counterpartRows, total: counterpartTotal }
+    : undefined;
+  const counterparts = (counterpartPage?.rows ?? NO_ROWS).filter(
     (x) =>
       x.bankStatementAccountId === otherAccount &&
       !x.isReconciled &&
@@ -2591,6 +2765,46 @@ function BankLineActions({
                 ))}
               </SelectContent>
             </Select>
+            {cpWindow && (
+              <p
+                className="mt-1 text-caption text-muted-foreground"
+                data-testid="counterparts-range"
+              >
+                {formatMessage(t["banking.line.counterpartRange"], {
+                  from: cpWindow.from,
+                  to: cpWindow.to,
+                })}{" "}
+                <button
+                  type="button"
+                  className="underline"
+                  data-testid="counterparts-all-dates"
+                  onClick={() => setAllDates(true)}
+                >
+                  {t["banking.line.counterpartAllDates"]}
+                </button>
+              </p>
+            )}
+            {counterpartPage && counterpartPage.total > counterpartPage.rows.length && (
+              <p
+                className="mt-1 text-caption text-muted-foreground"
+                data-testid="counterparts-truncated"
+              >
+                {formatMessage(t["screens.showingRange"], {
+                  from: 1,
+                  to: counterpartPage.rows.length,
+                  total: counterpartPage.total,
+                })}{" "}
+                <button
+                  type="button"
+                  className="underline"
+                  data-testid="counterparts-load-more"
+                  disabled={cpFetching}
+                  onClick={() => setCpPaging({ sig: cpSig, pages: cpPages + 1 })}
+                >
+                  {t["banking.line.counterpartLoadMore"]}
+                </button>
+              </p>
+            )}
           </div>
           {needsOtherAmount && (
             <TransferOtherAmount

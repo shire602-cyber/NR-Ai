@@ -121,6 +121,8 @@ export interface EInvoiceStatusView {
     provider: string | null;
     /** E2: the provider's brand name ("A-Cube"). */
     providerDisplayName?: string | null;
+    /** T-746: the link / release exits apply to this document's provider. */
+    operatorRecoveryAvailable?: boolean;
     environment: string | null;
     connected: boolean;
     block: TransmissionBlock;
@@ -400,6 +402,11 @@ const KNOWN_ERRORS = new Set([
   "TRANSPORT_ERROR",
   "PROVIDER_AUTH",
   "PROVIDER_ENDPOINT",
+  "PROVIDER_THROTTLED",
+  "PROVIDER_CONFLICT",
+  "PROVIDER_DOCUMENT_NOT_FOUND",
+  "EINVOICE_PROVIDER_DOC_MISSING",
+  "EINVOICE_RELEASED_FOR_RESEND",
   "EINVOICE_REPORT_FAILED",
   "EINVOICE_NEW_DOCUMENT_REQUIRED",
 ]);

@@ -58,6 +58,12 @@ import {
   AlertCircle,
 } from "lucide-react";
 import { parseCalendarDate } from "@/lib/format-date";
+import { uploadVaultDocument } from "@/lib/vaultUpload";
+import {
+  openVaultFile,
+  VaultPopupBlockedError,
+  VaultUnsupportedReferenceError,
+} from "@/lib/vaultFile";
 
 interface TaxReturn {
   id: string;
@@ -127,10 +133,22 @@ export default function TaxReturnArchive() {
   });
 
   const addMutation = useMutation({
-    mutationFn: async (data: typeof newReturn & { fileName?: string }) => {
+    mutationFn: async (data: typeof newReturn & { file?: File | null }) => {
+      const { file, ...fields } = data;
+      // Upload the PDF first and archive the reference the server returns (never a made-up path).
+      const uploaded =
+        file && companyId
+          ? await uploadVaultDocument({
+              companyId,
+              file,
+              category: "tax_certificate",
+              fallbackError: t["pageLabels.uploadFailedRetry"],
+            })
+          : null;
       return apiRequest("POST", `/api/companies/${companyId}/tax-returns-archive`, {
-        ...data,
-        fileUrl: data.fileName ? `/uploads/${data.fileName}` : null,
+        ...fields,
+        fileUrl: uploaded?.fileUrl ?? null,
+        fileName: uploaded?.fileName ?? null,
       });
     },
     onSuccess: async () => {
@@ -154,6 +172,21 @@ export default function TaxReturnArchive() {
       });
     },
   });
+
+  const openArchiveFile = (file: { fileUrl: string; fileName: string }, download: boolean) => {
+    openVaultFile(file, download).catch((error: unknown) => {
+      toast({
+        variant: "destructive",
+        title: t["documentVault.openFailedTitle"],
+        description:
+          error instanceof VaultUnsupportedReferenceError
+            ? t["documentVault.unsupportedFileBody"]
+            : error instanceof VaultPopupBlockedError
+              ? t["documentVault.popupBlockedBody"]
+              : t["documentVault.openFailedBody"],
+      });
+    });
+  };
 
   const resetForm = () => {
     setNewReturn({
@@ -190,7 +223,7 @@ export default function TaxReturnArchive() {
     try {
       await addMutation.mutateAsync({
         ...newReturn,
-        fileName: selectedFile?.name,
+        file: selectedFile,
       });
     } finally {
       setIsSubmitting(false);
@@ -505,7 +538,15 @@ export default function TaxReturnArchive() {
                                   <Button
                                     size="icon"
                                     variant="ghost"
-                                    onClick={() => window.open(ret.fileUrl!, "_blank")}
+                                    onClick={() =>
+                                      openArchiveFile(
+                                        {
+                                          fileUrl: ret.fileUrl!,
+                                          fileName: ret.fileName || "tax-return.pdf",
+                                        },
+                                        false
+                                      )
+                                    }
                                     aria-label={t["compliance.taxArchiveViewFile"]}
                                     data-testid={`button-view-${ret.id}`}
                                   >
@@ -514,12 +555,15 @@ export default function TaxReturnArchive() {
                                   <Button
                                     size="icon"
                                     variant="ghost"
-                                    onClick={() => {
-                                      const link = document.createElement("a");
-                                      link.href = ret.fileUrl!;
-                                      link.download = ret.fileName || "tax-return.pdf";
-                                      link.click();
-                                    }}
+                                    onClick={() =>
+                                      openArchiveFile(
+                                        {
+                                          fileUrl: ret.fileUrl!,
+                                          fileName: ret.fileName || "tax-return.pdf",
+                                        },
+                                        true
+                                      )
+                                    }
                                     aria-label={t["compliance.taxArchiveDownloadFile"]}
                                     data-testid={`button-download-${ret.id}`}
                                   >

@@ -1019,5 +1019,15 @@
   "reportCenter.deliveryNeedsCompanyRetry": "اختر شركة قبل إعادة محاولة التسليم.",
   "reportCenter.deliverySettingsSavedToast": "تم حفظ إعدادات تسليم التقارير",
   "reportCenter.deliveryHandoffGapsQueueAgain": "{title} فيه ثغرات مراجعة في تسليم المحاسب. اضغط على الإضافة إلى الطابور مرة أخرى للإرسال مع الإقرار بهذه الثغرات.",
-  "reportCenter.expenseClaimsOwnScopeNotice": "تظهر مطالباتك فقط."
+  "reportCenter.expenseClaimsOwnScopeNotice": "تظهر مطالباتك فقط.",
+  "reportCenter.bsAsOf.label": "كما في",
+  "reportCenter.bsAsOf.presetsAria": "تاريخ الميزانية العمومية",
+  "reportCenter.bsAsOf.today": "اليوم",
+  "reportCenter.bsAsOf.endOfLastMonth": "نهاية الشهر الماضي",
+  "reportCenter.bsAsOf.endOfLastQuarter": "نهاية الربع الماضي",
+  "reportCenter.bsAsOf.endOfLastYear": "نهاية السنة الماضية",
+  "reportCenter.bsAsOf.pickDate": "اختر تاريخًا",
+  "reportCenter.bsAsOf.heading": "كما في {date}",
+  "reportCenter.bsAsOf.equityNote": "تشمل حقوق الملكية أرباح السنة الحالية من بداية السنة المالية حتى هذا التاريخ.",
+  "reportCenter.bsAsOf.priorYearEndColumn": "نهاية السنة السابقة ({date})"
 }

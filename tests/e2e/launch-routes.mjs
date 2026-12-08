@@ -180,6 +180,7 @@ export const FIRM_ROUTES = [
   "/firm/email-intake",
   "/firm/analytics",
   "/firm/pipeline",
+  "/firm/einvoicing-appointments",
 ];
 
 /**

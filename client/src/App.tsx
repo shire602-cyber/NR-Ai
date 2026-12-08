@@ -81,6 +81,7 @@ const FirmAnalytics = lazyWithReload(() => import("@/pages/firm/FirmAnalytics"))
 const LeadPipeline = lazyWithReload(() => import("@/pages/firm/LeadPipeline"));
 const ValueOps = lazyWithReload(() => import("@/pages/firm/ValueOps"));
 const PracticeWorkspace = lazyWithReload(() => import("@/pages/firm/PracticeWorkspace"));
+const EInvoicingAppointments = lazyWithReload(() => import("@/pages/firm/EInvoicingAppointments"));
 const FirmCommandCenter = lazyWithReload(() => import("@/pages/FirmCommandCenter"));
 
 // Core accounting
@@ -922,6 +923,11 @@ function Router() {
             <Route path="/firm/analytics">
               <FirmRoute>
                 <FirmAnalytics />
+              </FirmRoute>
+            </Route>
+            <Route path="/firm/einvoicing-appointments">
+              <FirmRoute>
+                <EInvoicingAppointments />
               </FirmRoute>
             </Route>
             <Route path="/firm/pipeline">

@@ -76,15 +76,58 @@ const report = {
   },
 };
 
-const TRANSACTIONS_KEY = ["/api/companies", "c-1", "bank-statements", "transactions"];
+// T-732: the page reads one filtered page of lines; its cache key carries the filters.
+const PAGE_PREFIX = ["/api/companies", "c-1", "bank-statements", "transactions", "page"];
+const PAGE_KEY = (all = false) => [
+  "/api/companies",
+  "c-1",
+  "bank-statements",
+  "transactions",
+  "page",
+  "all",
+  all ? "all" : "open",
+  "",
+  0,
+];
+type PageData = { rows: Array<Record<string, unknown>>; total: number };
 const REPORT_KEY = ["/api/companies", "c-1", "bank-statements", "report", "all"];
 
 // Per-test fixtures read by the fetch stub.
 let transactions: Array<Record<string, unknown>>;
 let bankAccounts: Array<Record<string, unknown>>;
 let suggestionsReply: () => Response;
-let transactionsReply: (init?: RequestInit) => Response | Promise<Response>;
-let reportReply: (init?: RequestInit) => Response | Promise<Response>;
+let transactionsReply: (init?: RequestInit, url?: string) => Response | Promise<Response>;
+let reportReply: (init?: RequestInit, url?: string) => Response | Promise<Response>;
+
+/** Emulates the server's filters (account, reconciled, text or exact amount) and paging. */
+function serveTransactions(url = ""): Response {
+  const q = new URL(url, "http://localhost").searchParams;
+  const search = (q.get("search") ?? "").toLowerCase();
+  const rows = transactions.filter((tx) => {
+    if (q.get("bankAccountId") && tx.bankStatementAccountId !== q.get("bankAccountId"))
+      return false;
+    if (q.get("reconciled") === "false" && tx.isReconciled) return false;
+    if (q.get("reconciled") === "true" && !tx.isReconciled) return false;
+    if (q.get("direction") === "credit" && Number(tx.amount) <= 0) return false;
+    if (q.get("direction") === "debit" && Number(tx.amount) >= 0) return false;
+    if (q.get("absAmount") && Math.abs(Number(tx.amount)) !== Number(q.get("absAmount")))
+      return false;
+    if (!search) return true;
+    return (
+      String(tx.description).toLowerCase().includes(search) ||
+      String(tx.reference ?? "")
+        .toLowerCase()
+        .includes(search) ||
+      String(Math.abs(Number(tx.amount))) === search
+    );
+  });
+  const offset = Number(q.get("offset") ?? 0);
+  const limit = q.get("limit") ? Number(q.get("limit")) : rows.length;
+  return new Response(JSON.stringify(rows.slice(offset, offset + limit)), {
+    status: 200,
+    headers: { "content-type": "application/json", "X-Total-Count": String(rows.length) },
+  });
+}
 let matchReply: () => Response | Promise<Response>;
 let scanMatches: Array<Record<string, unknown>>;
 
@@ -105,7 +148,7 @@ beforeEach(() => {
   transactions = [{ ...baseTx, id: "t-1" }];
   bankAccounts = [];
   suggestionsReply = () => json([]);
-  transactionsReply = () => json(transactions);
+  transactionsReply = (_init, url) => serveTransactions(url);
   reportReply = () => json(report);
   matchReply = () => json({});
   scanMatches = [];
@@ -115,8 +158,8 @@ beforeEach(() => {
       const url = String(input);
       if (url.includes("/api/csrf-token")) return json({ csrfToken: "x" });
       if (/\/api\/companies$/.test(url)) return json([{ id: "c-1", name: "Oasis" }]);
-      if (url.endsWith("/bank-statements/transactions")) return transactionsReply(init);
-      if (url.includes("/bank-statements/report?")) return reportReply(init);
+      if (url.includes("/bank-statements/transactions?")) return transactionsReply(init, url);
+      if (url.includes("/bank-statements/report?")) return reportReply(init, url);
       if (url.endsWith("/match")) return matchReply();
       if (url.endsWith("/auto-reconcile/apply")) return json({ message: "applied" });
       if (url.endsWith("/auto-reconcile"))
@@ -198,6 +241,9 @@ async function search(value: string) {
     setter.call(input, value);
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
+  // The typed search reaches the server after a short pause (clearing applies at once).
+  if (value.trim() !== "") await act(async () => new Promise((r) => setTimeout(r, 400)));
+  await flush(4);
 }
 
 const byTestId = (id: string) => document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
@@ -287,6 +333,21 @@ describe("bank reconciliation search no-match state", () => {
       { id: "a-2", nameEn: "Savings", bankName: "FAB", currency: "AED", isActive: true },
     ];
     transactions = [{ ...baseTx, id: "t-1", bankStatementAccountId: "a-2" }];
+    // The report (header counts) is per account: Operating has no lines at all.
+    reportReply = (_init, url) =>
+      json(
+        url?.includes("bankAccountId=a-1")
+          ? {
+              summary: {
+                ...report.summary,
+                totalTransactions: 0,
+                reconciledCount: 0,
+                unreconciledCount: 0,
+              },
+              amounts: report.amounts,
+            }
+          : report
+      );
     await mountPage("en");
     await selectAccount("Operating");
     await search("zzz-nothing");
@@ -296,6 +357,16 @@ describe("bank reconciliation search no-match state", () => {
 
   it("keeps the all-reconciled state when only hidden reconciled rows remain, even while searching", async () => {
     transactions = [{ ...baseTx, id: "t-1", isReconciled: true, matchStatus: "matched" }];
+    reportReply = () =>
+      json({
+        summary: {
+          ...report.summary,
+          totalTransactions: 1,
+          reconciledCount: 1,
+          unreconciledCount: 0,
+        },
+        amounts: report.amounts,
+      });
     await mountPage("en");
     expect(byTestId("empty-state-all-reconciled")).not.toBeNull();
     await search("zzz-nothing");
@@ -539,7 +610,7 @@ describe("bank reconciliation match and unmatch cache writes", () => {
       return new Promise<Response>(() => {});
     };
     await act(async () => {
-      void client.refetchQueries({ queryKey: TRANSACTIONS_KEY, exact: true });
+      void client.refetchQueries({ queryKey: PAGE_PREFIX, type: "active" });
     });
     await flush(4);
     expect(signal.aborted).toBe(false);
@@ -559,6 +630,9 @@ describe("bank reconciliation match and unmatch cache writes", () => {
   }
 
   type Rows = Array<Record<string, unknown>>;
+  type Client = Awaited<ReturnType<typeof mountPage>>;
+  const cachedRows = (client: Client, all = false) =>
+    client.getQueryData<PageData>(PAGE_KEY(all))?.rows as Rows;
   const reconciled = {
     ...baseTx,
     id: "t-1",
@@ -570,8 +644,11 @@ describe("bank reconciliation match and unmatch cache writes", () => {
     matchedJournalEntryId: "je-1",
     matchConfidence: 1,
   };
-  const showReconciledRows = async () =>
-    act(async () => document.getElementById("show-reconciled")!.click());
+  const showReconciledRows = async () => {
+    await act(async () => document.getElementById("show-reconciled")!.click());
+    // The toggle is a server filter now: wait for the page it asks for.
+    await flush(4);
+  };
 
   for (const [name, row, label, expected] of [
     [
@@ -608,13 +685,14 @@ describe("bank reconciliation match and unmatch cache writes", () => {
       const client = await mountPage("en");
       if (row.isReconciled) await showReconciledRows();
       const { translateNow } = await import("../../client/src/lib/i18n");
-      const before = client.getQueryData<Rows>(TRANSACTIONS_KEY)!;
+      const all = !!row.isReconciled;
+      const before = client.getQueryData<PageData>(PAGE_KEY(all))!;
       const original = structuredClone(before);
       const write = await startWrite(client, () => mobileButton(translateNow(label)).click());
 
       expect(write.signal.aborted).toBe(true);
-      const optimistic = client.getQueryData<Rows>(TRANSACTIONS_KEY)!;
-      expect(optimistic[0]).toEqual({ ...row, ...expected });
+      const optimistic = client.getQueryData<PageData>(PAGE_KEY(all))!;
+      expect(optimistic.rows[0]).toEqual({ ...row, ...expected });
       expect(optimistic).not.toBe(before);
       expect(before).toEqual(original);
       expect(client.getQueryState(PREFIX)).toBeUndefined();
@@ -626,7 +704,7 @@ describe("bank reconciliation match and unmatch cache writes", () => {
       }
 
       await write.fail();
-      expect(client.getQueryData(TRANSACTIONS_KEY)).toEqual(original);
+      expect(client.getQueryData(PAGE_KEY(all))).toEqual(original);
       expect(mobileButton(translateNow(label))).toBeDefined();
     }, 60_000);
   }
@@ -647,7 +725,7 @@ describe("bank reconciliation match and unmatch cache writes", () => {
 
     await act(async () => responders[0]!(json({ message: "nope" }, 409)));
     await flush();
-    const rows = client.getQueryData<Rows>(TRANSACTIONS_KEY)!;
+    const rows = cachedRows(client, true);
     expect(rows[0]).toEqual(suggested);
     expect(rows[1]).toMatchObject({
       matchStatus: "unmatched",
@@ -696,7 +774,8 @@ describe("bank reconciliation match and unmatch cache writes", () => {
         },
       };
       expect(listReads).toBe(0);
-      expect(reportReads).toBe(1);
+      // The header already loaded the report at mount, so opening the dialog reads no new copy.
+      expect(reportReads).toBe(0);
       expect(dialogText()).toContain("1,234");
       expect(client.getQueryState(suggestionsKey)!.isInvalidated).toBe(false);
 
@@ -706,7 +785,7 @@ describe("bank reconciliation match and unmatch cache writes", () => {
       });
       await flush();
       expect(listReads).toBe(1);
-      expect(reportReads).toBe(2);
+      expect(reportReads).toBe(1);
       expect(dialogText()).toContain("5,678");
       expect(dialogText()).not.toContain("1,234");
       expect(client.getQueryState(suggestionsKey)!.isInvalidated).toBe(true);
@@ -719,7 +798,7 @@ describe("bank reconciliation match and unmatch cache writes", () => {
     await openMatchDialog();
     // The mounted list refetches on its next render; hold that so the cache stays empty.
     transactionsReply = () => new Promise<Response>(() => {});
-    client.removeQueries({ queryKey: TRANSACTIONS_KEY, exact: true });
+    client.removeQueries({ queryKey: PAGE_PREFIX });
     let respond!: (response: Response) => void;
     matchReply = () => new Promise<Response>((resolve) => (respond = resolve));
     const matchButton = document.querySelector<HTMLButtonElement>(
@@ -727,7 +806,7 @@ describe("bank reconciliation match and unmatch cache writes", () => {
     )!;
     await act(async () => matchButton.click());
     await flush();
-    expect(client.getQueryData(TRANSACTIONS_KEY)).toBeUndefined();
+    expect(client.getQueryData(PAGE_KEY())).toBeUndefined();
     expect(client.getQueryData(PREFIX)).toBeUndefined();
 
     await act(async () => respond(json({})));
@@ -782,7 +861,7 @@ describe("bank reconciliation match and unmatch cache writes", () => {
 
     await act(async () => respond(json({ message: "nope" }, 409)));
     await flush();
-    expect(client.getQueryData<Rows>(TRANSACTIONS_KEY)![0]).toEqual(reconciled);
+    expect(cachedRows(client, true)[0]).toEqual(reconciled);
     expect(byTestId("button-match-t-1")).toBeNull();
     expect(byTestId("mobile-button-match-t-1")).toBeNull();
     expect(document.querySelector('[role="dialog"]')).toBeNull();
@@ -802,6 +881,8 @@ describe("bank reconciliation match and unmatch cache writes", () => {
       description: "INCOMING TRANSFER",
     };
     transactions = [line, other];
+    // The counterpart list: the other account's open credits of the same amount (42.00 AED).
+    const CP_KEY = [...PAGE_PREFIX.slice(0, 4), "cp", "a-2", "credit", "42.00"];
     const client = await mountPage("en");
     await showReconciledRows();
     const { translateNow } = await import("../../client/src/lib/i18n");
@@ -833,11 +914,10 @@ describe("bank reconciliation match and unmatch cache writes", () => {
     await pickOption(select(1), other.description);
 
     // It turns out to be reconciled, then its Unmatch is held (the row sits behind the dialog).
+    const nowReconciled = { ...reconciled, ...other, isReconciled: true };
     await act(async () => {
-      client.setQueryData(TRANSACTIONS_KEY, [
-        line,
-        { ...reconciled, ...other, isReconciled: true },
-      ]);
+      client.setQueryData(PAGE_KEY(true), { rows: [line, nowReconciled], total: 2 });
+      client.setQueryData(CP_KEY, { rows: [nowReconciled], total: 1 });
     });
     await flush(4);
     let respond!: (response: Response) => void;
@@ -845,7 +925,8 @@ describe("bank reconciliation match and unmatch cache writes", () => {
     await act(async () => mobileButton(translateNow("pageLabels.unmatch")).click());
     await flush();
     expect(writes()).toEqual(["DELETE /t-2/match"]);
-    expect(client.getQueryData<Rows>(TRANSACTIONS_KEY)![1]).toMatchObject({
+    expect(cachedRows(client, true)[1]).toMatchObject({ id: "t-2", isReconciled: false });
+    expect(client.getQueryData<PageData>(CP_KEY)!.rows[0]).toMatchObject({
       id: "t-2",
       isReconciled: false,
     });
@@ -893,7 +974,7 @@ describe("bank reconciliation match and unmatch cache writes", () => {
 
     await act(async () => respond(json({ message: "nope" }, 409)));
     await flush();
-    expect(client.getQueryData<Rows>(TRANSACTIONS_KEY)![0]).toMatchObject({
+    expect(cachedRows(client)[0]).toMatchObject({
       isReconciled: false,
       matchStatus: "unmatched",
     });
@@ -996,7 +1077,7 @@ describe("bank reconciliation match and unmatch cache writes", () => {
         await flush();
       }
       expect(responders).toHaveLength(2);
-      const optimistic = structuredClone(client.getQueryData<Rows>(TRANSACTIONS_KEY)!);
+      const optimistic = structuredClone(cachedRows(client, true));
       expect(optimistic[failed]).not.toEqual(originals[failed]);
 
       // A read that starts while both writes are pending. The transport ignores the signal.
@@ -1009,14 +1090,14 @@ describe("bank reconciliation match and unmatch cache writes", () => {
         return new Promise<Response>((resolve) => (late = resolve));
       };
       await act(async () => {
-        void client.refetchQueries({ queryKey: TRANSACTIONS_KEY, exact: true });
+        void client.refetchQueries({ queryKey: PAGE_KEY(true), exact: true });
       });
       await flush(4);
       expect(reads).toBe(1);
       expect(signal.aborted).toBe(false);
       let rowAtAbort: unknown;
       signal.addEventListener("abort", () => {
-        rowAtAbort = client.getQueryData<Rows>(TRANSACTIONS_KEY)![failed];
+        rowAtAbort = cachedRows(client, true)[failed];
       });
 
       await act(async () => responders[failed]!(json({ message: "nope" }, 409)));
@@ -1025,11 +1106,11 @@ describe("bank reconciliation match and unmatch cache writes", () => {
       expect(signal.aborted).toBe(true);
       expect(rowAtAbort).toEqual(optimistic[failed]);
       const rolledBack = optimistic.map((r, i) => (i === failed ? originals[i] : r));
-      expect(client.getQueryData(TRANSACTIONS_KEY)).toEqual(rolledBack);
+      expect(cachedRows(client, true)).toEqual(rolledBack);
 
       await act(async () => late(json(optimistic)));
       await flush();
-      expect(client.getQueryData(TRANSACTIONS_KEY)).toEqual(rolledBack);
+      expect(cachedRows(client, true)).toEqual(rolledBack);
       // The other write is still pending, so no refresh has run to paper over a bad value.
       expect(client.isMutating()).toBe(1);
       expect(reads).toBe(1);
@@ -1182,8 +1263,12 @@ describe("bank reconciliation report dialog states", () => {
   }, 60_000);
 
   it("shows a paused first load, with offline wording only when known offline", async () => {
-    await mountPage("en");
-    await act(async () => onlineManager.setOnline(false));
+    // The header loads the report with the page, so go offline before it mounts.
+    await mountPage("en", (client) => {
+      client.setQueryData(["/api/companies"], [{ id: "c-1", name: "Oasis" }]);
+      client.setQueryData(["/api/companies", "c-1", "bank-accounts"], []);
+      onlineManager.setOnline(false);
+    });
     await openReport();
     expect(byTestId("report-paused")).not.toBeNull();
     expect(byTestId("report-offline")).not.toBeNull();

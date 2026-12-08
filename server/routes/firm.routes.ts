@@ -4,6 +4,7 @@ import { authMiddleware } from "../middleware/auth";
 import { createLogger } from "../config/logger";
 import { registerFirmWorkflowJobs } from "../services/firm/workflow.service";
 import { requireFirmAccess, requireFirmPermission } from "../middleware/rbac";
+import { FIRM_UI_PERMISSIONS } from "../../shared/access";
 import { strictBody } from "../http/strict-body";
 import {
   assignStaffSchema,
@@ -23,6 +24,7 @@ import {
   handlePostFirmClientsImport,
 } from "./firm/clients";
 import { handleGetFirmBookkeeperDashboard } from "./firm/bookkeeper-dashboard";
+import { handleGetFirmEInvoiceAppointments } from "./firm/einvoice-appointments";
 import {
   handleGetFirmHealth,
   handleGetFirmHealthDeadlines,
@@ -127,6 +129,14 @@ export function registerFirmRoutes(app: Express): void {
   // Top-level summary cards for the firm dashboard: total clients, VAT
   // returns due in next 30 days, total overdue receivables, attention count.
   router.get("/firm/overview", asyncHandler(handleGetFirmOverview));
+
+  // ─── GET /api/firm/einvoicing/appointments ─────────────────────────────────
+  // E-invoicing appointment stage per client (EmaraTax appointment tracker). Read-only.
+  router.get(
+    "/firm/einvoicing/appointments",
+    requireFirmPermission(FIRM_UI_PERMISSIONS.viewEInvoiceAppointments),
+    asyncHandler(handleGetFirmEInvoiceAppointments)
+  );
 
   app.use("/api", router);
   logger.info("Firm routes registered at /api/firm/*");

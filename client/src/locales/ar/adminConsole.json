@@ -191,6 +191,8 @@
   "activityLog.action.invoice.delete": "حُذفت الفاتورة",
   "activityLog.action.invoice.einvoice_cancel": "أُلغيت الفاتورة الإلكترونية",
   "activityLog.action.invoice.einvoice_environment_verified": "تم التحقق من بيئة مزوّد الفوترة الإلكترونية",
+  "activityLog.action.invoice.einvoice_linked": "ربط الفاتورة الإلكترونية بمستند المزود",
+  "activityLog.action.invoice.einvoice_released_for_resend": "تحرير الفاتورة الإلكترونية لإعادة الإرسال",
   "activityLog.action.invoice.einvoice_refusal_verified": "تم التحقق من رفض الفاتورة الإلكترونية الأصلية عند التحقق من صحتها",
   "activityLog.action.invoice.einvoice_resubmit": "أُعيد تقديم الفاتورة الإلكترونية",
   "activityLog.action.firm.handoff_requested": "أُرسل طلب إلى مكتب المحاسبة",
@@ -370,6 +372,7 @@
   "activityLog.action.customer_credit.refund": "رد رصيد عميل",
   "activityLog.action.debit_note.create": "إنشاء إشعار مدين",
   "activityLog.action.debit_note.void": "إبطال إشعار مدين",
+  "activityLog.action.debit_note.zero_recoverable_vat": "تصفير ضريبة المدخلات القابلة للاسترداد في إشعار مدين",
   "activityLog.action.deny": "تم الرفض",
   "activityLog.action.email_intake.chase_gaps": "متابعة فجوات استلام البريد",
   "activityLog.action.email_intake.task_create": "إنشاء مهمة من استلام البريد",
@@ -898,5 +901,6 @@
   "activityLog.entity.report_delivery_run": "تشغيل تسليم التقرير",
   "activityLog.action.firm_time_entry_rate": "تغيير سعر الفوترة لسجل الوقت",
   "activityLog.action.firm_time_entry_write_off": "شطب سجل الوقت",
-  "activityLog.entity.firm_time_entry": "سجل الوقت"
+  "activityLog.entity.firm_time_entry": "سجل الوقت",
+  "activityLog.action.payment_link.review_resolved": "تمت مراجعة دفعة من بوابة الدفع"
 }

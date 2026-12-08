@@ -315,12 +315,23 @@ describe("[E3][J1-r3] bank reconciliation summary after Find matches", () => {
       totalUnreconciled: 4,
     });
     await render("BankReconciliation", {
-      [`${C}/bank-statements/transactions`]: [
+      [`${C}/bank-statements/transactions?limit=50&offset=0&reconciled=false`]: [
         tx("t1", 100),
         tx("t2", 200),
         tx("t3", 300),
         tx("t4", 5),
       ],
+      // The summary tiles come from the report aggregate (T-732), not from the loaded rows.
+      [`${C}/bank-statements/report?`]: {
+        summary: {
+          totalTransactions: 4,
+          reconciledCount: 0,
+          unreconciledCount: 4,
+          suggestedCount: 0,
+          reconciledPct: 0,
+        },
+        amounts: { netAmount: 605 },
+      },
     });
     expect(text()).toMatch(/0 with a suggested match/);
     await click(byTestId("button-auto-reconcile"));

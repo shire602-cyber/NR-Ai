@@ -613,5 +613,16 @@
   "invoices.buyerFields.name": "name",
   "invoices.buyerFields.address": "address",
   "invoices.buyerFields.trn": "TRN",
-  "invoices.checks.sellerAddressMissing": "Your company has no address, so the invoice PDF will show no supplier address. Add it in Company profile."
+  "invoices.checks.sellerAddressMissing": "Your company has no address, so the invoice PDF will show no supplier address. Add it in Company profile.",
+  "invoices.paymentsNeedingReview.title": "Payments needing review",
+  "invoices.paymentsNeedingReview.hint": "Each of these was paid at the gateway, and the money was captured. The receipt had already been recorded in Muhasib and then reversed, so the payment was not recorded again. Record it again or refund the customer at the gateway, then mark it reviewed.",
+  "invoices.paymentsNeedingReview.provider": "Gateway:",
+  "invoices.paymentsNeedingReview.amount": "Amount reported by the gateway:",
+  "invoices.paymentsNeedingReview.reference": "Gateway reference:",
+  "invoices.paymentsNeedingReview.markReviewed": "Mark reviewed",
+  "invoices.paymentsNeedingReview.reviewed": "Marked as reviewed.",
+  "invoices.paymentsNeedingReview.reviewFailed": "Could not mark this payment as reviewed.",
+  "invoices.paymentsNeedingReview.amountLink": "Payment link amount:",
+  "invoices.paymentsNeedingReview.showing": "Showing {shown} of {total}",
+  "invoices.paymentsNeedingReview.loadMore": "Load more"
 }

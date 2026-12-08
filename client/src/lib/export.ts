@@ -12,6 +12,7 @@ import {
   parseCalendarDate,
 } from "./format-date";
 import { formatMessage, t as catalogs, translateNow } from "./i18n";
+import { mergeBalanceSheetRows, priorSectionLines } from "./balance-sheet-comparison";
 import { currentExportLocale, localizeExportSheets } from "./export-localize";
 import { localizeServerText } from "@shared/server-copy";
 import { EXCEL_EXPORT_LIMITS, supportsExcelWorkbookSize } from "@shared/excel-export";
@@ -453,59 +454,95 @@ export function prepareCostCenterProfitabilityForExport(
   };
 }
 
-export function prepareBalanceSheetForExport(balanceSheet: any): ExportData {
+export function prepareBalanceSheetForExport(
+  balanceSheet: any,
+  options: { asOf?: string } = {}
+): ExportData {
+  const comparison = balanceSheet?.statement?.comparison;
+  const locale = currentExportLocale();
   const rows: any[] = [];
-
-  rows.push({ account: "ASSETS", code: "", amount: "" });
-  balanceSheet?.assets?.forEach((item: any) => {
-    rows.push({
-      account: exportAccountName(item),
-      code: item.accountCode || "",
-      amount: item.amount?.toFixed(2) || "0.00",
+  const row = (account: string, code: string, amount: string, priorAmount = "") => {
+    rows.push(comparison ? { account, code, amount, priorAmount } : { account, code, amount });
+  };
+  const money = (value: number | undefined | null) => value?.toFixed(2) || "0.00";
+  // Current lines plus accounts only present at the prior year end (shown as 0.00 now).
+  const section = (
+    title: string,
+    totalLabel: string,
+    items: any[] | undefined,
+    priorItems: any[] | undefined,
+    total: number | undefined,
+    priorTotal: number | undefined
+  ) => {
+    row(title, "", "");
+    mergeBalanceSheetRows(items ?? [], priorItems).forEach((line) => {
+      row(
+        exportAccountName(line.item),
+        line.item.accountCode || "",
+        money(line.amount),
+        money(line.priorAmount)
+      );
     });
-  });
-  rows.push({
-    account: "Total Assets",
-    code: "",
-    amount: balanceSheet?.totalAssets?.toFixed(2) || "0.00",
-  });
+    row(totalLabel, "", money(total), money(priorTotal));
+  };
 
-  rows.push({ account: "", code: "", amount: "" });
-  rows.push({ account: "LIABILITIES", code: "", amount: "" });
-  balanceSheet?.liabilities?.forEach((item: any) => {
-    rows.push({
-      account: exportAccountName(item),
-      code: item.accountCode || "",
-      amount: item.amount?.toFixed(2) || "0.00",
-    });
-  });
-  rows.push({
-    account: "Total Liabilities",
-    code: "",
-    amount: balanceSheet?.totalLiabilities?.toFixed(2) || "0.00",
-  });
+  if (options.asOf) {
+    row(
+      formatMessage(translateNow("reportCenter.tabs.asOf"), {
+        date: formatDate(options.asOf, locale),
+      }),
+      "",
+      ""
+    );
+    row("", "", "");
+  }
+  section(
+    "ASSETS",
+    "Total Assets",
+    balanceSheet?.assets,
+    priorSectionLines(comparison?.assets),
+    balanceSheet?.totalAssets,
+    comparison?.totalAssets
+  );
+  row("", "", "");
+  section(
+    "LIABILITIES",
+    "Total Liabilities",
+    balanceSheet?.liabilities,
+    priorSectionLines(comparison?.liabilities),
+    balanceSheet?.totalLiabilities,
+    comparison?.totalLiabilities
+  );
+  row("", "", "");
+  section(
+    "EQUITY",
+    "Total Equity",
+    balanceSheet?.equity,
+    comparison?.equity?.lines,
+    balanceSheet?.totalEquity,
+    comparison?.totalEquity
+  );
 
-  rows.push({ account: "", code: "", amount: "" });
-  rows.push({ account: "EQUITY", code: "", amount: "" });
-  balanceSheet?.equity?.forEach((item: any) => {
-    rows.push({
-      account: exportAccountName(item),
-      code: item.accountCode || "",
-      amount: item.amount?.toFixed(2) || "0.00",
-    });
-  });
-  rows.push({
-    account: "Total Equity",
-    code: "",
-    amount: balanceSheet?.totalEquity?.toFixed(2) || "0.00",
-  });
-
+  const currencyCode =
+    typeof balanceSheet?.reportCurrency === "string" ? balanceSheet.reportCurrency.trim() : "";
+  const priorColumn = comparison
+    ? [
+        {
+          header: `${formatMessage(translateNow("reportCenter.bsAsOf.priorYearEndColumn"), {
+            date: formatDate(comparison.asOf, locale),
+          })}${currencyCode ? ` (${currencyCode.toUpperCase()})` : ""}`,
+          key: "priorAmount",
+          width: 24,
+        },
+      ]
+    : [];
   return {
     sheetName: "Balance Sheet",
     columns: [
       { header: "Account", key: "account", width: 30 },
       { header: "Code", key: "code", width: 10 },
       { header: amountHeader(balanceSheet), key: "amount", width: 15 },
+      ...priorColumn,
     ],
     rows,
   };

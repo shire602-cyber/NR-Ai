@@ -80,6 +80,36 @@ export function planMonths(
   return out;
 }
 
+/**
+ * Month column -> "YYYY-MM" for a plan, from its start and end dates (a plan starting in October
+ * puts oct..dec in the start year and jan..sep in the next). Columns outside the plan are absent.
+ */
+export function planMonthKeysByColumn(
+  start: Date | string,
+  end: Date | string
+): Map<MonthColumn, string> {
+  return new Map(planMonths(iso(start), iso(end)).map((m) => [m.column, m.key]));
+}
+
+/**
+ * A budget line's fils inside a from/to range (YYYY-MM-DD or YYYY-MM, either optional), with each
+ * month column placed in its real calendar year from the plan's start and end dates.
+ */
+export function budgetLineFilsInRange(
+  line: Record<string, unknown>,
+  plan: { start_date: Date | string; end_date: Date | string },
+  range: { from?: string | null; to?: string | null } = {}
+): number {
+  const fromKey = range.from ? range.from.slice(0, 7) : null;
+  const toKey = range.to ? range.to.slice(0, 7) : null;
+  let fils = 0;
+  for (const [column, key] of planMonthKeysByColumn(plan.start_date, plan.end_date)) {
+    if ((fromKey && key < fromKey) || (toKey && key > toKey)) continue;
+    fils += Math.round(Number(line[column] ?? 0) * 100);
+  }
+  return fils;
+}
+
 const iso = (v: unknown): IsoDate => {
   if (v instanceof Date) return new Date(v.getTime() + 4 * 3600_000).toISOString().slice(0, 10);
   return String(v).slice(0, 10);

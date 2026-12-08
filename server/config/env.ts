@@ -52,7 +52,9 @@ const envSchema = z.object({
   AI_MODEL_ADVISORY: z.string().optional(), // strong model for CFO advice / forecasting
   AI_MODEL_NL: z.string().optional(), // natural-language assistant / gateway
   // Default per-company monthly metering caps (R05-26); rows in ai_usage_limits override.
-  // 0 = unlimited. Blank = default. Invalid stops boot (T-285).
+  // Cost cap precedence (T-719): row > plan aiCostCapUsdPerMonth > this value > built-in default,
+  // so AI_MONTHLY_COST_CAP_USD is the fallback for companies without a plan figure.
+  // 0 = unlimited (operator choice). Blank = default. Invalid stops boot (T-285).
   AI_MONTHLY_TOKEN_CAP: z.preprocess(
     (v) => (typeof v === "string" && v.trim() === "" ? undefined : v),
     z.coerce.number().int().min(0).default(AI_CAP_DEFAULTS.companyTokens)

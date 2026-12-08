@@ -51,6 +51,8 @@ import { failedDownloadMessage } from "@/lib/validation-messages";
 import { Money } from "@/components/ui/money";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { vatWorkpaperTiles } from "@/lib/vat-workpaper-tiles";
+import { VatWorkpaperReadOnlyNote } from "@/components/vat/VatWorkpaperReadOnlyNote";
+import { isWorkpaperReadOnly } from "@/lib/vat-workpaper-access";
 import { resolveSelectedId } from "@/lib/selection";
 import {
   defaultVatAmount,
@@ -107,6 +109,7 @@ interface VatWorkpaperDetail {
   engineBox14PayableTax?: number | null;
   box14Difference?: number | null;
   engineCompanyOnly?: boolean;
+  accessLevel?: string | null;
 }
 
 interface VatWorkpaperPanelProps {
@@ -537,6 +540,8 @@ export default function VatWorkpaperPanel({
   };
 
   const detail = detailQuery.data;
+  // T-760: a view-only client link keeps the workpaper readable; the server refuses every write.
+  const readOnly = isWorkpaperReadOnly(detail?.accessLevel);
   const rows = detail?.rows ?? [];
   const draftRows = rows.filter((row) => row.status === "draft");
   const approvedRows = rows.filter((row) => row.status === "approved");
@@ -604,6 +609,7 @@ export default function VatWorkpaperPanel({
   return (
     <Card data-testid="vat-workpaper-panel">
       <CardHeader className="pb-4">
+        <VatWorkpaperReadOnlyNote accessLevel={detail?.accessLevel} />
         <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
           <div className="space-y-1">
             <CardTitle>
@@ -617,7 +623,7 @@ export default function VatWorkpaperPanel({
             <Button
               variant="outline"
               onClick={() => pullFromBooksMutation.mutate()}
-              disabled={!selectedWorkpaperId || pullFromBooksMutation.isPending}
+              disabled={readOnly || !selectedWorkpaperId || pullFromBooksMutation.isPending}
               data-testid="button-pull-vat-workpaper-from-books"
             >
               <BookOpen className="w-4 h-4 me-2" />
@@ -639,6 +645,7 @@ export default function VatWorkpaperPanel({
                 {...generateGate}
                 onClick={() => generateReturnMutation.mutate()}
                 disabled={
+                  readOnly ||
                   "disabled" in generateGate ||
                   !selectedWorkpaperId ||
                   generateReturnMutation.isPending
@@ -714,7 +721,9 @@ export default function VatWorkpaperPanel({
           <div className="flex items-end gap-2">
             <Button
               onClick={() => createMutation.mutate()}
-              disabled={!companyId || !periodStart || !periodEnd || createMutation.isPending}
+              disabled={
+                readOnly || !companyId || !periodStart || !periodEnd || createMutation.isPending
+              }
               data-testid="button-create-vat-workpaper"
             >
               <Plus className="w-4 h-4 me-2" />
@@ -754,7 +763,7 @@ export default function VatWorkpaperPanel({
                   variant="outline"
                   className="h-7 px-2 text-xs"
                   onClick={() => approveAllMutation.mutate()}
-                  disabled={approveAllMutation.isPending}
+                  disabled={readOnly || approveAllMutation.isPending}
                   data-testid="button-approve-vat-workpaper-drafts"
                 >
                   <T k="components.vwApprove" />
@@ -965,7 +974,10 @@ export default function VatWorkpaperPanel({
                       size="sm"
                       onClick={() => addRowMutation.mutate()}
                       disabled={
-                        !selectedWorkpaperId || manualAmountsInvalid || addRowMutation.isPending
+                        readOnly ||
+                        !selectedWorkpaperId ||
+                        manualAmountsInvalid ||
+                        addRowMutation.isPending
                       }
                       data-testid="button-add-vat-workpaper-row"
                     >
@@ -1049,7 +1061,7 @@ export default function VatWorkpaperPanel({
                               variant="outline"
                               size="sm"
                               className="h-8 px-2"
-                              disabled={postRowMutation.isPending}
+                              disabled={readOnly || postRowMutation.isPending}
                               onClick={() => postRowMutation.mutate(row.id)}
                               data-testid={`button-post-vat-workpaper-row-${row.id}`}
                             >
@@ -1060,7 +1072,7 @@ export default function VatWorkpaperPanel({
                             variant="ghost"
                             size="icon"
                             className="h-8 w-8 text-destructive hover:bg-destructive/10 hover:text-destructive"
-                            disabled={deleteRowMutation.isPending}
+                            disabled={readOnly || deleteRowMutation.isPending}
                             aria-label={formatMessage(t["components.vwRemoveRowLabel"], {
                               number: row.invoiceNumber || "",
                             }).trim()}
@@ -1129,6 +1141,7 @@ export default function VatWorkpaperPanel({
               className="w-full"
               onClick={() => importRowsMutation.mutate()}
               disabled={
+                readOnly ||
                 !selectedWorkpaperId ||
                 pastePreviewRows.length === 0 ||
                 pasteBlocked ||
