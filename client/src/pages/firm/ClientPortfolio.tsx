@@ -71,7 +71,12 @@ import {
   type ClientImportRowErrorCode,
 } from "@shared/firm-client-import";
 import { useActiveCompany } from "@/components/ActiveCompanyProvider";
-import type { BookkeeperDashboard, ClientWithStats, FirmOverview } from "./portfolio/types";
+import type {
+  BookkeeperDashboard,
+  BookkeeperPriority,
+  ClientWithStats,
+  FirmOverview,
+} from "./portfolio/types";
 import {
   clientNeedsAttention,
   formatDays,
@@ -117,6 +122,24 @@ const emptyForm: AddClientFormData = {
 type PortfolioSort = "default" | "name" | "deadline" | "health";
 const PAGE_SIZE = 25;
 const PRIORITY_RANK: Record<string, number> = { critical: 3, attention: 2, on_track: 1 };
+
+const HEALTH_BADGE_BY_PRIORITY: Record<
+  BookkeeperPriority,
+  { variant: "success" | "warning" | "danger"; labelKey: string }
+> = {
+  on_track: { variant: "success", labelKey: "pages.healthy" },
+  attention: { variant: "warning", labelKey: "pages.needsAttention" },
+  critical: { variant: "danger", labelKey: "pages.critical" },
+};
+
+function ClientHealthBadge({ priority }: { priority: BookkeeperPriority }) {
+  const { variant, labelKey } = HEALTH_BADGE_BY_PRIORITY[priority];
+  return (
+    <Badge variant={variant} dot>
+      <T k={labelKey} />
+    </Badge>
+  );
+}
 
 type QuickFilter =
   | "all"
@@ -679,7 +702,7 @@ export default function ClientPortfolio() {
                     </p>
                   </div>
                   {ops ? (
-                    <PriorityBadge priority={ops.priority} />
+                    <ClientHealthBadge priority={ops.priority} />
                   ) : (
                     <StatusBadge active={client.invoiceCount > 0 || !!client.lastReceiptDate} />
                   )}
@@ -785,7 +808,7 @@ export default function ClientPortfolio() {
                     </TableCell>
                     <TableCell>
                       {ops ? (
-                        <PriorityBadge priority={ops.priority} />
+                        <ClientHealthBadge priority={ops.priority} />
                       ) : (
                         <StatusBadge active={client.invoiceCount > 0 || !!client.lastReceiptDate} />
                       )}
