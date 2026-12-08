@@ -23,6 +23,8 @@ context small: read reports and diffs, not whole files.
   per department (read-only, Sonnet). Modes: `audit`, `plan`, `review`.
 - `builder` - does one ticket in its own worktree under `C:/Users/arahm/muhasib-wt/`, opens a PR (Sonnet).
 - `reviewer` - second review for high-risk tickets only (Fable 5.2, read-only).
+- `gemini-builder` - cheap Haiku driver that has Gemini (Antigravity CLI `agy`) do the code edits for
+  low-risk tickets only, then reviews the diff, runs gates and opens the PR. See "Routing" below.
 
 ## Hard limits
 
@@ -46,6 +48,9 @@ Do these in order, then go back to waiting. Every step is quick bookkeeping exce
 
 1. **Sync.** Read `BOARD.md` (and `LEARNINGS.md` if you have not this session). If `paused: yes`,
    say so and stop scheduling. `git -C C:/Users/arahm/Projects/NR-Ai fetch -q origin`.
+   Then check production: `curl -s -m 20 https://nr-ai-production.up.railway.app/api/version` and
+   `/health/ready`. Anything but 200 with `"status":"ok"` is reported to the owner before any other
+   work (a 404 with `x-railway-fallback: true` means Railway has no service on the domain).
 2. **Collect finished agents.** For each agent that reported back, remove it from `## Running` and
    act on its report:
    - PM `audit`/`plan`: check tickets against the ticket rules, reject or merge bad ones, add good
@@ -131,6 +136,19 @@ services, `bank-reconciliation.service.ts`, `migrations/`, `shared/schema/`, `se
 `server/middleware/companyRolePolicy.ts`, `shared/permissions.ts`, `shared/access.ts`, auth or
 session code. Decide from the diff, not only the brief. With `fable_review: off`, skip the reviewer.
 
+## Routing: gemini-builder vs builder
+
+- `gemini-builder` only for P1/P2 low-risk tickets: UI copy and i18n, docs, styling, simple unit
+  tests, small client components. Everything on the High-risk list above (ledger, tax, settlement,
+  money, FX, payroll, migrations/schema, tenancy, RBAC, auth) always goes to `builder`.
+- It counts against `max_builders` and `max_agents` like any builder. Mark the ticket `by: gemini`
+  on the board.
+- If it reports `gemini-unavailable` (agy missing, not signed in, quota out) or `rejected-diff`,
+  re-queue the ticket to `builder` (a `ready` ticket with a `fix:` note); do not retry Gemini on it.
+  Several `gemini-unavailable` in a row: stop routing to it and note it in `## Needs owner`.
+- Gemini PRs get the same PM `review` and CI as any other; nothing about merging changes.
+- Setup and off switch: `docs/agents/GEMINI-BUILDER-SETUP.md`. To turn it off, route nothing to it.
+
 ## Ticket rules
 
 One concern, one builder run: about 1-5 files, under ~300 changed lines. Names its files, the exact
@@ -138,6 +156,8 @@ checks that prove it (focused suite from AGENTS.md "Testing", plus `npm run chec
 `npm run lint`), and the AGENTS.md hard rules that apply.
 
 ## Builder brief template
+
+The same template is used for `gemini-builder` (it copies the brief to a file for Gemini).
 
 ```
 Ticket <id> (<department>, <priority>): <title>
