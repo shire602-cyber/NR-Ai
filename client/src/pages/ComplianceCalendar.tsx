@@ -34,6 +34,7 @@ import {
   AlertTriangle,
   CheckCircle2,
   Clock,
+  FileText,
   Receipt,
   Building2,
   CreditCard,
@@ -67,6 +68,8 @@ const CATEGORY_ICONS: Record<string, typeof Clock> = {
   vat_filing: Receipt,
   corporate_tax: Building2,
   payment: CreditCard,
+  document_upload: FileText,
+  review: CheckCircle2,
   other: Clock,
 };
 
@@ -74,13 +77,17 @@ const LEGEND_LABELS: Record<string, { en: string; ar: string }> = {
   vat_filing: { en: "VAT filing", ar: "إقرار ضريبة القيمة المضافة" },
   corporate_tax: { en: "Corporate tax", ar: "ضريبة الشركات" },
   payment: { en: "Payment", ar: "دفع" },
+  document_upload: { en: "Document upload", ar: "رفع مستند" },
+  review: { en: "Review", ar: "مراجعة" },
   other: { en: "Other", ar: "أخرى" },
 };
 
 const CATEGORY_COLORS: Record<string, string> = {
   vat_filing: "bg-info-subtle text-info-subtle-foreground",
-  corporate_tax: "bg-warning-subtle text-warning-subtle-foreground",
+  corporate_tax: "bg-chart-5/10 text-chart-5",
   payment: "bg-success-subtle text-success-subtle-foreground",
+  document_upload: "bg-warning-subtle text-warning-subtle-foreground",
+  review: "bg-chart-3/10 text-chart-3",
   other: "bg-muted text-foreground",
 };
 
@@ -96,7 +103,8 @@ export default function ComplianceCalendar() {
   const { companyId, isLoading: isLoadingCompany } = useDefaultCompany();
   const [currentDate, setCurrentDate] = useState(() => uaeTodayAsLocalDate());
   const [selectedDate, setSelectedDate] = useState<Date | null>(null);
-  const [railTab, setRailTab] = useState<"upcoming" | "overdue">("upcoming");
+  // null until the user picks a tab: the default follows the data (overdue first when any).
+  const [railTabChoice, setRailTabChoice] = useState<"upcoming" | "overdue" | null>(null);
 
   // The only observers of both sources: the List view gets the data as props.
   const tasksQuery = useQuery<ComplianceTask[]>({
@@ -191,6 +199,8 @@ export default function ComplianceCalendar() {
       .filter((e) => isBefore(e.date, now) && e.status !== "completed")
       .sort((a, b) => b.date.getTime() - a.date.getTime());
   }, [allEvents]);
+
+  const railTab = railTabChoice ?? (overdueEvents.length > 0 ? "overdue" : "upcoming");
 
   const statusLabel = (status: string) => {
     const key = `complianceCalendar.status.${status}`;
@@ -486,7 +496,7 @@ export default function ComplianceCalendar() {
               ) : (
                 <Tabs
                   value={railTab}
-                  onValueChange={(v) => setRailTab(v as "upcoming" | "overdue")}
+                  onValueChange={(v) => setRailTabChoice(v as "upcoming" | "overdue")}
                 >
                   <TabsList className="grid w-full grid-cols-2">
                     <TabsTrigger value="upcoming" data-testid="tab-rail-upcoming">
