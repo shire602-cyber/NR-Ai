@@ -970,7 +970,7 @@ export async function deleteVatWorkpaperRow(
    * T-703: called inside the transaction, on the row this call loaded, for every row, before
    * anything is changed (the firm route re-checks the link here).
    */
-  authorizePostedRow?: (tx: LedgerTx) => Promise<void>
+  authorizeRow?: (tx: LedgerTx) => Promise<void>
 ) {
   return withEditableWorkpaper(
     workpaperId,
@@ -981,7 +981,7 @@ export async function deleteVatWorkpaperRow(
         .where(and(eq(vatWorkpaperRows.id, rowId), eq(vatWorkpaperRows.workpaperId, workpaperId)))
         .limit(1);
       if (!existing) throw new NotFoundError("VAT workpaper row");
-      if (authorizePostedRow) await authorizePostedRow(tx);
+      if (authorizeRow) await authorizeRow(tx);
 
       // C1 (RM5): a posted manual row lives on as its invoice or bill; that document is corrected
       // through its own flow (void / credit note), so the row is kept while the document is live.
