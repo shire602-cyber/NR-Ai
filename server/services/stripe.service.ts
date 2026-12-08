@@ -442,8 +442,8 @@ export const STRIPE_EVENT_LEASE_MS = 5 * 60 * 1000;
  * invoice.paid (billing documents ON CONFLICT, referral credits claimed by unique key, growth
  * event keyed on the invoice), charge.refunded (growth event keyed on the payment), and the
  * checkout/subscription handlers (state set from Stripe objects, entity-lost keyed on the
- * subscription) are idempotent. invoice.payment_failed is NOT: its dunning_stage bump repeats on a
- * takeover (notice stage only, no money; the email is deduped). Tracked as T-737.
+ * subscription) are idempotent. invoice.payment_failed is idempotent per Stripe invoice attempt too
+ * (T-737: dunning_stage = LEAST(GREATEST(dunning_stage, attempt_count), 3); the email is deduped).
  */
 export async function handleWebhookEvent(event: Stripe.Event): Promise<void> {
   const claim = await storage.claimStripeEvent(event.id, event.type, STRIPE_EVENT_LEASE_MS);
@@ -1023,10 +1023,11 @@ export async function recordPaymentFailure(invoice: {
   const sub = await companyByStripeCustomer(invoice.customer);
   if (!sub) return null;
   const { rows } = await pq<{ dunning_stage: number }>(
-    `UPDATE subscriptions SET status = 'past_due', dunning_stage = LEAST(dunning_stage + 1, 3),
+    `UPDATE subscriptions SET status = 'past_due',
+            dunning_stage = LEAST(GREATEST(dunning_stage, $2::int), 3),
             last_payment_failed_at = now(), updated_at = now()
       WHERE company_id = $1 RETURNING dunning_stage`,
-    [sub.company_id]
+    [sub.company_id, Math.max(1, invoice.attemptCount ?? 1)]
   );
   const stage = rows[0]?.dunning_stage ?? 1;
   const { rows: to } = await pq<{ email: string | null }>(
@@ -1242,13 +1243,16 @@ export async function recordReferralConversion(
     credits += res.rowCount;
   }
 
-  await pq(
+  // T-604: only the call that actually moves the referral to `rewarded` may bump the counters;
+  // a concurrent or replayed delivery matches no row and must not double-count.
+  const flipped = await pq(
     `UPDATE referrals SET status = 'rewarded', qualified_at = COALESCE(qualified_at, now()),
             rewarded_at = now(), referee_reward_status = 'credited', referrer_reward_status = 'credited',
             referee_id = COALESCE(referee_id, $2)
-      WHERE id = $1`,
+      WHERE id = $1 AND status <> 'rewarded'`,
     [referral.id, owner[0]?.user_id ?? null]
   );
+  if (flipped.rowCount === 0) return { referralId: referral.id, credits };
   // An `unverified` row was never counted in total_referrals; count it now so successful <= total.
   await pq(
     `UPDATE referral_codes SET successful_referrals = successful_referrals + 1,

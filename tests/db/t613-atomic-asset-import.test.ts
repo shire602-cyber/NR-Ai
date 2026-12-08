@@ -45,7 +45,7 @@ describe("T-613 atomic fixed-asset import", () => {
     const failures = rows(dry);
     expect(failures.map((f) => f[0])).toEqual([3, 5]);
     expect(failures[0][1]).toBe("PERIOD_LOCKED");
-    expect(failures[1][1]).toBeTruthy();
+    expect(failures[1][1]).toBe("USEFUL_LIFE_REQUIRED");
     expect(await counts(t.company.id)).toEqual(before);
 
     const real = await t.as.post(url, { csv, openingBalance: true });
@@ -66,6 +66,30 @@ describe("T-613 atomic fixed-asset import", () => {
     const after = await counts(t.company.id);
     expect(after.assets).toBe(before.assets + 2);
     expect(after.entries).toBe(before.entries + 2);
+  });
+
+  it("[T-706] created ids come back in file row order, not purchase-date order", async () => {
+    const t = await h.createTenant({ name: "FaOrder" });
+    const url = `/api/companies/${t.company.id}/fixed-assets/import`;
+    const file =
+      header +
+      "Later,Furniture,2026-03-25,900,5\n" +
+      "Earlier,Furniture,2026-03-02,500,5\n" +
+      "Middle,Furniture,2026-03-14,700,5\n";
+    const res = await t.as.post(url, { csv: file, openingBalance: true });
+    expect(res.status, res.text).toBe(201);
+    const ids = res.body.created as string[];
+    expect(ids).toHaveLength(3);
+    const names = await Promise.all(
+      ids.map(async (id) => {
+        const [r] = await h.sql<{ asset_name: string }>(
+          `SELECT asset_name FROM fixed_assets WHERE id = $1`,
+          [id]
+        );
+        return r.asset_name;
+      })
+    );
+    expect(names).toEqual(["Later", "Earlier", "Middle"]);
   });
 
   it("[T-613] more than 1,000 data rows is refused with IMPORT_TOO_LARGE", async () => {

@@ -53,7 +53,11 @@ export function DashboardRecent({ m }: { m: DashboardModel }) {
                     >
                       <div className="flex items-center gap-3 min-w-0">
                         <div className="min-w-0">
-                          <div dir="auto" className="truncate text-sm font-medium text-foreground">
+                          <div
+                            dir="auto"
+                            translate="no"
+                            className="truncate text-sm font-medium text-foreground"
+                          >
                             {invoice.customerName}
                           </div>
                           <div className="truncate text-caption text-muted-foreground">
@@ -114,7 +118,10 @@ export function DashboardRecent({ m }: { m: DashboardModel }) {
                   {journalEntries.slice(0, 4).map((entry: any) => (
                     <li key={entry.id} className="group flex items-center gap-4 py-3.5">
                       <div className="flex-1 min-w-0">
-                        <div className="truncate text-sm font-medium text-foreground">
+                        <div
+                          translate="no"
+                          className="truncate text-sm font-medium text-foreground"
+                        >
                           {localizeJournalMemo(t, entry.memo, locale, entry) ||
                             t["dashboard.journalEntryFallback"]}
                         </div>
