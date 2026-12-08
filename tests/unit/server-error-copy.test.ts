@@ -79,22 +79,25 @@ function runtimeImports(file: string, src: string): string[] {
   return out;
 }
 
-/** Firm-named files that a customer-reachable (non-internal, non-firm) file imports at run time. */
+/**
+ * Internal- or firm-named files that a customer-reachable (non-internal, non-firm) file imports at
+ * run time (T-777: the same reachability rule for every INTERNAL_FILE word, not only firm).
+ */
 function reachableFirmFiles(files: string[]): Set<string> {
   const reached = new Set<string>();
   for (const file of files) {
     const rel = path.relative(ROOT, file);
-    // server/routes.ts only registers the firm route modules; it never calls their handlers.
+    // server/routes.ts and server/app.ts only register the firm route modules; it never calls their handlers.
     if (
       INTERNAL_FILE.test(rel) ||
       FIRM_FILE.test(rel) ||
-      (path.basename(rel) === "routes.ts" && path.dirname(rel) === "server")
+      (["routes.ts", "app.ts"].includes(path.basename(rel)) && path.dirname(rel) === "server")
     ) {
       continue;
     }
     for (const dep of runtimeImports(file, fs.readFileSync(file, "utf8"))) {
       const depRel = path.relative(ROOT, dep);
-      if (!INTERNAL_FILE.test(depRel) && FIRM_FILE.test(depRel)) reached.add(dep);
+      if (INTERNAL_FILE.test(depRel) || FIRM_FILE.test(depRel)) reached.add(dep);
     }
   }
   return reached;
@@ -111,8 +114,7 @@ function collectCodes(): Map<string, string[]> {
   const firmReached = reachableFirmFiles(files);
   for (const file of files) {
     const rel = path.relative(ROOT, file);
-    if (INTERNAL_FILE.test(rel)) continue;
-    if (FIRM_FILE.test(rel) && !firmReached.has(file)) continue;
+    if ((INTERNAL_FILE.test(rel) || FIRM_FILE.test(rel)) && !firmReached.has(file)) continue;
     const src = fs.readFileSync(file, "utf8");
     for (const m of src.matchAll(/\bcode:\s*["'`]([A-Z][A-Z0-9_]{2,})["'`]/g)) add(m[1], file);
     for (const m of src.matchAll(
