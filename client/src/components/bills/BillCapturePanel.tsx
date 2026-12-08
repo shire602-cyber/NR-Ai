@@ -311,7 +311,7 @@ export function BillCapturePanel({
                 ))}
               </ul>
             </div>
-          ) : (
+          ) : result.checks.length === 0 && !error ? (
             <p
               className="flex items-center gap-2 text-sm font-medium text-success-subtle-foreground"
               data-testid="bill-capture-all-clear"
@@ -319,7 +319,7 @@ export function BillCapturePanel({
               <CheckCircle className="h-4 w-4 shrink-0" aria-hidden />
               {t["purchases.capture.allClear"]}
             </p>
-          )}
+          ) : null}
           {result.checks.length > 0 && (
             <ul className="list-disc space-y-1 ps-5 text-sm text-warning-subtle-foreground">
               {result.checks.map((c) => (
@@ -331,6 +331,7 @@ export function BillCapturePanel({
               ))}
             </ul>
           )}
+          <p className="text-xs text-muted-foreground">{t["purchases.capture.nothingSaved"]}</p>
         </div>
       )}
 

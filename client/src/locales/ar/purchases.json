@@ -108,7 +108,6 @@
   "purchases.capture.attachment": "المرفق",
   "purchases.capture.hasAttachment": "يحتوي على مرفق",
   "purchases.capture.attachFailed": "حُفظت الفاتورة، لكن تعذّر إرفاق الملف",
-  "purchases.capture.filled": "تم ملء النموذج من المستند",
   "purchases.capture.matchTrn": "تم العثور على المورد {name} عبر الرقم الضريبي.",
   "purchases.capture.matchName": "تم العثور على المورد {name} عبر الاسم. تأكد أنه المورد الصحيح.",
   "purchases.capture.matchNone": "{name} غير موجود في قائمة الموردين بعد. استخدم \"مورد جديد\" في حقل المورد لإضافته.",
