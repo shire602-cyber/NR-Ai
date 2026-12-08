@@ -5,6 +5,13 @@ import { LoadErrorState } from "@/components/ui/load-error-state";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
@@ -77,6 +84,7 @@ const TASK_STATUSES = [
   "dead",
 ];
 
+const ALL_FILTER = "all";
 const PAGE_SIZE = 50;
 
 /** Pages through a list endpoint with offset; returns de-duplicated rows and the server total. */
@@ -182,7 +190,6 @@ function ProspectsPanel() {
   if (source) qs.set("source", source);
   if (search.trim()) qs.set("q", search.trim());
   const list = usePagedList<ProspectRow>("/api/internal/growth/prospects", qs, pages, "prospects");
-  const select = "h-9 rounded-md border bg-background px-2";
   return (
     <div className="grid gap-4">
       <div className="flex flex-wrap gap-2">
@@ -197,40 +204,52 @@ function ProspectsPanel() {
           placeholder={t["growthAdmin.search"]}
           aria-label={t["growthAdmin.search"]}
         />
-        <select
-          className={select}
-          value={stage}
-          onChange={(e) => {
-            setStage(e.target.value);
+        <Select
+          value={stage || ALL_FILTER}
+          onValueChange={(value) => {
+            setStage(value === ALL_FILTER ? "" : value);
             setPages(1);
           }}
-          aria-label={t["growthAdmin.col.stage"]}
-          data-testid="filter-stage"
         >
-          <option value="">{t["growthAdmin.allStages"]}</option>
-          {STAGES.map((s) => (
-            <option key={s} value={s}>
-              {t[`growthAdmin.stage.${s}`]}
-            </option>
-          ))}
-        </select>
-        <select
-          className={select}
-          value={source}
-          onChange={(e) => {
-            setSource(e.target.value);
+          <SelectTrigger
+            className="w-full sm:w-[200px]"
+            aria-label={t["growthAdmin.col.stage"]}
+            data-testid="filter-stage"
+          >
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value={ALL_FILTER}>{t["growthAdmin.allStages"]}</SelectItem>
+            {STAGES.map((s) => (
+              <SelectItem key={s} value={s}>
+                {t[`growthAdmin.stage.${s}`]}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <Select
+          value={source || ALL_FILTER}
+          onValueChange={(value) => {
+            setSource(value === ALL_FILTER ? "" : value);
             setPages(1);
           }}
-          aria-label={t["growthAdmin.col.source"]}
-          data-testid="filter-source"
         >
-          <option value="">{t["growthAdmin.allSources"]}</option>
-          {SOURCES.map((s) => (
-            <option key={s} value={s}>
-              {t[`growthAdmin.source.${s}`]}
-            </option>
-          ))}
-        </select>
+          <SelectTrigger
+            className="w-full sm:w-[200px]"
+            aria-label={t["growthAdmin.col.source"]}
+            data-testid="filter-source"
+          >
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value={ALL_FILTER}>{t["growthAdmin.allSources"]}</SelectItem>
+            {SOURCES.map((s) => (
+              <SelectItem key={s} value={s}>
+                {t[`growthAdmin.source.${s}`]}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
       </div>
       {list.isError ? (
         <LoadErrorState error={list.error} onRetry={list.refetch} />
@@ -314,23 +333,29 @@ function TasksPanel() {
   const list = usePagedList<TaskRow>("/api/internal/growth/tasks", qs, pages, "tasks");
   return (
     <div className="grid gap-4">
-      <select
-        className="h-9 w-fit rounded-md border bg-background px-2"
-        value={status}
-        onChange={(e) => {
-          setStatus(e.target.value);
+      <Select
+        value={status || ALL_FILTER}
+        onValueChange={(value) => {
+          setStatus(value === ALL_FILTER ? "" : value);
           setPages(1);
         }}
-        aria-label={t["growthAdmin.col.status"]}
-        data-testid="filter-task-status"
       >
-        <option value="">{t["growthAdmin.allStatuses"]}</option>
-        {TASK_STATUSES.map((s) => (
-          <option key={s} value={s}>
-            {t[`growthAdmin.taskStatus.${s}`]}
-          </option>
-        ))}
-      </select>
+        <SelectTrigger
+          className="w-full sm:w-[200px]"
+          aria-label={t["growthAdmin.col.status"]}
+          data-testid="filter-task-status"
+        >
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value={ALL_FILTER}>{t["growthAdmin.allStatuses"]}</SelectItem>
+          {TASK_STATUSES.map((s) => (
+            <SelectItem key={s} value={s}>
+              {t[`growthAdmin.taskStatus.${s}`]}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
       {list.isError ? (
         <LoadErrorState error={list.error} onRetry={list.refetch} />
       ) : list.isLoading ? (

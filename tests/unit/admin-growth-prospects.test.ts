@@ -20,6 +20,9 @@ import ar from "../../client/src/locales/ar/adminConsole.json";
 
 vi.mock("../../client/src/lib/queryClient", () => formHarnessQueryClientMock());
 
+// jsdom has no scrollIntoView; Radix Select calls it when the trigger mounts with a value.
+(Element.prototype as { scrollIntoView?: unknown }).scrollIntoView ??= () => {};
+
 const TOUCH = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
 const prospect = {
   id: "p1",
@@ -83,7 +86,7 @@ describe("admin growth prospects and tasks screen", () => {
       expect(byTestId("prospect-row-p1")!.textContent).toContain(
         catalog["growthAdmin.source.inbound_form"]
       );
-      await click(document.querySelector('[aria-expanded="false"]'));
+      await click(byTestId("prospect-row-p1")!.querySelector('[aria-expanded="false"]'));
       await flushUntil(() => !!byTestId("prospect-detail-p1"));
       expect(byTestId("prospect-detail-p1")!.textContent).toContain("sara@example.test");
       expect(byTestId("prospect-detail-p1")!.textContent).toContain("ENQ-0A1B2C3D4E");
