@@ -20,7 +20,7 @@ import {
   vatCohortFromPeriodStart,
   zOptionalClientTrn,
 } from "../../services/firm-clients.service";
-import { and, count, desc, eq, inArray, max, sql } from "drizzle-orm";
+import { and, count, desc, eq, inArray, isNull, max, or, sql } from "drizzle-orm";
 import {
   bankTransactions,
   engagements,
@@ -33,6 +33,7 @@ import {
 import {
   canAccessFirmClient,
   isFirmClient,
+  NR_FIRM_ID,
   resolveFirmContext,
   type FirmContext,
 } from "../../services/firm/scope";
@@ -583,7 +584,12 @@ export function servicePlanFromEngagement(
 }
 
 export async function loadActiveServicePlans(
-  companyIds: string[]
+  companyIds: string[],
+  /**
+   * T-759: only this firm's engagements count (another firm's plan is not shown). Legacy rows
+   * with no firm (T-449, firm deletes) still count, the firm's own row preferred.
+   */
+  firmId: string
 ): Promise<Map<string, ClientServicePlan>> {
   const planMap = new Map<string, ClientServicePlan>();
   if (companyIds.length === 0) return planMap;
@@ -599,8 +605,18 @@ export async function loadActiveServicePlans(
       servicesIncluded: engagements.servicesIncluded,
     })
     .from(engagements)
-    .where(and(inArray(engagements.companyId, companyIds), eq(engagements.status, "active")))
-    .orderBy(desc(engagements.updatedAt), desc(engagements.createdAt))) as EngagementSummaryRow[];
+    .where(
+      and(
+        inArray(engagements.companyId, companyIds),
+        eq(engagements.status, "active"),
+        or(eq(engagements.firmId, firmId), isNull(engagements.firmId))
+      )
+    )
+    .orderBy(
+      sql`(${engagements.firmId} IS NULL)`,
+      desc(engagements.updatedAt),
+      desc(engagements.createdAt)
+    )) as EngagementSummaryRow[];
 
   for (const row of rows) {
     if (!planMap.has(row.companyId)) {
@@ -622,11 +638,29 @@ export async function upsertClientServicePlan(
   const servicePayload = JSON.stringify(normalizedServices);
   const engagementType = engagementTypeForServices(normalizedServices);
 
+  // T-786: only the NR firm adopts legacy NULL-firm rows (they predate firms and are NR's own
+  // clients); any other firm leaves them alone and gets its own engagement.
+  const mayAdoptLegacy = firmId === NR_FIRM_ID;
+  const firmScope = mayAdoptLegacy
+    ? or(eq(engagements.firmId, firmId), isNull(engagements.firmId))
+    : eq(engagements.firmId, firmId);
+
   const [existing] = await exec
     .select()
     .from(engagements)
-    .where(and(eq(engagements.companyId, companyId), eq(engagements.status, "active")))
-    .orderBy(desc(engagements.updatedAt), desc(engagements.createdAt))
+    .where(
+      and(
+        eq(engagements.companyId, companyId),
+        // T-759: another firm's engagement is never touched.
+        firmScope,
+        eq(engagements.status, "active")
+      )
+    )
+    .orderBy(
+      sql`(${engagements.firmId} IS NULL)`,
+      desc(engagements.updatedAt),
+      desc(engagements.createdAt)
+    )
     .limit(1);
 
   if (existing) {
@@ -636,13 +670,14 @@ export async function upsertClientServicePlan(
         engagementType,
         servicesIncluded: servicePayload,
         accountManagerId: existing.accountManagerId ?? userId,
-        // T-449: fill a missing firm, never overwrite one that is already set.
         firmId: sql`COALESCE(${engagements.firmId}, ${firmId})`,
         updatedAt: new Date(),
       })
-      .where(eq(engagements.id, existing.id))
+      .where(and(eq(engagements.id, existing.id), firmScope))
       .returning();
-    return servicePlanFromEngagement(updated as EngagementSummaryRow);
+    // T-785c: another writer may have adopted the NULL-firm row between the select and the
+    // update; then nothing matched, so fall through and insert this firm's own engagement.
+    if (updated) return servicePlanFromEngagement(updated as EngagementSummaryRow);
   }
 
   const [created] = await exec

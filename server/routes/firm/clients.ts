@@ -197,7 +197,7 @@ export const handleGetFirmClients = async (req: Request, res: Response) => {
     if (!(await requireFirmCompanyMfa(req.user!, res, pageIds))) return;
     statsMap = await getClientStatsBatch(pageIds);
   }
-  const servicePlans = await loadActiveServicePlans(pageIds);
+  const servicePlans = await loadActiveServicePlans(pageIds, firmContextOf(res).firmId);
 
   const result = page.map((company) => {
     const servicePlan = servicePlans.get(company.id) ?? servicePlanFromEngagement(undefined);
@@ -243,7 +243,7 @@ export const handleGetFirmClientsSummary = async (req: Request, res: Response) =
         .where(eq(receipts.companyId, companyId))
         .orderBy(desc(receipts.createdAt))
         .limit(10),
-      loadActiveServicePlans([companyId]),
+      loadActiveServicePlans([companyId], firmContextOf(res).firmId),
     ]);
   const servicePlan = servicePlanMap.get(companyId) ?? servicePlanFromEngagement(undefined);
 
@@ -386,7 +386,7 @@ export const handlePutFirmClients = async (req: Request, res: Response) => {
   const servicePlan =
     serviceScope !== undefined
       ? await upsertClientServicePlan(companyId, userId, serviceScope, firmContextOf(res).firmId)
-      : ((await loadActiveServicePlans([companyId])).get(companyId) ??
+      : ((await loadActiveServicePlans([companyId], firmContextOf(res).firmId)).get(companyId) ??
         servicePlanFromEngagement(undefined));
 
   await storage.createActivityLog({

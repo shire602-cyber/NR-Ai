@@ -20,7 +20,7 @@ import {
 import { db } from "../../db";
 import { uaeOverdueCutoff } from "../../utils/date";
 import { aed, ledgerBalanceCheckByCompany } from "../../reporting";
-import { getAccessibleCompanyIds } from "../../middleware/rbac";
+import { firmContextOf, getAccessibleCompanyIds } from "../../middleware/rbac";
 import {
   type DeadlineStatus,
   type HealthStatus,
@@ -372,7 +372,12 @@ export const handleGetFirmOverview = async (req: Request, res: Response) => {
 
   const [dashboard, receivables, missingDocsRow] = await Promise.all([
     // One VAT-due definition: the same cohort deadlines the portfolio "VAT due soon" filter uses.
-    buildBookkeeperDashboard(userId, firmRole ?? "", req.user?.isAdmin === true),
+    buildBookkeeperDashboard(
+      userId,
+      firmRole ?? "",
+      req.user?.isAdmin === true,
+      firmContextOf(res).firmId
+    ),
     // Overdue A/R from the settlement rule, in AED (partial payments, credit notes, FX).
     firmReceivablesAed(clientIds),
     // Clients without ANY invoices yet — proxy for "missing docs"
