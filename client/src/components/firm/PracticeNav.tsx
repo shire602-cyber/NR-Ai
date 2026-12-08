@@ -14,6 +14,7 @@ const PRACTICE_LINKS = [
   { href: "/firm/value-ops", labelKey: "firmOps.navValueProgrammes" },
   { href: "/firm/analytics", labelKey: "firmOps.navAnalytics" },
   { href: "/firm/pipeline", labelKey: "firmOps.navPipeline" },
+  { href: "/firm/einvoicing-appointments", labelKey: "firmOps.navEInvoicing" },
 ] as const;
 
 export function PracticeNav() {

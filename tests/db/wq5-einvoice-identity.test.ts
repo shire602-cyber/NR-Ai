@@ -570,7 +570,12 @@ describe("WQ5 firm console e-invoicing column", () => {
         { method: "POST", path: "/api/invoices/:id/einvoice/submit" },
       ])
     );
-    expect(routes.filter(({ path }) => /^\/api\/firm(?:[/-]|$)/.test(path))).toEqual([]);
+    // The one firm-wide e-invoicing route is the read-only appointment tracker (it lists
+    // firmEInvoicingStates per client and writes nothing). Approvals stay per company and
+    // sending per invoice, so there is no firm-wide POST/PUT/PATCH/DELETE e-invoicing route.
+    expect(routes.filter(({ path }) => /^\/api\/firm(?:[/-]|$)/.test(path))).toEqual([
+      { method: "GET", path: "/api/firm/einvoicing/appointments" },
+    ]);
   });
 
   it("one state per client, and never 'connected' without a configured provider", async () => {

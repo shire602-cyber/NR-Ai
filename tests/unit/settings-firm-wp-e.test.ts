@@ -87,6 +87,7 @@ describe("practice nav", () => {
       "/firm/value-ops",
       "/firm/analytics",
       "/firm/pipeline",
+      "/firm/einvoicing-appointments",
     ]);
     act(() => r.unmount());
   });

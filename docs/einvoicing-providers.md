@@ -46,6 +46,29 @@ record its own unverified confirmation (`einvoice_appointment_confirmed_at`).
   `client/src/components/einvoice/EInvoicePartnerCard.tsx`, `TaxReadyModal.tsx`,
   `CompanyTaxIdentityCard.tsx`, `client/src/pages/EInvoicingApprove.tsx`, migration 0128.
 
+### Firm appointment tracker (`/firm/einvoicing-appointments`)
+
+NR's clients must appoint an accredited provider on EmaraTax before 31 Mar 2027. The firm screen
+`GET /api/firm/einvoicing/appointments` (page `/firm/einvoicing-appointments`, reached from the
+Practice strip; permission `firm.clients.read`, handle `FIRM_UI_PERMISSIONS.viewEInvoiceAppointments`)
+lists one row per client the caller may see (the client portfolio's scope: firm owners all firm
+clients, staff the ones assigned to them). It is read-only, adds no column and runs a fixed set of
+set-based queries. It returns booleans for the TRN and identity, never a TRN or TIN value.
+
+There is one rule for a client's state: `firmEInvoicingStates` (`server/services/einvoice/identity.ts`,
+re-exported as `clientEInvoicingStates`), the same one behind the firm console's e-invoicing column.
+The tracker shows its values directly, with the console's labels (`firm.einvoicingState.*`), and never
+derives a stage of its own. In display order: `identity_missing`, `partner_not_chosen`,
+`appoint_partner`, `awaiting_approval`, `approver_done`, `self_confirmed`, `connected`. `connected`
+needs the company's provider configured for the deployment's environment AND an active legal entity
+for the current onboarding taxpayer, so an active entity with no configured provider is not connected.
+The route applies the console's `requireFirmCompanyMfa` gate before returning data.
+
+Activity: sales invoices not draft/void in the last 12 months, vendor bills not draft/rejected/void
+in the last 12 months, and e-invoice documents in the current subscription year (usage counters)
+only when the latest subscription is the e-invoicing package (null otherwise); the internal cap and
+remaining figures are never returned.
+
 ## Provider-neutral layer (keep in either case)
 
 - `server/services/einvoice-provider.ts` (interface: optional `requiresLegalEntity`, `displayName`,

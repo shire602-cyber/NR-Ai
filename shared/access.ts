@@ -58,6 +58,8 @@ export const FIRM_UI_PERMISSIONS = {
   linkClient: "firm.clients.link",
   manageStaff: "firm.staff.manage",
   manageBilling: "firm.billing.manage",
+  /** The e-invoicing appointment tracker (read-only; every firm role holds firm.clients.read). */
+  viewEInvoiceAppointments: "firm.clients.read",
 } as const satisfies Record<string, FirmPermission>;
 
 /** Role → permissions. A permission a role does not list is denied. */

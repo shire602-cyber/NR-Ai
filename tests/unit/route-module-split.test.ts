@@ -98,6 +98,7 @@ const FIRM_TABLE = [
   "DELETE /api/firm/clients/:companyId [<anonymous>,<anonymous>]",
   "POST /api/firm/clients/import [<anonymous>,<anonymous>,<anonymous>]",
   "GET /api/firm/overview [<anonymous>]",
+  "GET /api/firm/einvoicing/appointments [<anonymous>,<anonymous>]",
 ];
 
 describe("route module split (R20-09)", () => {
