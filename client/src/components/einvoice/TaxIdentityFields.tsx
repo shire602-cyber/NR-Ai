@@ -21,7 +21,7 @@ import {
 } from "@shared/validators/einvoice-identity";
 import { tinLocalError, type TaxIdentityForm, type TaxIdentityView } from "./tax-identity";
 
-export type IdentityGroup = TaxReadyField | "arabic" | "poBox";
+export type IdentityGroup = TaxReadyField | "arabic" | "addressDistrict" | "poBox";
 
 const ALL_GROUPS: IdentityGroup[] = [
   "legalName",
@@ -29,6 +29,7 @@ const ALL_GROUPS: IdentityGroup[] = [
   "tin",
   "sellerId",
   "addressStreet",
+  "addressDistrict",
   "addressCity",
   "emirate",
   "poBox",
@@ -183,30 +184,30 @@ export function TaxIdentityFields({
         </>
       )}
       {has("addressStreet") && (
-        <>
-          <Field
-            id={id("street")}
-            label={t["einvoicing.taxId.street"]}
-            error={errors.addressStreet}
-            className={formSpanFull}
-          >
-            <Input
-              dir="auto"
-              autoComplete="address-line1"
-              value={form.addressStreet}
-              onChange={(e) => onChange({ addressStreet: e.target.value })}
-              data-testid="tax-id-street"
-            />
-          </Field>
-          <Field id={id("district")} label={t["einvoicing.taxId.district"]}>
-            <Input
-              dir="auto"
-              value={form.addressDistrict}
-              onChange={(e) => onChange({ addressDistrict: e.target.value })}
-              data-testid="tax-id-district"
-            />
-          </Field>
-        </>
+        <Field
+          id={id("street")}
+          label={t["einvoicing.taxId.street"]}
+          error={errors.addressStreet}
+          className={formSpanFull}
+        >
+          <Input
+            dir="auto"
+            autoComplete="address-line1"
+            value={form.addressStreet}
+            onChange={(e) => onChange({ addressStreet: e.target.value })}
+            data-testid="tax-id-street"
+          />
+        </Field>
+      )}
+      {(has("addressStreet") || has("addressDistrict")) && (
+        <Field id={id("district")} label={t["einvoicing.taxId.district"]}>
+          <Input
+            dir="auto"
+            value={form.addressDistrict}
+            onChange={(e) => onChange({ addressDistrict: e.target.value })}
+            data-testid="tax-id-district"
+          />
+        </Field>
       )}
       {has("addressCity") && (
         <Field id={id("city")} label={t["einvoicing.taxId.city"]} error={errors.addressCity}>
