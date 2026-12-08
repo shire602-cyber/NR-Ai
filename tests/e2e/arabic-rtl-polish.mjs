@@ -88,7 +88,6 @@ function routeMatrix(fixtures) {
     "/journal-entries",
     ...REPORT_URLS,
     "/bill-pay?tab=payments",
-    "/bill-pay?tab=summary",
   ]);
   appRoutes.delete("/onboarding");
   const staticScreens = [...appRoutes].map((route) => ({

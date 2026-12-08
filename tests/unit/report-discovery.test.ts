@@ -3788,7 +3788,7 @@ describe("report discoverability", () => {
 
     for (const destination of [
       'href: "/payment-chasing"',
-      'href: "/bill-pay?tab=summary"',
+      'href: "/bill-pay?status=overdue"',
       'href: "/inventory"',
       'href: "/fixed-assets"',
       'href: "/expense-claims"',

@@ -542,7 +542,6 @@ describe("[WQ2 8.15] bill status tabs", () => {
     expect(byTestId("bill-tab-count-to_complete")?.textContent).toBe("1");
     expect(byTestId("bill-tab-count-to_approve")?.textContent).toBe("2");
     expect(byTestId("bill-tab-count-to_pay")?.textContent).toBe("1");
-    expect(byTestId("bill-tab-count-overdue")?.textContent).toBe("1");
     expect(byTestId("bill-awaiting-me")?.textContent).toMatch(/^1 waiting for your approval/);
     const rows = [...byTestId("bills-table")!.querySelectorAll("tbody tr")];
     expect(rows.map((r) => r.textContent?.includes("Waiting for you"))).toEqual([true, false]);

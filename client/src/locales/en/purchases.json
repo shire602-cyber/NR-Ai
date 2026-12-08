@@ -173,6 +173,8 @@
   "purchases.tabs.to_approve": "To approve",
   "purchases.tabs.to_pay": "To pay",
   "purchases.tabs.overdue": "Overdue",
+  "purchases.tabs.overdueOnly": "Overdue only",
+  "purchases.tabs.agingLink": "View payables aging in Reports",
   "purchases.tabs.paid": "Paid",
   "purchases.tabs.all": "All bills",
   "purchases.tabs.awaitingMe": "{n} waiting for your approval under your company's approval rules.",
