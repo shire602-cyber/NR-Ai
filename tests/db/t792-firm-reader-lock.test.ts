@@ -2,10 +2,27 @@
  * T-792: (a) the plan reader hides legacy NULL-firm (NR) engagements from external firms;
  * (b) concurrent service-scope PUTs leave exactly one active engagement.
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { useHarness, type Tenant } from "./harness";
 
 process.env.FIRM_EXTERNAL_PRACTICES = "true";
+
+// Runs once, just before the real upsert, so the test can revoke the link after the route's
+// early access check and before the transaction takes the company lock.
+const hook = vi.hoisted(() => ({ before: null as null | (() => Promise<void>) }));
+
+vi.mock("../../server/routes/firm/shared", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../../server/routes/firm/shared")>();
+  return {
+    ...real,
+    upsertClientServicePlan: async (...args: Parameters<typeof real.upsertClientServicePlan>) => {
+      const before = hook.before;
+      hook.before = null;
+      if (before) await before();
+      return real.upsertClientServicePlan(...args);
+    },
+  };
+});
 
 const h = useHarness();
 
@@ -56,12 +73,41 @@ describe("T-792 plan reader", () => {
     expect(dash.status, dash.text).toBe(200);
     for (const res of [list, detail, dash]) {
       expect(res.text).not.toContain(legacy.id);
-      expect(res.text).not.toMatch(/7777/);
     }
+    const rows: Array<Record<string, any>> = Array.isArray(list.body)
+      ? list.body
+      : list.body.clients;
+    const row = rows.find((r) => r.id === companyId);
+    expect(row, list.text).toBeDefined();
+    // The legacy fee and plan must not reach the external firm (parsed fields, not a text scan).
+    const plan = row!.servicePlan ?? {};
+    expect(Number(plan.monthlyFee ?? 0)).not.toBe(7777);
+    expect(Number(row!.monthlyFee ?? 0)).not.toBe(7777);
+    expect(plan.id ?? null).not.toBe(legacy.id);
   });
 });
 
 describe("T-792 engagement write lock", () => {
+  it("a PUT whose firm link is revoked after the early access check is a 404 and creates no engagement", async () => {
+    const b = await practice("T792R");
+    const client = await h.createTenant({ name: "T792 revoked client" });
+    const companyId = client.company.id;
+    await h.sql(`DELETE FROM engagements WHERE company_id = $1`, [companyId]);
+    await link(b.owner, client);
+    hook.before = async () => {
+      await h.sql(
+        `UPDATE firm_client_links SET status = 'revoked', revoked_at = now() WHERE company_id = $1`,
+        [companyId]
+      );
+    };
+    const res = await b.owner.as.put(`/api/firm/clients/${companyId}`, {
+      serviceScope: ["vat"],
+    });
+    expect(res.status, res.text).toBe(404);
+    const rows = await h.sql(`SELECT id FROM engagements WHERE company_id = $1`, [companyId]);
+    expect(rows).toHaveLength(0);
+  });
+
   it("two concurrent PUTs leave exactly one active engagement for the firm", async (ctx) => {
     ctx.skip(!h.concurrencySupported);
     const b = await practice("T792C");

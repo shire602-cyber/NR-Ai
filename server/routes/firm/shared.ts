@@ -40,6 +40,7 @@ import {
 } from "../../services/firm/scope";
 import { createDefaultAccountsForCompany } from "../../defaultChartOfAccounts";
 import { db, type AppDatabase } from "../../db";
+import { NotFoundError } from "../../errors";
 import { firmContextOf } from "../../middleware/rbac";
 import { firmReceivablesAed, firmRevenueAed } from "../../services/firm/receivables.service";
 import { storage } from "../../storage";
@@ -635,13 +636,18 @@ export async function upsertClientServicePlan(
   userId: string,
   services: readonly ClientServiceCode[],
   firmId: string,
-  exec?: Pick<AppDatabase, "select" | "insert" | "update">
+  exec?: Pick<AppDatabase, "select" | "insert" | "update">,
+  recheckCtx?: FirmContext
 ): Promise<ClientServicePlan> {
   // T-792: there is no unique index on active engagements, so the select-then-write runs in one
   // transaction behind the company row lock; a concurrent PUT waits and then sees the row.
   if (exec) return upsertClientServicePlanIn(exec, companyId, userId, services, firmId);
   return db.transaction(async (tx) => {
     await lockClientCompany(companyId, tx);
+    // Revoking the firm link takes the same company lock, so after it the access check is final.
+    if (recheckCtx && !(await canAccessFirmClient(recheckCtx, companyId, tx))) {
+      throw new NotFoundError("Client");
+    }
     return upsertClientServicePlanIn(tx, companyId, userId, services, firmId);
   });
 }
