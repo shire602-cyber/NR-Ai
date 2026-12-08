@@ -382,7 +382,7 @@ function statementQuery(req: Request): ReconciliationStatementBody {
 
 /**
  * T-661: bank line lists are filtered, counted and paged in SQL (never all lines in Node).
- * Without `limit` a list returns every matching line from `offset` on (T-732: an `offset` alone is
+ * Without `limit` a list returns the first BANK_LINES_MAX_PAGE matching lines from `offset` on (T-732: an `offset` alone is
  * applied, never ignored); with `limit` (clamped to 1..BANK_LINES_MAX_PAGE) and `offset` it pages.
  * The cap applies only to paged requests (the default stays "all rows" because older callers
  * still read the bare array; the bank page, dashboard strip and counterpart lookup now page or
@@ -399,7 +399,9 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 function pageParams(req: Request): { limit: number | null; offset: number } {
   const int = (v: unknown) => (typeof v === "string" && /^\d+$/.test(v) ? Number(v) : null);
   const rawLimit = int(req.query.limit);
-  const limit = rawLimit === null ? null : Math.min(Math.max(rawLimit, 1), BANK_LINES_MAX_PAGE);
+  // T-776: no limit means the first BANK_LINES_MAX_PAGE rows, never the whole table.
+  const limit =
+    rawLimit === null ? BANK_LINES_MAX_PAGE : Math.min(Math.max(rawLimit, 1), BANK_LINES_MAX_PAGE);
   const offset = int(req.query.offset) ?? 0;
   if (!Number.isSafeInteger(offset) || offset > 2_147_483_647)
     throw new DomainError("INVALID_LIST_QUERY", 400, { field: "offset" }, "offset is out of range");
@@ -1132,6 +1134,97 @@ export function registerBankStatementRoutes(app: Express) {
         companyId,
         req.query.includeExcluded === "true" ? [] : [isNull(bankTransactions.excludedAt)]
       );
+    })
+  );
+
+  /**
+   * T-776: per-period bank reconciliation aggregate for the Reports comparison. One SQL query with
+   * conditional aggregates for the current and previous range (counts and absolute values in major
+   * units, summed as integer fils); the page no longer loads every bank line.
+   */
+  app.get(
+    "/api/companies/:companyId/bank-statements/comparison-aggregate",
+    authMiddleware,
+    requireCustomer,
+    asyncHandler(async (req: Request, res: Response) => {
+      const { companyId } = req.params;
+      await assertAccess(req, companyId);
+      const parse = (key: string) => {
+        const raw = queryText(req.query[key]);
+        const parsed = raw ? zDate.safeParse(raw) : null;
+        if (!parsed || !parsed.success)
+          throw new DomainError("INVALID_REPORT_DATE", 400, { field: key });
+        return parsed.data;
+      };
+      const ranges = {
+        current: { from: parse("currentFrom"), to: parse("currentTo") },
+        previous: { from: parse("previousFrom"), to: parse("previousTo") },
+      };
+      const fils = sql`ROUND(ABS(${bankTransactions.amount}) * 100)`;
+      const date = sql`${bankTransactions.transactionDate}::date`;
+      const isRec = sql`${bankTransactions.isReconciled}`;
+      const isSug = sql`(NOT ${bankTransactions.isReconciled} AND ${bankTransactions.matchStatus} = 'suggested')`;
+      const periodCols = (name: "current" | "previous") => {
+        const r = ranges[name];
+        const inRange = sql`(${date} >= ${r.from}::date AND ${date} <= ${r.to}::date)`;
+        return {
+          total: sql<number>`(count(*) FILTER (WHERE ${inRange}))::int`,
+          recCount: sql<number>`(count(*) FILTER (WHERE ${inRange} AND ${isRec}))::int`,
+          recFils: sql<string>`COALESCE(SUM(${fils}) FILTER (WHERE ${inRange} AND ${isRec}), 0)::text`,
+          unrecCount: sql<number>`(count(*) FILTER (WHERE ${inRange} AND NOT ${isRec}))::int`,
+          unrecFils: sql<string>`COALESCE(SUM(${fils}) FILTER (WHERE ${inRange} AND NOT ${isRec}), 0)::text`,
+          sugCount: sql<number>`(count(*) FILTER (WHERE ${inRange} AND ${isSug}))::int`,
+          sugFils: sql<string>`COALESCE(SUM(${fils}) FILTER (WHERE ${inRange} AND ${isSug}), 0)::text`,
+        };
+      };
+      const cur = periodCols("current");
+      const prev = periodCols("previous");
+      const [agg] = await db
+        .select({
+          cTotal: cur.total,
+          cRecCount: cur.recCount,
+          cRecFils: cur.recFils,
+          cUnrecCount: cur.unrecCount,
+          cUnrecFils: cur.unrecFils,
+          cSugCount: cur.sugCount,
+          cSugFils: cur.sugFils,
+          pTotal: prev.total,
+          pRecCount: prev.recCount,
+          pRecFils: prev.recFils,
+          pUnrecCount: prev.unrecCount,
+          pUnrecFils: prev.unrecFils,
+          pSugCount: prev.sugCount,
+          pSugFils: prev.sugFils,
+        })
+        .from(bankTransactions)
+        .where(
+          and(
+            eq(bankTransactions.companyId, companyId),
+            isNull(bankTransactions.deletedAt),
+            isNull(bankTransactions.excludedAt)
+          )
+        );
+      const major = (f: string) => Number(fromFils(Number(f)));
+      res.json({
+        current: {
+          total: agg.cTotal,
+          reconciledCount: agg.cRecCount,
+          reconciledValue: major(agg.cRecFils),
+          unreconciledCount: agg.cUnrecCount,
+          unreconciledValue: major(agg.cUnrecFils),
+          suggestedCount: agg.cSugCount,
+          suggestedValue: major(agg.cSugFils),
+        },
+        previous: {
+          total: agg.pTotal,
+          reconciledCount: agg.pRecCount,
+          reconciledValue: major(agg.pRecFils),
+          unreconciledCount: agg.pUnrecCount,
+          unreconciledValue: major(agg.pUnrecFils),
+          suggestedCount: agg.pSugCount,
+          suggestedValue: major(agg.pSugFils),
+        },
+      });
     })
   );
 
