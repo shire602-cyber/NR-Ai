@@ -101,7 +101,11 @@ async function render(
   ratesRequest: () => Promise<unknown>,
   fxRequest: () => Promise<unknown>,
   test: (node: HTMLDivElement, client: QueryClient) => Promise<void>,
-  options: { offline?: boolean; history?: () => Promise<unknown>; tab?: "revaluation" } = {}
+  options: {
+    offline?: boolean;
+    history?: () => Promise<unknown>;
+    tab?: "revaluation" | "gains";
+  } = {}
 ) {
   await loadNamespaces(locale, ["common", "components", "pages", "exchangeRates"]);
   const prior = useI18n.getState().locale;
@@ -114,7 +118,7 @@ async function render(
   window.history.replaceState(
     null,
     "",
-    options.tab === "revaluation" ? "/exchange-rates?tab=revaluation" : "/exchange-rates"
+    options.tab ? `/exchange-rates?tab=${options.tab}` : "/exchange-rates"
   );
   // The rates and FX queries use the real getQueryFn, so they reach this stub; the other
   // queries on the page use the default mock below.
@@ -530,5 +534,45 @@ describe.each(["en", "ar"] as const)("exchange rates screen (%s)", (locale) => {
         expect(ratesRequest).toHaveBeenCalledTimes(3);
       }
     );
+  });
+});
+
+describe("exchange rates tabs and deep links", () => {
+  const state = (node: HTMLElement, id: string) => q(node, id)?.getAttribute("data-state");
+  const run = (
+    options: Parameters<typeof render>[4],
+    test: (node: HTMLDivElement) => Promise<void>
+  ) =>
+    render(
+      "en",
+      async () => [],
+      async () => emptyFx,
+      test,
+      options
+    );
+
+  it("opens on the Rates tab by default", async () => {
+    await run({}, async (node) => {
+      expect(state(node, "tab-exchange-rates")).toBe("active");
+      expect(state(node, "tab-gains-revaluation")).toBe("inactive");
+    });
+  });
+
+  it("opens the revaluation tab for ?tab=revaluation and the gains alias", async () => {
+    for (const tab of ["revaluation", "gains"] as const) {
+      await run({ tab }, async (node) => {
+        expect(state(node, "tab-gains-revaluation")).toBe("active");
+        expect(state(node, "tab-exchange-rates")).toBe("inactive");
+      });
+    }
+  });
+
+  it("writes ?tab to the URL when a tab is clicked and drops it for Rates", async () => {
+    await run({}, async (node) => {
+      await openTab(node, "revaluation");
+      expect(window.location.search).toBe("?tab=revaluation");
+      await openTab(node, "rates");
+      expect(window.location.search).toBe("");
+    });
   });
 });

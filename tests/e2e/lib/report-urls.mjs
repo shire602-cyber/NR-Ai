@@ -16,7 +16,7 @@ export const REPORT_URLS = [
   "/reports?tab=trial&report=trial-balance&persona=accountant",
   "/vat-filing",
   "/advanced-reports?tab=comparison",
-  "/exchange-rates",
+  "/exchange-rates?tab=revaluation",
   "/reports?tab=ledger&report=general-ledger&persona=accountant",
   "/reports?tab=ledger&report=account-transactions&persona=accountant",
   "/reports?tab=tax&report=corporate-tax-estimate&persona=owner",
