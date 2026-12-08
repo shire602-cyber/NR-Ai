@@ -547,7 +547,8 @@ describe("W5-B Stripe payouts adapter", () => {
       `SELECT settings, last_sync_at FROM ecommerce_integrations WHERE id = $1`,
       [c.body.id]
     );
-    expect(JSON.parse(row.settings)).toEqual({ keep: 1 });
+    // The key change also records that older mode-only bank accounts are not adopted (T-784).
+    expect(JSON.parse(row.settings)).toEqual({ keep: 1, stripeNoModeKeyAdoption: true });
     // T-747: a different key may be another account: the watermark restarts.
     expect(row.last_sync_at).toBeNull();
   });
@@ -698,32 +699,172 @@ describe("W5-B Stripe payouts adapter", () => {
     ).toBe(old.id);
   });
 
-  it("[T-784] a sync reads the account id from /v1/account (mocked) and keys the bank account on it", async () => {
-    let acct = "acct_1First";
-    await mockPlatform((url, init) => {
-      if (url.endsWith("/account")) return { status: 200, body: { id: acct } };
+  /** Stripe mock whose /account answer and balance-transaction ids are switchable per test. */
+  function stripeAccountMock(state: { acct: string | number; suffix: string }) {
+    return mockPlatform((url, init) => {
+      if (url.endsWith("/account")) {
+        return typeof state.acct === "number"
+          ? { status: state.acct, body: {} }
+          : { status: 200, body: { id: state.acct } };
+      }
+      if (url.includes("/balance_transactions")) {
+        const base = fixture("stripe-balance-transactions.json") as {
+          data: { id: string }[];
+        };
+        return {
+          status: 200,
+          body: {
+            ...base,
+            data: base.data.map((d) => ({ ...d, id: `${d.id}${state.suffix}` })),
+          },
+        };
+      }
       return stripeFixture(url, init);
     });
-    const t = await h.createTenant();
-    const c = await t.as.post(`/api/integrations/ecommerce/connect`, {
+  }
+
+  const stripeKeys = async (t: Tenant) =>
+    (
+      await h.sql(
+        `SELECT DISTINCT provider_account_key AS k FROM bank_accounts WHERE company_id = $1 AND bank_name = 'Stripe' ORDER BY 1`,
+        [t.company.id]
+      )
+    ).map((r: { k: string }) => r.k);
+
+  const connectStripe = (t: Tenant, apiKey: string) =>
+    t.as.post(`/api/integrations/ecommerce/connect`, {
       companyId: t.company.id,
       platform: "stripe_payouts",
-      apiKey: "rk_test_hhhhhhhh8888",
+      apiKey,
     });
+
+  it("[T-784] a reconnect to another Stripe account syncs onto a separate bank account", async () => {
+    const state = { acct: "acct_1First", suffix: "" };
+    await stripeAccountMock(state);
+    const t = await h.createTenant();
+    const c = await connectStripe(t, "rk_test_hhhhhhhh8888");
     expect(c.status, c.text).toBe(201);
     expect((await t.as.post(`/api/integrations/ecommerce/${c.body.id}/sync`)).status).toBe(200);
-    const keys = async () =>
-      (
-        await h.sql(
-          `SELECT DISTINCT provider_account_key AS k FROM bank_accounts WHERE company_id = $1 AND bank_name = 'Stripe' ORDER BY 1`,
-          [t.company.id]
-        )
-      ).map((r: { k: string }) => r.k);
-    expect(await keys()).toEqual([`stripe:${c.body.id}:test:acct_1First`]);
-    acct = "acct_2Second";
+    expect(await stripeKeys(t)).toEqual([`stripe:${c.body.id}:test:acct_1First`]);
+    // Same integration, new key on another Stripe account, different balance transactions.
+    state.acct = "acct_2Second";
+    state.suffix = "_b";
+    expect((await connectStripe(t, "rk_test_iiiiiiii9999")).status).toBe(201);
+    expect((await t.as.post(`/api/integrations/ecommerce/${c.body.id}/sync`)).status).toBe(200);
+    expect(await stripeKeys(t)).toEqual([
+      `stripe:${c.body.id}:test:acct_1First`,
+      `stripe:${c.body.id}:test:acct_2Second`,
+    ]);
+    const lines = await h.sql(
+      `SELECT ba.provider_account_key AS k, bt.external_id AS ext
+         FROM bank_transactions bt JOIN bank_accounts ba ON ba.id = bt.bank_statement_account_id
+        WHERE bt.company_id = $1 AND bt.import_source = 'stripe'`,
+      [t.company.id]
+    );
+    expect(lines.length).toBeGreaterThan(0);
+    for (const l of lines as { k: string; ext: string }[]) {
+      expect(l.k.endsWith(l.ext.includes("_b") ? "acct_2Second" : "acct_1First")).toBe(true);
+    }
+    expect(lines.some((l: { ext: string }) => l.ext.includes("_b"))).toBe(true);
+  });
+
+  it("[T-784] a transient /account failure reuses the stored account id and makes no second bank account", async () => {
+    const state: { acct: string | number; suffix: string } = { acct: "acct_1First", suffix: "" };
+    await stripeAccountMock(state);
+    const t = await h.createTenant();
+    const c = await connectStripe(t, "rk_test_jjjjjjjj1010");
+    expect((await t.as.post(`/api/integrations/ecommerce/${c.body.id}/sync`)).status).toBe(200);
+    state.acct = 500;
+    state.suffix = "_later";
     await t.as.post(`/api/integrations/ecommerce/${c.body.id}/sync`);
-    // Nothing new to import from the fixture, so only assert the first key is unchanged.
-    expect(await keys()).toContain(`stripe:${c.body.id}:test:acct_1First`);
+    expect(await stripeKeys(t)).toEqual([`stripe:${c.body.id}:test:acct_1First`]);
+    const [n] = await h.sql(
+      `SELECT count(*)::int AS n FROM bank_transactions WHERE company_id = $1 AND external_id LIKE '%_later'`,
+      [t.company.id]
+    );
+    expect(n.n).toBeGreaterThan(0); // the failed /account did not stop the import, and it landed on the keyed account
+  });
+
+  it("[T-784] a transient /account failure with no stored id fails the sync instead of using the mode-only key", async () => {
+    const state: { acct: string | number; suffix: string } = { acct: 503, suffix: "" };
+    await stripeAccountMock(state);
+    const t = await h.createTenant();
+    const c = await connectStripe(t, "rk_test_kkkkkkkk1111");
+    await t.as.post(`/api/integrations/ecommerce/${c.body.id}/sync`);
+    expect(await stripeKeys(t)).toEqual([]);
+  });
+
+  it("[T-784] an unreadable key A does not let a reconnect to readable B adopt A's account; a first upgrade of the same key does", async () => {
+    const state: { acct: string | number; suffix: string } = { acct: 403, suffix: "" };
+    await stripeAccountMock(state);
+    const t = await h.createTenant();
+    const c = await connectStripe(t, "rk_test_llllllll1212");
+    expect((await t.as.post(`/api/integrations/ecommerce/${c.body.id}/sync`)).status).toBe(200);
+    const modeKey = `stripe:${c.body.id}:test`;
+    expect(await stripeKeys(t)).toEqual([modeKey]);
+    const [modeRow] = await h.sql(`SELECT id FROM bank_accounts WHERE provider_account_key = $1`, [
+      modeKey,
+    ]);
+    // Normal upgrade: the same key becomes readable, so the mode-only account is adopted.
+    state.acct = "acct_Same";
+    state.suffix = "_up";
+    await t.as.post(`/api/integrations/ecommerce/${c.body.id}/sync`);
+    expect(await stripeKeys(t)).toEqual([`${modeKey}:acct_Same`]);
+    const [adopted] = await h.sql(`SELECT id FROM bank_accounts WHERE provider_account_key = $1`, [
+      `${modeKey}:acct_Same`,
+    ]);
+    expect(adopted.id).toBe(modeRow.id);
+
+    // A second integration state: unreadable A, then a reconnect to readable B.
+    const t2 = await h.createTenant();
+    state.acct = 403;
+    state.suffix = "";
+    const c2 = await connectStripe(t2, "rk_test_mmmmmmmm1313");
+    expect((await t2.as.post(`/api/integrations/ecommerce/${c2.body.id}/sync`)).status).toBe(200);
+    const mode2 = `stripe:${c2.body.id}:test`;
+    expect(await stripeKeys(t2)).toEqual([mode2]);
+    state.acct = "acct_B";
+    state.suffix = "_b";
+    expect((await connectStripe(t2, "rk_test_nnnnnnnn1414")).status).toBe(201);
+    expect((await t2.as.post(`/api/integrations/ecommerce/${c2.body.id}/sync`)).status).toBe(200);
+    expect(await stripeKeys(t2)).toEqual([mode2, `${mode2}:acct_B`]);
+  });
+
+  it("[T-784] a stray mode-only row is not adopted once an account-keyed row exists", async () => {
+    await mockPlatform(stripeFixture);
+    const { pool } = await import("../../server/db");
+    const { stripeBankAccount } = await import("../../server/services/ecommerce/stripe-payouts");
+    const t = await h.createTenant();
+    const integ = "00000000-0000-4000-8000-0000000000dd";
+    const keyed = await stripeBankAccount(
+      pool,
+      t.company.id,
+      integ,
+      "AED",
+      "Stripe",
+      false,
+      "acct_AAA"
+    );
+    const [stray] = await h.sql(
+      `INSERT INTO bank_accounts (company_id, name_en, bank_name, provider_account_key, currency, is_active, opening_balance)
+       VALUES ($1, 'Stripe balance (AED)', 'Stripe', $2, 'AED', true, 0) RETURNING id`,
+      [t.company.id, `stripe:${integ}:test`]
+    );
+    const other = await stripeBankAccount(
+      pool,
+      t.company.id,
+      integ,
+      "AED",
+      "Stripe",
+      false,
+      "acct_CCC"
+    );
+    expect(other).not.toBe(stray.id);
+    expect(other).not.toBe(keyed);
+    const [still] = await h.sql(`SELECT provider_account_key FROM bank_accounts WHERE id = $1`, [
+      stray.id,
+    ]);
+    expect(still.provider_account_key).toBe(`stripe:${integ}:test`);
   });
 
   it("[T-743] migration 0177 moves exact stripe:<uuid> numbers to provider_account_key, once, and is re-runnable", async () => {
