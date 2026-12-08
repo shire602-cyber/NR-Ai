@@ -36,10 +36,12 @@ it("T-704: a filed monthly March return does not leak onto the quarterly Q1 peri
     undefined
   );
 
-  // Q1 period row (calculate persists a draft snapshot).
-  const calc = await t.as.get(
-    `/api/vat/autopilot/calculate/${t.company.id}?periodStart=2026-01-01&periodEnd=2026-03-31&frequency=quarterly`
-  );
+  // Q1 period row (T-700: only the POST persists a draft snapshot; GET is a read-only preview).
+  const calc = await t.as.post(`/api/vat/autopilot/calculate/${t.company.id}`, {
+    periodStart: "2026-01-01",
+    periodEnd: "2026-03-31",
+    frequency: "quarterly",
+  });
   expect(calc.status, calc.text).toBe(200);
   const periodId = calc.body.periodId as string;
   expect(periodId).toBeTruthy();
