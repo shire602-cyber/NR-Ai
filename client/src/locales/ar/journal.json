@@ -521,5 +521,19 @@
   "journal.memo.doc.stockReturn": "مرتجع مخزون",
   "journal.memo.doc.text": "{ref}",
   "journal.postedToast": "تم ترحيل القيد",
-  "journal.postedToastBody": "تم ترحيل قيد اليومية ولا يمكن تعديله بعد الآن."
+  "journal.postedToastBody": "تم ترحيل قيد اليومية ولا يمكن تعديله بعد الآن.",
+  "journal.accountLedgerTitle": "دفتر الأستاذ",
+  "journal.ledgerSearchPlaceholder": "بحث...",
+  "journal.ledgerEmptyTitle": "لا توجد قيود",
+  "journal.ledgerColEntryNumber": "رقم القيد",
+  "journal.ledgerReversalDescription": "سيتم إنشاء قيد عكسي جديد لإلغاء تأثير هذا القيد. هذا الإجراء لا يمكن التراجع عنه.",
+  "journal.ledgerReversalReasonLabel": "سبب العكس (اختياري)",
+  "journal.ledgerReversalReasonPlaceholder": "أدخل سبب العكس...",
+  "journal.ledgerReversing": "جاري العكس...",
+  "journal.ledgerReversalSuccessTitle": "تم عكس القيد بنجاح",
+  "journal.ledgerReversalSuccessBody": "تم إنشاء قيد عكسي جديد",
+  "journal.ledgerReversalFailed": "فشل عكس القيد",
+  "journal.ledgerExportComplete": "تم التصدير",
+  "journal.ledgerCsvDownloaded": "تم تحميل ملف CSV",
+  "journal.ledgerPdfDownloaded": "تم تحميل ملف PDF"
 }

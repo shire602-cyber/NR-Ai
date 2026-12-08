@@ -521,5 +521,19 @@
   "journal.memo.doc.stockReturn": "Stock return",
   "journal.memo.doc.text": "{ref}",
   "journal.postedToast": "Entry posted",
-  "journal.postedToastBody": "Journal entry has been posted and is now immutable."
+  "journal.postedToastBody": "Journal entry has been posted and is now immutable.",
+  "journal.accountLedgerTitle": "Account ledger",
+  "journal.ledgerSearchPlaceholder": "Search entries...",
+  "journal.ledgerEmptyTitle": "No entries found",
+  "journal.ledgerColEntryNumber": "Entry #",
+  "journal.ledgerReversalDescription": "This will create a new reversing entry to cancel the effect of this entry. This action cannot be undone.",
+  "journal.ledgerReversalReasonLabel": "Reversal reason (optional)",
+  "journal.ledgerReversalReasonPlaceholder": "Enter reason for reversal...",
+  "journal.ledgerReversing": "Reversing...",
+  "journal.ledgerReversalSuccessTitle": "Entry reversed successfully",
+  "journal.ledgerReversalSuccessBody": "A new reversing entry has been created",
+  "journal.ledgerReversalFailed": "Reversal failed",
+  "journal.ledgerExportComplete": "Export complete",
+  "journal.ledgerCsvDownloaded": "CSV file downloaded",
+  "journal.ledgerPdfDownloaded": "PDF file downloaded"
 }
