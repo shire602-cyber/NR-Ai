@@ -18,7 +18,7 @@
 import { validIsoDateOrToday } from "@shared/accounting-date";
 import { journalMemo } from "@shared/journal-memo";
 import type OpenAI from "openai";
-import { createOpenAI, resolveOpenAiChatKey } from "./ai/openai-client";
+import { createChatClient } from "./ai/chat-client";
 import { createMeteredOpenAI } from "./ai/usage-meter";
 import { loadCompanyRedactNames } from "./ai/redact-names";
 import { rememberVendorAccount } from "./vendor-memory.service";
@@ -145,8 +145,7 @@ export function __clearRedactNameCacheForTests(): void {
 let _openai: OpenAI | null | undefined;
 function getOpenAI(companyId?: string | null): OpenAI | null {
   if (_openai === undefined) {
-    const key = resolveOpenAiChatKey(getEnv());
-    _openai = key ? createOpenAI(key) : null;
+    _openai = createChatClient(getEnv())?.client ?? null;
   }
   if (!_openai) return null;
   // Every classification call is quota-checked and recorded in ai_usage_events (R05-26).
