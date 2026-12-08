@@ -851,11 +851,29 @@ export async function listPeriodsForCompany(
         }
       : { outputVat: stored.output, inputVat: stored.input, netVatPayable: stored.net };
 
+  // T-789: a period that ends on or before the latest filed return's end is covered (the same rule
+  // listDueDates uses), so a month inside an already-filed quarter is never shown overdue. The
+  // status stays what the period's own return says: nothing was filed under its own start+end.
+  const lastFiledEnd = [...returns.entries()]
+    .filter(([, r]) => r.filed)
+    .reduce<string | null>((max, [key]) => {
+      const end = lifecycleKeyEnd(key);
+      return max && max > end ? max : end;
+    }, null);
+  const isCovered = (end: Date | string, lifecycle: ReturnLifecycle | null) =>
+    !lifecycle && !!lastFiledEnd && periodEndDate(end) <= lastFiledEnd;
+  const coveredDeadline = (dueDate: Date): DeadlineStatus => ({
+    ...deadlineStatus(dueDate, now),
+    level: "ok",
+    isOverdue: false,
+  });
+
   const summaries: VatPeriodSummary[] = applicable.map((p) => {
     const key = periodKey(p.start, p.end);
     const row = storedByKey.get(key);
     if (row) storedByKey.delete(key);
     const lifecycle = returns.get(lifecycleKey(p.start, p.end)) ?? null;
+    const covered = isCovered(p.end, lifecycle);
     return {
       id: row ? String(row.id) : null,
       companyId,
@@ -871,7 +889,7 @@ export async function listPeriodsForCompany(
         calculated: !!row?.calculated_at,
       }),
       calculatedAt: row?.calculated_at ? new Date(row.calculated_at).toISOString() : null,
-      deadline: lifecycleDeadline(p.dueDate, now, lifecycle),
+      deadline: covered ? coveredDeadline(p.dueDate) : lifecycleDeadline(p.dueDate, now, lifecycle),
       lifecycle,
     };
   });
@@ -884,6 +902,7 @@ export async function listPeriodsForCompany(
 
     const due = new Date(row.due_date);
     const lifecycle = returns.get(lifecycleKey(row.period_start, periodEnd)) ?? null;
+    const covered = isCovered(periodEnd, lifecycle);
     summaries.push({
       id: String(row.id),
       companyId,
@@ -899,7 +918,7 @@ export async function listPeriodsForCompany(
         calculated: !!row.calculated_at,
       }),
       calculatedAt: row.calculated_at ? new Date(row.calculated_at).toISOString() : null,
-      deadline: lifecycleDeadline(due, now, lifecycle),
+      deadline: covered ? coveredDeadline(due) : lifecycleDeadline(due, now, lifecycle),
       lifecycle,
     });
   }

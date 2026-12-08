@@ -252,6 +252,20 @@ export interface ComputeVatInput {
   includeGroup?: boolean;
 }
 
+const VAT_PERIOD_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * T-789: `from`/`to` are calendar dates (YYYY-MM-DD). The type says so, but tests are excluded
+ * from tsc, so a Date or ISO timestamp could reach the SQL date comparisons and shift the period.
+ */
+export function assertVatPeriodDates(input: { from: unknown; to: unknown }): void {
+  for (const value of [input.from, input.to]) {
+    if (typeof value !== "string" || !VAT_PERIOD_DATE_RE.test(value)) {
+      throw new DomainError("VAT_PERIOD_DATE_INVALID", 400);
+    }
+  }
+}
+
 // ─── Company config ──────────────────────────────────────────────────────
 
 export async function loadVatCompany(companyId: string, tx?: LedgerTx): Promise<VatCompanyConfig> {
@@ -342,6 +356,7 @@ export async function computeVat201(
   tx?: LedgerTx,
   filingVatGroup?: VatGroupInfo | null
 ): Promise<VatComputation> {
+  assertVatPeriodDates(input);
   const company = await loadVatCompany(input.companyId, tx);
   if (input.includeGroup !== false) {
     const configured =
