@@ -41,8 +41,8 @@ describe("firm bulk OCR model resolution", () => {
     vi.stubEnv("AI_MODEL_OCR", "");
     const a = anthropicClient();
     await runOCR(DATA_URL, a.client, null, new AbortController().signal, ctx);
-    expect(a.create.mock.calls[0][0]).toMatchObject({ model: "claude-sonnet-4-6" });
-    expect(recordAiUsage).toHaveBeenCalledWith(ctx, "anthropic", "claude-sonnet-4-6", {
+    expect(a.create.mock.calls[0][0]).toMatchObject({ model: "claude-haiku-5-5" });
+    expect(recordAiUsage).toHaveBeenCalledWith(ctx, "anthropic", "claude-haiku-5-5", {
       inputTokens: 1,
       outputTokens: 2,
     });

@@ -18,7 +18,8 @@ import type { Pool } from "pg";
 import { errorCode, errorMessage, errorProperty, errorStatus } from "../../errors";
 import { createLogger } from "../../config/logger";
 import { AI_CAP_DEFAULTS, getEnv, type Env } from "../../config/env";
-import { resolveModel, type AiTask } from "./model-router";
+import { isAnthropicChatClient } from "./anthropic-chat-adapter";
+import { providerForModel, resolveModel, type AiTask } from "./model-router";
 import {
   createRedactor,
   isRedactionEnabled,
@@ -208,6 +209,9 @@ const PRICES: Array<[RegExp, [number, number]]> = [
   [/gpt-4\.1-mini/i, [0.4, 1.6]],
   [/gpt-4o/i, [2.5, 10]],
   [/gpt-3\.5/i, [0.5, 1.5]],
+  [/claude-haiku-5/i, [0.1, 0.5]],
+  [/claude-sonnet-5/i, [2, 10]],
+  [/claude-opus-5/i, [4, 20]],
   [/claude.*haiku/i, [0.8, 4]],
   [/claude.*opus/i, [15, 75]],
   [/claude/i, [3, 15]],
@@ -696,6 +700,10 @@ export function createMeteredOpenAI(client: OpenAI, baseCtx: AiContext): Metered
     await assertAiQuota(ctx.companyId, ctx.userId);
 
     const model: string = rawParams.model || resolveModel(ctx.task);
+    // A Claude-backed client applies this task's effort level; an OpenAI client is used as is.
+    const upstreamClient: OpenAI = isAnthropicChatClient(client)
+      ? client.forTask(ctx.task)
+      : client;
     let params = { ...rawParams, model };
     let redactor: ReturnType<typeof createRedactor> | null = null;
     if (isRedactionEnabled()) {
@@ -710,7 +718,7 @@ export function createMeteredOpenAI(client: OpenAI, baseCtx: AiContext): Metered
     const promptText = JSON.stringify(params.messages ?? "");
 
     if (params.stream) {
-      const upstream = await client.chat.completions.create(
+      const upstream = await upstreamClient.chat.completions.create(
         {
           ...params,
           stream: true,
@@ -736,11 +744,11 @@ export function createMeteredOpenAI(client: OpenAI, baseCtx: AiContext): Metered
       }
     }
 
-    const response = await client.chat.completions.create(plainParams, requestOptions);
+    const response = await upstreamClient.chat.completions.create(plainParams, requestOptions);
     const inputTokens = response?.usage?.prompt_tokens ?? estimateTokens(promptText);
     const content = response?.choices?.[0]?.message?.content ?? "";
     const outputTokens = response?.usage?.completion_tokens ?? estimateTokens(content);
-    await recordAiUsage(ctx, "openai", model, { inputTokens, outputTokens });
+    await recordAiUsage(ctx, providerForModel(model), model, { inputTokens, outputTokens });
 
     // Deep copy before restore so the cache never holds restored PII from another prompt.
     let cached: ChatCompletion | null = null;
@@ -880,7 +888,7 @@ async function* meterStream(
       yield tail;
     }
   } finally {
-    await recordAiUsage(ctx, "openai", model, {
+    await recordAiUsage(ctx, providerForModel(model), model, {
       inputTokens: usage?.prompt_tokens ?? estimateTokens(promptText),
       outputTokens: usage?.completion_tokens ?? Math.ceil(outputChars / 4),
     });
