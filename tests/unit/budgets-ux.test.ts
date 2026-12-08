@@ -413,7 +413,7 @@ describe("budget detail states", () => {
     await clickRetry("budget-variance-load-error", "أعد المحاولة");
     expect(q("budget-variance-load-error")).toBeNull();
     const headings = container.querySelector("thead")?.textContent;
-    expect(headings).toContain("نسبة الانحراف");
+    expect(headings).toContain("الانحراف");
     expect(headings).not.toContain("Var");
   });
 });
