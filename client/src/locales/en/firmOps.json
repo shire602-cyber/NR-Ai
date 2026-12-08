@@ -308,5 +308,10 @@
   "firmOps.einvCsvInvoices": "Invoices (12 months)",
   "firmOps.einvCsvBills": "Bills (12 months)",
   "firmOps.einvCsvDocs": "E-invoice documents (this year)",
-  "firmOps.einvSwitchFailed": "Could not open this client's settings"
+  "firmOps.einvSwitchFailed": "Could not open this client's settings",
+  "firmOps.chaseClientLabel": "Client",
+  "firmOps.chaseClientPlaceholder": "Select a client",
+  "firmOps.chaseSwitchFailed": "Could not switch client",
+  "firmOps.chaseEffectivenessSummary": "Total chased: {chased} · Total received: {received}",
+  "firmOps.chaseOpenComplianceCalendar": "Open compliance calendar"
 }
