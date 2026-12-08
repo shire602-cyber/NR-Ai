@@ -88,12 +88,12 @@ describe("D2b CTO checkpoint guards", () => {
     expect(ar["components.statusOverdueDays"]).toBe("متأخر {days} يومًا");
   });
 
-  it("8: mobile top bar has the brand mark + company switcher; theme moves to More", () => {
+  it("8: mobile top bar has the brand mark + company switcher; theme lives in the account menu", () => {
     const app = read("client/src/App.tsx");
     expect(app).toContain('<CompanySwitcher variant="compact" />');
-    expect(app).toContain('<ThemeToggle className="hidden md:inline-flex" />');
+    expect(app).not.toContain("<ThemeToggle");
     expect(app).toContain("hidden text-muted-foreground hover:text-foreground md:inline-flex");
-    expect(read("client/src/components/MobileNav.tsx")).toContain("mobile-theme-options");
+    expect(read("client/src/components/layout/AccountMenu.tsx")).toContain("theme-option-");
   });
 
   it("9: dark primary is a deep emerald with white text; surfaces step off the canvas", () => {

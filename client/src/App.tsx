@@ -229,8 +229,6 @@ import { GlobalShortcutsProvider } from "@/components/ShortcutsHelp";
 import { SkipLink } from "@/components/SkipLink";
 import { RedirectTo } from "@/components/layout/RedirectTo";
 import { openCommandPalette } from "@/lib/commandPalette";
-import { ThemeToggle } from "@/components/ui/theme-toggle";
-import { MotionToggle } from "@/components/ui/motion-toggle";
 import { AppSurface } from "@/components/layout/AppSurface";
 import { BrandMark } from "@/components/BrandMark";
 import { CompanySwitcher } from "@/components/CompanySwitcher";
@@ -396,10 +394,6 @@ function ProtectedLayout({
                   <Search className="h-4 w-4" aria-hidden />
                 </button>
                 <OfflineIndicator />
-                {/* On mobile the theme choice lives in the More sheet (CTO 8). */}
-                {/* Visible pause / play for decorative motion (also in the account menu). */}
-                <MotionToggle className="hidden md:inline-flex" />
-                <ThemeToggle className="hidden md:inline-flex" />
                 <NotificationBell />
                 {/* R3 (CTO 23): avatar menu with a persistent Help / talk-to-an-accountant entry. */}
                 <AccountMenu />
