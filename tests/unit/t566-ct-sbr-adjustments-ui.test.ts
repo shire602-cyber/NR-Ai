@@ -9,10 +9,11 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const toast = vi.fn();
+const companyState = vi.hoisted(() => ({ id: "c1" }));
 vi.mock("@/hooks/useDefaultCompany", () => ({
   useDefaultCompany: () => ({
     company: { fiscalYearStartMonth: 1 },
-    companyId: "c1",
+    companyId: companyState.id,
     isLoading: false,
   }),
 }));
@@ -133,6 +134,8 @@ function stubFetch() {
         return Promise.resolve(
           json({
             ...CALC,
+            // The server reports rate 0 once the relief is applied.
+            ...(elected ? { taxRate: 0, taxPayable: 0, taxableAmount: 0 } : {}),
             smallBusinessRelief: reliefOverride ?? {
               ...CALC.smallBusinessRelief,
               elected,
@@ -195,6 +198,7 @@ describe("T-566 CT SBR election and adjustments", () => {
     toast.mockClear();
     calls = [];
     reliefOverride = null;
+    companyState.id = "c1";
     listFetches = 0;
     listRows = [];
     stubFetch();
@@ -283,7 +287,7 @@ describe("T-566 CT SBR election and adjustments", () => {
     await act(async () => byTestId("button-ct-adjustment-add").click());
     const rows = container.querySelectorAll('[data-testid^="ct-adjustment-manual-"]');
     expect(rows).toHaveLength(1);
-    // A new row starts at zero, which is not a valid adjustment.
+    // A new row starts blank, which is not a valid adjustment.
     expect((byTestId("button-ct-adjustments-save") as HTMLButtonElement).disabled).toBe(true);
     const amount = rows[0].querySelector('input[inputmode="decimal"]') as HTMLInputElement;
     await setValue(amount, "12.345");
@@ -385,6 +389,82 @@ describe("T-566 CT SBR election and adjustments", () => {
       (c) => c.method === "POST" && c.url.endsWith("/corporate-tax/returns")
     )!;
     expect(create.body.smallBusinessReliefElected).toBe(true);
+  });
+
+  it("elect, then type a workpaper row: the screen shows the statutory rate and matches what is saved", async () => {
+    await calculatePreview();
+    await act(async () => byTestId("ct-preview-sbr-switch").click());
+    await vi.waitFor(() =>
+      expect(byTestId("ct-preview-sbr-verdict").textContent).toContain(
+        translateNow("corporateTax.sbrApplied")
+      )
+    );
+    const revenue = [...container.querySelectorAll("tbody tr")]
+      .map((tr) => tr.querySelectorAll("td")[2]?.querySelector('input[type="number"]'))
+      .find(Boolean) as HTMLInputElement;
+    await setValue(revenue, "1000000");
+    // (1,000,000 - 375,000) x 9% = 56,250: never the relief-adjusted 0%.
+    await vi.waitFor(() => expect(container.textContent).toContain("56,250"));
+    expect(byTestId("ct-preview-sbr-switch")).toBeNull();
+    const label = translateNow("corporateTaxScreen.saveAsDraft");
+    const save = [...container.querySelectorAll("button")].find(
+      (b) => b.textContent?.trim() === label
+    ) as HTMLButtonElement;
+    await act(async () => save.click());
+    await vi.waitFor(() =>
+      expect(
+        calls.some((c) => c.method === "POST" && c.url.endsWith("/corporate-tax/returns"))
+      ).toBe(true)
+    );
+    const create = calls.find(
+      (c) => c.method === "POST" && c.url.endsWith("/corporate-tax/returns")
+    )!;
+    expect(create.body.totalRevenue).toBe(1000000);
+    expect(create.body).not.toHaveProperty("smallBusinessReliefElected");
+  });
+
+  it("drops the preview election when the company changes", async () => {
+    await calculatePreview();
+    await act(async () => byTestId("ct-preview-sbr-switch").click());
+    await vi.waitFor(() =>
+      expect(calls.filter((c) => c.url.includes("sbrElected=true")).length).toBe(1)
+    );
+    companyState.id = "c2";
+    await act(async () => {
+      root.render(
+        createElement(QueryClientProvider, { client: queryClient }, createElement(CorporateTax))
+      );
+    });
+    await flush();
+    calls.length = 0;
+    const label = translateNow("hr.calculate");
+    const calcButton = [...container.querySelectorAll("button")].find(
+      (b) => b.textContent?.trim() === label
+    )!;
+    await act(async () => calcButton.click());
+    await vi.waitFor(() =>
+      expect(calls.some((c) => c.url.includes("/c2/corporate-tax/calculate"))).toBe(true)
+    );
+    expect(calls.filter((c) => c.url.includes("sbrElected=true"))).toHaveLength(0);
+  });
+
+  it("accepts a stored zero-amount manual adjustment (the server allows it)", async () => {
+    const row = returnRow("draft");
+    row.workpaper.adjustments = [{ ...MANUAL_ROW, amount: 0 }];
+    await act(async () => {
+      root.render(
+        createElement(
+          QueryClientProvider,
+          { client: queryClient },
+          createElement(CtAdjustmentsEditor, { taxReturn: row, onUpdated: vi.fn() })
+        )
+      );
+    });
+    expect((byTestId("button-ct-adjustments-save") as HTMLButtonElement).disabled).toBe(false);
+    expect((byTestId("button-ct-recompute") as HTMLButtonElement).disabled).toBe(false);
+    await act(async () => byTestId("button-ct-adjustments-save").click());
+    await vi.waitFor(() => expect(patches()).toHaveLength(1));
+    expect(patches()[0].body.adjustments[0].amount).toBe(0);
   });
 
   it("keeps unsaved adjustment edits when the election is toggled", async () => {

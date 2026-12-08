@@ -130,7 +130,11 @@ export function deriveScreenFigures(input: {
   }
   const { totalRevenue, totalExpenses } = manual;
   const exemptionThreshold = calculation?.exemptionThreshold ?? input.defaults.exemptionThreshold;
-  const taxRate = calculation?.taxRate ?? input.defaults.taxRate;
+  // The preview reports rate 0 when Small Business Relief is applied, but typed workpaper rows
+  // are saved at the statutory rate (the election is not carried for them), so never inherit it.
+  const taxRate = calculation?.smallBusinessRelief?.applied
+    ? input.defaults.taxRate
+    : (calculation?.taxRate ?? input.defaults.taxRate);
   const taxableIncome = totalRevenue - totalExpenses - deductions;
   const taxableAmount = Math.max(0, taxableIncome - exemptionThreshold);
   return {

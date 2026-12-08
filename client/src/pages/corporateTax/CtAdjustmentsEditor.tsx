@@ -75,8 +75,8 @@ const toDraft = (a: StoredAdjustment): DraftRow => ({
   accountId: a.accountId,
 });
 
-const isPositiveAmount = (amount: string) =>
-  AMOUNT_PATTERN.test(amount.trim()) && Number(amount.trim()) > 0;
+// The server accepts 0 (zCtAmount), so a stored zero-amount row must not block the return.
+const isPositiveAmount = (amount: string) => AMOUNT_PATTERN.test(amount.trim());
 
 const isValid = (row: DraftRow) =>
   CT_ADJUSTMENT_CATEGORY_KEYS.includes(row.category as never) && isPositiveAmount(row.amount);
@@ -331,7 +331,7 @@ export function CtAdjustmentsEditor({
           onClick={() =>
             setRows((current) => [
               ...current,
-              { id: newRowId(), category: "other_addback", amount: "0", label: "", notes: "" },
+              { id: newRowId(), category: "other_addback", amount: "", label: "", notes: "" },
             ])
           }
         >

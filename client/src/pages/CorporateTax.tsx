@@ -457,6 +457,12 @@ export default function CorporateTax() {
   // The last figures stay on screen (and the deduction input stays mounted) while a
   // deduction-driven refetch is in flight or has failed; they are dropped on a period change.
   const periodKey = `${companyId}|${periodStart}|${periodEnd}`;
+  // The election belongs to one company and period: drop it when either changes.
+  const [sbrPeriodKey, setSbrPeriodKey] = useState(periodKey);
+  if (sbrPeriodKey !== periodKey) {
+    setSbrPeriodKey(periodKey);
+    setSbrElected(false);
+  }
   const [lastCalc, setLastCalc] = useState<{ key: string; calc: CalculationResult } | null>(null);
   // Adjusting state during render (as useCtCalculation does) keeps the figures from flashing.
   if (calculation && lastCalc?.calc !== calculation) {
