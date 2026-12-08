@@ -6,16 +6,11 @@ import {
   BarChart3,
   MoreHorizontal,
   ChevronRight,
-  Sun,
-  Moon,
-  Monitor,
   Languages,
-  LogOut,
   type LucideIcon,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useSessionActions } from "@/hooks/useSessionActions";
-import { useTheme, type ThemePreference } from "@/lib/theme";
 import { useState, useCallback } from "react";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
@@ -33,12 +28,6 @@ interface NavItem {
   /** If true, this item opens the "more" sheet instead of navigating */
   isMore?: boolean;
 }
-
-const THEME_OPTIONS: { value: ThemePreference; icon: LucideIcon; labelKey: string }[] = [
-  { value: "light", icon: Sun, labelKey: "shell.themeLight" },
-  { value: "dark", icon: Moon, labelKey: "shell.themeDark" },
-  { value: "system", icon: Monitor, labelKey: "shell.themeSystem" },
-];
 
 const navItems: NavItem[] = [
   { label: "Dashboard", labelKey: "shell.navDashboard", icon: LayoutDashboard, href: "/dashboard" },
@@ -128,8 +117,7 @@ function MobileNavBar() {
           .map((g) => ({ ...g, items: g.items.filter((i) => !isCustomerOnlyRoute(i.url)) }))
       : allGroups;
   const sections = buildMoreSections(groups, label);
-  const { preference, setPreference } = useTheme();
-  const { signOut, toggleLanguage, locale } = useSessionActions();
+  const { toggleLanguage, locale } = useSessionActions();
   const text = (item: { label: string; labelKey?: string }) =>
     item.labelKey ? t[item.labelKey] || item.label : item.label;
 
@@ -186,28 +174,7 @@ function MobileNavBar() {
             </section>
           ))}
         </nav>
-        {/* Theme lives here on mobile; the top bar keeps only search, bell and profile (CTO 8). */}
-        <div className="mobile-nav-more-section" data-testid="mobile-theme-options">
-          <div className="mobile-nav-more-heading">{t["shell.themeLabel"]}</div>
-          <div className="mobile-nav-theme" role="group" aria-label={t["shell.themeLabel"]}>
-            {THEME_OPTIONS.map((option) => (
-              <button
-                key={option.value}
-                type="button"
-                aria-pressed={preference === option.value}
-                onClick={() => setPreference(option.value)}
-                className={cn(
-                  "mobile-nav-theme-option",
-                  preference === option.value && "mobile-nav-theme-option--active"
-                )}
-                data-testid={`mobile-theme-option-${option.value}`}
-              >
-                <option.icon className="h-4 w-4" aria-hidden />
-                {t[option.labelKey]}
-              </button>
-            ))}
-          </div>
-        </div>
+        {/* On phones the sidebar is hidden, so the single language switch lives here; theme and logout live in AccountMenu. */}
         <div className="mobile-nav-more-section" data-testid="mobile-account-actions">
           <ul className="mobile-nav-more-rows" aria-label={t["shell.accountMenu"]}>
             <li>
@@ -221,20 +188,6 @@ function MobileNavBar() {
                 <span className="mobile-nav-more-label" lang={locale === "en" ? "ar" : "en"}>
                   {locale === "en" ? "العربية" : "English"}
                 </span>
-              </button>
-            </li>
-            <li>
-              <button
-                type="button"
-                onClick={() => {
-                  setMoreOpen(false);
-                  void signOut();
-                }}
-                className="mobile-nav-more-row"
-                data-testid="mobile-logout"
-              >
-                <LogOut className="mobile-nav-more-icon rtl:-scale-x-100" aria-hidden />
-                <span className="mobile-nav-more-label">{t.logout}</span>
               </button>
             </li>
           </ul>
