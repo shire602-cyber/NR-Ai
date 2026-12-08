@@ -58,6 +58,8 @@ export function buildDraftBody<R extends { amount: number; notes?: string }>(inp
   deductions: number;
   rows: readonly R[];
   notes: string;
+  /** Small Business Relief election chosen on the ledger preview (T-566). */
+  sbrElected?: boolean;
 }) {
   const figures = input.manual ?? input.calculation;
   if (!figures || !input.periodStart || !input.periodEnd) return null;
@@ -71,6 +73,9 @@ export function buildDraftBody<R extends { amount: number; notes?: string }>(inp
       ? { totalRevenue: input.manual.totalRevenue, totalExpenses: input.manual.totalExpenses }
       : {}),
     totalDeductions: input.deductions,
+    ...(!input.manual && input.sbrElected !== undefined
+      ? { smallBusinessReliefElected: input.sbrElected }
+      : {}),
     workpaper: {
       source: input.manual ? ("manual_workpaper" as const) : ("journal_calculation" as const),
       rows: input.rows.filter((row) => row.amount > 0 || row.notes?.trim()),
@@ -125,7 +130,11 @@ export function deriveScreenFigures(input: {
   }
   const { totalRevenue, totalExpenses } = manual;
   const exemptionThreshold = calculation?.exemptionThreshold ?? input.defaults.exemptionThreshold;
-  const taxRate = calculation?.taxRate ?? input.defaults.taxRate;
+  // The preview reports rate 0 when Small Business Relief is applied, but typed workpaper rows
+  // are saved at the statutory rate (the election is not carried for them), so never inherit it.
+  const taxRate = calculation?.smallBusinessRelief?.applied
+    ? input.defaults.taxRate
+    : (calculation?.taxRate ?? input.defaults.taxRate);
   const taxableIncome = totalRevenue - totalExpenses - deductions;
   const taxableAmount = Math.max(0, taxableIncome - exemptionThreshold);
   return {

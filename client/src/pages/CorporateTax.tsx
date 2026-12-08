@@ -93,6 +93,8 @@ import {
 import { apiUrl } from "@/lib/api";
 import { failedDownloadMessage } from "@/lib/validation-messages";
 import { CtYearEndPanel } from "./corporateTax/CtYearEndPanel";
+import { CtAdjustmentsEditor } from "./corporateTax/CtAdjustmentsEditor";
+import { CtSbrElection } from "./corporateTax/CtSbrElection";
 
 const ctTr = (locale: string, en: string, ar: string) => (locale === "ar" ? ar : en);
 
@@ -159,7 +161,14 @@ interface CalculationResult {
   taxRate: number;
   taxPayable: number;
   totalAddBacks?: number;
-  smallBusinessRelief?: { eligible: boolean; elected: boolean; applied: boolean };
+  smallBusinessRelief?: {
+    eligible: boolean;
+    elected: boolean;
+    applied: boolean;
+    ineligibleReason?: "revenue_cap" | "prior_period_cap" | "sunset" | "qfzp" | null;
+    taxPayableWithRelief?: number;
+    taxPayableWithoutRelief?: number;
+  };
   journalEntriesProcessed: number;
 }
 
@@ -366,6 +375,8 @@ export default function CorporateTax() {
     const id = setTimeout(() => setSettledDeductions(clampDeduction(deductions)), 500);
     return () => clearTimeout(id);
   }, [deductions]);
+  // T-566: the Small Business Relief election the preview asks the server to apply.
+  const [sbrElected, setSbrElected] = useState(false);
   const {
     calculation,
     calculate,
@@ -376,10 +387,11 @@ export default function CorporateTax() {
     periodStart,
     periodEnd,
     deductions: settledDeductions,
+    sbrElected,
     request: (requested, signal) =>
       apiRequest(
         "GET",
-        `/api/companies/${requested.companyId}/corporate-tax/calculate?periodStart=${requested.periodStart}&periodEnd=${requested.periodEnd}&deductions=${requested.deductions ?? 0}`,
+        `/api/companies/${requested.companyId}/corporate-tax/calculate?periodStart=${requested.periodStart}&periodEnd=${requested.periodEnd}&deductions=${requested.deductions ?? 0}${requested.sbrElected ? "&sbrElected=true" : ""}`,
         undefined,
         undefined,
         { signal }
@@ -445,6 +457,12 @@ export default function CorporateTax() {
   // The last figures stay on screen (and the deduction input stays mounted) while a
   // deduction-driven refetch is in flight or has failed; they are dropped on a period change.
   const periodKey = `${companyId}|${periodStart}|${periodEnd}`;
+  // The election belongs to one company and period: drop it when either changes.
+  const [sbrPeriodKey, setSbrPeriodKey] = useState(periodKey);
+  if (sbrPeriodKey !== periodKey) {
+    setSbrPeriodKey(periodKey);
+    setSbrElected(false);
+  }
   const [lastCalc, setLastCalc] = useState<{ key: string; calc: CalculationResult } | null>(null);
   // Adjusting state during render (as useCtCalculation does) keeps the figures from flashing.
   if (calculation && lastCalc?.calc !== calculation) {
@@ -480,6 +498,24 @@ export default function CorporateTax() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [settledDeductions]);
+  // T-566: toggling the election asks the server for the figures with and without relief.
+  const lastSbr = useRef(sbrElected);
+  const sbrKeyRef = useRef(periodKey);
+  useEffect(() => {
+    // A company/period change resets the election without the user pressing Calculate.
+    if (sbrKeyRef.current !== periodKey) {
+      sbrKeyRef.current = periodKey;
+      lastSbr.current = sbrElected;
+      return;
+    }
+    if (lastSbr.current === sbrElected) return;
+    lastSbr.current = sbrElected;
+    if (hadCalculation.current && companyId && !hasManualWorkpaper) {
+      silentRefetch.current = true;
+      calculate();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sbrElected]);
 
   const adjustedCalculation = deriveScreenFigures({
     calculation: shownCalculation,
@@ -506,6 +542,7 @@ export default function CorporateTax() {
       setLastCalc(null);
       setNotes("");
       setDeductions(0);
+      setSbrElected(false);
       setWorkpaperRows(defaultWorkpaperRows(locale));
     },
     onError: (error: any) => {
@@ -530,6 +567,7 @@ export default function CorporateTax() {
       deductions,
       rows: workpaperRows,
       notes,
+      sbrElected,
     });
     if (body) saveDraftMutation.mutate(body);
   };
@@ -1200,14 +1238,14 @@ export default function CorporateTax() {
                       <Money amount={adjustedCalculation.taxPayable} currency={"AED"} />
                     </span>
                   </div>
-                  {adjustedCalculation.smallBusinessRelief?.applied ? (
-                    <p className="text-xs" data-testid="text-ct-sbr-state">
-                      <T k="corporateTax.sbrApplied" />
-                    </p>
-                  ) : adjustedCalculation.smallBusinessRelief?.eligible ? (
-                    <p className="text-xs" data-testid="text-ct-sbr-state">
-                      <T k="corporateTax.sbrEligibleNotElected" />
-                    </p>
+                  {!hasManualWorkpaper && shownCalculation?.smallBusinessRelief ? (
+                    <CtSbrElection
+                      idPrefix="ct-preview"
+                      elected={sbrElected}
+                      onChange={setSbrElected}
+                      disabled={isCalculating}
+                      state={shownCalculation.smallBusinessRelief}
+                    />
                   ) : null}
                   <p className="text-xs text-muted-foreground">
                     <T k="corporateTax.figureEstimateHint" />
@@ -1598,7 +1636,7 @@ export default function CorporateTax() {
 
       {/* View Detail Dialog */}
       <Dialog open={viewDialogOpen} onOpenChange={setViewDialogOpen}>
-        <DialogContent className="max-w-lg">
+        <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>
               <T k="pageLabels.corporateTaxReturnDetails" />
@@ -1730,6 +1768,23 @@ export default function CorporateTax() {
                   </div>
                 </div>
               ) : null}
+
+              <CtAdjustmentsEditor
+                key={viewReturn.id}
+                taxReturn={viewReturn}
+                onUpdated={(saved) => {
+                  setViewReturn((current) =>
+                    current ? ({ ...current, ...saved } as CorporateTaxReturn) : current
+                  );
+                  // Reopening before the list refetch lands must show the saved rows, not stale ones.
+                  queryClient.setQueryData<CorporateTaxReturn[]>(returnsKey, (list) =>
+                    list?.map((row) =>
+                      row.id === saved.id ? ({ ...row, ...saved } as CorporateTaxReturn) : row
+                    )
+                  );
+                  refreshReturns();
+                }}
+              />
             </div>
           )}
           <DialogFooter>
