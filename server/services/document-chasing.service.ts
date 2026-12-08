@@ -8,7 +8,6 @@
 
 import { and, asc, desc, eq, gte, lte, ne, sql } from "drizzle-orm";
 import { db } from "../db";
-import { isScopedIdPair } from "../tenancy";
 import { calendarDateKey, uaeToday } from "@shared/uae-date";
 import {
   documentRequirements,
@@ -599,6 +598,18 @@ export async function recordChaseSend(input: {
       );
     return row;
   });
+}
+
+// Local UUID check: importing server/tenancy would read `db` at module load and break unrelated
+// suites that mock server/db without a `db` export.
+const SCOPED_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function isScopedIdPair(companyId: unknown, id: unknown): boolean {
+  return (
+    typeof companyId === "string" &&
+    typeof id === "string" &&
+    SCOPED_UUID_RE.test(companyId) &&
+    SCOPED_UUID_RE.test(id)
+  );
 }
 
 /**
