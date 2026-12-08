@@ -69,6 +69,7 @@ import {
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
@@ -318,25 +319,38 @@ function invoiceOverdueDays(invoice: InvoiceListItem): number {
   return overdueDaysFor(invoice.dueDate as unknown as string);
 }
 
-function OverdueBadge({ invoice }: { invoice: InvoiceListItem }) {
+/**
+ * Combined secondary status pill (at most one per row): overdue days or bad-debt write-off.
+ * When a partly written-off invoice is also overdue, both facts stay in a single pill.
+ */
+function InvoiceSecondaryBadge({ invoice }: { invoice: InvoiceListItem }) {
   const { t } = useTranslation();
   const days = invoiceOverdueDays(invoice);
-  if (days <= 0) return null;
-  return (
-    <StatusBadge tone="danger" data-testid={`badge-overdue-${invoice.id}`}>
-      {days === 1 ? t["invoices.overdueDay"] : formatMessage(t["invoices.overdueDays"], { days })}
-    </StatusBadge>
-  );
-}
+  const writtenOff = (invoice.amountWrittenOff ?? 0) > 0;
+  if (days <= 0 && !writtenOff) return null;
 
-/** C2 (NL3): a settled invoice whose balance was written off as a bad debt, not paid. */
-function WrittenOffBadge({ invoice }: { invoice: InvoiceListItem }) {
-  const { t } = useTranslation();
-  if (!((invoice.amountWrittenOff ?? 0) > 0)) return null;
-  const full = invoice.status === "paid";
+  const overdueLabel =
+    days > 0
+      ? days === 1
+        ? t["invoices.overdueDay"]
+        : formatMessage(t["invoices.overdueDays"], { days })
+      : null;
+  const writtenOffLabel = writtenOff
+    ? invoice.status === "paid"
+      ? t["invoices.writtenOff"]
+      : t["invoices.partlyWrittenOff"]
+    : null;
+
+  if (overdueLabel) {
+    return (
+      <StatusBadge tone="danger" data-testid={`badge-overdue-${invoice.id}`}>
+        {writtenOffLabel ? `${overdueLabel} · ${writtenOffLabel}` : overdueLabel}
+      </StatusBadge>
+    );
+  }
   return (
     <StatusBadge tone="warning" data-testid={`badge-written-off-${invoice.id}`}>
-      {full ? t["invoices.writtenOff"] : t["invoices.partlyWrittenOff"]}
+      {writtenOffLabel}
     </StatusBadge>
   );
 }
@@ -525,6 +539,15 @@ export default function Invoices() {
       hasReadData(invoiceReadState) ? (invoicePages.data?.pages.flatMap((p) => p.items) ?? []) : [],
     [invoiceReadState, invoicePages.data]
   );
+  const hasMultipleSources = useMemo(() => {
+    if (sourceFilter !== "all") return true;
+    const sources = new Set<string>();
+    for (const inv of invoices) {
+      sources.add(inv.source || "app");
+      if (sources.size > 1) return true;
+    }
+    return false;
+  }, [invoices, sourceFilter]);
   // A failed next page keeps the loaded rows; Retry asks for that page again.
   const retryInvoicePages = () =>
     void (invoicePages.isFetchNextPageError
@@ -2638,22 +2661,24 @@ export default function Invoices() {
             <div className="flex w-full flex-col gap-3 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center sm:gap-4">
               <span className="sr-only">{(t as any).filterByDate ?? "Filter by date:"}</span>
               <DateRangeFilter dateRange={dateRange} onDateRangeChange={setDateRange} />
-              <Select value={sourceFilter} onValueChange={setSourceFilter}>
-                <SelectTrigger
-                  className="w-full sm:w-44"
-                  aria-label={t["invoices.source.label"]}
-                  data-testid="select-invoice-source"
-                >
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">{t["invoices.source.all"]}</SelectItem>
-                  <SelectItem value="app">{t["invoices.source.app"]}</SelectItem>
-                  <SelectItem value="api">{t["invoices.source.api"]}</SelectItem>
-                  <SelectItem value="recurring">{t["invoices.source.recurring"]}</SelectItem>
-                  <SelectItem value="cash_sale">{t["invoices.source.cash_sale"]}</SelectItem>
-                </SelectContent>
-              </Select>
+              {hasMultipleSources && (
+                <Select value={sourceFilter} onValueChange={setSourceFilter}>
+                  <SelectTrigger
+                    className="w-full sm:w-44"
+                    aria-label={t["invoices.source.label"]}
+                    data-testid="select-invoice-source"
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">{t["invoices.source.all"]}</SelectItem>
+                    <SelectItem value="app">{t["invoices.source.app"]}</SelectItem>
+                    <SelectItem value="api">{t["invoices.source.api"]}</SelectItem>
+                    <SelectItem value="recurring">{t["invoices.source.recurring"]}</SelectItem>
+                    <SelectItem value="cash_sale">{t["invoices.source.cash_sale"]}</SelectItem>
+                  </SelectContent>
+                </Select>
+              )}
               {statusFilter && (
                 <Badge variant="secondary" className="gap-2" data-testid="badge-status-filter">
                   {formatMessage(t["invoices.statusFilter"], {
@@ -2789,10 +2814,9 @@ export default function Invoices() {
                           </SelectContent>
                         </Select>
                       </div>
-                      {/* E1: compact e-invoice badge on the mobile row-card. */}
+                      {/* E1: combined secondary pill and single e-invoice indicator on the mobile row-card. */}
                       <div className="mt-1 flex flex-wrap items-center gap-1.5 [&>button]:ms-0">
-                        <OverdueBadge invoice={invoice} />
-                        <WrittenOffBadge invoice={invoice} />
+                        <InvoiceSecondaryBadge invoice={invoice} />
                         <EInvoiceListCell
                           invoice={invoice}
                           evidence={einvoiceEvidence[invoice.id]}
@@ -2811,49 +2835,60 @@ export default function Invoices() {
                             <Edit aria-hidden />
                             {t.edit}
                           </DropdownMenuItem>
-                          <DropdownMenuItem asChild>
-                            <Link
-                              href={evidenceSourceHref("invoice", invoice.id)}
-                              data-testid={`mobile-button-proof-invoice-${invoice.id}`}
-                            >
-                              <FileText aria-hidden />
-                              <T k="reportCenter.proof" />
-                            </Link>
-                          </DropdownMenuItem>
-                          <DropdownMenuItem onSelect={() => void downloadInvoicePdf(invoice)}>
-                            <Download aria-hidden />
-                            {t["invoices.actionDownloadPdf"]}
-                          </DropdownMenuItem>
-                          {isShareable(invoice) && (
-                            <DropdownMenuItem
-                              onSelect={() => setInvoiceToShare(invoice)}
-                              data-testid={`mobile-button-share-invoice-${invoice.id}`}
-                              {...gate("documents.write")}
-                            >
-                              <Share2 aria-hidden />
-                              {t["invoices.actionShare"]}
-                            </DropdownMenuItem>
+                          {(isShareable(invoice) ||
+                            invoiceRowActions(invoice).canRecordPayment) && (
+                            <>
+                              <DropdownMenuSeparator />
+                              <DropdownMenuGroup>
+                                {isShareable(invoice) && (
+                                  <DropdownMenuItem
+                                    onSelect={() => setInvoiceToShare(invoice)}
+                                    data-testid={`mobile-button-share-invoice-${invoice.id}`}
+                                    {...gate("documents.write")}
+                                  >
+                                    <Share2 aria-hidden />
+                                    {t["invoices.actionShare"]}
+                                  </DropdownMenuItem>
+                                )}
+                                {invoiceRowActions(invoice).canRecordPayment && (
+                                  <DropdownMenuItem
+                                    onSelect={() => openAddPayment(invoice)}
+                                    {...gate("ledger.post")}
+                                  >
+                                    <DollarSign aria-hidden />
+                                    <T k="invoices.actionAddPayment" />
+                                  </DropdownMenuItem>
+                                )}
+                              </DropdownMenuGroup>
+                            </>
                           )}
-                          {invoiceRowActions(invoice).canRecordPayment && (
-                            <DropdownMenuItem
-                              onSelect={() => openAddPayment(invoice)}
-                              {...gate("ledger.post")}
-                            >
-                              <DollarSign aria-hidden />
-                              <T k="invoices.actionAddPayment" />
+                          <DropdownMenuSeparator />
+                          <DropdownMenuGroup>
+                            <DropdownMenuItem onSelect={() => void downloadInvoicePdf(invoice)}>
+                              <Download aria-hidden />
+                              {t["invoices.actionDownloadPdf"]}
                             </DropdownMenuItem>
-                          )}
-                          {/* The phone card offers the same e-invoice action as the table row. */}
-                          {invoiceRowActions(invoice).canGenerateEinvoice && (
-                            <DropdownMenuItem
-                              onSelect={() => void generateEinvoice(invoice)}
-                              data-testid={`mobile-button-einvoice-${invoice.id}`}
-                              {...gate("documents.write")}
-                            >
-                              <FileCode aria-hidden />
-                              <T k="invoices.actionGenerateEinvoice" />
+                            <DropdownMenuItem asChild>
+                              <Link
+                                href={evidenceSourceHref("invoice", invoice.id)}
+                                data-testid={`mobile-button-proof-invoice-${invoice.id}`}
+                              >
+                                <FileText aria-hidden />
+                                <T k="reportCenter.proof" />
+                              </Link>
                             </DropdownMenuItem>
-                          )}
+                            {/* The phone card offers the same e-invoice action as the table row. */}
+                            {invoiceRowActions(invoice).canGenerateEinvoice && (
+                              <DropdownMenuItem
+                                onSelect={() => void generateEinvoice(invoice)}
+                                data-testid={`mobile-button-einvoice-${invoice.id}`}
+                                {...gate("documents.write")}
+                              >
+                                <FileCode aria-hidden />
+                                <T k="invoices.actionGenerateEinvoice" />
+                              </DropdownMenuItem>
+                            )}
+                          </DropdownMenuGroup>
                         </>
                       }
                       menuTestId={`mobile-button-invoice-actions-${invoice.id}`}
@@ -2914,57 +2949,60 @@ export default function Invoices() {
                             <BalanceLine invoice={invoice} />
                           </TableCell>
                           <TableCell data-nowrap="">
-                            <Select
-                              value={invoice.status}
-                              onValueChange={(newStatus) => handleStatusChange(invoice, newStatus)}
-                              disabled={
-                                updateStatusMutation.isPending ||
-                                !canChangeStatus ||
-                                invoiceStatusTargets(invoice).length === 0
-                              }
-                            >
-                              {/* Editable status: the StatusBadge is the dropdown trigger (CTO 3). */}
-                              <SelectTrigger
-                                className={cn(
-                                  badgeVariants({
-                                    variant: statusBadgeVariant(invoiceDisplayStatus(invoice)),
-                                  }),
-                                  "h-6 min-h-6 w-auto gap-1.5 py-0 ps-2 pe-1.5 shadow-none [&>svg]:size-3 [&>svg]:opacity-60"
-                                )}
-                                aria-label={formatMessage(t["components.statusChange"], {
-                                  status: invoiceStatusText(t, invoice),
-                                })}
-                                data-testid={`select-status-${invoice.id}`}
+                            <div className="inline-flex items-center gap-1.5 [&>button]:ms-0">
+                              <Select
+                                value={invoice.status}
+                                onValueChange={(newStatus) =>
+                                  handleStatusChange(invoice, newStatus)
+                                }
+                                disabled={
+                                  updateStatusMutation.isPending ||
+                                  !canChangeStatus ||
+                                  invoiceStatusTargets(invoice).length === 0
+                                }
                               >
-                                <span
-                                  aria-hidden
-                                  className={statusDotClass(
-                                    statusBadgeVariant(invoiceDisplayStatus(invoice))
+                                {/* Editable status: the StatusBadge is the dropdown trigger (CTO 3). */}
+                                <SelectTrigger
+                                  className={cn(
+                                    badgeVariants({
+                                      variant: statusBadgeVariant(invoiceDisplayStatus(invoice)),
+                                    }),
+                                    "h-6 min-h-6 w-auto gap-1.5 py-0 ps-2 pe-1.5 shadow-none [&>svg]:size-3 [&>svg]:opacity-60"
                                   )}
-                                />
-                                <SelectValue>{invoiceStatusText(t, invoice)}</SelectValue>
-                              </SelectTrigger>
-                              <SelectContent>
-                                {invoiceStatusTargets(invoice).map((target) => (
-                                  <SelectItem
-                                    key={target}
-                                    value={target}
-                                    data-testid={`status-option-${target}-${invoice.id}`}
-                                    {...voidTargetProps(invoice, target)}
-                                  >
-                                    {t[target]}
-                                  </SelectItem>
-                                ))}
-                              </SelectContent>
-                            </Select>
-                            <OverdueBadge invoice={invoice} />
-                            <WrittenOffBadge invoice={invoice} />
-                            {/* E1: two-track e-invoice status; opens the status sheet. */}
-                            <EInvoiceListCell
-                              invoice={invoice}
-                              evidence={einvoiceEvidence[invoice.id]}
-                              onEdit={() => openInvoiceEditor(invoice)}
-                            />
+                                  aria-label={formatMessage(t["components.statusChange"], {
+                                    status: invoiceStatusText(t, invoice),
+                                  })}
+                                  data-testid={`select-status-${invoice.id}`}
+                                >
+                                  <span
+                                    aria-hidden
+                                    className={statusDotClass(
+                                      statusBadgeVariant(invoiceDisplayStatus(invoice))
+                                    )}
+                                  />
+                                  <SelectValue>{invoiceStatusText(t, invoice)}</SelectValue>
+                                </SelectTrigger>
+                                <SelectContent>
+                                  {invoiceStatusTargets(invoice).map((target) => (
+                                    <SelectItem
+                                      key={target}
+                                      value={target}
+                                      data-testid={`status-option-${target}-${invoice.id}`}
+                                      {...voidTargetProps(invoice, target)}
+                                    >
+                                      {t[target]}
+                                    </SelectItem>
+                                  ))}
+                                </SelectContent>
+                              </Select>
+                              <InvoiceSecondaryBadge invoice={invoice} />
+                              {/* E1: single e-invoice indicator; opens the status sheet. */}
+                              <EInvoiceListCell
+                                invoice={invoice}
+                                evidence={einvoiceEvidence[invoice.id]}
+                                onEdit={() => openInvoiceEditor(invoice)}
+                              />
+                            </div>
                           </TableCell>
                           <TableCell data-nowrap="" className="w-px">
                             <RowActions
@@ -2972,89 +3010,94 @@ export default function Invoices() {
                               menuTestId={`button-invoice-actions-${invoice.id}`}
                               menu={
                                 <>
-                                  <DropdownMenuItem asChild>
-                                    <Link
-                                      href={evidenceSourceHref("invoice", invoice.id)}
-                                      data-testid={`button-proof-invoice-${invoice.id}`}
+                                  <DropdownMenuGroup>
+                                    {isShareable(invoice) && (
+                                      <DropdownMenuItem
+                                        onSelect={() => setInvoiceToShare(invoice)}
+                                        data-testid={`button-share-invoice-${invoice.id}`}
+                                        {...gate("documents.write")}
+                                      >
+                                        <Share2 aria-hidden />
+                                        {t["invoices.actionShare"]}
+                                      </DropdownMenuItem>
+                                    )}
+                                    {/* X6b: a draft is not issued yet, so it has no payments, credit
+                                        notes or e-invoice. */}
+                                    {invoiceRowActions(invoice).canRecordPayment &&
+                                      !OPEN_FOR_PAYMENT.has(String(invoice.status)) && (
+                                        <DropdownMenuItem
+                                          onSelect={() => openAddPayment(invoice)}
+                                          data-testid={`button-add-payment-${invoice.id}`}
+                                          {...gate("ledger.post")}
+                                        >
+                                          <DollarSign aria-hidden />
+                                          <T k="invoices.actionAddPayment" />
+                                        </DropdownMenuItem>
+                                      )}
+                                    <DropdownMenuItem
+                                      onSelect={() => void openViewPayments(invoice)}
+                                      data-testid={`button-view-payments-${invoice.id}`}
                                     >
                                       <FileText aria-hidden />
-                                      <T k="reportCenter.proof" />
-                                    </Link>
-                                  </DropdownMenuItem>
-                                  {isShareable(invoice) && (
-                                    <DropdownMenuItem
-                                      onSelect={() => setInvoiceToShare(invoice)}
-                                      data-testid={`button-share-invoice-${invoice.id}`}
-                                      {...gate("documents.write")}
-                                    >
-                                      <Share2 aria-hidden />
-                                      {t["invoices.actionShare"]}
+                                      <T k="invoices.actionViewPayments" />
                                     </DropdownMenuItem>
-                                  )}
-                                  {/* X6b: a draft is not issued yet, so it has no payments, credit
-                                      notes or e-invoice. */}
-                                  {invoiceRowActions(invoice).canRecordPayment &&
-                                    !OPEN_FOR_PAYMENT.has(String(invoice.status)) && (
-                                      <DropdownMenuItem
-                                        onSelect={() => openAddPayment(invoice)}
-                                        data-testid={`button-add-payment-${invoice.id}`}
-                                        {...gate("ledger.post")}
+                                  </DropdownMenuGroup>
+                                  <DropdownMenuSeparator />
+                                  <DropdownMenuGroup>
+                                    <DropdownMenuItem asChild>
+                                      <Link
+                                        href={evidenceSourceHref("invoice", invoice.id)}
+                                        data-testid={`button-proof-invoice-${invoice.id}`}
                                       >
-                                        <DollarSign aria-hidden />
-                                        <T k="invoices.actionAddPayment" />
+                                        <FileText aria-hidden />
+                                        <T k="reportCenter.proof" />
+                                      </Link>
+                                    </DropdownMenuItem>
+                                    {invoiceRowActions(invoice).canGenerateEinvoice && (
+                                      <DropdownMenuItem
+                                        onSelect={() => void generateEinvoice(invoice)}
+                                        data-testid={`button-einvoice-${invoice.id}`}
+                                        {...gate("documents.write")}
+                                      >
+                                        <FileCode aria-hidden />
+                                        <T k="invoices.actionGenerateEinvoice" />
                                       </DropdownMenuItem>
                                     )}
-                                  <DropdownMenuItem
-                                    onSelect={() => void openViewPayments(invoice)}
-                                    data-testid={`button-view-payments-${invoice.id}`}
-                                  >
-                                    <FileText aria-hidden />
-                                    <T k="invoices.actionViewPayments" />
-                                  </DropdownMenuItem>
-                                  {invoiceRowActions(invoice).canGenerateEinvoice && (
+                                  </DropdownMenuGroup>
+                                  <DropdownMenuSeparator />
+                                  <DropdownMenuGroup>
                                     <DropdownMenuItem
-                                      onSelect={() => void generateEinvoice(invoice)}
-                                      data-testid={`button-einvoice-${invoice.id}`}
+                                      onSelect={() => openRecurring(invoice)}
+                                      data-testid={`button-set-recurring-${invoice.id}`}
                                       {...gate("documents.write")}
                                     >
-                                      <FileCode aria-hidden />
-                                      <T k="invoices.actionGenerateEinvoice" />
+                                      <RefreshCw aria-hidden />
+                                      {t["invoices.makeRecurring"]}
                                     </DropdownMenuItem>
-                                  )}
-                                  <DropdownMenuItem
-                                    onSelect={() => openRecurring(invoice)}
-                                    data-testid={`button-set-recurring-${invoice.id}`}
-                                    {...gate("documents.write")}
-                                  >
-                                    <RefreshCw aria-hidden />
-                                    {t["invoices.makeRecurring"]}
-                                  </DropdownMenuItem>
-                                  {invoiceRowActions(invoice as any).canCreateCreditNote && (
-                                    <DropdownMenuItem
-                                      onSelect={() => requestCreditNote(invoice)}
-                                      data-testid={`button-credit-note-${invoice.id}`}
-                                      {...gate("ledger.post")}
-                                    >
-                                      <RotateCcw aria-hidden />
-                                      <T k="invoices.actionCreateCreditNote" />
-                                    </DropdownMenuItem>
-                                  )}
-                                  {(invoice as any).invoiceType !== "credit_note" &&
-                                    ["sent", "posted", "partial"].includes(invoice.status) && (
+                                    {invoiceRowActions(invoice as any).canCreateCreditNote && (
                                       <DropdownMenuItem
-                                        onSelect={() => setInvoiceToWriteOff(invoice)}
-                                        data-testid={`button-write-off-${invoice.id}`}
+                                        onSelect={() => requestCreditNote(invoice)}
+                                        data-testid={`button-credit-note-${invoice.id}`}
                                         {...gate("ledger.post")}
                                       >
-                                        <XCircle aria-hidden />
-                                        <T k="invoices.actionWriteOff" />
+                                        <RotateCcw aria-hidden />
+                                        <T k="invoices.actionCreateCreditNote" />
                                       </DropdownMenuItem>
                                     )}
-                                  {/* X5 (J1 L4): only a never-issued draft can be removed;
-                                      issued invoices are voided or credited. */}
-                                  {invoice.status === "draft" && (
-                                    <>
-                                      <DropdownMenuSeparator />
+                                    {(invoice as any).invoiceType !== "credit_note" &&
+                                      ["sent", "posted", "partial"].includes(invoice.status) && (
+                                        <DropdownMenuItem
+                                          onSelect={() => setInvoiceToWriteOff(invoice)}
+                                          data-testid={`button-write-off-${invoice.id}`}
+                                          {...gate("ledger.post")}
+                                        >
+                                          <XCircle aria-hidden />
+                                          <T k="invoices.actionWriteOff" />
+                                        </DropdownMenuItem>
+                                      )}
+                                    {/* X5 (J1 L4): only a never-issued draft can be removed;
+                                        issued invoices are voided or credited. */}
+                                    {invoice.status === "draft" && (
                                       <DropdownMenuItem
                                         onSelect={() => setInvoicePendingDelete(invoice)}
                                         disabled={deleteMutation.isPending}
@@ -3065,8 +3108,8 @@ export default function Invoices() {
                                         <Trash2 aria-hidden />
                                         <T k="invoices.actionDelete" />
                                       </DropdownMenuItem>
-                                    </>
-                                  )}
+                                    )}
+                                  </DropdownMenuGroup>
                                 </>
                               }
                             >

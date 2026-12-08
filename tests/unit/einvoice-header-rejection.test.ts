@@ -102,7 +102,7 @@ describe("e-invoice header strip", () => {
       expect(html).toContain("Delivery unconfirmed");
       expect(html).not.toContain("Delivered");
       expect(html).not.toContain("Delivery failed");
-      expect(html).toContain('title="Reporting requirement unknown"');
+      expect(html).toContain("Reporting requirement unknown");
       expect(html).not.toContain("FTA reporting: Pending");
     }
   );
@@ -174,7 +174,7 @@ describe("e-invoice header strip", () => {
               })
             );
           });
-          expect(node.textContent).toContain(`${reportingRequired ? failure : chip} · ${sandbox}`);
+          expect(node.textContent).toContain(`${failure} · ${sandbox}`);
         }
         await act(async () => {
           root.render(

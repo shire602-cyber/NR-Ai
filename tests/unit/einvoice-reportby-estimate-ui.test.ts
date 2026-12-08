@@ -109,7 +109,7 @@ describe("e-invoice report-by estimate labelling", () => {
           );
         });
         const header = node.querySelector("[data-testid=einvoice-header-reportby]");
-        const pill = node.querySelector(`[data-testid=einvoice-reportby-${invoiceId}]`);
+        const pill = node.querySelector(`[data-testid=einvoice-indicator-${invoiceId}]`);
         expect(header?.textContent).toMatch(c[locale]);
         expect(pill?.textContent).toMatch(c[locale]);
         // Overdue styling belongs to overdue === true only.
