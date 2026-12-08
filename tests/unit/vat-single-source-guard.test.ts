@@ -131,11 +131,6 @@ const ALLOWED: Record<string, Allowance> = {
     reason: "Receipt header totals from the receipt's own lines on save; no payable figure.",
     hits: [/^aggregate: /],
   },
-  "server/services/pdf-receipt.service.ts": {
-    reason:
-      "Footer totals of the exported receipts list (subtotal, VAT, amount); a list total, not a VAT due.",
-    hits: [/^aggregate: /],
-  },
   "server/services/vat-workpaper-export.service.ts": {
     reason:
       "Totals row of the workpaper export over approved rows, the same rows that feed the engine; not the Box 14 figure.",
