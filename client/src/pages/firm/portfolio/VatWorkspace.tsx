@@ -3,6 +3,8 @@ import { MAX_UPLOAD_BYTES } from "@shared/upload-limits";
 import { FileDrop } from "@/components/ui/file-drop";
 import { DatePicker } from "@/components/ui/date-picker";
 import { T } from "@/components/layout/T";
+import { VatWorkpaperReadOnlyNote } from "@/components/vat/VatWorkpaperReadOnlyNote";
+import { isWorkpaperReadOnly } from "@/lib/vat-workpaper-access";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import {
@@ -754,6 +756,8 @@ export function VatWorkspaceDialog({
   });
 
   const detail = detailQuery.data;
+  // T-760: a view-only client link keeps the workpaper readable; every write is refused by the server.
+  const readOnly = isWorkpaperReadOnly(detail?.accessLevel);
   const rows = detail?.rows ?? [];
   const totals = detail?.totals ?? detail?.workpaper.totalsSnapshot ?? {};
   const draftRows = rows.filter((row) => row.status === "draft");
@@ -1015,7 +1019,9 @@ export function VatWorkspaceDialog({
             <div className="flex items-end gap-2">
               <Button
                 onClick={() => createMutation.mutate()}
-                disabled={!client || !periodStart || !periodEnd || createMutation.isPending}
+                disabled={
+                  readOnly || !client || !periodStart || !periodEnd || createMutation.isPending
+                }
               >
                 <Plus className="w-4 h-4 me-2" />
                 {vx("Create/Open")}
@@ -1023,7 +1029,7 @@ export function VatWorkspaceDialog({
               <Button
                 variant="outline"
                 onClick={() => recalculateMutation.mutate()}
-                disabled={!selectedWorkpaperId || recalculateMutation.isPending}
+                disabled={readOnly || !selectedWorkpaperId || recalculateMutation.isPending}
               >
                 <RefreshCw className="w-4 h-4" />
               </Button>
@@ -1039,7 +1045,7 @@ export function VatWorkspaceDialog({
               <Button
                 variant="outline"
                 onClick={() => pullFromBooksMutation.mutate()}
-                disabled={!selectedWorkpaperId || pullFromBooksMutation.isPending}
+                disabled={readOnly || !selectedWorkpaperId || pullFromBooksMutation.isPending}
                 data-testid="button-pull-from-books"
               >
                 <BookOpen className="w-4 h-4 me-2" />
@@ -1050,6 +1056,7 @@ export function VatWorkspaceDialog({
 
           {selectedSummary || detail ? (
             <>
+              <VatWorkpaperReadOnlyNote accessLevel={detail?.accessLevel} />
               <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-2">
                 <div className="rounded-md border bg-muted/20 p-3">
                   <p className="text-xs text-muted-foreground">
@@ -1077,7 +1084,7 @@ export function VatWorkspaceDialog({
                         variant="outline"
                         className="h-6 px-2 text-caption"
                         onClick={() => approveAllDraftsMutation.mutate()}
-                        disabled={approveAllDraftsMutation.isPending}
+                        disabled={readOnly || approveAllDraftsMutation.isPending}
                         data-testid="button-approve-all-drafts"
                       >
                         <Check className="w-3 h-3 me-1" />
@@ -1374,6 +1381,7 @@ export function VatWorkspaceDialog({
                                       size="sm"
                                       onClick={() => saveRowMutation.mutate()}
                                       disabled={
+                                        readOnly ||
                                         !selectedWorkpaperId ||
                                         badAmountFields.length > 0 ||
                                         saveRowMutation.isPending
@@ -1386,6 +1394,7 @@ export function VatWorkspaceDialog({
                                       size="sm"
                                       onClick={() => addRowMutation.mutate()}
                                       disabled={
+                                        readOnly ||
                                         !selectedWorkpaperId ||
                                         badAmountFields.length > 0 ||
                                         addRowMutation.isPending
@@ -1473,6 +1482,7 @@ export function VatWorkspaceDialog({
                                       <Button
                                         size="sm"
                                         variant="outline"
+                                        disabled={readOnly}
                                         onClick={() => editVatRow(row)}
                                       >
                                         {vx("Edit")}
@@ -1496,7 +1506,7 @@ export function VatWorkspaceDialog({
                                               "Post this sale to the ledger so it shows in the journal, P&L and balance sheet"
                                             )
                                           )}
-                                          disabled={postRowMutation.isPending}
+                                          disabled={readOnly || postRowMutation.isPending}
                                           onClick={() => postRowMutation.mutate(row.id)}
                                         >
                                           {vx("Post")}
@@ -1509,6 +1519,7 @@ export function VatWorkspaceDialog({
                                             variant="outline"
                                             aria-label={`Approve ${row.invoiceNumber || "draft VAT row"}`}
                                             title={vx("Approve draft VAT row")}
+                                            disabled={readOnly}
                                             onClick={() =>
                                               updateRowMutation.mutate({
                                                 rowId: row.id,
@@ -1526,6 +1537,7 @@ export function VatWorkspaceDialog({
                                             variant="ghost"
                                             aria-label={`Exclude ${row.invoiceNumber || "draft VAT row"}`}
                                             title={vx("Exclude draft VAT row")}
+                                            disabled={readOnly}
                                             onClick={() =>
                                               updateRowMutation.mutate({
                                                 rowId: row.id,
@@ -1543,6 +1555,7 @@ export function VatWorkspaceDialog({
                                         <Button
                                           size="sm"
                                           variant="ghost"
+                                          disabled={readOnly}
                                           onClick={() =>
                                             updateRowMutation.mutate({
                                               rowId: row.id,
@@ -1560,7 +1573,7 @@ export function VatWorkspaceDialog({
                                         className="text-destructive hover:text-destructive"
                                         aria-label={`Delete ${row.invoiceNumber || "VAT row"}`}
                                         title={vx("Delete this row")}
-                                        disabled={deleteRowMutation.isPending}
+                                        disabled={readOnly || deleteRowMutation.isPending}
                                         onClick={async () => {
                                           if (
                                             await confirm({
@@ -1702,6 +1715,7 @@ export function VatWorkspaceDialog({
                             size="sm"
                             onClick={() => importRowsMutation.mutate()}
                             disabled={
+                              readOnly ||
                               !selectedWorkpaperId ||
                               pastePreviewRows.length === 0 ||
                               pasteBlocked ||
@@ -1736,7 +1750,9 @@ export function VatWorkspaceDialog({
                             size="sm"
                             variant="ghost"
                             onClick={() => importFileInputRef.current?.click()}
-                            disabled={!selectedWorkpaperId || importFileMutation.isPending}
+                            disabled={
+                              readOnly || !selectedWorkpaperId || importFileMutation.isPending
+                            }
                             data-testid="button-vat-import-file"
                           >
                             <Upload className="w-4 h-4 me-2" />
@@ -1784,7 +1800,7 @@ export function VatWorkspaceDialog({
                         size="sm"
                         variant="outline"
                         onClick={() => scanMutation.mutate()}
-                        disabled={!selectedWorkpaperId || scanMutation.isPending}
+                        disabled={readOnly || !selectedWorkpaperId || scanMutation.isPending}
                       >
                         <ScanLine className="w-4 h-4 me-2" />
                         <T k="pages.logOcrDraft" />
@@ -1844,6 +1860,7 @@ export function VatWorkspaceDialog({
                                     <Button
                                       size="sm"
                                       variant="outline"
+                                      disabled={readOnly}
                                       onClick={() => editVatRow(row)}
                                     >
                                       {vx("Edit")}
@@ -1851,6 +1868,7 @@ export function VatWorkspaceDialog({
                                     <Button
                                       size="sm"
                                       variant="outline"
+                                      disabled={readOnly}
                                       onClick={() =>
                                         updateRowMutation.mutate({
                                           rowId: row.id,
@@ -1863,6 +1881,7 @@ export function VatWorkspaceDialog({
                                     <Button
                                       size="sm"
                                       variant="ghost"
+                                      disabled={readOnly}
                                       onClick={() =>
                                         updateRowMutation.mutate({
                                           rowId: row.id,
@@ -1878,7 +1897,7 @@ export function VatWorkspaceDialog({
                                       className="text-muted-foreground hover:text-destructive"
                                       aria-label={`Delete ${row.invoiceNumber || "draft VAT row"}`}
                                       title={vx("Delete this draft row")}
-                                      disabled={deleteRowMutation.isPending}
+                                      disabled={readOnly || deleteRowMutation.isPending}
                                       onClick={async () => {
                                         if (
                                           await confirm({
@@ -1920,7 +1939,9 @@ export function VatWorkspaceDialog({
                           variant="outline"
                           size="sm"
                           onClick={() => recalculateMutation.mutate()}
-                          disabled={!selectedWorkpaperId || recalculateMutation.isPending}
+                          disabled={
+                            readOnly || !selectedWorkpaperId || recalculateMutation.isPending
+                          }
                         >
                           <RefreshCw className="w-4 h-4 me-2" />
                           <T k="pages.recalculate" />
@@ -1928,7 +1949,7 @@ export function VatWorkspaceDialog({
                         <Button
                           size="sm"
                           onClick={() => generateMutation.mutate()}
-                          disabled={!selectedWorkpaperId || generateMutation.isPending}
+                          disabled={readOnly || !selectedWorkpaperId || generateMutation.isPending}
                         >
                           <FileText className="w-4 h-4 me-2" />
                           <T k="pages.generateReturn" />

@@ -672,16 +672,20 @@ export function registerAdminRoutes(app: Express): void {
       const expiresAt = new Date();
       expiresAt.setDate(expiresAt.getDate() + 7); // 7 days expiry
 
-      const invitation = await storage.createInvitation({
-        email: body.email,
-        companyId: body.companyId || null,
-        role: body.role || "client",
-        userType: body.userType || "client", // admin | client | customer
-        token,
-        invitedBy: adminUserId,
-        status: "pending",
-        expiresAt,
-      });
+      // T-787: refused (401 TOKEN_REVOKED) if a pre-hijack reset bumped the admin's token_version.
+      const invitation = await storage.createInvitation(
+        {
+          email: body.email,
+          companyId: body.companyId || null,
+          role: body.role || "client",
+          userType: body.userType || "client", // admin | client | customer
+          token,
+          invitedBy: adminUserId,
+          status: "pending",
+          expiresAt,
+        },
+        { requireTokenVersion: req.authTokenVersion ?? 0 }
+      );
 
       // Log activity
       await storage.createActivityLog({
@@ -933,16 +937,19 @@ export function registerAdminRoutes(app: Express): void {
               const expiresAt = new Date();
               expiresAt.setDate(expiresAt.getDate() + 7); // 7 days expiry
 
-              const _invitation = await storage.createInvitation({
-                email: row.email.trim(),
-                companyId: company.id,
-                role: "client",
-                userType: "client",
-                token,
-                expiresAt,
-                invitedBy: userId,
-                status: "pending",
-              });
+              const _invitation = await storage.createInvitation(
+                {
+                  email: row.email.trim(),
+                  companyId: company.id,
+                  role: "client",
+                  userType: "client",
+                  token,
+                  expiresAt,
+                  invitedBy: userId,
+                  status: "pending",
+                },
+                { requireTokenVersion: req.authTokenVersion ?? 0 }
+              );
 
               results.invitations.push({
                 email: row.email,
@@ -950,6 +957,8 @@ export function registerAdminRoutes(app: Express): void {
                 inviteLink: `/register?invite=${token}`,
               });
             } catch (invErr: unknown) {
+              // A revoked session must stop the import, not be logged as one failed invitation.
+              if (invErr instanceof DomainError && invErr.code === "TOKEN_REVOKED") throw invErr;
               // Don't fail the whole import if invitation fails
               logger.error(
                 { email: row.email, err: errorMessage(invErr) },
@@ -958,6 +967,7 @@ export function registerAdminRoutes(app: Express): void {
             }
           }
         } catch (rowError: unknown) {
+          if (rowError instanceof DomainError && rowError.code === "TOKEN_REVOKED") throw rowError;
           results.errors.push({ row, error: errorMessage(rowError) });
         }
       }

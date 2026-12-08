@@ -5,6 +5,7 @@ import { lazy, Suspense } from "react";
 import { useLocation, useSearch } from "wouter";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useDefaultCompany } from "@/hooks/useDefaultCompany";
+import { MoneyCurrencyContext, moneyCurrencyOf } from "@/components/ui/money-currency";
 import { useTranslation } from "@/lib/i18n";
 import { InsightsSkeleton } from "./shared";
 import { INSIGHTS_VIEWS, type InsightsView, insightsHref, insightsViewFromSearch } from "./model";
@@ -18,7 +19,7 @@ export default function InsightsPanel() {
   const { t } = useTranslation();
   const search = useSearch();
   const [, navigate] = useLocation();
-  const { companyId, isLoading } = useDefaultCompany();
+  const { company, companyId, isLoading } = useDefaultCompany();
   const view = insightsViewFromSearch(search);
   const labels: Record<InsightsView, string> = {
     "cash-flow": t["analytics.viewCashFlow"],
@@ -44,12 +45,14 @@ export default function InsightsPanel() {
       {isLoading || !companyId ? (
         <InsightsSkeleton />
       ) : (
-        <Suspense fallback={<InsightsSkeleton />}>
-          {view === "cash-flow" ? <CashFlowView companyId={companyId} /> : null}
-          {view === "ageing" ? <AgeingView companyId={companyId} /> : null}
-          {view === "comparison" ? <ComparisonView companyId={companyId} /> : null}
-          {view === "budget" ? <BudgetView companyId={companyId} /> : null}
-        </Suspense>
+        <MoneyCurrencyContext.Provider value={moneyCurrencyOf(company?.baseCurrency)}>
+          <Suspense fallback={<InsightsSkeleton />}>
+            {view === "cash-flow" ? <CashFlowView companyId={companyId} /> : null}
+            {view === "ageing" ? <AgeingView companyId={companyId} /> : null}
+            {view === "comparison" ? <ComparisonView companyId={companyId} /> : null}
+            {view === "budget" ? <BudgetView companyId={companyId} /> : null}
+          </Suspense>
+        </MoneyCurrencyContext.Provider>
       )}
     </section>
   );

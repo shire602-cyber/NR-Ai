@@ -24,6 +24,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { StaleDataNotice } from "@/components/ui/stale-data-notice";
 import { apiUrl } from "@/lib/api";
 import { ChartTooltipContent, type ChartTooltipContentProps } from "@/components/ui/chart-theme";
+import { useMoneyCurrency } from "@/components/ui/money-currency";
 import { useTranslation } from "@/lib/i18n";
 import { INSIGHTS_PERIODS, type InsightsPeriod } from "./model";
 
@@ -36,10 +37,11 @@ export function InsightsTooltip({
   seriesLabel: (key: string) => string;
   labelFormatter?: (label: string) => string;
 }) {
+  const currency = useMoneyCurrency();
   return (
     <ChartTooltipContent
       {...props}
-      currency="AED"
+      currency={currency}
       seriesLabel={seriesLabel}
       labelFormatter={labelFormatter ? (label) => labelFormatter(String(label ?? "")) : undefined}
     />

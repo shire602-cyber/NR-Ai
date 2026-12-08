@@ -30,6 +30,7 @@ import { format } from "date-fns";
 import { formatCurrency, formatInteger } from "@/lib/format";
 import { Money } from "@/components/ui/money";
 import { useReportsPageContext } from "../context";
+import { inventoryMovementSign } from "../model/inventoryMovementSign";
 import { ReportBasisCaption } from "../ReportBasisCaption";
 import { SecondaryQueryError } from "../ReportQueryNotice";
 import { StatementDownloads } from "../StatementParts";
@@ -807,7 +808,7 @@ export default function BalancesTab() {
                             </Badge>
                           </TableCell>
                           <TableCell data-numeric>
-                            {movement.type === "sale" ? "-" : "+"}
+                            {inventoryMovementSign(movement.type, movement.quantity)}
                             {Math.abs(movement.quantity).toLocaleString(locale)}
                           </TableCell>
                           <TableCell data-numeric>

@@ -16,6 +16,8 @@ import {
 } from "lucide-react";
 
 import { apiUrl } from "@/lib/api";
+import { ListLimitFooter } from "./evidence-center/ListLimitFooter";
+import { EVIDENCE_LIST_LIMIT, limitList, useExpandedLists } from "./evidence-center/limitedList";
 import { failedDownloadMessage } from "@/lib/validation-messages";
 import { PageHeader } from "@/components/ui/page-header";
 import { StatCard } from "@/components/ui/stat-card";
@@ -172,6 +174,7 @@ export default function EvidenceCenter() {
   const [requestDialogOpen, setRequestDialogOpen] = useState(false);
   const [requestRecipient, setRequestRecipient] = useState("");
   const [requestAcknowledged, setRequestAcknowledged] = useState(false);
+  const { isExpanded, toggle: toggleList } = useExpandedLists();
 
   /** Server sentence in the active language: stable key + params from the payload, else the English text. */
   // B6: server sentences carry ISO dates ("Computed 2026-11-17"); show them formatted.
@@ -402,6 +405,21 @@ export default function EvidenceCenter() {
       </div>
     );
   }
+
+  // Lists never hide rows silently: each shows "Showing N of M" with an expand control.
+  const missingList = limitList(
+    data.missingEvidence,
+    EVIDENCE_LIST_LIMIT.cards,
+    isExpanded("missing")
+  );
+  const proofList = limitList(visibleProofLines, EVIDENCE_LIST_LIMIT.table, isExpanded("proof"));
+  const riskList = limitList(data.filingRiskScan, EVIDENCE_LIST_LIMIT.cards, isExpanded("risk"));
+  const timelineList = limitList(
+    data.filingTimeline,
+    EVIDENCE_LIST_LIMIT.cards,
+    isExpanded("timeline")
+  );
+  const trailList = limitList(data.actionTrail, EVIDENCE_LIST_LIMIT.cards, isExpanded("trail"));
 
   return (
     <div className="space-y-6" data-testid="evidence-center-page">
@@ -770,7 +788,7 @@ export default function EvidenceCenter() {
                     </TableCell>
                   </TableRow>
                 ) : (
-                  data.missingEvidence.slice(0, 12).map((issue) => (
+                  missingList.rows.map((issue) => (
                     <TableRow key={issue.id}>
                       <TableCell>
                         <Badge variant={severityBadge(issue)}>{st(issue.severity)}</Badge>
@@ -844,6 +862,11 @@ export default function EvidenceCenter() {
               </TableBody>
             </Table>
           </div>
+          <ListLimitFooter
+            list={missingList}
+            onToggle={() => toggleList("missing")}
+            testId="evidence-missing-limit"
+          />
         </section>
 
         <section id="request-draft" className="min-w-0 overflow-hidden rounded-md border bg-card">
@@ -950,7 +973,7 @@ export default function EvidenceCenter() {
                   </TableCell>
                 </TableRow>
               ) : (
-                visibleProofLines.slice(0, 20).map((line) => (
+                proofList.rows.map((line) => (
                   <TableRow key={line.id}>
                     <TableCell className="whitespace-nowrap">
                       {ev(line.label, line.copy?.label)}
@@ -1029,6 +1052,11 @@ export default function EvidenceCenter() {
             </TableBody>
           </Table>
         </div>
+        <ListLimitFooter
+          list={proofList}
+          onToggle={() => toggleList("proof")}
+          testId="evidence-proof-limit"
+        />
       </section>
 
       <div className="grid min-w-0 gap-6 xl:grid-cols-2">
@@ -1048,7 +1076,7 @@ export default function EvidenceCenter() {
                 <T k="pageLabels.noFilingRiskSignals" />
               </div>
             ) : (
-              data.filingRiskScan.slice(0, 12).map((issue) => (
+              riskList.rows.map((issue) => (
                 <div key={issue.id} className="flex items-start gap-3 p-4">
                   <AlertTriangle className="mt-0.5 h-4 w-4 text-warning" />
                   <div className="min-w-0 flex-1">
@@ -1100,6 +1128,11 @@ export default function EvidenceCenter() {
               ))
             )}
           </div>
+          <ListLimitFooter
+            list={riskList}
+            onToggle={() => toggleList("risk")}
+            testId="evidence-risk-limit"
+          />
         </section>
 
         <section className="min-w-0 overflow-hidden rounded-md border bg-card">
@@ -1117,7 +1150,7 @@ export default function EvidenceCenter() {
                 <T k="pageLabels.noUpcomingFilingEvents" />
               </div>
             ) : (
-              data.filingTimeline.slice(0, 12).map((item) => (
+              timelineList.rows.map((item) => (
                 <div
                   key={item.id}
                   className="grid gap-3 p-4 md:grid-cols-[9rem_minmax(0,1fr)_5rem]"
@@ -1144,6 +1177,11 @@ export default function EvidenceCenter() {
               ))
             )}
           </div>
+          <ListLimitFooter
+            list={timelineList}
+            onToggle={() => toggleList("timeline")}
+            testId="evidence-timeline-limit"
+          />
         </section>
       </div>
 
@@ -1165,7 +1203,7 @@ export default function EvidenceCenter() {
               <T k="pageLabels.noProofTrailActionsHaveBeenLoggedYet" />
             </div>
           ) : (
-            data.actionTrail.slice(0, 12).map((entry) => (
+            trailList.rows.map((entry) => (
               <div key={entry.id} className="grid gap-2 p-4 md:grid-cols-[11rem_minmax(0,1fr)]">
                 <div>
                   <p className="text-sm font-medium">{formatDate(entry.createdAt)}</p>
@@ -1187,6 +1225,11 @@ export default function EvidenceCenter() {
             ))
           )}
         </div>
+        <ListLimitFooter
+          list={trailList}
+          onToggle={() => toggleList("trail")}
+          testId="evidence-trail-limit"
+        />
       </section>
 
       <Dialog open={!!issueDialog} onOpenChange={(open) => !open && setIssueDialog(null)}>

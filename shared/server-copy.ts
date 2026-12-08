@@ -775,6 +775,7 @@ export const CASH_FORECAST_TEMPLATES: readonly CopyTemplate[] = [
     "cashForecast.assumeCtNeedsAed",
     "Corporate tax estimates need AED figures; this company's books are in {currency}, so no corporate tax payment is projected."
   ),
+  T("cashForecast.assumeCtUnavailable", "Corporate tax estimate unavailable, not included."),
 ];
 
 /** Forecast line descriptions and notes (parsed on read; user data stays in the params). */

@@ -37,6 +37,18 @@ describe("T-741 legacy refresh reuse audit", () => {
     expect(await reuseEvents(t.user.id)).toHaveLength(1);
   });
 
+  it("T-787: repeated replays of the same consumed legacy token are audited once", async () => {
+    const t = await h.createTenant({ name: "T741c" });
+    const legacy = await legacyToken(t);
+    const first = await h.anon.post("/api/auth/refresh", { refreshToken: legacy });
+    expect(first.status, first.text).toBe(200);
+    for (let i = 0; i < 3; i++) {
+      const replay = await h.anon.post("/api/auth/refresh", { refreshToken: legacy });
+      expect(replay.status, replay.text).toBe(401);
+    }
+    expect(await reuseEvents(t.user.id)).toHaveLength(1);
+  });
+
   it("the race loser of two concurrent legacy refreshes is audited", async (ctx) => {
     ctx.skip(!h.concurrencySupported);
     const t = await h.createTenant({ name: "T741b" });

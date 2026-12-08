@@ -11,6 +11,7 @@ import { useTranslation } from "@/lib/i18n";
 import { formatDateRange } from "@/lib/format-date";
 import { Money } from "@/components/ui/money";
 import { useReportsPageContext } from "../context";
+import { useReportBaseCurrency } from "../useReportBaseCurrency";
 import { reportQueryState } from "../model/reportQueryState";
 import { ReportBody } from "../ReportQueryNotice";
 
@@ -18,10 +19,11 @@ export default function ProfitLossTab() {
   const { dateRange, plFetchStatus, profitLoss, reportLoadErrors, selectedCompanyId, t } =
     useReportsPageContext();
   const { locale } = useTranslation();
+  const baseCurrency = useReportBaseCurrency();
   const state = reportQueryState(profitLoss, plFetchStatus, reportLoadErrors.pl?.error);
   // Totals come only from a response; every other state shows a skeleton or a dash.
   const kpi = (amount: number | undefined) =>
-    state.view === "data" ? <Money amount={amount || 0} currency={"AED"} /> : "—";
+    state.view === "data" ? <Money amount={amount || 0} currency={baseCurrency} /> : "—";
   // SWEEP: Arabic statements showed English account names and dates.
   const accountLabel = (item: { accountName?: string | null; accountNameAr?: string | null }) =>
     (locale === "ar" && item.accountNameAr) || item.accountName || t["screens.unknownAccount"];
@@ -130,7 +132,7 @@ export default function ProfitLossTab() {
                           </TableCell>
                           <TableCell>{accountLabel(item)}</TableCell>
                           <TableCell data-numeric className=" font-medium">
-                            <Money amount={item.amount ?? 0} currency={"AED"} />
+                            <Money amount={item.amount ?? 0} currency={baseCurrency} />
                           </TableCell>
                         </TableRow>
                       ))}
@@ -139,7 +141,7 @@ export default function ProfitLossTab() {
                           <T k="pages.totalRevenue" />
                         </TableCell>
                         <TableCell data-numeric className=" font-semibold">
-                          <Money amount={profitLoss?.totalRevenue || 0} currency={"AED"} />
+                          <Money amount={profitLoss?.totalRevenue || 0} currency={baseCurrency} />
                         </TableCell>
                       </TableRow>
                     </TableBody>
@@ -159,7 +161,7 @@ export default function ProfitLossTab() {
                           </TableCell>
                           <TableCell>{accountLabel(item)}</TableCell>
                           <TableCell data-numeric className=" font-medium">
-                            <Money amount={item.amount ?? 0} currency={"AED"} />
+                            <Money amount={item.amount ?? 0} currency={baseCurrency} />
                           </TableCell>
                         </TableRow>
                       ))}
@@ -168,7 +170,7 @@ export default function ProfitLossTab() {
                           <T k="pages.totalExpenses" />
                         </TableCell>
                         <TableCell data-numeric className=" font-semibold">
-                          <Money amount={profitLoss?.totalExpenses || 0} currency={"AED"} />
+                          <Money amount={profitLoss?.totalExpenses || 0} currency={baseCurrency} />
                         </TableCell>
                       </TableRow>
                     </TableBody>
@@ -183,7 +185,7 @@ export default function ProfitLossTab() {
                     <span
                       className={`tabular-nums ${(profitLoss?.netProfit ?? 0) >= 0 ? "text-success " : "text-destructive "}`}
                     >
-                      <Money amount={profitLoss?.netProfit ?? 0} currency={"AED"} />
+                      <Money amount={profitLoss?.netProfit ?? 0} currency={baseCurrency} />
                     </span>
                   </div>
                 </div>
