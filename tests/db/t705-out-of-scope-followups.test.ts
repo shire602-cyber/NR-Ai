@@ -94,8 +94,8 @@ it("T-705: a USD out-of-scope invoice posts base AED to 4035; a full credit note
   const { computeVat201 } = await import("../../server/tax/vat-engine");
   const vat = await computeVat201({
     companyId: t.company.id,
-    from: new Date("2026-11-01T00:00:00Z"),
-    to: new Date("2026-11-30T23:59:59Z"),
+    from: "2026-11-01",
+    to: "2026-11-30",
     allowIncomplete: true,
   });
   expect(vat.boxesFils.box1bDubaiAmount + vat.boxesFils.box1bDubaiAdj).toBe(0);
