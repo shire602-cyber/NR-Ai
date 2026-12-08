@@ -1,10 +1,10 @@
 import { PageHeader } from "@/components/ui/page-header";
-import { StatCard } from "@/components/ui/stat-card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { LoadErrorState } from "@/components/ui/load-error-state";
 import { FileDrop } from "@/components/ui/file-drop";
 import { DatePicker } from "@/components/ui/date-picker";
 import { useState } from "react";
+import { Link } from "wouter";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
@@ -284,11 +284,7 @@ export default function TaxReturnArchive() {
     return (
       <div className="space-y-6">
         <Skeleton className="h-8 w-64" />
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-          {[1, 2, 3, 4].map((i) => (
-            <Skeleton key={i} className="h-24" />
-          ))}
-        </div>
+        <Skeleton className="h-5 w-80 max-w-full" />
         <Skeleton className="h-96" />
       </div>
     );
@@ -300,6 +296,16 @@ export default function TaxReturnArchive() {
         eyebrow={t.complianceEyebrow}
         title={t["compliance.filedReturnsTitle"]}
         description={t["compliance.taxArchiveViewAllTaxReturnsFiledWith"]}
+        secondaryActions={
+          <>
+            <Button asChild variant="outline" data-testid="link-vat-returns-history">
+              <Link href="/vat-filing">{t["compliance.taxArchiveVatHistoryLink"]}</Link>
+            </Button>
+            <Button asChild variant="outline" data-testid="link-corporate-tax-returns">
+              <Link href="/corporate-tax">{t["compliance.taxArchiveCtReturnsLink"]}</Link>
+            </Button>
+          </>
+        }
         primaryAction={
           companyId ? (
             <Button
@@ -308,7 +314,7 @@ export default function TaxReturnArchive() {
               {...gate("tax.submit")}
             >
               <Plus className="w-4 h-4 me-2" />
-              {t["corporateTax.externalAdd"]}
+              {t["compliance.taxArchiveAddHistoricalReturn"]}
             </Button>
           ) : undefined
         }
@@ -316,14 +322,35 @@ export default function TaxReturnArchive() {
 
       {/* Spec 3.12 / 2.6: no KPI row of zeros on an empty archive. */}
       {showCard && stats.totalReturns > 0 ? (
-        <div className="grid grid-cols-2 gap-4 xl:grid-cols-4">
-          <StatCard label={t["compliance.taxArchiveTotalReturns"]} value={stats.totalReturns} />
-          <StatCard label={t["compliance.taxArchiveVatReturns"]} value={stats.vatReturns} />
-          <StatCard label={t.corporateTax} value={stats.corporateTax} />
-          <StatCard
-            label={t["compliance.taxArchiveTotalTaxPaid"]}
-            value={<Money amount={stats.totalTaxPaid} />}
-          />
+        <div
+          className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted-foreground"
+          data-testid="tax-archive-summary"
+        >
+          <span>
+            {t["compliance.taxArchiveTotalReturns"]}:{" "}
+            <strong className="font-medium tabular-nums text-foreground">
+              {stats.totalReturns}
+            </strong>
+          </span>
+          <span aria-hidden="true">·</span>
+          <span>
+            {t["compliance.taxArchiveVatReturns"]}:{" "}
+            <strong className="font-medium tabular-nums text-foreground">{stats.vatReturns}</strong>
+          </span>
+          <span aria-hidden="true">·</span>
+          <span>
+            {t.corporateTax}:{" "}
+            <strong className="font-medium tabular-nums text-foreground">
+              {stats.corporateTax}
+            </strong>
+          </span>
+          <span aria-hidden="true">·</span>
+          <span>
+            {t["compliance.taxArchiveTotalTaxPaid"]}:{" "}
+            <strong className="font-medium text-foreground">
+              <Money amount={stats.totalTaxPaid} />
+            </strong>
+          </span>
         </div>
       ) : null}
 
@@ -587,7 +614,7 @@ export default function TaxReturnArchive() {
       <Dialog open={addDialogOpen} onOpenChange={setAddDialogOpen}>
         <DialogContent className="sm:max-w-lg">
           <DialogHeader>
-            <DialogTitle>{t["compliance.taxArchiveAddTaxReturn"]}</DialogTitle>
+            <DialogTitle>{t["compliance.taxArchiveAddHistoricalReturn"]}</DialogTitle>
             <DialogDescription>
               {t["compliance.taxArchiveRecordATaxReturnFiledWith"]}
             </DialogDescription>
