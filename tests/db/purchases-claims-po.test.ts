@@ -335,6 +335,85 @@ describe("T-766 PO cancel serialises with convert-to-bill", () => {
     expect(conv.body.code).toBe("PO_NOT_APPROVED");
   });
 
+  const billsUrl = (t: Tenant) => `/api/companies/${t.company.id}/bills`;
+  async function linkedBill(t: Tenant, poId: string) {
+    const po = await h.sql<{ id: string }>(
+      `SELECT id FROM purchase_order_lines WHERE purchase_order_id = $1`,
+      [poId]
+    );
+    return t.as.post(billsUrl(t), {
+      vendor_name: "Acme Supplies",
+      bill_number: `B-${Math.random().toString(36).slice(2, 8)}`,
+      bill_date: "2026-01-21",
+      line_items: [
+        {
+          description: "Chairs",
+          quantity: 1,
+          unit_price: 50,
+          vat_rate: 5,
+          purchase_order_line_id: po[0].id,
+        },
+      ],
+    });
+  }
+
+  it("[T-766] a bill cannot link a cancelled PO's line, and a rejected bill cannot be resubmitted onto it", async () => {
+    const t = await h.createTenant();
+    const id = await approvedPo(t);
+    const conv = await t.as.post(`/api/purchase-orders/${id}/convert-to-bill`, {
+      billDate: "2026-01-21",
+    });
+    expect(conv.status, conv.text).toBe(201);
+    const billId = conv.body.bill.id as string;
+    const rej = await t.as.post(`/api/bills/${billId}/reject`, { reason: "wrong vendor" });
+    expect(rej.status, rej.text).toBe(200);
+    expect((await t.as.post(`/api/purchase-orders/${id}/cancel`, {})).status).toBe(200);
+    const resubmit = await t.as.post(`/api/bills/${billId}/submit`, {});
+    expect(resubmit.status).toBe(409);
+    expect(resubmit.body.code).toBe("PO_NOT_APPROVED");
+    const created = await linkedBill(t, id);
+    expect(created.status).toBe(409);
+    expect(created.body.code).toBe("PO_NOT_APPROVED");
+    const live = await h.sql(
+      `SELECT 1 FROM vendor_bills WHERE purchase_order_id = $1 AND status NOT IN ('rejected','void')`,
+      [id]
+    );
+    expect(live).toHaveLength(0);
+  });
+
+  it("[T-766] bill PATCH racing reject or PO cancel never deadlocks (Postgres only)", async (ctx) => {
+    ctx.skip(!h.concurrencySupported);
+    for (let i = 0; i < 4; i++) {
+      const t = await h.createTenant();
+      const id = await approvedPo(t);
+      const b = await linkedBill(t, id);
+      expect(b.status, b.text).toBe(200);
+      const patch = () =>
+        t.as.patch(`/api/bills/${b.body.id}`, {
+          line_items: [
+            {
+              description: "Chairs",
+              quantity: 2,
+              unit_price: 50,
+              vat_rate: 5,
+              purchase_order_line_id: b.body.line_items?.[0]?.purchase_order_line_id,
+            },
+          ],
+        });
+      const rs =
+        i % 2 === 0
+          ? await Promise.all([
+              patch(),
+              t.as.post(`/api/bills/${b.body.id}/reject`, { reason: "race" }),
+            ])
+          : await Promise.all([patch(), t.as.post(`/api/purchase-orders/${id}/cancel`, {})]);
+      for (const r of rs) {
+        expect(r.status, r.text).toBeLessThan(500);
+        expect(r.body?.code).not.toBe("TRANSACTION_CONFLICT");
+      }
+    }
+  });
+
   it("[T-766] cancel racing convert never leaves a live bill on a cancelled PO", async () => {
     for (let i = 0; i < 4; i++) {
       const t = await h.createTenant();

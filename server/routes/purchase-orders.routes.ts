@@ -602,10 +602,35 @@ export function registerPurchaseOrderRoutes(app: Express) {
             "Purchase order cannot be cancelled in current status"
           );
         }
+        const lineRows = await txRows<{ id: string }>(
+          tx,
+          `SELECT id FROM purchase_order_lines WHERE purchase_order_id = $1 ORDER BY id FOR UPDATE`,
+          [po.id]
+        );
+        // quantity_billed is derived from live bill lines: recompute it under the lock instead of
+        // trusting the stored value (same unlinked-line guard as convert-to-bill).
+        const unlinked = await txRows(
+          tx,
+          `SELECT 1 FROM vendor_bills vb
+             JOIN bill_line_items bli ON bli.bill_id = vb.id
+            WHERE vb.purchase_order_id = $1 AND vb.company_id = $2
+              AND vb.status NOT IN ('rejected', 'void')
+              AND bli.purchase_order_line_id IS NULL
+            LIMIT 1`,
+          [po.id, po.companyId]
+        );
+        if (unlinked.length === 0) {
+          await recomputePoBilledQuantity(
+            tx,
+            po.companyId,
+            lineRows.map((l) => l.id),
+            { enforce: false }
+          );
+        }
         const lines = await txRows<{ quantity_received: string; quantity_billed: string }>(
           tx,
           `SELECT quantity_received, quantity_billed FROM purchase_order_lines
-            WHERE purchase_order_id = $1 ORDER BY id FOR UPDATE`,
+            WHERE purchase_order_id = $1`,
           [po.id]
         );
         const liveBills = await txRows(
