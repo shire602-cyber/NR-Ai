@@ -145,7 +145,7 @@ describe("T-222 firm bulk OCR is metered and capped", () => {
     expect(recordAiUsage).toHaveBeenCalledWith(
       expect.objectContaining({ companyId: FREE, userId: "user-1", task: "ocr" }),
       "anthropic",
-      "claude-sonnet-4-6",
+      "claude-haiku-5-5",
       { inputTokens: 120, outputTokens: 30 }
     );
   });

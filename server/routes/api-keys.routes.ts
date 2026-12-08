@@ -130,10 +130,17 @@ export function registerApiKeyRoutes(app: Express) {
       const { companyId } = req.params;
       const body = parsedBody<z.output<typeof createKeyBody>>(req);
       const key = generateApiKey();
+      // T-602: insert only while the creator's token_version still equals this request token's. The
+      // creator row is share-locked inside the one statement, so an OAuth pre-hijack reset (row
+      // FOR UPDATE, then revokes the creator's keys) can neither miss this key nor let it land
+      // after the reset.
       const { rows } = await pq<KeyRow>(
         `INSERT INTO api_keys (company_id, name, key_hash, key_prefix, scopes, created_by, is_active,
                                rate_limit_per_minute, expires_at)
-              VALUES ($1, $2, $3, $4, $5, $6, true, $7, $8)
+         SELECT $1, $2, $3, $4, $5, u.id, true, $7, $8
+           FROM users u
+          WHERE u.id = $6 AND u.token_version = $9
+            FOR SHARE OF u
            RETURNING ${KEY_COLUMNS}`,
         [
           companyId,
@@ -144,8 +151,12 @@ export function registerApiKeyRoutes(app: Express) {
           userId,
           body.rateLimitPerMinute ?? 120,
           body.expiresAt ? new Date(body.expiresAt) : null,
+          req.authTokenVersion ?? 0,
         ]
       );
+      if (!rows[0]) {
+        throw new DomainError("TOKEN_REVOKED", 401, undefined, "Token has been revoked");
+      }
       await storage.createActivityLog({
         companyId,
         userId,
