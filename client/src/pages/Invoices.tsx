@@ -121,6 +121,7 @@ import {
 } from "@/lib/payment-accounts";
 import { EInvoiceHeaderStrip } from "@/components/einvoice/EInvoiceHeaderStrip";
 import { DateRangeFilter, type DateRange } from "@/components/DateRangeFilter";
+import { DocumentSearchInput } from "@/components/documents/DocumentSearchInput";
 import { EmptyState } from "@/components/ui/empty-state";
 import { PageHeader } from "@/components/ui/page-header";
 import { TableSkeleton } from "@/components/ui/loading-skeletons";
@@ -180,6 +181,7 @@ import {
   parseInvoiceStatusFilter,
   type InvoiceStatusFilter,
 } from "@/lib/invoice-filters";
+import { matchesDocumentSearch } from "@/lib/document-search";
 import { accountDisplayName } from "@/lib/account-name";
 import { parseCalendarDate } from "@/lib/format-date";
 
@@ -446,6 +448,7 @@ export default function Invoices() {
   const [similarInvoices, setSimilarInvoices] = useState<any[]>([]);
   const [pendingInvoiceData, setPendingInvoiceData] = useState<any>(null);
   const [dateRange, setDateRange] = useState<DateRange>({ from: undefined, to: undefined });
+  const [search, setSearch] = useState("");
   const [isExporting, setIsExporting] = useState(false);
   const [invoiceToShare, setInvoiceToShare] = useState<{ id: string; number: string } | null>(null);
   const [invoiceToWriteOff, setInvoiceToWriteOff] = useState<{ id: string; number: string } | null>(
@@ -1396,10 +1399,15 @@ export default function Invoices() {
     finalise();
   };
 
-  const filteredInvoices = useMemo(
-    () => filterInvoiceDates(invoices, dateRange),
-    [invoices, dateRange]
-  );
+  const hasSearch = search.trim().length > 0;
+  const hasDateFilter = Boolean(dateRange.from || dateRange.to);
+  const filteredInvoices = useMemo(() => {
+    const byDate = filterInvoiceDates(invoices, dateRange);
+    if (!search.trim()) return byDate;
+    return byDate.filter((invoice) =>
+      matchesDocumentSearch(search, invoice.number, invoice.customerName)
+    );
+  }, [invoices, dateRange, search]);
 
   const evidenceBatches = useMemo(() => {
     const displayed = new Set(filteredInvoices.map(({ id }) => id));
@@ -2660,6 +2668,12 @@ export default function Invoices() {
             className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between"
             data-testid="invoices-filter-toolbar"
           >
+            <DocumentSearchInput
+              value={search}
+              onChange={setSearch}
+              placeholder={t["invoices.reminders.searchPlaceholder"]}
+              testId="input-search-invoices"
+            />
             <div className="flex w-full flex-col gap-3 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center sm:gap-4">
               <span className="sr-only">{(t as any).filterByDate ?? "Filter by date:"}</span>
               <DateRangeFilter dateRange={dateRange} onDateRangeChange={setDateRange} />
@@ -3171,18 +3185,22 @@ export default function Invoices() {
                               <EmptyState
                                 icon={FileText}
                                 title={
-                                  dateRange.from || dateRange.to
-                                    ? t["invoices.noInvoicesInThisDate"]
-                                    : ((t as any).noInvoicesYet ?? "No invoices yet")
+                                  hasSearch
+                                    ? t["invoices.reminders.noMatchTitle"]
+                                    : hasDateFilter
+                                      ? t["invoices.noInvoicesInThisDate"]
+                                      : ((t as any).noInvoicesYet ?? "No invoices yet")
                                 }
                                 description={
-                                  dateRange.from || dateRange.to
-                                    ? t["invoices.emptyWidenDateFilter"]
-                                    : ((t as any).createFirstInvoice ??
-                                      "Create your first invoice — VAT, sequential numbering, and PDFs are handled automatically.")
+                                  hasSearch
+                                    ? t["invoices.reminders.noMatchBody"]
+                                    : hasDateFilter
+                                      ? t["invoices.emptyWidenDateFilter"]
+                                      : ((t as any).createFirstInvoice ??
+                                        "Create your first invoice — VAT, sequential numbering, and PDFs are handled automatically.")
                                 }
                                 action={
-                                  !dateRange.from && !dateRange.to
+                                  !hasSearch && !hasDateFilter
                                     ? {
                                         label: (t as any).newInvoiceCta ?? "New invoice",
                                         icon: Plus,
@@ -3192,11 +3210,17 @@ export default function Invoices() {
                                     : undefined
                                 }
                                 secondaryAction={
-                                  dateRange.from || dateRange.to
+                                  hasSearch || hasDateFilter
                                     ? {
-                                        label: t["invoices.emptyClearFilter"],
-                                        onClick: () =>
-                                          setDateRange({ from: undefined, to: undefined }),
+                                        label: hasDateFilter
+                                          ? t["invoices.emptyClearFilter"]
+                                          : t["invoices.reminders.clearSearch"],
+                                        onClick: () => {
+                                          if (hasSearch) setSearch("");
+                                          if (hasDateFilter) {
+                                            setDateRange({ from: undefined, to: undefined });
+                                          }
+                                        },
                                       }
                                     : undefined
                                 }
