@@ -1400,6 +1400,8 @@ export default function Invoices() {
   };
 
   const hasSearch = search.trim().length > 0;
+  // While more pages remain, a search may still match rows not loaded yet.
+  const searchStillLoading = hasSearch && Boolean(invoicePages.hasNextPage);
   const hasDateFilter = Boolean(dateRange.from || dateRange.to);
   const filteredInvoices = useMemo(() => {
     const byDate = filterInvoiceDates(invoices, dateRange);
@@ -3185,19 +3187,23 @@ export default function Invoices() {
                               <EmptyState
                                 icon={FileText}
                                 title={
-                                  hasSearch
-                                    ? t["invoices.reminders.noMatchTitle"]
-                                    : hasDateFilter
-                                      ? t["invoices.noInvoicesInThisDate"]
-                                      : ((t as any).noInvoicesYet ?? "No invoices yet")
+                                  searchStillLoading
+                                    ? t["invoices.loading"]
+                                    : hasSearch
+                                      ? t["invoices.reminders.noMatchTitle"]
+                                      : hasDateFilter
+                                        ? t["invoices.noInvoicesInThisDate"]
+                                        : ((t as any).noInvoicesYet ?? "No invoices yet")
                                 }
                                 description={
-                                  hasSearch
-                                    ? t["invoices.reminders.noMatchBody"]
-                                    : hasDateFilter
-                                      ? t["invoices.emptyWidenDateFilter"]
-                                      : ((t as any).createFirstInvoice ??
-                                        "Create your first invoice — VAT, sequential numbering, and PDFs are handled automatically.")
+                                  searchStillLoading
+                                    ? undefined
+                                    : hasSearch
+                                      ? t["invoices.reminders.noMatchBody"]
+                                      : hasDateFilter
+                                        ? t["invoices.emptyWidenDateFilter"]
+                                        : ((t as any).createFirstInvoice ??
+                                          "Create your first invoice — VAT, sequential numbering, and PDFs are handled automatically.")
                                 }
                                 action={
                                   !hasSearch && !hasDateFilter

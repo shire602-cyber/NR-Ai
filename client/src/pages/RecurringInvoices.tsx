@@ -501,7 +501,7 @@ export default function RecurringInvoices() {
       className="max-md:[&>.sticky]:bottom-[var(--mobile-nav-height)]"
       backHref="/recurring-invoices"
       backLabel={t["invoices.editor.backRecurring"]}
-      eyebrow="Sales"
+      eyebrow={t["pages.contactsEyebrow"]}
       title={editingItem ? t["forms.recurring.editTitle"] : t["forms.recurring.newTitle"]}
       description={
         seededFrom && !editingItem
