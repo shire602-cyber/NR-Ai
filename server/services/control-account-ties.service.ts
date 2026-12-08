@@ -35,7 +35,8 @@ import {
   runReportReads,
   type Queryable,
 } from "../reporting";
-import { computeVat201 } from "../tax/vat-engine";
+import { computeVat201, type VatComputation } from "../tax/vat-engine";
+import { inputEffect } from "../tax/vat-boxes";
 import { assetRegister } from "./fixed-assets";
 
 export type ControlTieKey =
@@ -58,6 +59,26 @@ export interface ControlTie {
   difference: number;
   applicable: boolean;
   reconciled: boolean;
+  /**
+   * T-771: set on the `vat` tie only. Per-document drift between the input VAT the VAT engine
+   * files for a source and the input VAT its journal entries post to the GL. Informational: it
+   * does not change `reconciled`, and no VAT 201 figure reads it.
+   */
+  sourceDrift?: VatSourceDrift[];
+}
+
+export interface VatSourceDrift {
+  sourceType: "vendor_debit_note";
+  sourceId: string;
+  reference: string | null;
+  vendorName: string | null;
+  date: string;
+  /** Input VAT reversed per the VAT engine (vendor_debit_notes.recoverable_vat_amount), AED. */
+  engineInputVat: number;
+  /** Input VAT reversed per the 1050 / input-VAT lines of the note's journal entries, AED. */
+  glInputVat: number;
+  /** glInputVat - engineInputVat. */
+  difference: number;
 }
 
 const aed = (f: number) => (Object.is(f / 100, -0) ? 0 : f / 100);
@@ -74,6 +95,70 @@ async function glCredit(
   if (!acct) return null;
   const t = (await accountTotals(companyId, { to: asOf }, q)).get(acct.id);
   return t ? t.credit - t.debit : 0;
+}
+
+/**
+ * T-771: per-source tie of the VAT engine to the GL for vendor debit notes. The engine reads the
+ * note's stored recoverable VAT; the GL has the 1050 lines actually posted (the note's entry and
+ * any T-696 correction, not reversed). Returns the notes of the period where the two differ.
+ * Read-only: it reads the engine's contributions and one SQL aggregate, and changes no figure.
+ * Intra-group notes (eliminated by the engine on purpose) and void notes are skipped.
+ */
+export async function vatDebitNoteDrift(
+  companyId: string,
+  from: string,
+  to: string,
+  vat: Pick<VatComputation, "contributions" | "excluded">,
+  q: Queryable
+): Promise<VatSourceDrift[]> {
+  const eliminated = new Set(
+    vat.excluded.intraGroup
+      .filter((x) => x.sourceType === "vendor_debit_note")
+      .map((x) => x.sourceId)
+  );
+  const engine = new Map<string, number>();
+  for (const c of vat.contributions) {
+    if (c.sourceType !== "vendor_debit_note") continue;
+    // Debit-note contributions are negative input VAT; the GL credits 1050 for the same amount.
+    engine.set(c.sourceId, (engine.get(c.sourceId) ?? 0) - inputEffect(c.baseBoxes ?? c.boxes));
+  }
+  const { rows } = await q.query(
+    `SELECT n.id::text AS id, n.debit_note_number, n.vendor_name, n.note_date::date::text AS d,
+            COALESCE((
+              SELECT SUM(ROUND(jl.credit * 100) - ROUND(jl.debit * 100))
+                FROM journal_entries je
+                JOIN journal_lines jl ON jl.entry_id = je.id
+                JOIN accounts a ON a.id = jl.account_id
+               WHERE je.company_id = n.company_id AND je.status = 'posted'
+                 AND je.reversed_by_entry_id IS NULL
+                 AND je.source IN ('vendor_debit_note', 'vendor_debit_note_vat_fix')
+                 AND je.source_id::text = n.id::text
+                 AND (a.code = '1050' OR (a.is_vat_account AND a.vat_type = 'input'))
+            ), 0)::bigint AS gl_fils
+       FROM vendor_debit_notes n
+      WHERE n.company_id = $1 AND n.status <> 'void'
+        AND n.note_date::date >= $2::date AND n.note_date::date <= $3::date
+      ORDER BY n.note_date, n.id`,
+    [companyId, from, to]
+  );
+  const out: VatSourceDrift[] = [];
+  for (const r of rows as Array<Record<string, string>>) {
+    if (eliminated.has(r.id)) continue;
+    const glFils = Number(r.gl_fils);
+    const engineFils = engine.get(r.id) ?? 0;
+    if (glFils === engineFils) continue;
+    out.push({
+      sourceType: "vendor_debit_note",
+      sourceId: r.id,
+      reference: r.debit_note_number ?? null,
+      vendorName: r.vendor_name ?? null,
+      date: r.d,
+      engineInputVat: aed(engineFils),
+      glInputVat: aed(glFils),
+      difference: aed(glFils - engineFils),
+    });
+  }
+  return out;
 }
 
 function tie(
@@ -270,9 +355,15 @@ export async function controlAccountTies(
     // Both sides as net VAT payable for the period; the difference is the unexplained part.
     const ledgerNet = r.ledgerOutputVatFils - r.ledgerInputVatFils;
     const unexplained = r.unexplainedOutputFils - r.unexplainedInputFils;
-    out.push(
-      tie("vat", "VAT control accounts vs VAT 201", null, ledgerNet, ledgerNet - unexplained)
+    const vatTie = tie(
+      "vat",
+      "VAT control accounts vs VAT 201",
+      null,
+      ledgerNet,
+      ledgerNet - unexplained
     );
+    vatTie.sourceDrift = await vatDebitNoteDrift(companyId, periodStart, periodEnd, vat, q);
+    out.push(vatTie);
     if (r.unexplainedOutputFils !== 0 && r.unexplainedInputFils !== 0 && unexplained === 0) {
       // Offsetting output and input differences still mean the return does not tie.
       const t = out[out.length - 1];
