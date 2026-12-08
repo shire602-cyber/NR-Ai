@@ -68,6 +68,8 @@ const GROUP_PATTERNS: Readonly<Record<string, readonly string[]>> = {
     "invoices/*/einvoice/refresh-status",
     "invoices/*/einvoice/cancel",
     "invoices/*/einvoice/confirm-environment",
+    "invoices/*/einvoice/link",
+    "invoices/*/einvoice/release",
     "companies/*/einvoicing/inbound",
     "companies/*/einvoicing/inbound/**",
     "companies/*/einvoicing/acube",

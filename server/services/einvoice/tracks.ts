@@ -99,6 +99,15 @@ export function isUnregisteredProvider(provider: string | null | undefined): boo
   return !!provider && provider !== "acube" && provider !== "mock" && provider !== "http";
 }
 
+/**
+ * T-746: the operator link / release exits exist only for the generic HTTP adapter ("http" or
+ * "http:<mapping>"), whose lookup proof is the typed document id. Every other provider keeps its own
+ * stronger recovery (a lookup of the original outbound document).
+ */
+export function operatorRecoverySupported(provider: string | null | undefined): boolean {
+  return provider === "http" || !!provider?.startsWith("http:");
+}
+
 /** A-Cube's "reported" is never inferred from the stored status alone. */
 export function storedReportingEvidence(
   doc:
@@ -490,6 +499,11 @@ export const EINVOICE_ERROR_CODES = [
   "TRANSPORT_ERROR",
   "PROVIDER_AUTH",
   "PROVIDER_ENDPOINT",
+  "PROVIDER_THROTTLED",
+  "PROVIDER_CONFLICT",
+  "PROVIDER_DOCUMENT_NOT_FOUND",
+  "EINVOICE_PROVIDER_DOC_MISSING",
+  "EINVOICE_RELEASED_FOR_RESEND",
   "EINVOICE_REPORT_FAILED",
   "EINVOICE_NEW_DOCUMENT_REQUIRED",
 ] as const;
