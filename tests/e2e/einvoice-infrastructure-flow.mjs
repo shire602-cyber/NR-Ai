@@ -886,11 +886,11 @@ async function sendInvoice(browser, persona) {
     await sheet.waitFor({ state: "hidden" });
     await page.setViewportSize({ width: 360, height: 900 });
     const listReporting = page
-      .getByTestId(`einvoice-reportby-${invoiceId}`)
+      .getByTestId(`einvoice-indicator-${invoiceId}`)
       .filter({ visible: true });
     await listReporting.and(page.getByText(copies[lang].reportByOrOverdue)).waitFor();
     await assertUnclippedOutcome(
-      page.getByTestId(`einvoice-delivery-${invoiceId}`).filter({ visible: true }),
+      page.getByTestId(`einvoice-indicator-${invoiceId}`).filter({ visible: true }),
       `${lang} issuer invoice list at 360px`
     );
     await navigate(`/invoices/${invoiceId}/edit`);
@@ -910,7 +910,7 @@ async function sendInvoice(browser, persona) {
     await openBooks(page, navigate, persona, 0);
     await navigate("/invoices");
     await assertUnclippedOutcome(
-      page.getByTestId(`einvoice-delivery-${invoiceId}`).filter({ visible: true }),
+      page.getByTestId(`einvoice-indicator-${invoiceId}`).filter({ visible: true }),
       `${lang} issuer historical invoice list at 360px`
     );
     await navigate(`/invoices/${invoiceId}/edit`);
