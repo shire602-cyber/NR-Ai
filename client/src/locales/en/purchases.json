@@ -113,6 +113,8 @@
   "purchases.capture.matchName": "Supplier {name} found by name. Check that it is the right one.",
   "purchases.capture.matchNone": "{name} is not on your supplier list yet. Use \"New supplier\" in the supplier field to add it.",
   "purchases.capture.nothingSaved": "Check each field before you save. The bill posts to the books only when it is approved.",
+  "purchases.capture.pleaseCheck": "Please check",
+  "purchases.capture.allClear": "All fields read clearly",
   "purchases.capture.previewTitle": "Preview of the supplier invoice",
   "purchases.capture.tooLarge": "The file is larger than 2 MB",
   "purchases.capture.errorOff": "Automatic reading is not enabled on this server. Fill in the bill by hand; the file is kept as its attachment.",
