@@ -116,6 +116,7 @@
   "budgets.summaryNet": "Net profit",
   "budgets.favourable": "Favourable",
   "budgets.unfavourable": "Unfavourable",
+  "budgets.showMonthlyBreakdown": "Show monthly breakdown",
   "costCenters.allPostedPeriods": "All posted periods",
   "cashFlowForecast.historyTitle": "Cash flow history (last 6 months)",
   "cashFlowForecast.historyDescription": "Monthly income and expense totals from posted journal entries (accrual basis, not bank movement)",
