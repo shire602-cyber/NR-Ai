@@ -194,5 +194,8 @@
   "banking.match.err.BANK_MATCH_AMOUNT_REQUIRED": "Enter the amount in the document's currency. Or record the payment on the document with its exchange rate, then match this bank line to that payment.",
   "banking.match.err.BANK_MATCH_AMOUNT_MISMATCH": "The amount at this exchange rate does not equal the bank line. Check the amount and rate, or record the payment on the document first and match the line to that payment.",
   "banking.match.err.BANK_MATCH_SPLIT_FOREIGN": "A split cannot include a document in another currency. Record the payment on that document with its exchange rate, then match the bank line to that payment.",
-  "banking.match.err.BANK_MATCH_CURRENCY_MISMATCH": "This bank account's currency does not match the document's currency. Match the line to a document in the bank account's currency or your base currency."
+  "banking.match.err.BANK_MATCH_CURRENCY_MISMATCH": "This bank account's currency does not match the document's currency. Match the line to a document in the bank account's currency or your base currency.",
+  "banking.line.counterpartRange": "Lines from {from} to {to}.",
+  "banking.line.counterpartAllDates": "Show all dates",
+  "banking.line.counterpartLoadMore": "Load more"
 }
