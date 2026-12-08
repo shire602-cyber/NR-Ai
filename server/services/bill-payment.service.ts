@@ -1025,12 +1025,38 @@ export async function deleteBillReleasingPo(companyId: string, billId: string): 
 }
 
 /** Edit a bill that has no journal yet (draft / pending / rejected). */
+/**
+ * T-766: lock order for anything that rewrites a bill's PO-linked lines is PO row, then PO lines (id
+ * order), then the bill. Convert-to-bill and cancel take the PO row first, so taking it here before
+ * writeLines inserts a bill line that holds an FK key-share on a PO line keeps the order and
+ * serialises with cancel instead of deadlocking against it. No-op for a bill with no PO.
+ */
+async function lockPoForBillWrite(tx: LedgerTx, companyId: string, billId: string): Promise<void> {
+  const link = await txRows<{ purchase_order_id: string | null }>(
+    tx,
+    `SELECT purchase_order_id FROM vendor_bills WHERE id = $1 AND company_id = $2`,
+    [billId, companyId]
+  );
+  const poId = link[0]?.purchase_order_id;
+  if (!poId) return;
+  await txRows(tx, `SELECT id FROM purchase_orders WHERE id = $1 AND company_id = $2 FOR UPDATE`, [
+    poId,
+    companyId,
+  ]);
+  await txRows(
+    tx,
+    `SELECT id FROM purchase_order_lines WHERE purchase_order_id = $1 ORDER BY id FOR UPDATE`,
+    [poId]
+  );
+}
+
 export async function updateBillInPlace(args: {
   companyId: string;
   billId: string;
   input: BillUpdateInput;
 }): Promise<BillWriteResult> {
   return withLedgerTx(async (tx) => {
+    await lockPoForBillWrite(tx, args.companyId, args.billId);
     const existing = await lockBill(tx, args.billId, args.companyId);
     if (!["draft", "pending", "rejected"].includes(String(existing.status))) {
       throw new DomainError(
@@ -1125,6 +1151,7 @@ export async function applyBillRevision(tx: LedgerTx, billId: string, prepared: 
       [billId]
     );
     const companyId = owner[0]?.company_id;
+    if (companyId) await lockPoForBillWrite(tx, companyId, billId);
     const before = await billPoLineIds(tx, billId);
     await writeLines(tx, billId, prepared.lines);
     if (companyId) {

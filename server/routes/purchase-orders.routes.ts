@@ -582,18 +582,51 @@ export function registerPurchaseOrderRoutes(app: Express) {
     strictBody(poCancelSchema),
     asyncHandler(async (req: Request, res: Response) => {
       const po = await loadPo(req);
-      const lines = await linesOf(po.id);
-      if (lines.some((l) => Number(l.quantityReceived) > 0 || Number(l.quantityBilled) > 0)) {
-        throw new DomainError(
-          "PO_HAS_ACTIVITY",
-          409,
-          undefined,
-          "Goods were received or billed against this purchase order"
-        );
-      }
       const reason = (req.body as { reason?: string | null }).reason ?? null;
-      const row = await withLedgerTx((tx) =>
-        transitionRow(
+      // T-766: every check re-runs under the PO row lock (PO row, then lines, then bill reads),
+      // the order convert-to-bill uses, so a cancel and a convert serialise and the second one
+      // sees the first's committed state. loadPo above is only the 404/access gate.
+      const row = await withLedgerTx(async (tx) => {
+        const locked = await txRows<{ status: string }>(
+          tx,
+          `SELECT status FROM purchase_orders WHERE id = $1 AND company_id = $2 FOR UPDATE`,
+          [po.id, po.companyId]
+        );
+        const status = locked[0]?.status;
+        if (!status) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
+        if (!["draft", "sent", "approved"].includes(status)) {
+          throw new DomainError(
+            "PO_NOT_CANCELLABLE",
+            409,
+            { status },
+            "Purchase order cannot be cancelled in current status"
+          );
+        }
+        const lines = await txRows<{ quantity_received: string; quantity_billed: string }>(
+          tx,
+          `SELECT quantity_received, quantity_billed FROM purchase_order_lines
+            WHERE purchase_order_id = $1 ORDER BY id FOR UPDATE`,
+          [po.id]
+        );
+        const liveBills = await txRows(
+          tx,
+          `SELECT 1 FROM vendor_bills
+            WHERE purchase_order_id = $1 AND company_id = $2 AND status NOT IN ('rejected', 'void')
+            LIMIT 1`,
+          [po.id, po.companyId]
+        );
+        if (
+          liveBills.length > 0 ||
+          lines.some((l) => Number(l.quantity_received) > 0 || Number(l.quantity_billed) > 0)
+        ) {
+          throw new DomainError(
+            "PO_HAS_ACTIVITY",
+            409,
+            undefined,
+            "Goods were received or billed against this purchase order"
+          );
+        }
+        return transitionRow(
           tx,
           purchaseOrders,
           po.id,
@@ -601,8 +634,8 @@ export function registerPurchaseOrderRoutes(app: Express) {
           "cancelled",
           { cancelledAt: new Date(), cancelReason: reason, updatedAt: new Date() },
           { machine: poMachine, where: eq(purchaseOrders.companyId, po.companyId) }
-        )
-      );
+        );
+      });
       if (!row)
         throw new DomainError(
           "PO_NOT_CANCELLABLE",

@@ -131,7 +131,10 @@ describe("W3-B expense claims", () => {
       items: [item({ item_type: "mileage", quantity: 100, amount: undefined, vat_amount: 0 })],
     });
     expect(noRate.status).toBe(422);
-    const settings = await t.as.put(`${claimsUrl(t)}/settings`, { mileage_rate: 0.5, per_diem_rate: 150 });
+    const settings = await t.as.put(`${claimsUrl(t)}/settings`, {
+      mileage_rate: 0.5,
+      per_diem_rate: 150,
+    });
     expect(settings.status, settings.text).toBe(200);
     await t.as.post(`/api/companies/${t.company.id}/exchange-rates`, {
       fromCurrency: "USD",
@@ -291,5 +294,68 @@ describe("W3-B purchase orders", () => {
     const r2 = await t.as.post(`/api/purchase-orders/${po.body.id}/receive`, {});
     expect(r2.body.status).toBe("received");
     expect((await t.as.post(`/api/purchase-orders/${po.body.id}/cancel`, {})).status).toBe(409);
+  });
+});
+
+describe("T-766 PO cancel serialises with convert-to-bill", () => {
+  async function approvedPo(t: Tenant) {
+    const po = await t.as.post(poUrl(t), {
+      vendorName: "Acme Supplies",
+      date: "2026-01-15",
+      lines: [{ description: "Chairs", quantity: 4, unitPrice: 50, vatRate: 5 }],
+    });
+    expect(po.status, po.text).toBe(201);
+    expect((await t.as.post(`/api/purchase-orders/${po.body.id}/send`, {})).status).toBe(200);
+    expect((await t.as.post(`/api/purchase-orders/${po.body.id}/approve`, {})).status).toBe(200);
+    return po.body.id as string;
+  }
+
+  it("[T-766] cancel after convert is refused with PO_HAS_ACTIVITY; the PO stays approved", async () => {
+    const t = await h.createTenant();
+    const id = await approvedPo(t);
+    const conv = await t.as.post(`/api/purchase-orders/${id}/convert-to-bill`, {
+      billDate: "2026-01-21",
+    });
+    expect(conv.status, conv.text).toBe(201);
+    const cancel = await t.as.post(`/api/purchase-orders/${id}/cancel`, { reason: "late" });
+    expect(cancel.status).toBe(409);
+    expect(cancel.body.code).toBe("PO_HAS_ACTIVITY");
+    const row = await h.sql(`SELECT status FROM purchase_orders WHERE id = $1`, [id]);
+    expect(row[0].status).toBe("approved");
+  });
+
+  it("[T-766] convert after cancel is refused; another tenant's PO cancel is 404", async () => {
+    const t = await h.createTenant();
+    const other = await h.createTenant();
+    const id = await approvedPo(t);
+    expect((await other.as.post(`/api/purchase-orders/${id}/cancel`, {})).status).toBe(404);
+    expect((await t.as.post(`/api/purchase-orders/${id}/cancel`, {})).status).toBe(200);
+    const conv = await t.as.post(`/api/purchase-orders/${id}/convert-to-bill`, {});
+    expect(conv.status).toBe(409);
+    expect(conv.body.code).toBe("PO_NOT_APPROVED");
+  });
+
+  it("[T-766] cancel racing convert never leaves a live bill on a cancelled PO", async () => {
+    for (let i = 0; i < 4; i++) {
+      const t = await h.createTenant();
+      const id = await approvedPo(t);
+      const [cancel, conv] = await Promise.all([
+        t.as.post(`/api/purchase-orders/${id}/cancel`, {}),
+        t.as.post(`/api/purchase-orders/${id}/convert-to-bill`, { billDate: "2026-01-21" }),
+      ]);
+      expect(cancel.status, cancel.text).toBeLessThan(500);
+      expect(conv.status, conv.text).toBeLessThan(500);
+      expect(cancel.status === 200 && conv.status === 201).toBe(false);
+      const po = await h.sql<{ status: string }>(
+        `SELECT status FROM purchase_orders WHERE id = $1`,
+        [id]
+      );
+      const bills = await h.sql(
+        `SELECT 1 FROM vendor_bills WHERE purchase_order_id = $1 AND status NOT IN ('rejected','void')`,
+        [id]
+      );
+      if (po[0].status === "cancelled") expect(bills).toHaveLength(0);
+      else expect(conv.status).toBe(201);
+    }
   });
 });
