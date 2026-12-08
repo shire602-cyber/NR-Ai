@@ -226,7 +226,11 @@ describe("compliance calendar states", () => {
 
     await act(async () => resolve([]));
     await until(() => expect(region?.textContent).toContain(noEvents));
-    expect(container.textContent).toContain(noDeadlines);
+    // With a day selected the right rail shows that day, not the Upcoming tab; clear it to see the tab.
+    await act(async () => q("compliance-clear-day")?.click());
+    expect(text("compliance-upcoming-empty")).toContain(noDeadlines);
+    await selectDay(10);
+    expect(region?.textContent).toContain(noEvents);
     const first = region?.textContent;
     await selectDay(11);
     expect(q("compliance-day-status")).toBe(region);
