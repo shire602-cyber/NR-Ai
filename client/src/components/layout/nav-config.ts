@@ -64,6 +64,19 @@ export interface NavSubItem {
   matches?: string[];
   /** 20 px icon for the mobile More sheet rows. */
   icon?: LucideIcon;
+  /** Specialist item: shown behind the group's "More" disclosure (audit shell-navigation-02). */
+  specialist?: boolean;
+}
+
+/** Splits a group's items into everyday (core) and specialist ("More"), keeping order. */
+export function splitNavItems(items: readonly NavSubItem[]): {
+  core: NavSubItem[];
+  specialist: NavSubItem[];
+} {
+  return {
+    core: items.filter((i) => !i.specialist),
+    specialist: items.filter((i) => i.specialist),
+  };
 }
 
 export interface NavGroup {
@@ -126,12 +139,14 @@ export const CUSTOMER_GROUPS: NavGroup[] = [
       {
         titleKey: "shell.nav.purchaseOrders",
         url: "/purchase-orders",
+        specialist: true,
         icon: ClipboardCheck,
         testId: "purchaseOrders",
       },
       {
         titleKey: "shell.nav.expenseClaims",
         url: "/expense-claims",
+        specialist: true,
         icon: Wallet,
         testId: "expenseClaims",
       },
@@ -181,25 +196,35 @@ export const CUSTOMER_GROUPS: NavGroup[] = [
       {
         titleKey: "shell.nav.fixedAssets",
         url: "/fixed-assets",
+        specialist: true,
         icon: Building,
         testId: "fixedAssets",
       },
-      { titleKey: "shell.nav.budgets", url: "/budgets", icon: PiggyBank, testId: "budgets" },
+      {
+        titleKey: "shell.nav.budgets",
+        url: "/budgets",
+        specialist: true,
+        icon: PiggyBank,
+        testId: "budgets",
+      },
       {
         titleKey: "shell.nav.costCentres",
         url: "/cost-centers",
+        specialist: true,
         icon: Layers,
         testId: "costCenters",
       },
       {
         titleKey: "shell.nav.exchangeRates",
         url: "/exchange-rates",
+        specialist: true,
         icon: Coins,
         testId: "exchangeRates",
       },
       {
         titleKey: "shell.nav.monthEnd",
         url: "/month-end",
+        specialist: true,
         icon: CalendarCheck,
         testId: "monthEndClose",
       },
@@ -229,6 +254,7 @@ export const CUSTOMER_GROUPS: NavGroup[] = [
       {
         titleKey: "shell.nav.badDebtRelief",
         url: "/vat-bad-debt-relief",
+        specialist: true,
         icon: ReceiptText,
         testId: "vatBadDebtRelief",
       },
@@ -254,12 +280,14 @@ export const CUSTOMER_GROUPS: NavGroup[] = [
       {
         titleKey: "shell.nav.filedReturns",
         url: "/tax-return-archive",
+        specialist: true,
         icon: Archive,
         testId: "taxReturnArchive",
       },
       {
         titleKey: "shell.nav.evidence",
         url: "/evidence-center",
+        specialist: true,
         icon: ShieldCheck,
         testId: "evidenceCenter",
       },
