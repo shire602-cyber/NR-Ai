@@ -124,7 +124,7 @@ export function HistoryTab({ companyId, rows }: { companyId?: string; rows: Agin
                       <TableCell>
                         {invoice ? (
                           <>
-                            <div dir="auto" className="font-medium">
+                            <div dir="auto" translate="no" className="font-medium">
                               {invoice.customerName}
                             </div>
                             <div className="text-caption text-muted-foreground">

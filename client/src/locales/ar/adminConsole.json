@@ -349,6 +349,7 @@
   "activityLog.action.assign": "تم الإسناد",
   "activityLog.action.bank.account_relink": "إعادة ربط حساب بنكي",
   "activityLog.action.bank.import_undo": "التراجع عن استيراد بنكي",
+  "activityLog.action.bank.match_compensation_failed": "فشل التراجع عن مطابقة بنكية",
   "activityLog.action.bank.reconciliation_sign_off": "اعتماد التسوية البنكية",
   "activityLog.action.bill.inbound.vendor_credit": "استلام إشعار دائن من مورّد عبر البريد",
   "activityLog.action.bill.payment.void": "إلغاء دفعة فاتورة مورّد",

@@ -349,6 +349,7 @@
   "activityLog.action.assign": "Assigned",
   "activityLog.action.bank.account_relink": "Bank account relinked",
   "activityLog.action.bank.import_undo": "Bank import undone",
+  "activityLog.action.bank.match_compensation_failed": "Bank match rollback failed",
   "activityLog.action.bank.reconciliation_sign_off": "Bank reconciliation signed off",
   "activityLog.action.bill.inbound.vendor_credit": "Vendor credit received by email",
   "activityLog.action.bill.payment.void": "Bill payment voided",

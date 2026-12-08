@@ -519,7 +519,7 @@ export function registerFixedAssetRoutes(app: Express) {
       try {
         outcome = await withLedgerTx(async (tx) => {
           const rowErrors: ImportRowError[] = [];
-          const ids: string[] = [];
+          const idByRow = new Map<number, string>();
           // Sorted by purchase date so concurrent imports take the per-month numbering locks in
           // the same order (no deadlock); row numbers stay those of the original file.
           const ordered = [...valid].sort((x, y) =>
@@ -539,7 +539,7 @@ export function registerFixedAssetRoutes(app: Express) {
                   },
                   sp
                 );
-                ids.push(a.id);
+                idByRow.set(v.row, a.id);
               });
             } catch (err) {
               if (!(err instanceof AppError) || err.statusCode >= 500) throw err;
@@ -555,6 +555,8 @@ export function registerFixedAssetRoutes(app: Express) {
           if (rowErrors.length || body.dryRun) {
             throw new ImportRollback({ errors: rowErrors, created: [] });
           }
+          // T-706: processing is in purchase-date order, but ids come back in file (row) order.
+          const ids = valid.map((v) => idByRow.get(v.row)!);
           return { errors: rowErrors, created: ids };
         });
       } catch (err) {
