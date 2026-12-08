@@ -336,7 +336,7 @@ function matchRoute(
   if (issueAction && method === "POST") {
     return {
       routePath: "/api/companies/:companyId/evidence-center/issues/:issueId/actions",
-      params: { companyId: issueAction[1], issueId: issueAction[2] },
+      params: { companyId: issueAction[1], issueId: decodeURIComponent(issueAction[2]) },
     };
   }
 
@@ -444,6 +444,18 @@ describe("evidence center seeded route flow", () => {
       resolutionStatus: "resolved",
       resolutionReason: "Supplier tax invoice uploaded and checked.",
     });
+  });
+
+  it("answers an unknown issue id containing a percent sign with 404, not 500", async () => {
+    const res = await request(
+      appWithRoutes(),
+      "POST",
+      `/api/companies/${companyId}/evidence-center/issues/100%25/actions`,
+      { action: "resolve", reason: "Supplier tax invoice uploaded and checked." }
+    );
+
+    expect(res.status).toBe(404);
+    expect(res.body.code).toBe("EVIDENCE_ISSUE_NOT_FOUND");
   });
 
   it("requires exact reviewed request content before logging manual delivery", async () => {
