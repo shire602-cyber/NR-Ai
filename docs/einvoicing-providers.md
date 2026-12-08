@@ -178,6 +178,7 @@ more than one provider may stay.
 - `einvoicing.acube*`
 - `einvoicing.connectAcube`
 - `einvoicing.err_ACUBE_*`
+- `serverErrors.ACUBE_*`
 - `einvoicing.step(Reserve|Approve|Synced)*`
 - `einvoicing.approver*`
 - `einvoicing.leStatus_none`
