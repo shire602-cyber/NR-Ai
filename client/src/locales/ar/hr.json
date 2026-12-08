@@ -149,6 +149,8 @@
   "hr.leaveBalances": "أرصدة الإجازات",
   "hr.balanceLine": "المستحق {accrued} · المأخوذ {taken} · قيد الانتظار {pending} · الرصيد {balance}",
   "hr.daysRemaining": "{days, plural, zero {# يوم متبقٍ} one {يوم واحد متبقٍ} two {يومان متبقيان} few {# أيام متبقية} many {# يومًا متبقيًا} other {# يوم متبقٍ}}",
+  "hr.daysTaken": "{days, plural, zero {# يوم مأخوذ} one {يوم واحد مأخوذ} two {يومان مأخوذان} few {# أيام مأخوذة} many {# يومًا مأخوذًا} other {# يوم مأخوذ}}",
+  "hr.carriedInDays": "مرحَّل {days}",
   "hr.balanceDetails": "المستحق {accrued} · المأخوذ {taken} · قيد الانتظار {pending}",
   "hr.leaveRequests": "طلبات الإجازة",
   "hr.noLeaveRequests": "لا توجد طلبات إجازة.",
