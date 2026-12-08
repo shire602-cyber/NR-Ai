@@ -33,12 +33,14 @@ import {
 import {
   canAccessFirmClient,
   isFirmClient,
+  lockClientCompany,
   NR_FIRM_ID,
   resolveFirmContext,
   type FirmContext,
 } from "../../services/firm/scope";
 import { createDefaultAccountsForCompany } from "../../defaultChartOfAccounts";
 import { db, type AppDatabase } from "../../db";
+import { NotFoundError } from "../../errors";
 import { firmContextOf } from "../../middleware/rbac";
 import { firmReceivablesAed, firmRevenueAed } from "../../services/firm/receivables.service";
 import { storage } from "../../storage";
@@ -587,7 +589,7 @@ export async function loadActiveServicePlans(
   companyIds: string[],
   /**
    * T-759: only this firm's engagements count (another firm's plan is not shown). Legacy rows
-   * with no firm (T-449, firm deletes) still count, the firm's own row preferred.
+   * with no firm count only for the NR firm (T-786, T-792); other firms never see their fee.
    */
   firmId: string
 ): Promise<Map<string, ClientServicePlan>> {
@@ -609,7 +611,9 @@ export async function loadActiveServicePlans(
       and(
         inArray(engagements.companyId, companyIds),
         eq(engagements.status, "active"),
-        or(eq(engagements.firmId, firmId), isNull(engagements.firmId))
+        firmId === NR_FIRM_ID
+          ? or(eq(engagements.firmId, firmId), isNull(engagements.firmId))
+          : eq(engagements.firmId, firmId)
       )
     )
     .orderBy(
@@ -632,7 +636,28 @@ export async function upsertClientServicePlan(
   userId: string,
   services: readonly ClientServiceCode[],
   firmId: string,
-  exec: Pick<AppDatabase, "select" | "insert" | "update"> = db
+  exec?: Pick<AppDatabase, "select" | "insert" | "update">,
+  recheckCtx?: FirmContext
+): Promise<ClientServicePlan> {
+  // T-792: there is no unique index on active engagements, so the select-then-write runs in one
+  // transaction behind the company row lock; a concurrent PUT waits and then sees the row.
+  if (exec) return upsertClientServicePlanIn(exec, companyId, userId, services, firmId);
+  return db.transaction(async (tx) => {
+    await lockClientCompany(companyId, tx);
+    // Revoking the firm link takes the same company lock, so after it the access check is final.
+    if (recheckCtx && !(await canAccessFirmClient(recheckCtx, companyId, tx))) {
+      throw new NotFoundError("Client");
+    }
+    return upsertClientServicePlanIn(tx, companyId, userId, services, firmId);
+  });
+}
+
+async function upsertClientServicePlanIn(
+  exec: Pick<AppDatabase, "select" | "insert" | "update">,
+  companyId: string,
+  userId: string,
+  services: readonly ClientServiceCode[],
+  firmId: string
 ): Promise<ClientServicePlan> {
   const normalizedServices = normalizeClientServices(services);
   const servicePayload = JSON.stringify(normalizedServices);

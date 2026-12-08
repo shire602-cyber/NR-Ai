@@ -29,7 +29,7 @@ import { partiesMatch } from "./credit-party";
 import { storage } from "../storage";
 import { createLogger } from "../config/logger";
 import { ACCOUNT_CODES } from "../constants";
-import { fromFils, mulRate, sumFils } from "../../shared/money";
+import { allocate, fromFils, mulRate, sumFils } from "../../shared/money";
 import { csvCell } from "../../shared/csv";
 import {
   postJournal,
@@ -84,7 +84,11 @@ import {
   planPurchaseReturnStock,
 } from "./inventory/documents";
 import { clearApprovalDecisions } from "./approval-rules.service";
-import { planDebitNoteVat, type DebitNoteBillVat } from "./debit-note-vat";
+import {
+  DEBIT_NOTE_VAT_FIX_SOURCE,
+  planDebitNoteVat,
+  type DebitNoteBillVat,
+} from "./debit-note-vat";
 import { debitNoteCreateSchema, inboundBillSchema } from "../../shared/validators/bills";
 import { parseStrict } from "../http/strict-body";
 import type {
@@ -1445,7 +1449,7 @@ export async function voidBillPayment(args: {
       await txRows(
         tx,
         `SELECT id FROM journal_entries
-          WHERE company_id = $1 AND source = $3 AND source_id = $2 FOR UPDATE`,
+          WHERE company_id = $1 AND source = $3 AND source_id = $2 ORDER BY id FOR UPDATE`,
         [args.companyId, args.paymentId, BILL_PAYMENT_JE_SOURCE]
       );
       // T-437: a payment matched to a bank line is released only by unmatching that line, else the
@@ -1788,6 +1792,9 @@ export async function applyPrepayment(args: {
 
 // ─── Debit notes / vendor credits ───────────────────────────────────────────
 
+/** T-745: a note's VAT above the bill's remaining VAT by at most this is rounding, capped quietly. */
+const VAT_CAP_ROUNDING_FILS = 5;
+
 /**
  * Issue a debit note (vendor credit): Dr A/P total, Cr expense lines, Cr Input VAT (R04-18).
  * It reduces A/P immediately; applying it to a bill settles that bill's open balance.
@@ -1817,6 +1824,11 @@ export async function createDebitNote(args: {
   let billCurrencyRaw: string | null = null;
   // T-615: set from the bill's posted entry for a linked note; null means use the company flag.
   let postedRegistered: boolean | null = null;
+  // T-745: a bill with both VAT-bearing and untaxed lines ("mixed") cannot tell which of its
+  // lines a note line returns, so a note line must say its vat_rate. billRemainingVatFils caps
+  // the VAT of all notes on a supplier-VAT bill at the VAT the bill posted (document fils).
+  let billMixed = false;
+  let billRemainingVatFils: number | null = null;
   if (input.bill_id) {
     const b = await ledgerQueryable(readTx).query(
       `SELECT vendor_id, vendor_name, currency, exchange_rate, vat_amount,
@@ -1831,7 +1843,14 @@ export async function createDebitNote(args: {
                   AND l.reverse_charge IS NOT TRUE
                   AND l.vat_supply_type IS DISTINCT FROM 'reverse_charge'
                   AND l.vat_amount > 0
-              ) AS has_supplier_vat_lines
+              ) AS has_supplier_vat_lines,
+              EXISTS (
+                SELECT 1 FROM bill_line_items l WHERE l.bill_id = b.id
+                  AND l.reverse_charge IS NOT TRUE
+                  AND l.vat_supply_type IS DISTINCT FROM 'reverse_charge'
+                  AND COALESCE(l.vat_amount, 0) <= 0
+                  AND COALESCE(l.amount, 0) <> 0
+              ) AS has_untaxed_lines
          FROM vendor_bills b WHERE id = $1 AND company_id = $2`,
       [input.bill_id, companyId]
     );
@@ -1882,6 +1901,19 @@ export async function createDebitNote(args: {
     if (livePosting) {
       postedInputFils = Math.max(0, Number(livePosting.input_fils));
       postedRegistered = postedInputFils > 0 || Number(livePosting.output_fils) > 0;
+    }
+    if (!br.is_import && !br.reverse_charge && !br.has_reverse_charge_lines) {
+      billMixed = br.has_supplier_vat_lines === true && br.has_untaxed_lines === true;
+      const usedVat = await ledgerQueryable(readTx).query(
+        `SELECT COALESCE(SUM(ROUND(vat_amount * 100)), 0)::bigint AS fils
+           FROM vendor_debit_notes
+          WHERE bill_id = $1 AND company_id = $2 AND status <> 'void'`,
+        [input.bill_id, companyId]
+      );
+      billRemainingVatFils = Math.max(
+        0,
+        filsOf(br.vat_amount) - Number(usedVat.rows[0]?.fils ?? 0)
+      );
     }
     const pct = Number(br.recoverable_pct);
     billVat = {
@@ -1942,13 +1974,46 @@ export async function createDebitNote(args: {
     !billVat.isImport &&
     billVat.vatFils <= 0 &&
     postedRegistered !== true;
-  const lineCalcs = input.lines.map((l) => {
+  if (billMixed && input.lines.some((l) => l.vat_rate === undefined || l.vat_rate === null)) {
+    throw new DomainError(
+      "DEBIT_NOTE_VAT_RATE_REQUIRED",
+      422,
+      undefined,
+      "This bill has both taxed and untaxed lines: set the VAT rate on every debit note line"
+    );
+  }
+  let lineCalcs = input.lines.map((l) => {
     const vat = l.vat_rate === 0 || billPostedNoSupplierVat ? 0 : mulRate(l.amount, "0.05");
     if (l.account_id && !usable(accounts.find((a) => a.id === l.account_id))) {
       throw new DomainError("ACCOUNT_NOT_FOUND", 404, { accountId: l.account_id });
     }
     return { ...l, vatFils: vat, accountId: l.account_id ?? general.id };
   });
+  // T-745: the notes on a supplier-VAT bill together never reverse more VAT than the bill posted,
+  // whatever vat_rate they carry (an explicit rate is capped too, pro rata across the lines).
+  // The refusal is raised after the total-amount cap below (T-452 first, under the same bill lock):
+  // a note over the amount cap is DEBIT_NOTE_EXCEEDS_BILL; the VAT cap covers only notes within it.
+  let vatCapError: DomainError | null = null;
+  if (billRemainingVatFils !== null) {
+    const noteVat = sumFils(lineCalcs.map((l) => l.vatFils));
+    if (noteVat > billRemainingVatFils) {
+      // A few fils of rounding are capped silently; a real excess is refused, never rewritten.
+      if (noteVat - billRemainingVatFils > VAT_CAP_ROUNDING_FILS) {
+        vatCapError = new DomainError(
+          "DEBIT_NOTE_VAT_EXCEEDS_BILL",
+          422,
+          { remainingVat: fromFils(billRemainingVatFils) },
+          `The VAT on this debit note exceeds the VAT left on the bill (${fromFils(billRemainingVatFils)}). Lower the VAT rate or amount.`
+        );
+      } else {
+        const capped = allocate(
+          billRemainingVatFils,
+          lineCalcs.map((l) => l.vatFils)
+        );
+        lineCalcs = lineCalcs.map((l, i) => ({ ...l, vatFils: capped[i] }));
+      }
+    }
+  }
   // C1 (RM1): a debit-note line credits the expense / asset it reverses, never a control account.
   await assertChosenAccountsNotControl(
     companyId,
@@ -2021,6 +2086,7 @@ export async function createDebitNote(args: {
         });
       }
     }
+    if (vatCapError) throw vatCapError;
     const number =
       input.debit_note_number ??
       `DN-${String(await nextDocNumber(tx, companyId, "debit_note")).padStart(4, "0")}`;
@@ -3017,11 +3083,32 @@ export async function voidDebitNote(args: {
       sourceType: "vendor_debit_note",
       sourceId: note.id,
     });
+    // T-696: a correction posted by the T-696 ops script (input VAT moved back to cost) goes with
+    // the note. Lock the note's entries and any correction in id order before reversing.
+    await txRows(
+      tx,
+      `SELECT id FROM journal_entries
+        WHERE company_id = $1 AND source_id = $2 AND source IN ('vendor_debit_note', $3)
+        ORDER BY id FOR UPDATE`,
+      [companyId, note.id, DEBIT_NOTE_VAT_FIX_SOURCE]
+    );
     await reverseBySource(
       companyId,
       "vendor_debit_note",
       note.id,
       { void: true, reason: args.reason, source: "vendor_debit_note_void", sourceId: note.id },
+      { actorId: args.actorId, tx }
+    );
+    await reverseBySource(
+      companyId,
+      DEBIT_NOTE_VAT_FIX_SOURCE,
+      note.id,
+      {
+        void: true,
+        reason: args.reason,
+        source: `${DEBIT_NOTE_VAT_FIX_SOURCE}_void`,
+        sourceId: note.id,
+      },
       { actorId: args.actorId, tx }
     );
     if (has("inventory.onDebitNoteVoided")) {

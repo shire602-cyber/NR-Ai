@@ -69,6 +69,16 @@ export interface UsageLimits {
   monthlyCostCapUsd: number | null;
 }
 
+/**
+ * What the company's plan allows for AI (T-719): monthly credits (0 = AI refused, never
+ * unlimited) and the monthly cost cap in USD. Null from a store means "no plan applies" (firm-billed
+ * books, costs caps not enforced): the row, env and built-in defaults decide as before.
+ */
+export interface PlanAiAllowance {
+  aiCredits: number;
+  costCapUsd: number;
+}
+
 export interface UsageTotals {
   tokens: number;
   costUsd: number;
@@ -78,6 +88,8 @@ export interface UsageStore {
   insert(event: UsageEvent): Promise<void>;
   monthToDate(companyId: string, since: Date): Promise<UsageTotals>;
   getLimits(companyId: string): Promise<UsageLimits | null>;
+  /** T-719: the company's plan AI allowance (null = none applies). */
+  getPlanAllowance?(companyId: string): Promise<PlanAiAllowance | null>;
   /** Month-to-date usage of a user's events that carry no company (company_id IS NULL). */
   monthToDateForUser?(userId: string, since: Date): Promise<UsageTotals>;
   /**
@@ -306,6 +318,18 @@ function pgStore(): UsageStore {
       const r = await pool.query(`SELECT name FROM companies WHERE id = $1`, [companyId]);
       return r.rows[0]?.name ? String(r.rows[0].name) : null;
     },
+    // T-719: the plan's allowance follows the cost-cap switch (on in production, off in dev/test
+    // unless COST_CAPS_ENFORCEMENT says so). Firm-billed client books have no plan: null.
+    async getPlanAllowance(companyId) {
+      const { companyEntitlement, costCapsEnforced } = await import("../../middleware/featureGate");
+      if (!costCapsEnforced()) return null;
+      const ent = await companyEntitlement(companyId);
+      if (!ent) return null;
+      return {
+        aiCredits: ent.limits.aiCreditsPerMonth,
+        costCapUsd: ent.limits.aiCostCapUsdPerMonth,
+      };
+    },
     async listCompanyLimitsForUser(userId, knownIds) {
       const ids = knownIds ?? (await this.listCompanyIdsForUser!(userId));
       if (ids.length === 0) return [];
@@ -379,13 +403,25 @@ function safeEnv(): Env | null {
   }
 }
 
-/** A company's effective caps from its row (or none): row, else env (defaulted). 0 = unlimited. */
-function effectiveCompanyLimits(row: UsageLimits | null): UsageLimits {
+/**
+ * A company's effective caps. Cost cap precedence (T-719): the ai_usage_limits row, else the
+ * plan's aiCostCapUsdPerMonth, else AI_MONTHLY_COST_CAP_USD, else the built-in default. Token cap:
+ * row, else env, else default. A plan figure of 0 or less is "no plan cap" (never unlimited: the
+ * env value or default then applies). Explicit 0 in a row or env means unlimited, as before.
+ */
+function effectiveCompanyLimits(
+  row: UsageLimits | null,
+  plan: PlanAiAllowance | null = null
+): UsageLimits {
   const env = safeEnv();
   const tokenCap =
     row?.monthlyTokenCap ?? env?.AI_MONTHLY_TOKEN_CAP ?? AI_CAP_DEFAULTS.companyTokens;
+  const planCost = plan && plan.costCapUsd > 0 ? plan.costCapUsd : null;
   const costCap =
-    row?.monthlyCostCapUsd ?? env?.AI_MONTHLY_COST_CAP_USD ?? AI_CAP_DEFAULTS.companyCostUsd;
+    row?.monthlyCostCapUsd ??
+    planCost ??
+    env?.AI_MONTHLY_COST_CAP_USD ??
+    AI_CAP_DEFAULTS.companyCostUsd;
   return {
     monthlyTokenCap: tokenCap === 0 ? null : tokenCap,
     monthlyCostCapUsd: costCap === 0 ? null : costCap,
@@ -396,14 +432,30 @@ function effectiveCompanyLimits(row: UsageLimits | null): UsageLimits {
  * Effective caps: company row, else the env value (which carries its own default), else the
  * built-in AI_CAP_DEFAULTS when the env cannot be read. 0 means unlimited.
  */
-export async function resolveLimits(companyId: string | null): Promise<UsageLimits> {
+export async function resolveLimits(
+  companyId: string | null,
+  /** The plan allowance when the caller already read it (undefined = read it here). */
+  knownPlan?: PlanAiAllowance | null
+): Promise<UsageLimits> {
   let row: UsageLimits | null = null;
   try {
     row = companyId ? await getStore().getLimits(companyId) : null;
   } catch (err) {
     log.warn({ err: (err as Error).message }, "Could not read ai_usage_limits; using defaults");
   }
-  return effectiveCompanyLimits(row);
+  const plan =
+    knownPlan !== undefined ? knownPlan : companyId ? await readPlanAllowance(companyId) : null;
+  return effectiveCompanyLimits(row, plan);
+}
+
+/** The plan allowance, or null when none applies or it cannot be read (env/defaults then apply). */
+async function readPlanAllowance(companyId: string): Promise<PlanAiAllowance | null> {
+  try {
+    return (await getStore().getPlanAllowance?.(companyId)) ?? null;
+  } catch (err) {
+    log.warn({ err: (err as Error).message }, "Could not read the plan AI allowance; using env");
+    return null;
+  }
 }
 
 function minCap(caps: Array<number | null>): number | null {
@@ -431,7 +483,7 @@ export async function resolveUserLimits(
     }
   }
   const env = safeEnv();
-  const company = rows.map(effectiveCompanyLimits);
+  const company = rows.map((r) => effectiveCompanyLimits(r));
   const norm = (n: number): number | null => (n === 0 ? null : n);
   return {
     monthlyTokenCap: minCap([
@@ -543,8 +595,25 @@ export async function assertAiQuota(
       });
     }
   }
+  let plan: PlanAiAllowance | null = null;
+  if (companyId) {
+    // T-719: a plan with no AI credits (E-invoicing package, expired trial) refuses AI. 0 is never
+    // read as unlimited. NR firm staff act through the same company check: no user bypass here.
+    plan = await readPlanAllowance(companyId);
+    if (plan && plan.aiCredits === 0) {
+      const used = await getStore()
+        .monthToDate(companyId, monthStart())
+        .catch(() => ({ tokens: 0, costUsd: 0 }));
+      throw new AiQuotaExceededError("AI is not included in this company's plan", {
+        tokens: used.tokens,
+        costUsd: used.costUsd,
+        tokenCap: 0,
+        costCapUsd: 0,
+      });
+    }
+  }
   const limits = companyId
-    ? await resolveLimits(companyId)
+    ? await resolveLimits(companyId, plan)
     : await resolveUserLimits(userId as string, userRows);
   if (limits.monthlyTokenCap === null && limits.monthlyCostCapUsd === null) return;
   let totals: UsageTotals;

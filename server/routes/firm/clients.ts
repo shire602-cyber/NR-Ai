@@ -385,7 +385,14 @@ export const handlePutFirmClients = async (req: Request, res: Response) => {
       : company;
   const servicePlan =
     serviceScope !== undefined
-      ? await upsertClientServicePlan(companyId, userId, serviceScope, firmContextOf(res).firmId)
+      ? await upsertClientServicePlan(
+          companyId,
+          userId,
+          serviceScope,
+          firmContextOf(res).firmId,
+          undefined,
+          firmContextOf(res)
+        )
       : ((await loadActiveServicePlans([companyId], firmContextOf(res).firmId)).get(companyId) ??
         servicePlanFromEngagement(undefined));
 
