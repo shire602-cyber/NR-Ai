@@ -524,6 +524,8 @@ async function ownerScreens(browser, viewport, lang, data) {
     firmChunks: true,
   });
   if (lang === "ar") {
+    await prof.page.locator("[data-testid=client-tab-details-trigger]").click();
+    await prof.page.locator("[data-testid=client-tab-details]").waitFor();
     const t = await prof.page.locator("body").innerText();
     check(
       t.includes("بيانات الاتصال") && !t.includes("اتصل بنا"),
