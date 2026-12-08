@@ -13,11 +13,10 @@ import { useHarness, type Tenant } from "./harness";
 
 const h = useHarness();
 
-async function untilBlocked(table: string): Promise<void> {
+async function untilBlocked(): Promise<void> {
   for (let i = 0; i < 100; i++) {
     const waiting = await h.sql(
-      `SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND pid <> pg_backend_pid() AND query ILIKE $1 LIMIT 1`,
-      [`%${table}%`]
+      `SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND pid <> pg_backend_pid() AND query ILIKE '%users%' AND query ILIKE '%for share%' LIMIT 1`
     );
     if (waiting.length > 0) return;
     await new Promise((r) => setTimeout(r, 50));
@@ -35,7 +34,7 @@ async function withResetInFlight<T>(t: Tenant, during: () => Promise<T>): Promis
       t.user.id,
     ]);
     const pending = during();
-    await untilBlocked("invitations");
+    await untilBlocked();
     await client.query("COMMIT");
     return await pending;
   } catch (error) {

@@ -411,12 +411,8 @@ export class ComplianceStorage extends EngagementStorage {
      * revokes pending rows of this table too, so an insert that passed auth before the reset must
      * not land after it.
      */
-    opts?: { requireTokenVersion?: number }
+    opts: { requireTokenVersion: number }
   ): Promise<Invitation> {
-    if (opts?.requireTokenVersion === undefined) {
-      const [invitation] = await db.insert(invitations).values(insertInvitation).returning();
-      return invitation;
-    }
     const expected = opts.requireTokenVersion;
     const inviterId = insertInvitation.invitedBy;
     if (!inviterId) {

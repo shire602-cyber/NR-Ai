@@ -789,7 +789,7 @@ export interface IStorage {
   getInvitationByEmail(email: string): Promise<Invitation | undefined>;
   createInvitation(
     invitation: InsertInvitation,
-    opts?: { requireTokenVersion?: number }
+    opts: { requireTokenVersion: number }
   ): Promise<Invitation>;
   updateInvitation(id: string, data: Partial<InsertInvitation>): Promise<Invitation>;
   deleteInvitation(id: string): Promise<void>;

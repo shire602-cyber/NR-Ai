@@ -1045,6 +1045,11 @@ export function registerAuthRoutes(app: Express): void {
     })
   );
 
+  // T-787: one auth.token_reuse_detected row per legacy token. Blacklist rows carry no reason, so a
+  // marker row keyed on the token (insert wins once, expiry = the token's own) de-duplicates.
+  const markReuseAudited = (refreshToken: string) =>
+    blacklistToken(`reuse-audited:${refreshToken}`, refreshToken);
+
   // Refresh token endpoint. Rotates within the same device session; reusing
   // a superseded refresh token revokes the whole session (theft detection).
   const handleRefreshToken = asyncHandler(async (req: Request, res: Response) => {
@@ -1070,7 +1075,7 @@ export function registerAuthRoutes(app: Express): void {
         // T-787: a legacy token blacklisted by a normal logout is replayed by stale tabs and
         // retry loops, which is not theft. blacklist rows carry no reason, so audit once per
         // token: a marker row keyed on the token (insert wins once) de-duplicates replays.
-        if (await blacklistToken(`reuse-audited:${refreshToken}`)) {
+        if (await markReuseAudited(refreshToken)) {
           await auditSecurityEvent(req, "auth.token_reuse_detected", payload.userId, {
             legacy: true,
           });
@@ -1130,7 +1135,9 @@ export function registerAuthRoutes(app: Express): void {
       // T-733: legacy tokens have no session row to compare-and-set, so the blacklist insert is the
       // single-winner gate. A twin request that lost the insert gets no session and no token pair.
       if (!consumed) {
-        await auditSecurityEvent(req, "auth.token_reuse_detected", user.id, { legacy: true });
+        if (await markReuseAudited(refreshToken)) {
+          await auditSecurityEvent(req, "auth.token_reuse_detected", user.id, { legacy: true });
+        }
         log.warn({ userId: user.id }, "Legacy refresh token replay detected");
         return res
           .status(401)
