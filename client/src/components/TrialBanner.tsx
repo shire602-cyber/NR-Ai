@@ -108,7 +108,7 @@ export function TrialBanner({
   return (
     <div
       role="region"
-      aria-label={t["marketing.trialBannerLabel"]}
+      aria-label={t["shell.trialPillLabel"]}
       data-testid="trial-banner"
       data-trial-state={trial.ended ? "ended" : "active"}
       data-plan-phase={phase.key}
@@ -167,13 +167,13 @@ export function TrialSidebarPill({
   });
   const cta = planCta(phase);
   const href = cta === "choose" ? "/subscription" : "/subscription#after-trial";
-  const label = cta === "choose" ? t["marketing.trialSeePlans"] : t["marketing.trialSeePlan"];
-  const daysLeft = formatMessage(t["marketing.trialDaysLeft"], { count: trial.daysLeft });
+  const label = cta === "choose" ? t["shell.trialPillSeePlans"] : t["shell.trialPillSeePlan"];
+  const daysLeft = formatMessage(t["shell.trialPillDaysLeft"], { count: trial.daysLeft });
 
   return (
     <div
       role="status"
-      aria-label={t["marketing.trialBannerLabel"]}
+      aria-label={t["shell.trialPillLabel"]}
       data-testid="trial-sidebar-pill"
       data-trial-state="active"
       data-plan-phase={phase.key}
