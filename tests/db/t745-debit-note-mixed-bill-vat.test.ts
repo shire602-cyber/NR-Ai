@@ -82,20 +82,61 @@ describe("T-745 debit note on a partly-VAT bill", () => {
     expect(await inputVatCredit(t, r.body.id)).toBe(0);
   });
 
-  it("notes on one bill never reverse more VAT than the bill posted", async () => {
+  it("notes on one bill never reverse more VAT than the bill posted; a real excess is refused", async () => {
     const t = await h.createTenant({ name: "T745 cap" });
     const billId = await approvedBill(t, [5, 0]); // bill VAT 50
     // First note wrongly carries 5% on the zero-rated line: it takes the whole 50.
     const n1 = await post(t, billId, [{ description: "Return", amount: 1000, vat_rate: 5 }]);
     expect(n1.status, n1.text).toBe(201);
-    // Second note on the taxed line has nothing left to reverse: its VAT is capped to 0.
+    // Second note: 5% of 1000 = 50 but nothing is left. The excess is refused, not rewritten.
     const n2 = await post(t, billId, [{ description: "Return", amount: 1000, vat_rate: 5 }]);
-    expect(n2.status, n2.text).toBe(201);
+    expect(n2.status, n2.text).toBe(422);
+    expect(n2.text).toContain("DEBIT_NOTE_VAT_EXCEEDS_BILL");
+    // The same return with vat_rate 0 is fine.
+    const n3 = await post(t, billId, [{ description: "Return", amount: 1000, vat_rate: 0 }]);
+    expect(n3.status, n3.text).toBe(201);
     const a = await noteRow(n1.body.id);
-    const b = await noteRow(n2.body.id);
+    const b = await noteRow(n3.body.id);
     expect(a.vat + b.vat).toBeLessThanOrEqual(50);
-    expect(b.vat).toBe(0);
-    expect(await inputVatCredit(t, n2.body.id)).toBe(0);
+    expect(await inputVatCredit(t, n3.body.id)).toBe(0);
+  });
+
+  it("a standard bill with a zero-value line is not mixed: an omitted vat_rate is not refused", async () => {
+    const t = await h.createTenant({ name: "T745 zeroval" });
+    const b = await t.as.post(`${base(t)}/bills`, {
+      vendor_name: "Supplier",
+      bill_number: `B-${Math.random().toString(36).slice(2, 8)}`,
+      bill_date: date,
+      due_date: "2026-12-31",
+      line_items: [
+        { description: "Goods", quantity: 1, unit_price: 1000, vat_rate: 5 },
+        { description: "Free sample", quantity: 1, unit_price: 0, vat_rate: 0 },
+      ],
+    });
+    expect(b.status, b.text).toBe(200);
+    const a = await t.as.post(`/api/bills/${b.body.id}/approve`, {});
+    expect(a.status, a.text).toBe(200);
+    const r = await post(t, b.body.id, [{ description: "Return", amount: 800 }]);
+    expect(r.status, r.text).toBe(201);
+    expect(await noteRow(r.body.id)).toEqual({ vat: 40, total: 840 });
+  });
+
+  it("two concurrent notes cannot together reverse more VAT than the bill posted", async (ctx) => {
+    ctx.skip(!h.concurrencySupported);
+    for (let round = 0; round < 5; round++) {
+      const t = await h.createTenant({ name: `T745 race${round}` });
+      const billId = await approvedBill(t, [5, 0]); // bill VAT 50
+      const line = [{ description: "Return", amount: 600, vat_rate: 5 }]; // VAT 30 each
+      const [x, y] = await Promise.all([post(t, billId, line), post(t, billId, line)]);
+      const vats = await h.sql<{ v: string }>(
+        `SELECT COALESCE(SUM(vat_amount), 0)::text AS v FROM vendor_debit_notes
+          WHERE bill_id = $1 AND company_id = $2 AND status <> 'void'`,
+        [billId, t.company.id]
+      );
+      const summary = `round ${round}: ${x.status} ${x.text} | ${y.status} ${y.text}`;
+      expect(Number(vats[0].v), summary).toBeLessThanOrEqual(50);
+      expect([x.status, y.status].sort(), summary).toEqual([201, 422]);
+    }
   });
 
   it("a fully standard bill keeps the 5% default for an omitted vat_rate", async () => {

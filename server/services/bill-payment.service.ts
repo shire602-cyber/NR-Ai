@@ -1792,6 +1792,9 @@ export async function applyPrepayment(args: {
 
 // ─── Debit notes / vendor credits ───────────────────────────────────────────
 
+/** T-745: a note's VAT above the bill's remaining VAT by at most this is rounding, capped quietly. */
+const VAT_CAP_ROUNDING_FILS = 5;
+
 /**
  * Issue a debit note (vendor credit): Dr A/P total, Cr expense lines, Cr Input VAT (R04-18).
  * It reduces A/P immediately; applying it to a bill settles that bill's open balance.
@@ -1846,6 +1849,7 @@ export async function createDebitNote(args: {
                   AND l.reverse_charge IS NOT TRUE
                   AND l.vat_supply_type IS DISTINCT FROM 'reverse_charge'
                   AND COALESCE(l.vat_amount, 0) <= 0
+                  AND COALESCE(l.amount, 0) <> 0
               ) AS has_untaxed_lines
          FROM vendor_bills b WHERE id = $1 AND company_id = $2`,
       [input.bill_id, companyId]
@@ -1990,6 +1994,15 @@ export async function createDebitNote(args: {
   if (billRemainingVatFils !== null) {
     const noteVat = sumFils(lineCalcs.map((l) => l.vatFils));
     if (noteVat > billRemainingVatFils) {
+      // A few fils of rounding are capped silently; a real excess is refused, never rewritten.
+      if (noteVat - billRemainingVatFils > VAT_CAP_ROUNDING_FILS) {
+        throw new DomainError(
+          "DEBIT_NOTE_VAT_EXCEEDS_BILL",
+          422,
+          { remainingVat: fromFils(billRemainingVatFils) },
+          `The VAT on this debit note exceeds the VAT left on the bill (${fromFils(billRemainingVatFils)}). Lower the VAT rate or amount.`
+        );
+      }
       const capped = allocate(
         billRemainingVatFils,
         lineCalcs.map((l) => l.vatFils)
