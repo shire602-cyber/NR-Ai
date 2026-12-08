@@ -18,7 +18,7 @@ it("T-704: a filed monthly March return does not leak onto the quarterly Q1 peri
       vat_period_start_month: 1,
     },
   });
-  const [march] = await h.sql<{ id: string }>(
+  await h.sql(
     `INSERT INTO vat_returns
        (company_id, period_start, period_end, due_date, status, fta_reference_number,
         box12_total_due_tax, created_by, vat_stagger)
@@ -91,10 +91,10 @@ it("T-704: a filed monthly March return does not leak onto the quarterly Q1 peri
   const dues = await listDueDates([t.company.id], new Date("2026-04-10T00:00:00Z"));
   const mine = dues.find((d) => d.companyId === t.company.id);
   expect(mine).toBeTruthy();
-  if (mine?.periodEnd.toISOString().slice(0, 10) === "2026-03-31") {
-    expect(mine.lifecycle?.returnId).not.toBe(march.id);
-  }
-  expect(mine?.lifecycle?.returnId).not.toBe(march.id);
+  // The filed March return covers everything up to 2026-03-31, so the next period is Q2; it has
+  // no return of its own, and the filed March return is never attached to it.
+  expect(mine?.periodEnd.toISOString().slice(0, 10)).toBe("2026-06-30");
+  expect(mine?.lifecycle).toBeNull();
 
   // Detail, finalised branch: the Q1 return's own figures, in the same string shape.
   await h.sql(
