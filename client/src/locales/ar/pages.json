@@ -934,6 +934,7 @@
   "pages.teamSentTitle": "تم إرسال الدعوة",
   "pages.teamReadOnly": "يمكن لدورك عرض الفريق دون تعديله.",
   "pages.teamYourRole": "دورك",
+  "pages.teamRoleFallback": "عضو",
   "pages.teamRemoveTitle": "إزالة عضو الفريق؟",
   "pages.teamRemoveBody": "سيفقد الوصول إلى هذه الشركة فورًا.",
   "pages.teamFailed": "حدث خطأ ما",
