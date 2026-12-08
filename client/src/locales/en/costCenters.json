@@ -41,5 +41,7 @@
   "costCenters.ccPlError": "Could not load the cost center P&L",
   "costCenters.ccReportError": "Could not load the report for this cost center",
   "costCenters.ccFormLoading": "Loading the cost center form…",
-  "costCenters.ccFormError": "Could not load the cost center form. Check your connection and try again."
+  "costCenters.ccFormError": "Could not load the cost center form. Check your connection and try again.",
+  "costCenters.tabManage": "Manage",
+  "costCenters.tabProfitability": "Profitability"
 }
