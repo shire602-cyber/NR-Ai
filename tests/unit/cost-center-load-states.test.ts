@@ -253,7 +253,7 @@ describe("cost centers load states", () => {
     handlers[REGISTER] = () => json([]);
     render();
     await until(() => expect(container.textContent).toContain(t.en["costCenters.noCostCenters"]));
-    expect(text("cost-center-counts")).toContain("0 cost centers");
+    expect(text("cost-center-counts")).toContain("0 cost centres");
     expect(byId("cost-center-pl")).toBeNull();
   });
 
