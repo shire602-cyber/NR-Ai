@@ -6,7 +6,6 @@ import { requireFirmRole } from "../middleware/rbac";
 import { asyncHandler } from "../middleware/errorHandler";
 import { assertCompanyReachable } from "../middleware/company-reachable";
 import { DomainError } from "../errors";
-import type { ChaseLevel } from "@shared/schema";
 import {
   bulkChaseBodySchema,
   createRequirementBodySchema,
@@ -26,12 +25,8 @@ import {
   listChasesForRequirement,
   listRequirements,
   markRequirementReceived,
-  recordChaseSend,
-  renderChaseMessage,
+  sendChaseOnce,
   updateRequirement,
-  whatsappDeepLink,
-  daysUntil,
-  nextChaseLevel,
 } from "../services/document-chasing.service";
 
 // Centralised company-access check. Returns the company on success, or null after writing a 401.
@@ -186,36 +181,21 @@ export function registerDocumentChasingRoutes(app: Express) {
       const company = await requireCompanyAccess(req, res, companyId);
       if (!company) return;
       const validated = parsedBody<SendChaseBody>(req);
-      const requirement = await getRequirement(companyId, requirementId);
-      if (!requirement) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
-      const phone = validated.recipientPhone ?? company.contactPhone ?? null;
-      const email = validated.recipientEmail ?? company.contactEmail ?? null;
-      const dUntil = daysUntil(requirement.dueDate);
-      const overdue = dUntil < 0 ? -dUntil : 0;
-      const history = await listChasesForRequirement(companyId, requirementId);
-      const lastLevel = history[0]?.chaseLevel as ChaseLevel | undefined;
-      const computedLevel = nextChaseLevel(lastLevel ?? null, overdue);
-      const level = validated.overrideLevel ?? computedLevel;
-      const message =
-        validated.overrideMessage ??
-        renderChaseMessage(
-          level,
-          requirement.documentType,
-          requirement.dueDate,
-          company.name,
-          overdue
-        );
-      const wa = whatsappDeepLink(phone, message);
-      const chase = await recordChaseSend({
+      const result = await sendChaseOnce({
         companyId,
         requirementId,
-        chaseLevel: level,
-        sentVia: validated.channel,
-        messageContent: message,
-        recipientPhone: phone,
-        recipientEmail: email,
+        companyName: company.name,
+        channel: validated.channel,
+        overrideLevel: validated.overrideLevel,
+        overrideMessage: validated.overrideMessage,
+        recipientPhone: validated.recipientPhone ?? company.contactPhone ?? null,
+        recipientEmail: validated.recipientEmail ?? company.contactEmail ?? null,
       });
-      res.status(201).json({ chase, whatsappLink: wa });
+      if (!result) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
+      // A repeat of a send already recorded today answers 200 with that chase (idempotent).
+      res
+        .status(result.created ? 201 : 200)
+        .json({ chase: result.chase, whatsappLink: result.whatsappLink });
     })
   );
 
