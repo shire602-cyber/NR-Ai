@@ -163,6 +163,7 @@
   "journal.coaLevelAll": "الكل",
   "journal.coaLevelsHelp": "اعرض الحسابات حتى هذا المستوى. يشمل رصيد الحساب الرئيسي حساباته الفرعية.",
   "journal.coaIncludesSub": "يشمل الحسابات الفرعية",
+  "journal.coaShowDebitCredit": "إظهار المدين والدائن",
   "journal.line.description": "الوصف",
   "journal.line.descriptionPlaceholder": "ما الغرض من هذا البند؟",
   "journal.line.showDetails": "تفاصيل أكثر للبند {n}",
