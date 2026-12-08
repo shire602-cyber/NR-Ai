@@ -33,7 +33,9 @@ jobs:
     timeout-minutes: 45
     env:
       GH_TOKEN: ${{ github.token }}
-      PG_BIN: /usr/lib/postgresql/16/bin
+      # One setting for the client major version: repository variable PG_CLIENT_MAJOR (default 16).
+      PG_CLIENT_MAJOR: ${{ vars.PG_CLIENT_MAJOR || '16' }}
+      PG_BIN: /usr/lib/postgresql/${{ vars.PG_CLIENT_MAJOR || '16' }}/bin
     steps:
       - uses: actions/checkout@v4
 
@@ -61,7 +63,7 @@ jobs:
             [ -z "$part" ] || echo "::add-mask::$part"
           done
 
-      - name: Install PostgreSQL 16 client (PGDG) and age
+      - name: Install PostgreSQL client from PG_CLIENT_MAJOR (PGDG) and age
         run: |
           sudo apt-get update
           sudo apt-get install -y curl ca-certificates age
@@ -70,7 +72,7 @@ jobs:
           . /etc/os-release
           echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt ${VERSION_CODENAME}-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list >/dev/null
           sudo apt-get update
-          sudo apt-get install -y postgresql-client-16
+          sudo apt-get install -y "postgresql-client-$PG_CLIENT_MAJOR"
           echo "$PG_BIN" >> "$GITHUB_PATH"
           aws --version
 

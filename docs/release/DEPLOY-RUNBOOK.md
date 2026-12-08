@@ -58,6 +58,14 @@ Release state and remaining defects: [RELEASE-REGISTER-2026-11-25.md](RELEASE-RE
      pg_restore --list "$archive" > archive.list
    ```
    Verify the restore on the disposable cluster using section 2e.
+   **Client version.** `pg_dump` refuses a server newer than itself. The nightly backup
+   (`.github/workflows/nightly-db-backup.yml`), the rehearsal (`backup-rehearsal.yml`) and
+   `scripts/ops/railway-backup.sh` take the client major from one setting: the repository variable
+   `PG_CLIENT_MAJOR` (Settings, Secrets and variables, Actions, Variables), default `16` when unset; the
+   script reads the environment variable of the same name. Before each dump a pre-flight compares
+   `pg_dump --version` with `SHOW server_version_num` and fails naming `PG_CLIENT_MAJOR` if the server is
+   newer. When Railway Postgres is upgraded to a new major, set the variable to that major first, then run
+   the rehearsal workflow. Never put connection strings in the variable or in logs.
 3. Record the dump name, size, checksum and the production row counts for `companies`, `users`,
    `company_users`, `journal_entries`, `invoices`. Keep the dump until the post-deploy smoke passes
    and the findings review (section 3) is signed off. Never commit dumps.
