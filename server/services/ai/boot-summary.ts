@@ -1,8 +1,8 @@
-import { resolveOpenAiChatKey } from "./openai-client";
+import { resolveAiChatProvider } from "./model-router";
 import { resolveOcrProviderKeys } from "../ocr-provider-clients";
 import { isRedactionEnabled } from "./redact";
 
-type SummaryEnv = Parameters<typeof resolveOpenAiChatKey>[0] &
+type SummaryEnv = Parameters<typeof resolveAiChatProvider>[0] &
   Parameters<typeof resolveOcrProviderKeys>[0];
 
 /**
@@ -14,13 +14,14 @@ export function aiBootSummaryLines(
   env: SummaryEnv,
   processEnv: Record<string, string | undefined> = process.env
 ): string[] {
+  const chatProvider = resolveAiChatProvider(env);
   const ocrKeys = resolveOcrProviderKeys(env);
   const ocrProviders = [
     ocrKeys.anthropicKey ? "Anthropic" : null,
     ocrKeys.openaiKey ? "OpenAI" : null,
   ].filter(Boolean);
   return [
-    `AI chat features: ${resolveOpenAiChatKey(env) ? "on" : "off"} (OPENAI_API_KEY)`,
+    `AI chat features: ${chatProvider ? `on via ${chatProvider === "anthropic" ? "Anthropic" : "OpenAI"}` : "off"} (${chatProvider === "anthropic" ? "ANTHROPIC_API_KEY" : "OPENAI_API_KEY"})`,
     `AI OCR: ${ocrProviders.length ? `on via ${ocrProviders.join(" then ")}` : "off"}`,
     `AI prompt masking: ${isRedactionEnabled(processEnv) ? "on" : "off"} (AI_REDACT_PII)`,
   ];

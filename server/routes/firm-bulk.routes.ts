@@ -61,7 +61,7 @@ import {
   summarizeOcrProviderError,
 } from "../services/ocr-provider-clients";
 import { AppError, DomainError, errorCode, errorMessage } from "../errors";
-import { resolveOcrModel } from "../services/ai/model-router";
+import { ANTHROPIC_EFFORT, resolveOcrModel } from "../services/ai/model-router";
 import {
   AiNotConfiguredError,
   assertAiQuota,
@@ -260,6 +260,7 @@ export async function runOCR(
         {
           model: anthropicModel,
           max_tokens: 1000,
+          output_config: { effort: ANTHROPIC_EFFORT.ocr },
           messages: [
             {
               role: "user",
@@ -279,8 +280,11 @@ export async function runOCR(
         inputTokens: response?.usage?.input_tokens,
         outputTokens: response?.usage?.output_tokens,
       });
-      const block = response.content[0];
-      if (block.type !== "text") throw new Error("Unexpected Anthropic response type");
+      if (response.stop_reason === "refusal" || response.stop_reason === "max_tokens") {
+        throw new Error(`Anthropic stopped early (${response.stop_reason})`);
+      }
+      const block = response.content.find((b) => b.type === "text");
+      if (!block || block.type !== "text") throw new Error("Unexpected Anthropic response type");
       rawText = block.text;
     } catch (err) {
       signal.throwIfAborted();
