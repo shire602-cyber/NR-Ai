@@ -199,7 +199,7 @@ const PAYSLIP_ITEM_PARENT_COLUMNS: Readonly<Record<string, string>> = {
   employees: "employee_id",
 };
 
-interface FkRow {
+export interface FkRow {
   table_name: string;
   column_name: string;
   ref_table: string;
@@ -762,7 +762,7 @@ async function diffTable(
   };
 }
 
-interface RestoreTable {
+export interface RestoreTable {
   table: ManifestTable;
   json: string;
   rowCount: number;
@@ -855,7 +855,7 @@ function planRestore(
  * skipped child are skipped too. Must run before any insert, so parents restored by this
  * same merge still bring their children.
  */
-async function dropChildrenOfLiveParents(
+export async function dropChildrenOfLiveParents(
   client: Queryable,
   initial: RestoreTable[],
   fks: FkRow[]
@@ -906,8 +906,9 @@ async function liveValues(client: Queryable, f: FkRow, values: string[]): Promis
  * a NOT NULL column cannot be nulled, so that row is dropped with the row it depended on (and its
  * own children follow on the next cascade pass). Runs after all drops, so plan order is irrelevant.
  * The NOT NULL branch is unreachable in today's schema (the only non-cascade refs into child
- * tables are nullable); it is kept so a future NOT NULL ref fails closed. Not handled: a
- * company-scoped table with a cascade FK to a dropped child row.
+ * tables are nullable); it is kept so a future NOT NULL ref fails closed. A cascade FK from a
+ * non-child (company-scoped) table to a dropped child row drops the row the same way, driven by
+ * the FK metadata; the rows stay within the restoring company's plan.
  */
 async function clearDroppedReferences(
   client: Queryable,
@@ -920,7 +921,9 @@ async function clearDroppedReferences(
   for (const entry of plan) {
     const refs = fks.filter(
       (f) =>
-        !f.cascades &&
+        // A cascade FK from a child table is the owner relation dropOwnedChildren handles; a
+        // cascade FK from a company-scoped table is handled here (the row is dropped).
+        (!f.cascades || entry.table.scope !== "child") &&
         f.table_name === entry.table.name &&
         f.columns.length === 1 &&
         entry.table.columns.includes(f.columns[0]) &&
@@ -950,7 +953,8 @@ async function clearDroppedReferences(
       const hit = (r: Record<string, unknown>) =>
         r[col] !== null && r[col] !== undefined && missing.has(String(r[col]));
       changed = true;
-      if (f.is_nullable === "YES") {
+      // A cascade FK means the dropped row owned this one: it goes with it, even if nullable.
+      if (f.is_nullable === "YES" && !f.cascades) {
         rows = rows.map((r) => (hit(r) ? { ...r, [col]: null } : r));
       } else {
         const lost = rows.filter(hit);

@@ -107,6 +107,34 @@ async function fetchLivemode(key: string): Promise<boolean> {
   return livemode;
 }
 
+/**
+ * The connected Stripe account id (acct_...) from /v1/account (T-784).
+ * null only for a DEFINITE "this key cannot read it" answer (401/403, or another
+ * client error other than 408/429): the caller then falls back to the id stored
+ * on the integration, or the mode-only key. A transient failure (5xx, 429, 408,
+ * network) is rethrown so the sync fails and retries instead of silently
+ * switching bank account keys and splitting history.
+ */
+async function fetchAccountId(key: string): Promise<string | null> {
+  try {
+    const res = await stripeGet(key, "/account");
+    const id = (res.body as { id?: unknown })?.id;
+    return typeof id === "string" && /^acct_[A-Za-z0-9]+$/.test(id) ? id : null;
+  } catch (err) {
+    if (err instanceof PlatformAuthError) return null;
+    if (
+      err instanceof StripeHttpError &&
+      err.status >= 400 &&
+      err.status < 500 &&
+      err.status !== 408 &&
+      err.status !== 429
+    ) {
+      return null;
+    }
+    throw err;
+  }
+}
+
 export async function verifyStripeKey(key: string): Promise<{ name: string; livemode: boolean }> {
   if (!/^(sk|rk)_(live|test)_[A-Za-z0-9]{8,}$/.test(key)) {
     throw new PlatformAuthError("Not a Stripe secret or restricted key");
@@ -130,8 +158,9 @@ interface BalanceTransaction {
 
 /**
  * The Stripe balance bank account of THIS integration and currency (T-655).
- * Keyed on the integration id and the Stripe mode, stored in the dedicated
- * bank_accounts.provider_account_key as `stripe:<integrationId>:<live|test>`
+ * Keyed on the integration id, the Stripe mode and (when /v1/account is
+ * readable, T-784) the connected Stripe account id, stored in the dedicated
+ * bank_accounts.provider_account_key as `stripe:<integrationId>:<live|test>[:<acct_id>]`
  * (T-743; never in the user-editable account_number), so a bank account the
  * user created and named "Stripe" is never adopted and test and live keys on
  * one integration row (a reconnect) get separate accounts. Tenant-scoped on
@@ -150,10 +179,16 @@ export async function stripeBankAccount(
   integrationId: string,
   currency: string,
   label: string,
-  livemode: boolean
+  livemode: boolean,
+  stripeAccountId: string | null = null,
+  allowModeKeyAdoption = true
 ): Promise<string> {
   const legacyKey = `stripe:${integrationId}`;
-  const key = `${legacyKey}:${livemode ? "live" : "test"}`;
+  const modeKey = `${legacyKey}:${livemode ? "live" : "test"}`;
+  // T-784: when the connected Stripe account is known the key includes it, so
+  // reconnecting the integration to another Stripe account starts a new bank
+  // account. The first sync of an account adopts the mode-only key (below).
+  const key = stripeAccountId ? `${modeKey}:${stripeAccountId}` : modeKey;
   // Serialise concurrent creators (and the legacy rewrite) for the same integration + currency.
   await pq(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`${legacyKey}:${currency}`], tx);
   const found = await pq<{ id: string }>(
@@ -162,19 +197,44 @@ export async function stripeBankAccount(
     tx
   );
   if (found.rows[0]) return found.rows[0].id;
-  const legacyKeyed = await pq<{ id: string }>(
-    `UPDATE bank_accounts SET provider_account_key = $1, updated_at = now()
-      WHERE company_id = $2 AND provider_account_key = $3 AND currency = $4
-      RETURNING id`,
-    [key, companyId, legacyKey, currency],
+  // Adopt the mode-only account only with provenance: no account-keyed row exists
+  // yet for this integration/mode/currency, and the integration was not
+  // reconnected (allowModeKeyAdoption false) since the mode-only lines were imported.
+  // The two older adoption steps (legacy mode-less key, unkeyed "Stripe" account)
+  // follow the same gate.
+  const keyed = await pq<{ id: string }>(
+    `SELECT id FROM bank_accounts WHERE company_id = $1 AND currency = $2
+        AND provider_account_key LIKE $3 LIMIT 1`,
+    [companyId, currency, `${modeKey}:acct\\_%`],
     tx
   );
-  if (legacyKeyed.rows[0]) return legacyKeyed.rows[0].id;
+  const mayAdopt = allowModeKeyAdoption && !keyed.rows[0];
+  if (stripeAccountId && mayAdopt) {
+    const modeKeyed = await pq<{ id: string }>(
+      `UPDATE bank_accounts SET provider_account_key = $1, updated_at = now()
+        WHERE company_id = $2 AND provider_account_key = $3 AND currency = $4
+        RETURNING id`,
+      [key, companyId, modeKey, currency],
+      tx
+    );
+    if (modeKeyed.rows[0]) return modeKeyed.rows[0].id;
+  }
+  const legacyKeyed = mayAdopt
+    ? await pq<{ id: string }>(
+        `UPDATE bank_accounts SET provider_account_key = $1, updated_at = now()
+          WHERE company_id = $2 AND provider_account_key = $3 AND currency = $4
+          RETURNING id`,
+        [key, companyId, legacyKey, currency],
+        tx
+      )
+    : null;
+  if (legacyKeyed?.rows[0]) return legacyKeyed.rows[0].id;
   const legacy = await pq<{ id: string }>(
     `SELECT ba.id FROM bank_accounts ba
       WHERE ba.company_id = $1 AND ba.account_number IS NULL AND ba.provider_account_key IS NULL
         AND ba.bank_name = 'Stripe'
         AND ba.currency = $2
+        AND $4::boolean
         AND EXISTS (
           SELECT 1 FROM bank_transactions bt
             JOIN ecommerce_transactions et ON et.bank_transaction_id = bt.id
@@ -182,7 +242,7 @@ export async function stripeBankAccount(
              AND bt.import_source = 'stripe'
              AND et.integration_id = $3 AND et.company_id = $1)
       ORDER BY ba.created_at LIMIT 1`,
-    [companyId, currency, integrationId],
+    [companyId, currency, integrationId, mayAdopt],
     tx
   );
   if (legacy.rows[0]) {
@@ -254,6 +314,10 @@ async function insertBankLine(
  */
 export const CURSOR_KEY = "stripeSyncCursor";
 export const HEAD_CURSOR_KEY = "stripeHeadCursor";
+/** Connected Stripe account id resolved from /v1/account (T-784); cleared when the key changes. */
+export const ACCOUNT_ID_KEY = "stripeAccountId";
+/** Set when the key changed: mode-only bank accounts then belong to the old key and are never adopted. */
+export const NO_ADOPT_KEY = "stripeNoModeKeyAdoption";
 
 interface ResumeCursor {
   after: string;
@@ -299,11 +363,50 @@ function readHeadCursor(raw: string | null | undefined): HeadCursor | null {
 
 /** `settings` JSON with both Stripe cursors removed (new credentials: the old position means nothing). */
 export function withoutStripeCursors(raw: string | null | undefined): string | null {
-  if (!raw) return null;
   const parsed = parseSettings(raw);
   delete parsed[CURSOR_KEY];
   delete parsed[HEAD_CURSOR_KEY];
+  delete parsed[ACCOUNT_ID_KEY];
+  parsed[NO_ADOPT_KEY] = true;
   return Object.keys(parsed).length ? JSON.stringify(parsed) : null;
+}
+
+/**
+ * The connected account id for this sync: the live /v1/account answer, persisted
+ * on the integration (so a later transient failure reuses it), else the stored id
+ * when the key is definitely unreadable, else null.
+ */
+async function resolveAccountId(ctx: AdapterContext, key: string): Promise<string | null> {
+  const stored = parseSettings(ctx.integration.settings)[ACCOUNT_ID_KEY];
+  const storedId = typeof stored === "string" ? stored : null;
+  let fresh: string | null;
+  try {
+    fresh = await fetchAccountId(key);
+  } catch (err) {
+    if (storedId) return storedId; // transient failure: keep the known account
+    throw err; // no known account: fail the sync so it retries
+  }
+  if (!fresh) return storedId;
+  if (fresh !== storedId) {
+    await ctx.transaction(async (tx) => {
+      const cur = await pq<{ settings: string | null; api_key?: string | null }>(
+        `SELECT settings, api_key FROM ecommerce_integrations WHERE id = $1 AND company_id = $2 FOR UPDATE`,
+        [ctx.integration.id, ctx.companyId],
+        tx
+      );
+      if (!cur.rows[0]) return;
+      // Key replaced since this sync started: the id belongs to the old key.
+      if ((cur.rows[0].api_key ?? null) !== (ctx.integration.apiKey ?? null)) return;
+      const settings = parseSettings(cur.rows[0].settings);
+      settings[ACCOUNT_ID_KEY] = fresh;
+      await pq(
+        `UPDATE ecommerce_integrations SET settings = $1 WHERE id = $2 AND company_id = $3`,
+        [JSON.stringify(settings), ctx.integration.id, ctx.companyId],
+        tx
+      );
+    });
+  }
+  return fresh;
 }
 
 interface SyncState {
@@ -362,12 +465,16 @@ interface RunEnv {
   key: string;
   label: string;
   livemode: boolean;
+  /** Connected Stripe account id, null when the key cannot read /account. */
+  stripeAccountId: string | null;
+  /** False after a reconnect: older mode-only accounts belong to the previous key. */
+  allowModeKeyAdoption: boolean;
   state: { pages: number };
   counts: SyncCounts;
 }
 
 async function importOne(env: RunEnv, bt: BalanceTransaction): Promise<boolean> {
-  const { ctx, label, livemode } = env;
+  const { ctx, label, livemode, stripeAccountId, allowModeKeyAdoption } = env;
   const currency = bt.currency.toUpperCase();
   const date = new Date(bt.created * 1000);
   // Ecommerce row, bank account, bank line(s) and the link commit together
@@ -395,7 +502,9 @@ async function importOne(env: RunEnv, bt: BalanceTransaction): Promise<boolean> 
       ctx.integration.id,
       currency,
       label,
-      livemode
+      livemode,
+      stripeAccountId,
+      allowModeKeyAdoption
     );
     const lineId = await insertBankLine(
       tx,
@@ -490,6 +599,8 @@ export async function syncStripePayouts(ctx: AdapterContext): Promise<SyncCounts
     label: ctx.integration.externalAccountName || "Stripe",
     // From Stripe itself, so test and live data never share a bank account.
     livemode: await fetchLivemode(key),
+    stripeAccountId: await resolveAccountId(ctx, key),
+    allowModeKeyAdoption: !parseSettings(ctx.integration.settings)[NO_ADOPT_KEY],
     state: { pages: 0 },
     counts,
   };

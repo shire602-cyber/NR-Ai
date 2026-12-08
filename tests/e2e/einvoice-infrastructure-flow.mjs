@@ -888,7 +888,9 @@ async function sendInvoice(browser, persona) {
     const listReporting = page
       .getByTestId(`einvoice-indicator-${invoiceId}`)
       .filter({ visible: true });
-    await listReporting.and(page.getByText(copies[lang].reportByOrOverdue)).waitFor();
+    // T-893: the badge wraps its label in a span, so match the badge by its text content
+    // (`.and(getByText())` would need the badge itself to be the innermost text element).
+    await listReporting.filter({ hasText: copies[lang].reportByOrOverdue }).waitFor();
     await assertUnclippedOutcome(
       page.getByTestId(`einvoice-indicator-${invoiceId}`).filter({ visible: true }),
       `${lang} issuer invoice list at 360px`
@@ -1019,10 +1021,16 @@ async function verifyRejection(browser, persona) {
           list.getByText(rejectedInSandbox, { exact: false }),
           `${lang} issuer sandbox rejection at 360px`
         );
-        await assertUnclippedOutcome(
-          list.getByText(`${labels.reportFailed} · ${labels.sandbox}`, { exact: true }),
-          `${lang} issuer sandbox reporting failure at 360px`
-        );
+        // T-893: the list shows ONE indicator and a rejected delivery outranks a failed report,
+        // so the sandbox-qualified report failure lives in the cell's summary title (the edit
+        // page chip below still shows it as a visible badge).
+        await list
+          .and(
+            page.getByTitle(`${labels.reporting}: ${labels.reportFailed} · ${labels.sandbox}`, {
+              exact: false,
+            })
+          )
+          .waitFor();
       }
       await navigate(`/invoices/${invoiceId}/edit`);
       if (environment === "sandbox") {
@@ -1102,11 +1110,17 @@ async function verifyUnconfirmedDelivery(browser, persona) {
     await navigate("/invoices");
     const labels = copies[lang];
     const list = page.getByTestId(`einvoice-cell-${invoiceId}`).filter({ visible: true });
-    await assertUnclippedOutcome(
-      list.getByTitle(`${labels.delivery}: ${labels.deliveryUnconfirmed}`, { exact: true }),
-      `${lang} issuer unconfirmed delivery at 360px`
-    );
-    const unknown = list.getByTitle(labels.reportingUnknown, { exact: true });
+    // T-893: one indicator shows the unknown reporting requirement; the unconfirmed delivery
+    // is carried by the cell's summary title (and the sheet and history below).
+    await list
+      .and(
+        page.getByTitle(
+          `${labels.delivery}: ${labels.deliveryUnconfirmed} · ${labels.reporting}: ${labels.reportingUnknown}`,
+          { exact: true }
+        )
+      )
+      .waitFor();
+    const unknown = list.getByText(labels.reportingUnknown, { exact: true });
     await assertUnclippedOutcome(unknown, `${lang} issuer unknown reporting requirement at 360px`);
     await list
       .and(page.getByRole("button", { name: new RegExp(labels.reportingUnknown) }))
