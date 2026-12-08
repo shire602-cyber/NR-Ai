@@ -12,7 +12,13 @@ import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { apiRequest } from "@/lib/queryClient";
 import { useTranslation } from "@/lib/i18n";
 
-export function NeedsLinkActions({ invoiceId, onDone }: { invoiceId: string; onDone: () => void }) {
+export default function NeedsLinkActions({
+  invoiceId,
+  onDone,
+}: {
+  invoiceId: string;
+  onDone: () => void;
+}) {
   const { t } = useTranslation();
   const permission = useCompanyPermission();
   const submitAccess = permission.gate("tax.submit");

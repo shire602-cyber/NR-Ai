@@ -209,6 +209,10 @@ describe("T-709 ambiguous attempts and a 409", () => {
       next_retry_at: null,
     });
     expect(second.delivery_status).not.toBe("needs_link");
+    // The flag only guards "no id yet": it is cleared once the id is stored.
+    expect(second.may_have_landed).toBe("false");
+    // The 409 body id was confirmed by one read-only lookup before it was adopted.
+    expect(s.calls.filter((c) => c.method === "GET")).toHaveLength(1);
 
     const { refreshAndPersist } = await import("../../server/services/einvoice/workflow");
     const polled = await refreshAndPersist({
@@ -221,6 +225,24 @@ describe("T-709 ambiguous attempts and a 409", () => {
       einvoice_status: "accepted",
       provider_message_id: "asp-77",
     });
+  });
+
+  it("a 409 id the provider cannot confirm holds the document for linking instead", async () => {
+    const args = await readyInvoice();
+    const s = scripted((c, n) => {
+      if (c.method === "GET") return json(404, { message: "unknown" });
+      return n === 1 ? timeout() : json(409, { message: "duplicate", id: "asp-typo" });
+    });
+    const now = await queue(args, s.provider);
+    const first = await runOnce(args, s.provider, now);
+    const second = await runOnce(args, s.provider, new Date(first.next_retry_at));
+    expect(second).toMatchObject({
+      delivery_status: "needs_link",
+      may_have_landed: "true",
+      provider_message_id: null,
+      einvoice_provider_message_id: null,
+    });
+    expect(s.calls.filter((c) => c.method === "GET")).toHaveLength(1);
   });
 
   it("a 409 on a fresh send stays a plain rejection (and reports no id)", async () => {
@@ -386,7 +408,7 @@ describe("T-746 operator exits from needs_link", () => {
       next_retry_at: null,
     });
     const audit = await h.sql(
-      "SELECT user_id FROM audit_logs WHERE resource_id = $1 AND action = 'invoice.einvoice_environment_verified'",
+      "SELECT user_id FROM audit_logs WHERE resource_id = $1 AND action = 'invoice.einvoice_linked'",
       [args.invoice.id]
     );
     expect(audit).toEqual([{ user_id: args.actorId }]);
@@ -403,6 +425,51 @@ describe("T-746 operator exits from needs_link", () => {
       expect(r.status, `${status}: ${r.text}`).toBe(422);
       expect(r.body.code).toBe("EINVOICE_LINK_NOT_VERIFIED");
     }
+    expect(await stored(args.invoice.id)).toEqual(before);
+  });
+
+  it("link: a 200 that does not itself name the id with a recognised status is not proof", async () => {
+    const args = await readyInvoice();
+    const before = await heldForLinking(args);
+    const answers: Array<[string, unknown]> = [
+      ["empty body", {}],
+      ["unknown status", { id: "asp-typo", status: "gibberish" }],
+      ["different id", { id: "asp-other", status: "accepted" }],
+      ["failed status", { id: "asp-typo", status: "failed" }],
+      ["no status", { id: "asp-typo" }],
+    ];
+    for (const [name, body] of answers) {
+      state.provider = scripted(() => json(200, body)).provider;
+      const r = await args.tenant.as.post(`/api/invoices/${args.invoice.id}/einvoice/link`, {
+        providerMessageId: "asp-typo",
+      });
+      expect(r.status, `${name}: ${r.text}`).toBe(422);
+      expect(r.body.code, name).toBe("EINVOICE_LINK_NOT_VERIFIED");
+    }
+    expect(await stored(args.invoice.id)).toEqual(before);
+  });
+
+  it("link and release refuse a document of another provider (409) and change nothing", async () => {
+    const args = await readyInvoice();
+    const before = await heldForLinking(args);
+    await h.sql("UPDATE einvoice_documents SET provider = 'acube' WHERE invoice_id = $1", [
+      args.invoice.id,
+    ]);
+    const quiet = scripted(() => {
+      throw new Error("must not call the provider");
+    });
+    state.provider = quiet.provider;
+    const link = await args.tenant.as.post(`/api/invoices/${args.invoice.id}/einvoice/link`, {
+      providerMessageId: "asp-5",
+    });
+    expect(link.status, link.text).toBe(409);
+    expect(link.body.code).toBe("EINVOICE_RECOVERY_NOT_SUPPORTED");
+    const release = await args.tenant.as.post(`/api/invoices/${args.invoice.id}/einvoice/release`, {
+      confirmNotHeld: true,
+    });
+    expect(release.status, release.text).toBe(409);
+    expect(release.body.code).toBe("EINVOICE_RECOVERY_NOT_SUPPORTED");
+    expect(quiet.calls).toEqual([]);
     expect(await stored(args.invoice.id)).toEqual(before);
   });
 

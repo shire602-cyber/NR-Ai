@@ -111,6 +111,7 @@ import { einvoiceStatusView, projectEInvoiceDocument } from "../services/einvoic
 import { applyTracks, recordValidationEvent } from "../services/einvoice/history";
 import { isUnregisteredProvider, requiresNewDocument } from "../services/einvoice/tracks";
 import {
+  assertOperatorRecoverySupported,
   linkEInvoiceToProviderDocument,
   releaseEInvoiceForResend,
 } from "../services/einvoice/recovery";
@@ -799,6 +800,7 @@ export function registerEInvoiceRoutes(app: Express) {
       if (document?.deliveryStatus !== "needs_link") {
         throw new DomainError("EINVOICE_NOT_NEEDS_LINK", 409);
       }
+      assertOperatorRecoverySupported(document);
       const provider = await activeProvider(company.id, document);
       await linkEInvoiceToProviderDocument({
         invoice,

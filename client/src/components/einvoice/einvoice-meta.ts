@@ -121,6 +121,8 @@ export interface EInvoiceStatusView {
     provider: string | null;
     /** E2: the provider's brand name ("A-Cube"). */
     providerDisplayName?: string | null;
+    /** T-746: the link / release exits apply to this document's provider. */
+    operatorRecoveryAvailable?: boolean;
     environment: string | null;
     connected: boolean;
     block: TransmissionBlock;

@@ -13,7 +13,8 @@ import { invoices, type Company, type Invoice } from "../../../shared/schema";
 import { db } from "../../db";
 import { DomainError } from "../../errors";
 import { recordAudit } from "../audit.service";
-import type { EInvoiceProvider, EInvoiceProviderResult } from "../einvoice-provider";
+import type { EInvoiceProvider } from "../einvoice-provider";
+import { operatorRecoverySupported } from "./tracks";
 import { applyTracks } from "./history";
 import {
   documentSubmissionMetadata,
@@ -23,21 +24,11 @@ import {
 } from "./store";
 import { adoptRecoveredEInvoice } from "./workflow";
 
-/** A status answer with one of these codes proves nothing about the document id. */
-const UNVERIFIED_LOOKUP_CODES: ReadonlySet<string> = new Set([
-  "PROVIDER_DOCUMENT_NOT_FOUND",
-  "PROVIDER_ENDPOINT",
-  "PROVIDER_AUTH",
-  "TRANSPORT_ERROR",
-  "PROVIDER_THROTTLED",
-]);
-
-function lookupProvesDocument(result: EInvoiceProviderResult | null, id: string): boolean {
-  if (!result || result.providerMessageId !== id) return false;
-  const code = result.errorCode ?? "";
-  if (UNVERIFIED_LOOKUP_CODES.has(code)) return false;
-  // A failed answer that names an error is the provider failing, not describing the document.
-  return !(result.status === "failed" && code);
+/** Operator exits exist only for providers whose lookup proof is the typed id (the HTTP adapter). */
+export function assertOperatorRecoverySupported(doc: { provider?: string | null }) {
+  if (!operatorRecoverySupported(doc.provider)) {
+    throw new DomainError("EINVOICE_RECOVERY_NOT_SUPPORTED", 409);
+  }
 }
 
 /**
@@ -57,18 +48,21 @@ export async function linkEInvoiceToProviderDocument(args: {
   if (!document || document.deliveryStatus !== "needs_link") {
     throw new DomainError("EINVOICE_NOT_NEEDS_LINK", 409);
   }
-  const looked = await provider
-    .getStatus(id, { documentType: document.documentType })
-    .catch(() => null);
-  if (!lookupProvesDocument(looked, id)) {
+  assertOperatorRecoverySupported(document);
+  // Strict proof: the provider answer itself names this id with a recognised, non-failed status.
+  const looked = provider.verifyDocument
+    ? await provider.verifyDocument(id).catch(() => null)
+    : null;
+  if (!looked || looked.providerMessageId !== id) {
     throw new DomainError("EINVOICE_LINK_NOT_VERIFIED", 422);
   }
   const adopted = await adoptRecoveredEInvoice({
     invoice,
     document,
     provider,
-    result: looked!,
+    result: looked,
     actorId,
+    auditAction: "invoice.einvoice_linked",
   });
   if (!adopted) throw new DomainError("EINVOICE_LINK_REJECTED", 409);
   return adopted;
@@ -92,6 +86,7 @@ export async function releaseEInvoiceForResend(args: {
     if (!doc || doc.deliveryStatus !== "needs_link") {
       throw new DomainError("EINVOICE_NOT_NEEDS_LINK", 409);
     }
+    assertOperatorRecoverySupported(doc);
     const metadata = documentSubmissionMetadata(doc);
     const stale = doc.providerMessageId ?? fresh.einvoiceProviderMessageId ?? null;
     const previous = stale ?? metadata?.previousProviderMessageId ?? null;

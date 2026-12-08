@@ -267,6 +267,7 @@
   "serverErrors.EINVOICE_NOT_FOUND": "تعذّر العثور على الفاتورة الإلكترونية.",
   "serverErrors.EINVOICE_NOT_GENERATED": "لم تُنشأ الفاتورة الإلكترونية لهذه الفاتورة بعد.",
   "serverErrors.EINVOICE_NOT_NEEDS_LINK": "هذه الفاتورة الإلكترونية ليست بانتظار الربط، لذا لا يمكن ربطها أو تحريرها.",
+  "serverErrors.EINVOICE_RECOVERY_NOT_SUPPORTED": "الربط أو التحرير غير متاح لهذه الفاتورة الإلكترونية. تحقّق من حالتها بدلًا من ذلك.",
   "serverErrors.EINVOICE_LINK_NOT_VERIFIED": "تعذّر على المزود تأكيد معرّف المستند هذا. تحقّق من المعرّف وحاول مجددًا.",
   "serverErrors.EINVOICE_LINK_REJECTED": "لا يمكن ربط مستند المزود هذا بهذه الفاتورة. قد يكون مرتبطًا بفاتورة أخرى، أو أن هذه الفاتورة تغيّرت.",
   "serverErrors.EINVOICE_NOT_RESUBMITTABLE": "لا يمكن إعادة إرسال إلا الفاتورة الإلكترونية المرفوضة أو الفاشلة.",

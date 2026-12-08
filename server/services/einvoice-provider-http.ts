@@ -469,6 +469,34 @@ export class HttpEInvoiceProvider implements EInvoiceProvider {
     return this.result(r.json, providerMessageId, undefined);
   }
 
+  /**
+   * Strict proof for an operator-typed document id: one status GET whose body itself names that id
+   * (no fallback to the requested id) with a recognised status that is not a failure, rejection or
+   * cancellation. A typo, an empty body or an unknown status proves nothing.
+   */
+  async verifyDocument(providerMessageId: string): Promise<EInvoiceProviderResult | null> {
+    let r;
+    try {
+      r = await this.request(this.mapping.endpoints.status, { id: providerMessageId });
+    } catch {
+      return null;
+    }
+    if (!r.ok) return null;
+    if (str(pick(r.json, this.mapping.response.id)) !== providerMessageId) return null;
+    const raw = pick(r.json, this.mapping.response.status);
+    const key = String(raw ?? "")
+      .trim()
+      .toLowerCase()
+      .replace(/[\s-]+/g, "_");
+    if (!key) return null;
+    const recognised =
+      this.mapping.statusMap?.[key] ?? STATUS_MAP[key] ?? (isEInvoiceStatus(key) ? key : null);
+    if (!recognised || !isEInvoiceStatus(recognised)) return null;
+    if (["failed", "rejected", "cancelled", "not_generated", "generated"].includes(recognised))
+      return null;
+    return this.result(r.json, providerMessageId, undefined);
+  }
+
   async receive(since?: Date | null): Promise<InboundEInvoice[]> {
     const ep = this.mapping.endpoints.inbox;
     if (!ep) return [];

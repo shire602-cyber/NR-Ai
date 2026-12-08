@@ -1019,7 +1019,22 @@ async function sendQueuedSubmission(
   // A provider with no read-only lookup (the HTTP adapter) needs the same "may have landed"
   // handling as A-Cube; only the mock provider keeps its own simple retry.
   const tracksAmbiguity = providerRequiresLegalEntity(provider) || provider.name !== "mock";
-  const result = await provider.submit(submission).catch(transportFailure);
+  let result = await provider.submit(submission).catch(transportFailure);
+  if (
+    result.errorCode === "PROVIDER_CONFLICT" &&
+    result.providerMessageId &&
+    claim.ambiguous &&
+    tracksAmbiguity
+  ) {
+    // The id in a 409 body is only the provider talking: adopt it only if one read-only lookup
+    // proves it names a live document; otherwise hold the document for the operator.
+    const proven = provider.verifyDocument
+      ? await provider.verifyDocument(result.providerMessageId).catch(() => null)
+      : null;
+    if (!proven || proven.providerMessageId !== result.providerMessageId) {
+      result = { ...result, providerMessageId: "" };
+    }
+  }
   return interpretSubmitResult(result, {
     claimAmbiguous: claim.ambiguous,
     tracksAmbiguity,
@@ -1123,11 +1138,12 @@ async function persistSubmissionOutcome(args: {
   // answer or the worker died after its claim; only the operator release clears it.
   const mayHaveLanded =
     provider.name !== "mock" &&
+    // Once a provider id is stored the question is settled: the flag only guards "no id yet".
+    !r.providerMessageId &&
     (metadata?.mayHaveLanded === true ||
-      (!r.providerMessageId &&
-        ((dispatch.providerAttempted && AMBIGUOUS_CODES.has(errorCode)) ||
-          delivery === "needs_link" ||
-          dispatch.claimAmbiguous === true)));
+      (dispatch.providerAttempted && AMBIGUOUS_CODES.has(errorCode)) ||
+      delivery === "needs_link" ||
+      dispatch.claimAmbiguous === true);
   const validationSnapshot = metadata
     ? {
         ...built.validation,
@@ -1273,6 +1289,8 @@ export async function adoptRecoveredEInvoice(args: {
   result: EInvoiceProviderResult;
   now?: Date;
   actorId?: string;
+  /** Audit action for the adoption (an operator link uses its own). */
+  auditAction?: string;
 }) {
   const { invoice: originalInvoice, document, provider, result } = args;
   const now = args.now ?? new Date();
@@ -1333,7 +1351,7 @@ export async function adoptRecoveredEInvoice(args: {
       await tx.insert(auditLogs).values({
         userId: args.actorId,
         companyId: invoice.companyId,
-        action: "invoice.einvoice_environment_verified",
+        action: args.auditAction ?? "invoice.einvoice_environment_verified",
         resourceType: "invoice",
         resourceId: invoice.id,
         details: JSON.stringify({

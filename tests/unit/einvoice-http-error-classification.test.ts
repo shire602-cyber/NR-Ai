@@ -129,6 +129,25 @@ describe("HTTP ASP adapter error classification (T-645, T-709)", () => {
     }
   });
 
+  it("verifyDocument proves a document only when the body names the id with a live status", async () => {
+    const verify = (body: unknown, status = 200) =>
+      provider(respond(status, body)).verifyDocument("doc-1");
+    expect(await verify({ id: "doc-1", status: "accepted" })).toMatchObject({
+      providerMessageId: "doc-1",
+      status: "accepted",
+    });
+    expect(await verify({ id: "doc-1", status: "queued" })).not.toBeNull();
+    expect(await verify({})).toBeNull();
+    expect(await verify({ status: "accepted" })).toBeNull();
+    expect(await verify({ id: "doc-2", status: "accepted" })).toBeNull();
+    expect(await verify({ id: "doc-1", status: "gibberish" })).toBeNull();
+    expect(await verify({ id: "doc-1", status: "failed" })).toBeNull();
+    expect(await verify({ id: "doc-1", status: "rejected" })).toBeNull();
+    expect(await verify({ id: "doc-1" })).toBeNull();
+    expect(await verify({ id: "doc-1", status: "accepted" }, 404)).toBeNull();
+    expect(await provider(networkError).verifyDocument("doc-1")).toBeNull();
+  });
+
   it("only a 404/410 poll is flagged providerNotFound; other outages are not", async () => {
     for (const [name, f, , pollCode] of retryable) {
       const out = await refreshEInvoiceStatus({
