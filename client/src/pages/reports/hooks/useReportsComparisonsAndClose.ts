@@ -46,8 +46,8 @@ type UseReportsComparisonsAndCloseDeps = Pick<
   | "advancedPeriodComparisonLoading"
   | "agingReportLoading"
   | "balancesLoading"
-  | "bankTransactions"
-  | "bankTransactionsLoading"
+  | "bankComparison"
+  | "bankComparisonLoading"
   | "billAgingLoading"
   | "budgetPlans"
   | "budgetPlansLoading"
@@ -126,8 +126,8 @@ export function useReportsComparisonsAndClose({
   advancedPeriodComparisonLoading,
   agingReportLoading,
   balancesLoading,
-  bankTransactions,
-  bankTransactionsLoading,
+  bankComparison,
+  bankComparisonLoading,
   billAgingLoading,
   budgetPlans,
   budgetPlansLoading,
@@ -269,7 +269,7 @@ export function useReportsComparisonsAndClose({
         },
         serverGroupConsolidation,
         activityLogs,
-        bankTransactions,
+        bankComparison,
         cashFlowForecast: {
           currentBalance: cashFlowForecast?.currentBalance,
           projections: cashFlowForecast?.projections,
@@ -343,7 +343,7 @@ export function useReportsComparisonsAndClose({
       consolidatedStatementsReport.currency,
       serverGroupConsolidation,
       activityLogs,
-      bankTransactions,
+      bankComparison,
       cashFlowForecast?.currentBalance,
       cashFlowForecast?.projections,
       cashFlowStatement,
@@ -447,7 +447,7 @@ export function useReportsComparisonsAndClose({
     journalLoading ||
     monthEndCloseLoading ||
     receiptsLoading ||
-    bankTransactionsLoading ||
+    bankComparisonLoading ||
     vendorBillsLoading;
   const reportJournalEntries = useMemo(() => {
     return journalEntries.filter(

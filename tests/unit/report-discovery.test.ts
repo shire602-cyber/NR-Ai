@@ -4474,21 +4474,16 @@ describe("report discoverability", () => {
       /id: "automation-value-adoption-index"[\s\S]*?currency: "%"[\s\S]*?signal: "Automation value adoption"[\s\S]*?personas: \["owner", "freelancer", "accountant"\]/
     );
     expect(reportsSource).toContain("bankReconciliationCoverage");
-    expect(reportsSource).toContain("reconciledBankTransactionRows");
     expect(reportsSource).toContain("currentReconciledBankCount");
     expect(reportsSource).toContain("previousReconciledBankCount");
     expect(reportsSource).toContain("currentReconciledBankValue");
     expect(reportsSource).toContain("previousReconciledBankValue");
     expect(reportsSource).toContain("currentUnreconciledBankCount");
-    expect(reportsSource).toContain("bankTransactionReviewValue");
     expect(reportsSource).toContain("currentUnreconciledBankValue");
-    expect(reportsSource).toContain("bankSuggestedMatchRows");
     expect(reportsSource).toContain("currentBankMatchSuggestionCoverage");
     expect(reportsSource).toContain("currentSuggestedBankMatchValue");
     expect(reportsSource).toContain("currentBankMatchSuggestionValueCoverage");
     expect(reportsSource).toContain("currentSuggestedBankMatchCount");
-    expect(reportsSource).toContain("bankAssistedTransactionRows");
-    expect(reportsSource).toContain("bankAssistedTransactionValue");
     expect(reportsSource).toContain("currentBankAssistedTransactionCount");
     expect(reportsSource).toContain("previousBankAssistedTransactionCount");
     expect(reportsSource).toContain("currentBankAssistedTransactionValue");
@@ -4513,9 +4508,7 @@ describe("report discoverability", () => {
     expect(reportsSource).toContain("currentLedgerAutomationCoverage");
     expect(reportsSource).toContain("currentAutomationAdoptionIndex");
     expect(reportsSource).toContain("currentAutomationValueAdoptionIndex");
-    expect(reportsSource).toContain(
-      'queryKey: ["/api/companies", selectedCompanyId, "bank-statements", "transactions"]'
-    );
+    expect(reportsSource).toContain('"bank-statements", "comparison-aggregate"');
     expect(reportsSource).toContain("comparisonCurrentSalesProductService");
     expect(reportsSource).toContain("comparisonPreviousSalesProductService");
     expect(reportsSource).toContain("comparisonPreviousCorporateTaxEstimate");
