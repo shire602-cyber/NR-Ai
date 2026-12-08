@@ -62,10 +62,11 @@ receipt with `201` and the response header `Idempotent-Replayed: true`; no secon
 recorded. The same key with a different amount or payment account answers
 `409 IDEMPOTENCY_KEY_REUSED`.
 
-The 72-hour window applies only to a payment that was voided (a same-day void deletes the receipt
-and its key): within 72 hours the retry answers `409 IDEMPOTENCY_KEY_VOIDED`, so check the invoice's
-payments before recording again with a new key. A payment that Muhasib moved to the company's bank
-account (the payment-account repair) keeps its key, so a retry still replays the moved receipt with
+`409 IDEMPOTENCY_KEY_VOIDED` applies only when a same-day void deleted the receipt row: within the
+72-hour window the retry is refused, so check the invoice's payments before recording again with a
+new key. A void that keeps the row (a dated reversal) does not delete the key: the retry replays
+the voided receipt (`"voided": true`). A payment that Muhasib moved to the company's bank account
+(the payment-account repair) keeps its key, so a retry still replays the moved receipt with
 `Idempotent-Replayed: true`, even when the retry names the old payment account.
 
 ## Voided payments (`GET /payments`, `GET /api/companies/:companyId/invoices/:invoiceId/payments`)

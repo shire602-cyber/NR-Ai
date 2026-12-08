@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { accountByCode, useHarness, type Tenant } from "./harness";
-import { dubaiToday } from "../helpers/dates";
+import { dubaiDaysAgo, dubaiToday } from "../helpers/dates";
 
 const h = useHarness();
 
@@ -100,5 +100,90 @@ describe("T-757 payment-account repair keeps the idempotency key", () => {
     expect(fresh.status, fresh.text).toBe(201);
     expect(fresh.body.payment.id).not.toBe(live[0].id);
     expect(await rows(invoiceId)).toHaveLength(2);
+  });
+
+  it("a key first used on the real bank account is not a replay when it names 1020", async () => {
+    const t = await h.createTenant();
+    const { apiKey, invoiceId, bankId } = await setup(t);
+    const bank = await t.as.post(`/api/companies/${t.company.id}/bank-accounts`, {
+      nameEn: "Emirates NBD",
+      bankName: "Emirates NBD",
+    });
+    expect(bank.status, bank.text).toBe(201);
+    const { primaryBankGlAccountId } =
+      await import("../../server/services/payment-accounts.service");
+    const realBankId = (await primaryBankGlAccountId(t.company.id)) as string;
+    expect(realBankId).not.toBe(bankId);
+    const url = `/api/v1/invoices/${invoiceId}/payments`;
+    const opts = withKey(apiKey, { "Idempotency-Key": "real-bank-0001" });
+    const first = await h.anon.post(
+      url,
+      { amount: "100.00", date: dubaiToday(), paymentAccountId: realBankId },
+      opts
+    );
+    expect(first.status, first.text).toBe(201);
+    const reuse = await h.anon.post(
+      url,
+      { amount: "100.00", date: dubaiToday(), paymentAccountId: bankId },
+      opts
+    );
+    expect(reuse.status, reuse.text).toBe(409);
+    expect(reuse.body.code).toBe("IDEMPOTENCY_KEY_REUSED");
+    expect(await rows(invoiceId)).toHaveLength(1);
+  });
+
+  it("a voided original (dated reversal) plus the live moved copy: the retry replays the live one", async () => {
+    const t = await h.createTenant();
+    const { apiKey, invoiceId, bankId } = await setup(t);
+    const url = `/api/v1/invoices/${invoiceId}/payments`;
+    const body = { amount: "100.00", date: dubaiDaysAgo(1), paymentAccountId: bankId };
+    const opts = withKey(apiKey, { "Idempotency-Key": "voided-live-0001" });
+    const first = await h.anon.post(url, body, opts);
+    expect(first.status, first.text).toBe(201);
+
+    const bank = await t.as.post(`/api/companies/${t.company.id}/bank-accounts`, {
+      nameEn: "Emirates NBD",
+      bankName: "Emirates NBD",
+    });
+    expect(bank.status, bank.text).toBe(201);
+    const { primaryBankGlAccountId } =
+      await import("../../server/services/payment-accounts.service");
+    const realBankId = (await primaryBankGlAccountId(t.company.id)) as string;
+
+    // A dated reversal keeps the original row and adds a payment_reversal row.
+    const { reverseInvoicePayment, recordInvoicePayment } =
+      await import("../../server/services/invoice-payment.service");
+    const reversed = await reverseInvoicePayment({
+      companyId: t.company.id,
+      paymentId: first.body.payment.id,
+      actorId: t.user.id,
+      reason: "Reclass: payment posted to 1020 moved to the bank account",
+      date: dubaiToday(),
+    });
+    expect(reversed.reversed).toBe(true);
+    const kept = await h.sql(`SELECT id FROM invoice_payments WHERE id = $1`, [
+      first.body.payment.id,
+    ]);
+    expect(kept).toHaveLength(1);
+
+    // The repair's re-record: the live copy under the same key on the bank account.
+    await recordInvoicePayment({
+      invoiceId,
+      companyId: t.company.id,
+      amount: 100,
+      date: new Date(`${dubaiDaysAgo(1)}T00:00:00Z`),
+      method: "bank_transfer",
+      idempotencyKey: "voided-live-0001",
+      idempotencyReclass: true,
+      journalNote: "Reclass: payment posted to 1020 moved to the bank account",
+      paymentAccountId: realBankId,
+      createdBy: t.user.id,
+    });
+
+    const retry = await h.anon.post(url, body, opts);
+    expect(retry.status, retry.text).toBe(201);
+    expect(retry.body.payment.id).not.toBe(first.body.payment.id);
+    expect(retry.body.payment.paymentAccountId).toBe(realBankId);
+    expect(retry.body.payment.voided).not.toBe(true);
   });
 });

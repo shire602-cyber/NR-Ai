@@ -92,6 +92,35 @@ export function assertNotesNotKeyShaped(notes: string | null | undefined): void 
   }
 }
 
+/**
+ * T-757: evidence that the repair moved this receipt off the account the retry names: the stored
+ * receipt's journal memo carries the repair's "Reclass:" reason, or a reversed payment journal for
+ * this invoice has a line on the named account. Without it a different account is a different
+ * request (409), whatever kind of account it is.
+ */
+async function repairMovedReceipt(
+  exec: Queryable,
+  input: { companyId: string; invoiceId: string; paymentAccountId: string },
+  payment: InvoicePayment
+): Promise<boolean> {
+  if (payment.journalEntryId) {
+    const { rows } = await exec.execute<{ ok: number }>(sql`
+      SELECT 1 AS ok FROM journal_entries
+       WHERE id = ${payment.journalEntryId} AND company_id = ${input.companyId}
+         AND memo LIKE '%Reclass: payment posted to %'
+       LIMIT 1`);
+    if (rows.length > 0) return true;
+  }
+  const { rows } = await exec.execute<{ ok: number }>(sql`
+    SELECT 1 AS ok FROM journal_entries je
+      JOIN journal_lines jl ON jl.entry_id = je.id
+     WHERE je.company_id = ${input.companyId} AND je.source = 'payment'
+       AND je.source_id = ${input.invoiceId} AND je.reversed_by_entry_id IS NOT NULL
+       AND jl.account_id = ${input.paymentAccountId}
+     LIMIT 1`);
+  return rows.length > 0;
+}
+
 export interface IdempotentPaymentResult {
   payment: MarkedPayment<InvoicePayment>;
   invoice: Invoice;
@@ -158,7 +187,8 @@ export async function findKeyedPayment(
       !(
         payment.paymentAccountId &&
         !(await isMispostedPaymentAccount(exec, input.companyId, payment.paymentAccountId)) &&
-        (await isMispostedPaymentAccount(exec, input.companyId, input.paymentAccountId))
+        (await isMispostedPaymentAccount(exec, input.companyId, input.paymentAccountId)) &&
+        (await repairMovedReceipt(exec, input, payment))
       ))
   ) {
     throw new DomainError(

@@ -362,7 +362,7 @@
             "description": "Not found in the key's company"
           },
           "409": {
-            "description": "IDEMPOTENCY_KEY_REUSED (the key was used with a different amount or payment account) or IDEMPOTENCY_KEY_VOIDED (the payment under the key was voided, within 72 hours: check the invoice's payments, then use a new key)."
+            "description": "IDEMPOTENCY_KEY_REUSED (the key was used with a different amount or payment account) or IDEMPOTENCY_KEY_VOIDED (a same-day void deleted the payment under the key, within 72 hours: check the invoice's payments, then use a new key)."
           },
           "429": {
             "description": "API_KEY_RATE_LIMITED (see Retry-After)"

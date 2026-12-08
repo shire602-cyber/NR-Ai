@@ -142,7 +142,7 @@ const OPERATIONS: OpenApiOperation[] = [
     responseDescription:
       "The payment. Optional Idempotency-Key header (8-128 characters: letters, digits, . _ : -): a retry on the same invoice replays the stored receipt with the response header Idempotent-Replayed: true; keys are remembered for 72 hours (the window matters only for a voided payment). A payment moved to another account by the payment-account repair keeps its key, so a retry still replays it.",
     conflictDescription:
-      "IDEMPOTENCY_KEY_REUSED (the key was used with a different amount or payment account) or IDEMPOTENCY_KEY_VOIDED (the payment under the key was voided, within 72 hours: check the invoice's payments, then use a new key).",
+      "IDEMPOTENCY_KEY_REUSED (the key was used with a different amount or payment account) or IDEMPOTENCY_KEY_VOIDED (a same-day void deleted the payment under the key, within 72 hours: check the invoice's payments, then use a new key).",
   },
   {
     method: "get",
