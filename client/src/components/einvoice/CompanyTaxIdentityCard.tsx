@@ -37,6 +37,25 @@ const ALL_KEYS: (keyof TaxIdentityForm)[] = [
   "emirate",
 ];
 
+const GROUP_KEYS: Record<IdentityGroup, (keyof TaxIdentityForm)[]> = {
+  legalName: ["legalName"],
+  arabic: ["legalNameAr", "addressAr"],
+  tin: ["einvoiceTin"],
+  sellerId: ["sellerIdType", "sellerIdNumber", "sellerIdCountry", "tradeLicenceAuthority"],
+  addressStreet: ["addressStreet", "addressDistrict"],
+  addressDistrict: ["addressDistrict"],
+  addressCity: ["addressCity"],
+  emirate: ["emirate"],
+  poBox: ["addressPoBox"],
+};
+
+/** Form keys the card does not render for the given groups (edited elsewhere on the page). */
+function hiddenKeys(groups: IdentityGroup[] | undefined): (keyof TaxIdentityForm)[] {
+  if (!groups) return [];
+  const visible = new Set(groups.flatMap((g) => GROUP_KEYS[g]));
+  return ALL_KEYS.filter((k) => !visible.has(k));
+}
+
 export function CompanyTaxIdentityCard({
   companyId,
   groups,
@@ -68,6 +87,8 @@ export function CompanyTaxIdentityCard({
   }, [form.sellerIdType]);
 
   const missing = identity.data?.missing ?? [];
+  const hidden = hiddenKeys(groups);
+  const hiddenMissing = missing.some((m) => (hidden as string[]).includes(m));
 
   return (
     <SectionCard
@@ -84,13 +105,24 @@ export function CompanyTaxIdentityCard({
         ) : undefined
       }
     >
+      {hiddenMissing && (
+        <p className="mb-3 text-sm text-muted-foreground" data-testid="tax-id-hidden-missing">
+          {t["einvoicing.taxId.missingInCompanyForm"]}
+        </p>
+      )}
       <form
         noValidate
         className="space-y-5"
         onSubmit={(e) => {
           e.preventDefault();
           setErrors({});
-          save.mutate(bodyFromForm(form, ALL_KEYS), {
+          // Hidden fields are edited in the main company form: take their values from the latest
+          // server view (not the dirty-frozen local state) so that form's saves are never reverted.
+          const hiddenNow = hiddenKeys(groups);
+          const latest = identity.data ? formFromIdentity(identity.data) : form;
+          const submitted = { ...form };
+          for (const k of hiddenNow) submitted[k] = latest[k];
+          save.mutate(bodyFromForm(submitted, ALL_KEYS), {
             onSuccess: () => {
               setDirty(false);
               toast({ title: t["einvoicing.taxId.saved"] });

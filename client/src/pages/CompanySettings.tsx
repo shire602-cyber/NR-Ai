@@ -108,13 +108,15 @@ const DATE_FORMAT_OPTIONS = [
   { value: "YYYY-MM-DD", label: "YYYY-MM-DD (e.g. 2026-04-27)" },
 ];
 
-// Legal name, street, city and emirate are edited in the main company form above (same columns
-// on `companies`); keep the e-invoicing-only fields (TIN, seller ID, district, PO box, Arabic).
+// Legal name, street and city are edited in the main company form above (same columns on
+// `companies`). Emirate stays here: the main form cannot represent or save a NULL emirate (it
+// hydrates "dubai"), and VAT 201 attributes by emirate.
 const COMPANY_SETTINGS_TAX_IDENTITY_GROUPS: IdentityGroup[] = [
   "arabic",
   "tin",
   "sellerId",
   "addressDistrict",
+  "emirate",
   "poBox",
 ];
 
