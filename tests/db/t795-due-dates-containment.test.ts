@@ -45,9 +45,9 @@ it("T-795: Jan and Feb unfiled, Mar filed -> the gap is listed as due and overdu
   const { listDueDates } = await import("../../server/services/vat-autopilot.service");
   const dues = await listDueDates([t.company.id], new Date("2026-04-10T00:00:00Z"));
   const mine = dues.find((d) => d.companyId === t.company.id);
-  // The newest unfiled period of the gap (February) is the one listed; the old end-date rule
-  // skipped it and jumped to April. January follows once February is filed.
-  expect(mine?.periodEnd.toISOString().slice(0, 10)).toBe("2026-02-28");
+  // The oldest unfiled period of the gap (January) is listed; the old end-date rule skipped
+  // the gap and jumped to April.
+  expect(mine?.periodEnd.toISOString().slice(0, 10)).toBe("2026-01-31");
   expect(mine?.level).not.toBe("ok");
   expect(mine?.daysUntilDue).toBeLessThan(0);
 });
@@ -63,4 +63,33 @@ it("T-795: three filed months cover the quarter, nothing extra is due", async ()
   // Q1 is contained by the contiguous run, so the next period to file is Q2.
   expect(mine?.periodEnd.toISOString().slice(0, 10)).toBe("2026-06-30");
   expect(mine?.lifecycle).toBeNull();
+});
+
+it("T-795: a newer ended period does not displace the gap (clock after April)", async () => {
+  const t = await tenant("Monthly");
+  await fileReturn(t, "2026-03-01", "2026-03-31", "ET-MAR");
+  const { listDueDates } = await import("../../server/services/vat-autopilot.service");
+  const dues = await listDueDates([t.company.id], new Date("2026-05-10T00:00:00Z"));
+  const mine = dues.find((d) => d.companyId === t.company.id);
+  expect(mine?.periodEnd.toISOString().slice(0, 10)).toBe("2026-01-31");
+  expect(mine?.level).not.toBe("ok");
+  expect(mine?.daysUntilDue).toBeLessThan(0);
+});
+
+it("T-795: a stored draft row inside the gap gives the same answer", async () => {
+  const t = await tenant("Monthly");
+  await fileReturn(t, "2026-03-01", "2026-03-31", "ET-MAR");
+  await h.sql(
+    `INSERT INTO vat_return_periods
+       (company_id, period_start, period_end, due_date, status, frequency)
+     VALUES ($1, '2026-02-01T00:00:00.000Z', '2026-02-28T23:59:59.999Z', '2026-03-28',
+             'draft', 'monthly')`,
+    [t.company.id]
+  );
+  const { listDueDates } = await import("../../server/services/vat-autopilot.service");
+  const dues = await listDueDates([t.company.id], new Date("2026-05-10T00:00:00Z"));
+  const mine = dues.find((d) => d.companyId === t.company.id);
+  expect(mine?.periodEnd.toISOString().slice(0, 10)).toBe("2026-01-31");
+  expect(mine?.level).not.toBe("ok");
+  expect(mine?.daysUntilDue).toBeLessThan(0);
 });

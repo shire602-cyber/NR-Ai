@@ -1148,21 +1148,36 @@ export async function listDueDates(
     // none left, the period in progress is the next filing.
     const applyFrom = applicability.get(cid)?.applyFrom ?? null;
     // E3 (J3-r3): the return lifecycle decides what is still to file. A period whose return was
-    // filed on the Returns tab is done, and so is everything before the latest filed period.
+    // filed on the Returns tab is done, and so is any period the filed returns contain.
     const returns = lifecycle.get(cid) ?? new Map<string, ReturnLifecycle>();
     // A period is done when its own start+end return is filed, or the filed returns contain it
     // (T-795: containment, not "ends before the latest filed end", so an unfiled gap stays due).
     // The own-key lookup keeps a filed monthly March return from standing in for Q1's figures.
     const coveringReturnId = makeCoveringReturnId(returns);
     const stillToFile = (start: Date, end: Date) =>
-      !returns.get(lifecycleKey(start, end))?.filed && !coveringReturnId(start, end, null);
+      !returns.get(lifecycleKey(start, end))?.filed &&
+      !coveringReturnId(start, end, returns.get(lifecycleKey(start, end)) ?? null);
     const anyFiled = [...returns.values()].some((r) => r.filed);
+    const lastFiledEnd = [...returns.entries()]
+      .filter(([, r]) => r.filed)
+      .reduce<string | null>((max, [key]) => {
+        const end = lifecycleKeyEnd(key);
+        return max && max > end ? max : end;
+      }, null);
+    const dueCandidates = synthetic.filter(
+      (p) =>
+        (!applyFrom || periodApplies(p.end.toISOString().slice(0, 10), applyFrom)) &&
+        stillToFile(p.start, p.end)
+    );
+    // A proven gap (still to file, yet ends before the latest filed return) is the oldest overdue
+    // item and wins over newer periods; otherwise the newest still-to-file period (newest-first).
+    const gapPeriods = dueCandidates.filter(
+      (p) => lastFiledEnd && periodEndDate(p.end) < lastFiledEnd
+    );
     const scheduled =
-      synthetic.find(
-        (p) =>
-          (!applyFrom || periodApplies(p.end.toISOString().slice(0, 10), applyFrom)) &&
-          stillToFile(p.start, p.end)
-      ) ??
+      (gapPeriods.length > 0
+        ? gapPeriods.reduce((oldest, p) => (p.end < oldest.end ? p : oldest))
+        : dueCandidates[0]) ??
       (applyFrom || anyFiled
         ? detectPeriod(freq, periodStartMonth, now)
         : detectFilingPeriod(freq, periodStartMonth, now));
