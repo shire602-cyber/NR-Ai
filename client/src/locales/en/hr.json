@@ -10,6 +10,8 @@
   "hr.tab.payslips": "Payslips",
   "hr.tab.settlement": "End of service",
   "hr.tab.wps": "WPS",
+  "hr.tab.more": "More",
+  "hr.tabsLabel": "Payroll sections",
   "hr.actions": "Actions",
   "hr.addEmployee": "Add employee",
   "hr.editEmployee": "Edit employee",
