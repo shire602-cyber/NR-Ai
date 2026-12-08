@@ -116,7 +116,8 @@ describe("admin growth prospects and tasks screen", () => {
     setFixtures({ "/api/internal/growth/prospects": { total: 0, prospects: [] } });
     await renderPage(GrowthProspects);
     await flushUntil(() => !!byTestId("prospects-empty"));
-    expect(document.body.textContent).toContain(arPages["pages.eyebrowAdmin"]);
+    // The eyebrow now follows the sidebar group name (Platform admin / إدارة المنصة).
+    expect(document.body.textContent).toContain("إدارة المنصة");
     expect(arPages["pages.eyebrowAdmin"]).not.toBe("Admin");
     expect(document.body.textContent).not.toContain("Admin");
   });
