@@ -51,7 +51,11 @@ import { getCustomerCreditAccount, invoiceVatEventTime } from "../services/invoi
 import { deleteDraft, isForeignCurrency, loadBaseCurrency, postJournal } from "../ledger";
 import type { InvoiceSummary } from "./types";
 import { DEFAULT_LIST_LIMIT } from "./helpers";
-import { findKeyedPayment, idempotencyNotes } from "../services/invoice-payment-idempotency";
+import {
+  findKeyedPayment,
+  idempotencyNotes,
+  recordPaymentIdempotencyClaim,
+} from "../services/invoice-payment-idempotency";
 import { assertInvoicePaymentTaxPointOpen } from "../ledger/vat-lock";
 import { lockPeriodPolicy } from "../services/period-lock.service";
 import { LedgerStorage } from "./ledger";
@@ -874,6 +878,15 @@ export class SalesStorage extends LedgerStorage {
           createdAt: invoiceVatEventTime(input.companyId, input.invoiceId),
         })
         .returning();
+      // T-722: the key outlives the receipt row (same-day void deletes it).
+      if (input.idempotencyKey) {
+        await recordPaymentIdempotencyClaim(
+          tx as unknown as Parameters<typeof recordPaymentIdempotencyClaim>[0],
+          input.companyId,
+          input.invoiceId,
+          input.idempotencyKey
+        );
+      }
 
       // W3-A: an overpayment is a customer credit that can be applied to a
       // later invoice or refunded (customer_credits, liability 2055).

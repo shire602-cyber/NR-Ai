@@ -491,16 +491,43 @@ export async function calculateRun(
             // so the first run accrues only the month, not the whole service history.
             accrued: (accrued.get(emp.id) ?? 0) + fils(emp.opening_gratuity_provision ?? 0),
           });
-      if (isPreserved) {
+      const pi = isPreserved ? preserved.find((x) => x.employee_id === emp.id)! : undefined;
+      // Foreign-currency net of the fixed pay for the employed days (payslip figure). A preserved
+      // item keeps its own unpaid leave days, so the same expression serves both paths (T-599a).
+      const foreignUnpaidDays = pi ? num(pi.unpaid_leave_days) : empLeave.unpaid;
+      const foreignNet =
+        currency === baseCurrency
+          ? null
+          : fromFils(
+              calculatePayrollLine(
+                {
+                  ...prorateWages(
+                    {
+                      basicFils: raw[0],
+                      housingFils: raw[1],
+                      transportFils: raw[2],
+                      otherFils: raw[3],
+                    },
+                    employedDays,
+                    monthDays
+                  ),
+                  nationality: emp.nationality,
+                  pensionScheme: emp.pension_scheme ?? null,
+                  unpaidLeaveDays: foreignUnpaidDays,
+                },
+                params
+              ).netSalaryFils
+            );
+      if (pi) {
         // T-564: a manually edited item keeps its manual inputs (overtime, deductions, leave
         // days) but is rebuilt from them: fixed pay is re-prorated for the employed days and
         // the gratuity true-up recomputed, as editItem builds a line from the stored item.
-        const pi = preserved.find((x) => x.employee_id === emp.id)!;
+        // T-599b: hours-based overtime is priced on the unprorated monthly basic.
         const manualOvertime =
           fils(pi.overtime) -
           (num(pi.overtime_hours) > 0
             ? overtimeFromHours(
-                fils(pi.basic_salary),
+                monthlyBasicFils,
                 num(pi.overtime_hours),
                 pi.overtime_multiplier,
                 params
@@ -520,6 +547,7 @@ export async function calculateRun(
               pi.overtime_multiplier === null || pi.overtime_multiplier === undefined
                 ? null
                 : String(pi.overtime_multiplier),
+            overtimeBasisFils: monthlyBasicFils,
             generalDeductionsFils: fils(pi.deductions),
             unpaidLeaveDays: num(pi.unpaid_leave_days),
             gratuityAccrualFils: gratuityFils,
@@ -532,7 +560,9 @@ export async function calculateRun(
           `UPDATE payroll_items SET basic_salary = $3, housing_allowance = $4,
                   transport_allowance = $5, other_allowance = $6, overtime = $7,
                   pension_employee = $8, pension_employer = $9, gratuity_accrual = $10,
-                  net_salary = $11, unpaid_leave_deduction = $12
+                  net_salary = $11, unpaid_leave_deduction = $12,
+                  salary_currency = $13, exchange_rate = $14, net_salary_foreign = $15,
+                  cost_center_id = $16, department = $17, pension_fund = $18
             WHERE payroll_run_id = $1 AND employee_id = $2`,
           [
             runId,
@@ -547,6 +577,12 @@ export async function calculateRun(
             pv.gratuity,
             pv.net,
             pv.unpaid,
+            currency,
+            rate,
+            foreignNet,
+            emp.cost_center_id,
+            emp.department,
+            pensionRuleFor(emp.nationality, emp.pension_scheme)?.fund ?? null,
           ],
           tx
         );
@@ -566,29 +602,6 @@ export async function calculateRun(
         params
       );
       assertNonNegativeNet(line, emp);
-      const foreignNet =
-        currency === baseCurrency
-          ? null
-          : fromFils(
-              calculatePayrollLine(
-                {
-                  ...prorateWages(
-                    {
-                      basicFils: raw[0],
-                      housingFils: raw[1],
-                      transportFils: raw[2],
-                      otherFils: raw[3],
-                    },
-                    employedDays,
-                    monthDays
-                  ),
-                  nationality: emp.nationality,
-                  pensionScheme: emp.pension_scheme ?? null,
-                  unpaidLeaveDays: empLeave.unpaid,
-                },
-                params
-              ).netSalaryFils
-            );
       const v = itemValues(line);
       await q(
         `INSERT INTO payroll_items (
@@ -711,6 +724,27 @@ export async function editItem(itemId: string, companyId: string, edit: ItemEdit
       [item.employee_id],
       tx
     );
+    // T-599b: overtime is priced on the unprorated monthly basic (the item's basic is prorated
+    // for a joiner / leaver month), converted to the base currency as calculation does.
+    let monthlyBasicFils = fils(item.basic_salary);
+    if (emp) {
+      const company = await q1<{ base_currency: string | null }>(
+        `SELECT base_currency FROM companies WHERE id = $1`,
+        [companyId],
+        tx
+      );
+      const baseCurrency = company?.base_currency || "AED";
+      const currency = (emp.salary_currency || baseCurrency).toUpperCase();
+      const contractual = fils(emp.basic_salary);
+      if (currency === baseCurrency) {
+        monthlyBasicFils = contractual;
+      } else {
+        const { end } = periodBounds(item.period_month, item.period_year);
+        monthlyBasicFils = (
+          await convert(companyId, contractual, currency, baseCurrency, isoDay(end), { tx })
+        ).convertedFils;
+      }
+    }
     const overtimeHours = edit.overtimeHours ?? num(item.overtime_hours);
     const multiplier =
       edit.overtimeMultiplier !== undefined
@@ -725,7 +759,7 @@ export async function editItem(itemId: string, companyId: string, edit: ItemEdit
         : fils(item.overtime) -
           (num(item.overtime_hours) > 0
             ? overtimeFromHours(
-                fils(item.basic_salary),
+                monthlyBasicFils,
                 num(item.overtime_hours),
                 item.overtime_multiplier,
                 params
@@ -743,6 +777,7 @@ export async function editItem(itemId: string, companyId: string, edit: ItemEdit
         overtimeFils: Math.max(0, manualOvertime),
         overtimeHours,
         overtimeMultiplier: multiplier === null ? null : String(multiplier),
+        overtimeBasisFils: monthlyBasicFils,
         generalDeductionsFils:
           edit.deductions !== undefined ? fils(edit.deductions) : fils(item.deductions),
         unpaidLeaveDays: unpaidDays,
@@ -1072,12 +1107,17 @@ export async function approveRun(
     // are stale (the settlement already expensed the gratuity and marked the employee
     // terminated); approving would double-book them. A recalculation clears it (the new
     // calculated_at is later than the settlement, and the item is prorated with no accrual).
+    // T-593: a settlement reversed after the calculation reactivated the employee, so the
+    // prorated item is stale too (reversed_at; a legacy reversal has NULL and is not flagged).
     const settled = await q1<{ id: string }>(
       `SELECT s.employee_id AS id FROM payroll_items pi
          JOIN payroll_settlements s ON s.employee_id = pi.employee_id
          JOIN payroll_runs cur ON cur.id = pi.payroll_run_id
-        WHERE pi.payroll_run_id = $1 AND s.status <> 'reversed'
-          AND (cur.calculated_at IS NULL OR s.created_at >= cur.calculated_at)
+        WHERE pi.payroll_run_id = $1
+          AND ((s.status <> 'reversed'
+                AND (cur.calculated_at IS NULL OR s.created_at >= cur.calculated_at))
+               OR (s.status = 'reversed' AND s.reversed_at IS NOT NULL
+                   AND (cur.calculated_at IS NULL OR s.reversed_at >= cur.calculated_at)))
         LIMIT 1`,
       [runId],
       tx
@@ -1088,6 +1128,30 @@ export async function approveRun(
         409,
         { employeeId: settled.id },
         "An employee in this run was settled after it was calculated; recalculate it before approving"
+      );
+    }
+    // T-594: an employee terminated without a settlement after this run was calculated (the
+    // item still pays the full month) is stale as well. Only terminations that take effect on or
+    // before the period end change this run's pay.
+    const { end: runEnd } = periodBounds(run.period_month, run.period_year);
+    const terminated = await q1<{ id: string }>(
+      `SELECT e.id FROM payroll_items pi
+         JOIN employees e ON e.id = pi.employee_id
+         JOIN payroll_runs cur ON cur.id = pi.payroll_run_id
+        WHERE pi.payroll_run_id = $1 AND e.status = 'terminated'
+          AND e.terminated_at IS NOT NULL AND e.termination_date IS NOT NULL
+          AND e.termination_date <= $2::date
+          AND (cur.calculated_at IS NULL OR e.terminated_at >= cur.calculated_at)
+        LIMIT 1`,
+      [runId, isoDay(runEnd)],
+      tx
+    );
+    if (terminated) {
+      throw new DomainError(
+        "PAYROLL_RECALCULATE_REQUIRED",
+        409,
+        { employeeId: terminated.id },
+        "An employee in this run was terminated after it was calculated; recalculate it before approving"
       );
     }
     if (items.length === 0) {

@@ -49,7 +49,7 @@ import {
 } from "./inventory/documents";
 import { fixedAssetCostAccountIds, syncBillAssets, type BillAssetLine } from "./fixed-assets/index";
 import { loadRecoveryRules, resolveRecovery } from "../tax/vat-recovery";
-import { companyIsVatRegistered } from "../tax/vat-registration";
+import { companyIsVatRegisteredOn } from "../tax/vat-registration";
 
 const log = createLogger("bill-posting");
 
@@ -590,7 +590,7 @@ export async function planBillJournal(
   const vatDoc = filsOf(bill.vat_amount);
   const whtDoc = filsOf(bill.withholding_amount);
   const netBase = nets.map((n) => toBase(n, rate, foreign));
-  const vatRegistered = await companyIsVatRegistered(companyId, tx);
+  const vatRegistered = await companyIsVatRegisteredOn(companyId, bill.bill_date, tx);
   // E3 (J2-r3): a company that is not VAT registered does not self-account reverse-charge VAT
   // (it is not charged at all) and cannot recover the VAT a supplier charged: that VAT is part
   // of the line's cost, nothing goes to Input VAT 1050.
