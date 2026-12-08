@@ -163,6 +163,7 @@
   "journal.coaLevelAll": "All",
   "journal.coaLevelsHelp": "Show accounts down to this level. A parent's balance includes its sub-accounts.",
   "journal.coaIncludesSub": "Includes sub-accounts",
+  "journal.coaShowDebitCredit": "Show debit and credit",
   "journal.line.description": "Description",
   "journal.line.descriptionPlaceholder": "What is this line for?",
   "journal.line.showDetails": "More details for line {n}",

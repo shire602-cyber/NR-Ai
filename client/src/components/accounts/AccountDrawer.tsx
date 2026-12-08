@@ -303,7 +303,9 @@ export function AccountDrawer({
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value={NONE}>{t["journal.coaNoParent"]}</SelectItem>
-                {keepsParent && account?.parentId && !parents.some((p) => p.id === account.parentId)
+                {account?.parentId &&
+                draft.parentId === account.parentId &&
+                !parents.some((p) => p.id === account.parentId)
                   ? (() => {
                       const p = accounts.find((a) => a.id === account.parentId);
                       return p ? (
