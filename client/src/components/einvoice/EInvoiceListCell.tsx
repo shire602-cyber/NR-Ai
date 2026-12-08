@@ -118,9 +118,12 @@ export function EInvoiceListCell({
 
   let indicatorLabel = deliveryText;
   let indicatorTone: StatusTone = deliveryTone;
+  // A failed FTA report must stay visible when a delivery outcome owns the primary badge.
+  let secondaryLabel: string | null = null;
   if (delivery === "rejected" || delivery === "delivery_failed") {
     indicatorLabel = deliveryText;
     indicatorTone = "danger";
+    if (reporting === "report_failed") secondaryLabel = reportingText;
   } else if (reporting === "report_failed") {
     indicatorLabel = ftaTrackText;
     indicatorTone = "danger";
@@ -165,14 +168,25 @@ export function EInvoiceListCell({
         data-testid={`einvoice-cell-${invoice.id}`}
       >
         <span className="sr-only">{t["einvoicing.statusAction"]}: </span>
-        <StatusBadge
-          className="einvoice-status-badge gap-1"
-          tone={indicatorTone}
-          data-testid={`einvoice-indicator-${invoice.id}`}
-        >
-          <FileCode aria-hidden className="h-3 w-3 shrink-0" />
-          <span>{indicatorLabel}</span>
-        </StatusBadge>
+        <span className="inline-flex min-w-0 max-w-full flex-wrap items-center gap-1">
+          <StatusBadge
+            className="einvoice-status-badge gap-1"
+            tone={indicatorTone}
+            data-testid={`einvoice-indicator-${invoice.id}`}
+          >
+            <FileCode aria-hidden className="h-3 w-3 shrink-0" />
+            <span>{indicatorLabel}</span>
+          </StatusBadge>
+          {secondaryLabel && (
+            <StatusBadge
+              className="einvoice-status-badge"
+              tone="danger"
+              data-testid={`einvoice-indicator-reporting-${invoice.id}`}
+            >
+              {secondaryLabel}
+            </StatusBadge>
+          )}
+        </span>
       </button>
       {open && (
         <EInvoiceSheet
