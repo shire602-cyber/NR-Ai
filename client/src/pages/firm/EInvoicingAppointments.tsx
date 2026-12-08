@@ -3,12 +3,12 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { useLocation } from "wouter";
 import { Download, Search, Settings2 } from "lucide-react";
 import {
-  APPOINTMENT_STAGES,
+  APPOINTMENT_STATES,
   appointmentsCsv,
   daysToAppointmentDeadline,
   filterAppointmentRows,
-  stageCounts,
-  type AppointmentStage,
+  stateCounts,
+  type AppointmentState,
   type EInvoiceAppointmentRow,
   type EInvoiceAppointmentsResponse,
 } from "@shared/firm-einvoice-appointments";
@@ -36,41 +36,37 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { useToast } from "@/hooks/use-toast";
-import { formatDate } from "@/lib/format-date";
 import { formatMessage, useTranslation } from "@/lib/i18n";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 
-const STAGE_KEYS: Record<AppointmentStage, string> = {
-  not_started: "firmOps.einvStageNotStarted",
-  identity_missing: "firmOps.einvStageIdentityMissing",
-  link_sent: "firmOps.einvStageLinkSent",
-  client_confirmed: "firmOps.einvStageClientConfirmed",
-  verified: "firmOps.einvStageVerified",
+// Labels are the firm console's own (firm.einvoicingState.*), so both screens say the same thing.
+const STATE_KEYS: Record<AppointmentState, string> = {
+  // Plain form for the summary, filter and CSV; the row badge uses the counted console label.
+  identity_missing: "firmOps.einvStateIdentityMissing",
+  partner_not_chosen: "firm.einvoicingState.partner_not_chosen",
+  appoint_partner: "firm.einvoicingState.appoint_partner",
+  awaiting_approval: "firm.einvoicingState.awaiting_approval",
+  approver_done: "firm.einvoicingState.approver_done",
+  self_confirmed: "firm.einvoicingState.self_confirmed",
+  connected: "firm.einvoicingState.connected",
 };
 
-const STAGE_TONE: Record<AppointmentStage, string> = {
-  not_started: "bg-danger-subtle text-danger-subtle-foreground border-destructive/30",
+const STATE_TONE: Record<AppointmentState, string> = {
   identity_missing: "bg-danger-subtle text-danger-subtle-foreground border-destructive/30",
-  link_sent: "bg-warning-subtle text-warning-subtle-foreground border-warning/30",
-  client_confirmed: "bg-warning-subtle text-warning-subtle-foreground border-warning/30",
-  verified: "bg-success-subtle text-success-subtle-foreground border-success/30",
-};
-
-const FIELD_KEYS: Record<string, string> = {
-  legalName: "firmOps.einvField.legalName",
-  tin: "firmOps.einvField.tin",
-  sellerId: "firmOps.einvField.sellerId",
-  addressStreet: "firmOps.einvField.addressStreet",
-  addressCity: "firmOps.einvField.addressCity",
-  emirate: "firmOps.einvField.emirate",
+  partner_not_chosen: "bg-danger-subtle text-danger-subtle-foreground border-destructive/30",
+  appoint_partner: "bg-danger-subtle text-danger-subtle-foreground border-destructive/30",
+  awaiting_approval: "bg-warning-subtle text-warning-subtle-foreground border-warning/30",
+  approver_done: "bg-warning-subtle text-warning-subtle-foreground border-warning/30",
+  self_confirmed: "bg-warning-subtle text-warning-subtle-foreground border-warning/30",
+  connected: "bg-success-subtle text-success-subtle-foreground border-success/30",
 };
 
 export default function EInvoicingAppointments() {
-  const { t, locale } = useTranslation();
+  const { t } = useTranslation();
   const [, navigate] = useLocation();
   const { toast } = useToast();
   const { setActiveClientCompany } = useActiveCompany();
-  const [stage, setStage] = useState<AppointmentStage | "all">("all");
+  const [state, setState] = useState<AppointmentState | "all">("all");
   const [search, setSearch] = useState("");
   const [direction, setDirection] = useState<"asc" | "desc">("asc");
 
@@ -78,10 +74,10 @@ export default function EInvoicingAppointments() {
     queryKey: ["/api/firm/einvoicing/appointments"],
   });
   const allRows = useMemo(() => query.data?.rows ?? [], [query.data]);
-  const counts = useMemo(() => stageCounts(allRows), [allRows]);
+  const counts = useMemo(() => stateCounts(allRows), [allRows]);
   const visible = useMemo(
-    () => filterAppointmentRows(allRows, { stage, search }, direction),
-    [allRows, stage, search, direction]
+    () => filterAppointmentRows(allRows, { state, search }, direction),
+    [allRows, state, search, direction]
   );
   const daysLeft = daysToAppointmentDeadline();
 
@@ -107,16 +103,12 @@ export default function EInvoicingAppointments() {
         t["firmOps.einvCsvIdentityMissing"],
         t["firmOps.einvCsvPartner"],
         t["firmOps.einvCsvStage"],
-        t["firmOps.einvCsvLinkState"],
-        t["firmOps.einvCsvLinkExpires"],
-        t["firmOps.einvCsvConfirmedAt"],
-        t["firmOps.einvCsvVerifiedAt"],
         t["firmOps.einvCsvInvoices"],
         t["firmOps.einvCsvBills"],
         t["firmOps.einvCsvDocs"],
       ],
-      stage: Object.fromEntries(APPOINTMENT_STAGES.map((s) => [s, t[STAGE_KEYS[s]]])) as Record<
-        AppointmentStage,
+      state: Object.fromEntries(APPOINTMENT_STATES.map((s) => [s, t[STATE_KEYS[s]]])) as Record<
+        AppointmentState,
         string
       >,
       yes: t["firmOps.einvYes"],
@@ -138,13 +130,11 @@ export default function EInvoicingAppointments() {
         ? t["firmOps.einvDeadlineToday"]
         : t["firmOps.einvDeadlinePassed"];
 
-  const linkText = (r: EInvoiceAppointmentRow) => {
-    const date = r.linkExpiresAt ? formatDate(r.linkExpiresAt, locale) : "";
-    if (r.linkState === "active") return formatMessage(t["firmOps.einvLinkActive"], { date });
-    if (r.linkState === "expired") return formatMessage(t["firmOps.einvLinkExpired"], { date });
-    if (r.linkState === "done") return t["firmOps.einvLinkDone"];
-    return t["firmOps.einvLinkNone"];
-  };
+  // identity_missing carries a count in the console label; the filter and summary use the plain one.
+  const stateLabel = (r: Pick<EInvoiceAppointmentRow, "state" | "identityMissingCount">) =>
+    r.state === "identity_missing"
+      ? formatMessage(t["firm.einvoicingState.identity_missing"], { count: r.identityMissingCount })
+      : t[STATE_KEYS[r.state]];
 
   return (
     <div className="space-y-6" data-testid="einvoicing-appointments">
@@ -179,20 +169,20 @@ export default function EInvoicingAppointments() {
             {deadlineText}
           </p>
 
-          <div className="grid grid-cols-2 gap-4 md:grid-cols-5" data-testid="einv-stage-summary">
-            {APPOINTMENT_STAGES.map((s) => (
+          <div className="grid grid-cols-2 gap-4 md:grid-cols-4" data-testid="einv-stage-summary">
+            {APPOINTMENT_STATES.map((s) => (
               <button
                 key={s}
                 type="button"
-                onClick={() => setStage(stage === s ? "all" : s)}
-                aria-pressed={stage === s}
+                onClick={() => setState(state === s ? "all" : s)}
+                aria-pressed={state === s}
                 className="text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-lg"
                 data-testid={`einv-summary-${s}`}
               >
-                <Card className={stage === s ? "border-primary" : undefined}>
+                <Card className={state === s ? "border-primary" : undefined}>
                   <CardHeader className="pb-2">
                     <CardTitle className="text-small font-medium text-muted-foreground">
-                      {t[STAGE_KEYS[s]]}
+                      {t[STATE_KEYS[s]]}
                     </CardTitle>
                   </CardHeader>
                   <CardContent>
@@ -220,7 +210,7 @@ export default function EInvoicingAppointments() {
                 data-testid="einv-search"
               />
             </div>
-            <Select value={stage} onValueChange={(v) => setStage(v as AppointmentStage | "all")}>
+            <Select value={state} onValueChange={(v) => setState(v as AppointmentState | "all")}>
               <SelectTrigger
                 className="w-52"
                 aria-label={t["firmOps.einvStageFilterLabel"]}
@@ -230,9 +220,9 @@ export default function EInvoicingAppointments() {
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">{t["firmOps.einvStageAll"]}</SelectItem>
-                {APPOINTMENT_STAGES.map((s) => (
+                {APPOINTMENT_STATES.map((s) => (
                   <SelectItem key={s} value={s}>
-                    {t[STAGE_KEYS[s]]}
+                    {t[STATE_KEYS[s]]}
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -261,9 +251,6 @@ export default function EInvoicingAppointments() {
                       </button>
                     </TableHead>
                     <TableHead>{t["firmOps.einvColPartner"]}</TableHead>
-                    <TableHead>{t["firmOps.einvColLink"]}</TableHead>
-                    <TableHead>{t["firmOps.einvColConfirmed"]}</TableHead>
-                    <TableHead>{t["firmOps.einvColVerified"]}</TableHead>
                     <TableHead>{t["firmOps.einvColActivity"]}</TableHead>
                     <TableHead>
                       <span className="sr-only">{t["firmOps.einvColAction"]}</span>
@@ -277,17 +264,13 @@ export default function EInvoicingAppointments() {
                         <div className="font-medium">{r.name}</div>
                         <div className="text-small text-muted-foreground">
                           {r.hasVatTrn ? t["firmOps.einvTrnOnFile"] : t["firmOps.einvTrnMissing"]}
-                          {r.identityComplete
+                          {r.identityMissingCount === 0
                             ? ` · ${t["firmOps.einvIdentityComplete"]}`
-                            : ` · ${formatMessage(t["firmOps.einvIdentityMissingFields"], {
-                                fields: r.identityMissing
-                                  .map((k) => (FIELD_KEYS[k] ? t[FIELD_KEYS[k]] : k))
-                                  .join(", "),
-                              })}`}
+                            : ""}
                         </div>
                       </TableCell>
                       <TableCell className="align-top">
-                        <Badge className={STAGE_TONE[r.stage]}>{t[STAGE_KEYS[r.stage]]}</Badge>
+                        <Badge className={STATE_TONE[r.state]}>{stateLabel(r)}</Badge>
                       </TableCell>
                       <TableCell className="align-top">
                         {r.partnerName ?? (
@@ -295,13 +278,6 @@ export default function EInvoicingAppointments() {
                             {t["firmOps.einvNoPartner"]}
                           </span>
                         )}
-                      </TableCell>
-                      <TableCell className="align-top">{linkText(r)}</TableCell>
-                      <TableCell className="align-top">
-                        {r.clientConfirmedAt ? formatDate(r.clientConfirmedAt, locale) : "—"}
-                      </TableCell>
-                      <TableCell className="align-top">
-                        {r.partnerVerifiedAt ? formatDate(r.partnerVerifiedAt, locale) : "—"}
                       </TableCell>
                       <TableCell className="align-top text-small tabular-nums">
                         <div>{formatMessage(t["firmOps.einvInvoices"], { n: r.invoices12m })}</div>

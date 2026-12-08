@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 /**
- * The firm e-invoicing appointment tracker page: stage summary, deadline counter, stage filter,
- * name search, sort by stage, the per-row settings control and a CSV export of the visible rows
- * that carries booleans only (no TRN or TIN). Renders the real page in jsdom. The stage rule and
- * the CSV builder are also checked as pure functions.
+ * The firm e-invoicing appointment tracker page: state summary, deadline counter, state filter,
+ * name search, sort by state, the per-row settings control and a CSV export of the visible rows
+ * that carries booleans only (no TRN or TIN). Renders the real page in jsdom. The states come
+ * from the server (`firmEInvoicingStates`); the filter helpers and CSV builder are pure functions.
  */
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -12,9 +12,8 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import {
   appointmentsCsv,
   daysToAppointmentDeadline,
-  deriveAppointmentStage,
   filterAppointmentRows,
-  stageCounts,
+  stateCounts,
   type EInvoiceAppointmentRow,
 } from "../../shared/firm-einvoice-appointments";
 
@@ -55,16 +54,10 @@ const row = (over: Partial<EInvoiceAppointmentRow>): EInvoiceAppointmentRow => (
   companyId: "c1",
   name: "Al Noor Trading",
   hasVatTrn: true,
-  identityComplete: true,
-  identityMissing: [],
+  identityMissingCount: 0,
   partner: null,
   partnerName: null,
-  linkState: "none",
-  linkExpiresAt: null,
-  clientConfirmedAt: null,
-  partnerStatus: null,
-  partnerVerifiedAt: null,
-  stage: "not_started",
+  state: "partner_not_chosen",
   invoices12m: 0,
   bills12m: 0,
   einvoiceDocsThisYear: null,
@@ -72,33 +65,27 @@ const row = (over: Partial<EInvoiceAppointmentRow>): EInvoiceAppointmentRow => (
 });
 
 const ROWS: EInvoiceAppointmentRow[] = [
-  row({ companyId: "c1", name: "Al Noor Trading", stage: "not_started", invoices12m: 4 }),
+  row({ companyId: "c1", name: "Al Noor Trading", state: "appoint_partner", invoices12m: 4 }),
   row({
     companyId: "c2",
     name: "Bluewave Marine",
-    stage: "identity_missing",
-    identityComplete: false,
-    identityMissing: ["tin", "emirate"],
+    state: "identity_missing",
+    identityMissingCount: 2,
     hasVatTrn: false,
   }),
   row({
     companyId: "c3",
     name: "Cedar Foods",
-    stage: "link_sent",
+    state: "awaiting_approval",
     partner: "acube",
     partnerName: "A-Cube",
-    linkState: "active",
-    linkExpiresAt: "2027-01-10T00:00:00.000Z",
   }),
   row({
     companyId: "c4",
     name: "=Delta Logistics",
-    stage: "verified",
+    state: "connected",
     partner: "acube",
     partnerName: "A-Cube",
-    clientConfirmedAt: "2026-12-01T00:00:00.000Z",
-    partnerStatus: "active",
-    partnerVerifiedAt: "2026-12-02T00:00:00.000Z",
     einvoiceDocsThisYear: 12,
   }),
 ];
@@ -158,70 +145,55 @@ const names = () =>
     (tr) => tr.querySelector("td .font-medium")?.textContent
   );
 
-describe("e-invoicing appointment stage rule", () => {
-  const base = {
-    partnerVerified: false,
-    clientConfirmed: false,
-    linkState: "none" as const,
-    partnerOnboarding: false,
-    identityComplete: true,
-  };
-  it("takes the furthest milestone reached", () => {
-    expect(deriveAppointmentStage(base)).toBe("not_started");
-    expect(deriveAppointmentStage({ ...base, identityComplete: false })).toBe("identity_missing");
-    expect(deriveAppointmentStage({ ...base, linkState: "active" })).toBe("link_sent");
-    expect(deriveAppointmentStage({ ...base, linkState: "expired" })).toBe("link_sent");
-    expect(deriveAppointmentStage({ ...base, partnerOnboarding: true })).toBe("link_sent");
-    expect(deriveAppointmentStage({ ...base, linkState: "done" })).toBe("client_confirmed");
-    expect(deriveAppointmentStage({ ...base, clientConfirmed: true })).toBe("client_confirmed");
-    // A later milestone wins over an incomplete identity, and verification wins over everything.
-    expect(deriveAppointmentStage({ ...base, identityComplete: false, linkState: "active" })).toBe(
-      "link_sent"
-    );
-    expect(deriveAppointmentStage({ ...base, partnerVerified: true, clientConfirmed: true })).toBe(
-      "verified"
-    );
-  });
+describe("e-invoicing appointment helpers", () => {
   it("counts days to 31 Mar 2027", () => {
     expect(daysToAppointmentDeadline(new Date("2027-03-30T10:00:00Z"))).toBe(1);
     expect(daysToAppointmentDeadline(new Date("2027-03-31T23:00:00Z"))).toBe(0);
     expect(daysToAppointmentDeadline(new Date("2027-04-02T00:00:00Z"))).toBe(-2);
   });
-  it("filters by stage and name and sorts by stage", () => {
-    expect(stageCounts(ROWS)).toMatchObject({ not_started: 1, verified: 1, link_sent: 1 });
+  it("filters by state and name and sorts by state", () => {
+    expect(stateCounts(ROWS)).toMatchObject({
+      appoint_partner: 1,
+      identity_missing: 1,
+      awaiting_approval: 1,
+      connected: 1,
+      partner_not_chosen: 0,
+    });
     expect(
-      filterAppointmentRows(ROWS, { stage: "all", search: "" }).map((r) => r.companyId)
-    ).toEqual(["c1", "c2", "c3", "c4"]);
+      filterAppointmentRows(ROWS, { state: "all", search: "" }).map((r) => r.companyId)
+    ).toEqual(["c2", "c1", "c3", "c4"]);
     expect(
-      filterAppointmentRows(ROWS, { stage: "all", search: "" }, "desc").map((r) => r.companyId)
-    ).toEqual(["c4", "c3", "c2", "c1"]);
-    expect(filterAppointmentRows(ROWS, { stage: "verified", search: "" })).toHaveLength(1);
-    expect(filterAppointmentRows(ROWS, { stage: "all", search: " blue" })[0].companyId).toBe("c2");
+      filterAppointmentRows(ROWS, { state: "all", search: "" }, "desc").map((r) => r.companyId)
+    ).toEqual(["c4", "c3", "c1", "c2"]);
+    expect(filterAppointmentRows(ROWS, { state: "connected", search: "" })).toHaveLength(1);
+    expect(filterAppointmentRows(ROWS, { state: "all", search: " blue" })[0].companyId).toBe("c2");
   });
 });
 
 describe("e-invoicing appointments page", () => {
-  it("shows the stage summary, the days-left counter and every client", async () => {
+  it("shows the state summary, the days-left counter and every client", async () => {
     await render();
-    expect(q("einv-summary-not_started")?.textContent).toContain("1");
-    expect(q("einv-summary-verified")?.textContent).toContain("1");
+    expect(q("einv-summary-appoint_partner")?.textContent).toContain("1");
+    expect(q("einv-summary-connected")?.textContent).toContain("1");
     expect(q("einv-days-left")?.textContent).toMatch(/days left to appoint|deadline/i);
     expect(names()).toEqual([
-      "Al Noor Trading",
       "Bluewave Marine",
+      "Al Noor Trading",
       "Cedar Foods",
       "=Delta Logistics",
     ]);
-    // Identity gaps are named; the TRN itself is never on the page.
-    expect(container.textContent).toContain("Missing: TIN, emirate");
+    // Labels are the firm console's; the identity gap shows its count, and the TRN is never shown.
+    expect(q("einv-row-c2")?.textContent).toContain("2 details missing");
+    expect(q("einv-row-c4")?.textContent).toContain("Connected");
+    expect(q("einv-row-c3")?.textContent).toContain("Awaiting approval");
     expect(container.textContent).not.toMatch(/\b1\d{14}\b/);
   });
 
-  it("filters by stage from the summary and by name search, and toggles stage sort", async () => {
+  it("filters by state from the summary and by name search, and toggles the sort", async () => {
     await render();
-    await act(async () => q("einv-summary-link_sent")!.click());
+    await act(async () => q("einv-summary-awaiting_approval")!.click());
     expect(names()).toEqual(["Cedar Foods"]);
-    await act(async () => q("einv-summary-link_sent")!.click());
+    await act(async () => q("einv-summary-awaiting_approval")!.click());
     expect(names()).toHaveLength(4);
 
     const search = q("einv-search") as HTMLInputElement;
@@ -261,7 +233,7 @@ describe("e-invoicing appointments page", () => {
       .spyOn(HTMLAnchorElement.prototype, "click")
       .mockImplementation(() => undefined);
     await render();
-    await act(async () => q("einv-summary-verified")!.click());
+    await act(async () => q("einv-summary-connected")!.click());
     await act(async () => q("einv-export-csv")!.click());
     expect(click).toHaveBeenCalled();
     const text = await new Promise<string>((resolve) => {
@@ -282,20 +254,29 @@ describe("e-invoicing appointments page", () => {
 describe("appointments CSV", () => {
   it("never carries a TRN or TIN value and quotes awkward names", () => {
     const csv = appointmentsCsv(
-      [row({ name: 'Smith, "Sons"', stage: "link_sent", partnerName: "A-Cube", partner: "acube" })],
+      [
+        row({
+          name: 'Smith, "Sons"',
+          state: "awaiting_approval",
+          partnerName: "A-Cube",
+          partner: "acube",
+        }),
+      ],
       {
         headers: ["Client", "TRN"],
-        stage: {
-          not_started: "n",
+        state: {
           identity_missing: "i",
-          link_sent: "L",
-          client_confirmed: "c",
-          verified: "v",
+          partner_not_chosen: "n",
+          appoint_partner: "a",
+          awaiting_approval: "L",
+          approver_done: "d",
+          self_confirmed: "c",
+          connected: "v",
         },
         yes: "Y",
         no: "N",
       }
     );
-    expect(csv.split("\r\n")[1]).toBe('"Smith, ""Sons""",Y,Y,,A-Cube,L,none,,,,0,0,');
+    expect(csv.split("\r\n")[1]).toBe('"Smith, ""Sons""",Y,Y,0,A-Cube,L,0,0,');
   });
 });

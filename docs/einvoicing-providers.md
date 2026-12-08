@@ -55,18 +55,14 @@ lists one row per client the caller may see (the client portfolio's scope: firm 
 clients, staff the ones assigned to them). It is read-only, adds no column and runs a fixed set of
 set-based queries. It returns booleans for the TRN and identity, never a TRN or TIN value.
 
-The stage is the furthest milestone reached (`deriveAppointmentStage`,
-`shared/firm-einvoice-appointments.ts`), checked in this order:
-
-1. `verified`: the chosen partner's legal entity for this company, in the deployment's partner
-   environment, is `active` (the same entity the Settings card verifies against).
-2. `client_confirmed`: the client's own confirmation (`einvoice_appointment_confirmed_at`, valid only
-   with its scope audit row) or an approver link with `completed_at` (the approver ticked Done).
-3. `link_sent`: an approver link is open or expired unused (a revoked link, or one withdrawn when the
-   partner or taxpayer changed, does not count), or the partner holds a reserved/pending entity.
-4. `identity_missing`: nothing sent yet and `missingSellerFields` is not empty (no link can be created
-   without a TIN).
-5. `not_started`: nothing sent yet and the identity is complete.
+There is one rule for a client's state: `firmEInvoicingStates` (`server/services/einvoice/identity.ts`,
+re-exported as `clientEInvoicingStates`), the same one behind the firm console's e-invoicing column.
+The tracker shows its values directly, with the console's labels (`firm.einvoicingState.*`), and never
+derives a stage of its own. In display order: `identity_missing`, `partner_not_chosen`,
+`appoint_partner`, `awaiting_approval`, `approver_done`, `self_confirmed`, `connected`. `connected`
+needs the company's provider configured for the deployment's environment AND an active legal entity
+for the current onboarding taxpayer, so an active entity with no configured provider is not connected.
+The route applies the console's `requireFirmCompanyMfa` gate before returning data.
 
 Activity: sales invoices not draft/void in the last 12 months, vendor bills not draft/rejected/void
 in the last 12 months, and e-invoice documents in the current subscription year (usage counters)

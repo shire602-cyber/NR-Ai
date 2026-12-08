@@ -1,13 +1,13 @@
 /**
  * GET /api/firm/einvoicing/appointments: the firm's e-invoicing appointment tracker.
  *
- * Stages come from the same stored facts the Settings card reads: the chosen partner, the seller
- * identity, approver links (with their audit evidence), the client's own confirmation and the
- * partner's legal entity. The tracker never returns a TRN or TIN value, only booleans, and its
- * scope is the client portfolio's: firm owners see every firm client, staff the assigned ones, and
- * another tenant's company never appears.
+ * Each client's state comes only from `firmEInvoicingStates`, the rule the firm console column
+ * uses: "connected" needs the company's provider configured for the environment AND an active
+ * legal entity for the current taxpayer. The tracker never returns a TRN or TIN value, only
+ * booleans, and its scope is the client portfolio's: firm owners see every firm client, staff the
+ * assigned ones, and another tenant's company never appears. MFA is gated like the console.
  */
-import { describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 import { useHarness, type Tenant } from "./harness";
 
 const h = useHarness();
@@ -47,52 +47,87 @@ async function choosePartner(owner: Tenant, companyId: string) {
   expect(r.status, r.text).toBe(200);
 }
 
+const credentialVars: string[] = [];
+afterAll(() => {
+  for (const name of credentialVars) delete process.env[name];
+});
+
+/** Configure the partner's company credentials for the deployment (what "configured" means). */
+async function configureProvider(companyId: string, environment: string) {
+  const { companyCredentialVariable, sealCompanyCredentials } =
+    await import("../../server/services/einvoice/providers/company-credentials");
+  const { randomUUID } = await import("node:crypto");
+  const context = { companyId, provider: "acube", environment } as Parameters<
+    typeof companyCredentialVariable
+  >[0];
+  const name = companyCredentialVariable(context);
+  process.env[name] = sealCompanyCredentials(context, {
+    email: "sandbox@example.test",
+    password: randomUUID(),
+  });
+  credentialVars.push(name);
+}
+
+async function activeEntity(companyId: string, environment: string, entityId: string) {
+  await h.sql(
+    `INSERT INTO einvoice_legal_entities (company_id, provider, environment, tin, status, legal_entity_id, activated_at)
+     VALUES ($1, 'acube', $2, $3, 'active', $4, '2026-12-01T10:00:00Z')`,
+    [companyId, environment, TIN, entityId]
+  );
+}
+
 async function build() {
   const owner = await h.createTenant({ name: "EINV owner", firmRole: "firm_owner" });
   const ids = {
-    verified: await nrClient(owner, "EINV Verified LLC", COMPLETE),
-    confirmed: await nrClient(owner, "EINV Confirmed LLC", COMPLETE),
-    linkSent: await nrClient(owner, "EINV Link Sent LLC", COMPLETE),
-    identityMissing: await nrClient(owner, "EINV Identity Missing LLC"),
-    notStarted: await nrClient(owner, "EINV Not Started LLC", COMPLETE),
+    connected: await nrClient(owner, "EINV Connected LLC", COMPLETE),
+    // An active legal entity but no provider configured for the deployment: never connected.
+    noProvider: await nrClient(owner, "EINV No Provider LLC", COMPLETE),
+    selfConfirmed: await nrClient(owner, "EINV Self Confirmed LLC", COMPLETE),
+    awaiting: await nrClient(owner, "EINV Awaiting LLC", COMPLETE),
     approverDone: await nrClient(owner, "EINV Approver Done LLC", COMPLETE),
+    identityMissing: await nrClient(owner, "EINV Identity Missing LLC"),
+    notChosen: await nrClient(owner, "EINV Not Chosen LLC", COMPLETE),
+    appointPartner: await nrClient(owner, "EINV Appoint Partner LLC", COMPLETE),
   };
 
-  // verified: partner chosen, partner reports the legal entity active; e-invoicing package with counters.
-  await choosePartner(owner, ids.verified);
   const { providerModule } = await import("../../server/services/einvoice/providers/registry");
   const environment = providerModule("acube")!.environment(process.env);
-  await h.sql(
-    `INSERT INTO einvoice_legal_entities (company_id, provider, environment, tin, status, legal_entity_id, activated_at)
-     VALUES ($1, 'acube', $2, $3, 'active', 'le-verified', '2026-12-01T10:00:00Z')`,
-    [ids.verified, environment, TIN]
-  );
-  await h.sql(`DELETE FROM subscriptions WHERE company_id = $1`, [ids.verified]);
+
+  // connected: partner chosen, provider configured, partner reports the legal entity active;
+  // e-invoicing package with counters.
+  await choosePartner(owner, ids.connected);
+  await configureProvider(ids.connected, environment);
+  await activeEntity(ids.connected, environment, "le-connected");
+  await h.sql(`DELETE FROM subscriptions WHERE company_id = $1`, [ids.connected]);
   await h.sql(
     `INSERT INTO subscriptions (company_id, plan_id, plan_name, current_period_start, current_period_end)
      VALUES ($1, 'einvoice', 'E-invoicing', now() - interval '30 days', now() + interval '335 days')`,
-    [ids.verified]
+    [ids.connected]
   );
   await h.sql(
     `INSERT INTO usage_counters (company_id, period, metric, count) VALUES
        ($1, 'einv-anchor', to_char(now() - interval '30 days', 'YYYY-MM-DD'), 1),
        ($1, 'einv-y0', 'documents', 7)`,
-    [ids.verified]
+    [ids.connected]
   );
 
-  // client_confirmed: the client's own confirmation (audited) after choosing the partner.
-  await choosePartner(owner, ids.confirmed);
-  const confirm = await owner.as.post(`${settings(ids.confirmed)}/partner/self-confirm`, {
+  // Active entity without a configured provider.
+  await choosePartner(owner, ids.noProvider);
+  await activeEntity(ids.noProvider, environment, "le-no-provider");
+
+  // self_confirmed: the client's own confirmation (audited) after choosing the partner.
+  await choosePartner(owner, ids.selfConfirmed);
+  const confirm = await owner.as.post(`${settings(ids.selfConfirmed)}/partner/self-confirm`, {
     confirmed: true,
   });
   expect(confirm.status, confirm.text).toBe(200);
 
-  // link_sent: an approver link is open.
-  await choosePartner(owner, ids.linkSent);
-  const link = await owner.as.post(`${settings(ids.linkSent)}/approver-links`, {});
+  // awaiting_approval: an approver link is open.
+  await choosePartner(owner, ids.awaiting);
+  const link = await owner.as.post(`${settings(ids.awaiting)}/approver-links`, {});
   expect(link.status, link.text).toBe(201);
 
-  // approver done: the approver ticked Done on the link.
+  // approver_done: the approver ticked Done on the link.
   await choosePartner(owner, ids.approverDone);
   const doneLink = await owner.as.post(`${settings(ids.approverDone)}/approver-links`, {});
   expect(doneLink.status, doneLink.text).toBe(201);
@@ -102,6 +137,9 @@ async function build() {
   );
   expect(done.status, done.text).toBe(200);
 
+  // appoint_partner: partner chosen, nothing else yet.
+  await choosePartner(owner, ids.appointPartner);
+
   // Activity for sizing: two issued invoices (a draft and an old one do not count) and one bill.
   await h.sql(
     `INSERT INTO invoices (company_id, number, customer_name, date, status) VALUES
@@ -109,19 +147,19 @@ async function build() {
        ($1, 'E-2', 'C', now() - interval '60 days', 'paid'),
        ($1, 'E-3', 'C', now() - interval '5 days', 'draft'),
        ($1, 'E-4', 'C', now() - interval '500 days', 'sent')`,
-    [ids.verified]
+    [ids.connected]
   );
   await h.sql(
     `INSERT INTO vendor_bills (company_id, vendor_name, bill_date, total_amount, status) VALUES
        ($1, 'V', now() - interval '20 days', 100, 'pending'),
        ($1, 'V', now() - interval '20 days', 100, 'draft')`,
-    [ids.verified]
+    [ids.connected]
   );
 
   // Staff (preparer) assigned to two of the clients only.
   const staff = await h.createTenant({ name: "EINV staff" });
   await h.sql("UPDATE users SET firm_role = 'preparer' WHERE id = $1", [staff.user.id]);
-  for (const id of [ids.verified, ids.identityMissing]) {
+  for (const id of [ids.connected, ids.identityMissing]) {
     const r = await owner.as.post(`/api/firm/clients/${id}/assign-staff`, {
       staffUserId: staff.user.id,
       action: "assign",
@@ -144,81 +182,86 @@ const setup = () => (cached ??= build());
 type Row = {
   companyId: string;
   name: string;
-  stage: string;
+  state: string;
   hasVatTrn: boolean;
-  identityComplete: boolean;
-  identityMissing: string[];
+  identityMissingCount: number;
   partner: string | null;
-  linkState: string;
-  linkExpiresAt: string | null;
-  clientConfirmedAt: string | null;
-  partnerStatus: string | null;
-  partnerVerifiedAt: string | null;
   invoices12m: number;
   bills12m: number;
   einvoiceDocsThisYear: number | null;
 };
 
 describe("GET /api/firm/einvoicing/appointments", () => {
-  it("derives each stage and lists the rows in stage order", async () => {
+  it("takes each state from firmEInvoicingStates and lists the rows in state order", async () => {
     const s = await setup();
     const r = await s.owner.as.get(ROUTE);
     expect(r.status, r.text).toBe(200);
     const rows = r.body.rows as Row[];
     const byId = new Map(rows.map((row) => [row.companyId, row]));
-    expect(byId.get(s.ids.notStarted)?.stage).toBe("not_started");
-    expect(byId.get(s.ids.identityMissing)?.stage).toBe("identity_missing");
-    expect(byId.get(s.ids.linkSent)?.stage).toBe("link_sent");
-    expect(byId.get(s.ids.confirmed)?.stage).toBe("client_confirmed");
-    expect(byId.get(s.ids.approverDone)?.stage).toBe("client_confirmed");
-    expect(byId.get(s.ids.verified)?.stage).toBe("verified");
+    expect(byId.get(s.ids.connected)?.state).toBe("connected");
+    expect(byId.get(s.ids.selfConfirmed)?.state).toBe("self_confirmed");
+    expect(byId.get(s.ids.approverDone)?.state).toBe("approver_done");
+    expect(byId.get(s.ids.awaiting)?.state).toBe("awaiting_approval");
+    expect(byId.get(s.ids.appointPartner)?.state).toBe("appoint_partner");
+    expect(byId.get(s.ids.notChosen)?.state).toBe("partner_not_chosen");
+    expect(byId.get(s.ids.identityMissing)?.state).toBe("identity_missing");
     expect(r.body.deadline).toBe("2027-03-31");
 
-    const order = ["not_started", "identity_missing", "link_sent", "client_confirmed", "verified"];
-    const stages = rows.map((row) => order.indexOf(row.stage));
-    expect(stages).toEqual([...stages].sort((a, b) => a - b));
+    // The rows agree with the console's shared rule, client by client.
+    const { firmEInvoicingStates } = await import("../../server/services/einvoice/identity");
+    const shared = await firmEInvoicingStates(Object.values(s.ids));
+    for (const row of rows) expect(row.state).toBe(shared.get(row.companyId)?.state);
+
+    const order = [
+      "identity_missing",
+      "partner_not_chosen",
+      "appoint_partner",
+      "awaiting_approval",
+      "approver_done",
+      "self_confirmed",
+      "connected",
+    ];
+    const positions = rows.map((row) => order.indexOf(row.state));
+    expect(positions).toEqual([...positions].sort((a, b) => a - b));
   });
 
-  it("reports identity, partner, link, confirmation and verification details", async () => {
+  it("does not show an active legal entity as connected when no provider is configured", async () => {
+    const s = await setup();
+    const rows = (await s.owner.as.get(ROUTE)).body.rows as Row[];
+    const row = rows.find((x) => x.companyId === s.ids.noProvider)!;
+    expect(row.state).not.toBe("connected");
+    expect(row.state).toBe("appoint_partner");
+    // Same client in the entity table is active, so only the missing configuration explains it.
+    const entities = await h.sql(
+      `SELECT status FROM einvoice_legal_entities WHERE company_id = $1`,
+      [s.ids.noProvider]
+    );
+    expect(entities[0].status).toBe("active");
+  });
+
+  it("reports identity and partner details", async () => {
     const s = await setup();
     const rows = (await s.owner.as.get(ROUTE)).body.rows as Row[];
     const row = (id: string) => rows.find((x) => x.companyId === id)!;
-
-    expect(row(s.ids.identityMissing)).toMatchObject({
-      hasVatTrn: false,
-      identityComplete: false,
-      partner: null,
-      linkState: "none",
-    });
-    expect(row(s.ids.identityMissing).identityMissing).toContain("tin");
-    expect(row(s.ids.notStarted)).toMatchObject({
+    expect(row(s.ids.identityMissing)).toMatchObject({ hasVatTrn: false, partner: null });
+    expect(row(s.ids.identityMissing).identityMissingCount).toBeGreaterThan(0);
+    expect(row(s.ids.notChosen)).toMatchObject({
       hasVatTrn: true,
-      identityComplete: true,
-      identityMissing: [],
+      identityMissingCount: 0,
+      partner: null,
     });
-
-    const linkSent = row(s.ids.linkSent);
-    expect(linkSent).toMatchObject({ partner: "acube", linkState: "active" });
-    expect(new Date(linkSent.linkExpiresAt!).getTime()).toBeGreaterThan(Date.now());
-
-    expect(row(s.ids.confirmed).clientConfirmedAt).toBeTruthy();
-    expect(row(s.ids.approverDone)).toMatchObject({ linkState: "done" });
-    expect(row(s.ids.approverDone).clientConfirmedAt).toBeTruthy();
-
-    const verified = row(s.ids.verified);
-    expect(verified.partnerStatus).toBe("active");
-    expect(verified.partnerVerifiedAt).toBe("2026-12-01T10:00:00.000Z");
+    expect(row(s.ids.awaiting)).toMatchObject({ partner: "acube" });
   });
 
   it("counts 12-month activity and e-invoice documents without exposing allowance figures", async () => {
     const s = await setup();
     const r = await s.owner.as.get(ROUTE);
     const rows = r.body.rows as Row[];
-    const verified = rows.find((x) => x.companyId === s.ids.verified)!;
-    expect(verified.invoices12m).toBe(2);
-    expect(verified.bills12m).toBe(1);
-    expect(verified.einvoiceDocsThisYear).toBe(7);
-    const other = rows.find((x) => x.companyId === s.ids.notStarted)!;
+    const connected = rows.find((x) => x.companyId === s.ids.connected)!;
+    expect(connected.invoices12m).toBe(2);
+    expect(connected.bills12m).toBe(1);
+    expect(connected.einvoiceDocsThisYear).toBe(7);
+    const other = rows.find((x) => x.companyId === s.ids.notChosen)!;
     expect(other).toMatchObject({ invoices12m: 0, bills12m: 0, einvoiceDocsThisYear: null });
     expect(r.text).not.toMatch(/allowance|remaining|perYear/i);
   });
@@ -243,7 +286,7 @@ describe("GET /api/firm/einvoicing/appointments", () => {
     const staffRes = await s.staff.as.get(ROUTE);
     expect(staffRes.status, staffRes.text).toBe(200);
     const staffIds = (staffRes.body.rows as Row[]).map((x) => x.companyId).sort();
-    expect(staffIds).toEqual([s.ids.verified, s.ids.identityMissing].sort());
+    expect(staffIds).toEqual([s.ids.connected, s.ids.identityMissing].sort());
     expect(staffRes.text).not.toContain(s.other.company.id);
     expect(staffRes.text).not.toContain("EINV other tenant");
 
@@ -278,6 +321,7 @@ describe("GET /api/firm/einvoicing/appointments", () => {
     const large = await queries(all);
     expect(small).toBeGreaterThan(0);
     expect(large).toBe(small);
-    expect(large).toBeLessThanOrEqual(8);
+    // Companies, the shared state rule (providers, entities, links, evidence) and the counts.
+    expect(large).toBeLessThanOrEqual(12);
   });
 });

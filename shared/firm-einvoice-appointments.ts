@@ -1,5 +1,5 @@
 /**
- * The firm's e-invoicing appointment tracker: the stage vocabulary, the row the endpoint returns
+ * The firm's e-invoicing appointment tracker: the state vocabulary, the row the endpoint returns
  * and the pure helpers the page and its CSV export share. Plain data and functions only (no
  * drizzle, no zod), so the browser can import it.
  *
@@ -11,71 +11,32 @@
 export const EINVOICE_APPOINTMENT_DEADLINE = "2027-03-31";
 
 /**
- * Display and sort order, earliest first.
- *
- * The stage is the furthest milestone the company has reached; the first four fields are the
- * only inputs (see `deriveAppointmentStage`, also written up in docs/einvoicing-providers.md):
- *   verified          the chosen partner reports the company's legal entity active
- *   client_confirmed  the client confirmed the appointment (own confirmation with its audit
- *                     evidence, or the approver ticked Done on the link)
- *   link_sent         an approver link was sent and is still open or has expired unused
- *   identity_missing  nothing sent yet and the seller identity is incomplete (no link can be
- *                     created without a TIN, so this blocks the first step)
- *   not_started       nothing sent yet and the identity is complete
+ * The state a client is in, exactly as the firm console's e-invoicing column reports it
+ * (`firmEInvoicingStates` in server/services/einvoice/identity.ts is the only rule; this file
+ * never re-derives it). Display and sort order, furthest from appointed first.
  */
-export const APPOINTMENT_STAGES = [
-  "not_started",
+export const APPOINTMENT_STATES = [
   "identity_missing",
-  "link_sent",
-  "client_confirmed",
-  "verified",
+  "partner_not_chosen",
+  "appoint_partner",
+  "awaiting_approval",
+  "approver_done",
+  "self_confirmed",
+  "connected",
 ] as const;
-export type AppointmentStage = (typeof APPOINTMENT_STAGES)[number];
-
-export type ApproverLinkSummaryState = "none" | "active" | "expired" | "done";
-
-/** The legal-entity status a partner reports (einvoice_legal_entities.status), or none. */
-export type PartnerEntityStatus = "reserved" | "pending" | "active" | "inactive" | null;
-
-export interface AppointmentStageInput {
-  /** The partner reports the company's current legal entity as active. */
-  partnerVerified: boolean;
-  /** The client confirmed (own confirmation with evidence, or the approver link was completed). */
-  clientConfirmed: boolean;
-  linkState: ApproverLinkSummaryState;
-  /** The partner holds a reserved or pending legal entity for the company (onboarding began). */
-  partnerOnboarding: boolean;
-  identityComplete: boolean;
-}
-
-export function deriveAppointmentStage(input: AppointmentStageInput): AppointmentStage {
-  if (input.partnerVerified) return "verified";
-  if (input.clientConfirmed || input.linkState === "done") return "client_confirmed";
-  if (input.linkState === "active" || input.linkState === "expired" || input.partnerOnboarding)
-    return "link_sent";
-  return input.identityComplete ? "not_started" : "identity_missing";
-}
+export type AppointmentState = (typeof APPOINTMENT_STATES)[number];
 
 export interface EInvoiceAppointmentRow {
   companyId: string;
   name: string;
   /** Whether a VAT TRN is stored. The number itself never leaves the server. */
   hasVatTrn: boolean;
-  identityComplete: boolean;
-  /** Keys of the identity fields still missing (the tax-ready field keys). */
-  identityMissing: string[];
+  /** Seller identity fields still missing (0 = complete). */
+  identityMissingCount: number;
   /** The stored partner id, or null. */
   partner: string | null;
   partnerName: string | null;
-  linkState: ApproverLinkSummaryState;
-  /** Expiry of the open (or expired) link, ISO. */
-  linkExpiresAt: string | null;
-  /** When the client confirmed the appointment (own confirmation, else the link completion). */
-  clientConfirmedAt: string | null;
-  partnerStatus: PartnerEntityStatus;
-  /** When the partner activated the legal entity, ISO (only when verified). */
-  partnerVerifiedAt: string | null;
-  stage: AppointmentStage;
+  state: AppointmentState;
   /** Sales invoices issued (not draft or void) in the last 12 months. */
   invoices12m: number;
   /** Supplier bills received (not draft, rejected or void) in the last 12 months. */
@@ -98,25 +59,25 @@ export function daysToAppointmentDeadline(now: Date = new Date()): number {
   return Math.round((end - today) / 86_400_000);
 }
 
-export function stageCounts(
-  rows: ReadonlyArray<Pick<EInvoiceAppointmentRow, "stage">>
-): Record<AppointmentStage, number> {
-  const out = Object.fromEntries(APPOINTMENT_STAGES.map((s) => [s, 0])) as Record<
-    AppointmentStage,
+export function stateCounts(
+  rows: ReadonlyArray<Pick<EInvoiceAppointmentRow, "state">>
+): Record<AppointmentState, number> {
+  const out = Object.fromEntries(APPOINTMENT_STATES.map((s) => [s, 0])) as Record<
+    AppointmentState,
     number
   >;
-  for (const r of rows) out[r.stage] += 1;
+  for (const r of rows) out[r.state] += 1;
   return out;
 }
 
 export function compareAppointmentRows(
-  a: Pick<EInvoiceAppointmentRow, "stage" | "name">,
-  b: Pick<EInvoiceAppointmentRow, "stage" | "name">,
+  a: Pick<EInvoiceAppointmentRow, "state" | "name">,
+  b: Pick<EInvoiceAppointmentRow, "state" | "name">,
   direction: "asc" | "desc" = "asc"
 ): number {
-  const byStage = APPOINTMENT_STAGES.indexOf(a.stage) - APPOINTMENT_STAGES.indexOf(b.stage);
+  const byState = APPOINTMENT_STATES.indexOf(a.state) - APPOINTMENT_STATES.indexOf(b.state);
   const byName = a.name.localeCompare(b.name);
-  const order = byStage !== 0 ? byStage : byName;
+  const order = byState !== 0 ? byState : byName;
   return direction === "asc" ? order : -order;
 }
 
@@ -130,7 +91,7 @@ function csvCell(value: string | number | boolean | null): string {
 
 export interface AppointmentCsvLabels {
   headers: readonly string[];
-  stage: Record<AppointmentStage, string>;
+  state: Record<AppointmentState, string>;
   yes: string;
   no: string;
 }
@@ -147,14 +108,10 @@ export function appointmentsCsv(
       [
         r.name,
         yn(r.hasVatTrn),
-        yn(r.identityComplete),
-        r.identityMissing.join(" "),
+        yn(r.identityMissingCount === 0),
+        r.identityMissingCount,
         r.partnerName ?? r.partner,
-        labels.stage[r.stage],
-        r.linkState,
-        r.linkExpiresAt?.slice(0, 10) ?? null,
-        r.clientConfirmedAt?.slice(0, 10) ?? null,
-        r.partnerVerifiedAt?.slice(0, 10) ?? null,
+        labels.state[r.state],
         r.invoices12m,
         r.bills12m,
         r.einvoiceDocsThisYear,
@@ -166,17 +123,17 @@ export function appointmentsCsv(
   return lines.join("\r\n");
 }
 
-/** Rows matching the stage filter ("all" keeps every stage) and a name search, in stage order. */
+/** Rows matching the state filter ("all" keeps every state) and a name search, in state order. */
 export function filterAppointmentRows(
   rows: readonly EInvoiceAppointmentRow[],
-  filter: { stage: AppointmentStage | "all"; search: string },
+  filter: { state: AppointmentState | "all"; search: string },
   direction: "asc" | "desc" = "asc"
 ): EInvoiceAppointmentRow[] {
   const needle = filter.search.trim().toLowerCase();
   return rows
     .filter(
       (r) =>
-        (filter.stage === "all" || r.stage === filter.stage) &&
+        (filter.state === "all" || r.state === filter.state) &&
         (!needle || r.name.toLowerCase().includes(needle))
     )
     .sort((a, b) => compareAppointmentRows(a, b, direction));
