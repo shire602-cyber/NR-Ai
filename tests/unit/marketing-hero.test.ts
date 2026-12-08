@@ -68,11 +68,9 @@ describe("Hero", () => {
     expect(container.querySelector('[data-testid="button-hero-start"]')?.getAttribute("href")).toBe(
       trialSignupPath
     );
-    expect(container.querySelector('a[href="#tour"]')).not.toBeNull();
     expect(container.querySelector('a[href="/demo"]')).not.toBeNull();
-    expect(container.querySelector('[data-testid="button-hero-demo"]')?.getAttribute("href")).toBe(
-      `/${locale}/book-demo`
-    );
+    expect(container.querySelector('a[href="#tour"]')).toBeNull();
+    expect(container.querySelector('[data-testid="button-hero-demo"]')).toBeNull();
   });
 
   it("shows the static final frame without IntersectionObserver", async () => {
@@ -120,15 +118,10 @@ describe("hero depth layer", () => {
     expect(container.querySelectorAll("h1")).toHaveLength(1);
   });
 
-  it("keeps the aurora and the floating chips out of the accessibility tree", async () => {
+  it("keeps the aurora out of the accessibility tree and omits floating stage chips", async () => {
     await renderSection("Hero", "ar");
     expect(container.querySelector(".mz-hero-aurora")?.getAttribute("aria-hidden")).toBe("true");
-    const chips = container.querySelector(".mz-stage-chips");
-    expect(chips?.getAttribute("aria-hidden")).toBe("true");
-    expect(chips?.getAttribute("dir")).toBe("rtl");
-    expect(chips?.querySelectorAll(".mz-stage-chip")).toHaveLength(3);
-    expect(chips?.querySelector("a, button, [tabindex]")).toBeNull();
-    expect(chips?.textContent).toContain("تم التسليم");
+    expect(container.querySelector(".mz-stage-chips")).toBeNull();
   });
 
   it("does not float or tilt without motion support", async () => {
@@ -173,7 +166,7 @@ describe("hero model", () => {
 });
 
 describe("TrustChips", () => {
-  it("renders six chips in English", async () => {
+  it("renders four chips in English", async () => {
     await renderSection("TrustChips", "en");
     const chips = [...container.querySelectorAll(".mz-chip")].map((el) => el.textContent);
     expect(chips).toEqual([
@@ -181,15 +174,13 @@ describe("TrustChips", () => {
       "English + Arabic invoices",
       "VAT 201 ready for EmaraTax",
       "PINT AE e-invoicing",
-      "WPS payroll file",
-      "No card to try",
     ]);
   });
 
-  it("renders six chips in Arabic", async () => {
+  it("renders four chips in Arabic", async () => {
     await renderSection("TrustChips", "ar");
     const chips = [...container.querySelectorAll(".mz-chip")].map((el) => el.textContent ?? "");
-    expect(chips).toHaveLength(6);
+    expect(chips).toHaveLength(4);
     expect(chips[0]).toBe("الأسعار بالدرهم");
     for (const chip of chips) expect(chip).toMatch(/[؀-ۿ]/);
   });

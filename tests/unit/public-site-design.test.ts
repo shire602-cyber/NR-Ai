@@ -168,9 +168,7 @@ describe("D1 public site", () => {
     // Primary CTAs keep their routes.
     const register = container.querySelector('[data-testid="button-hero-start"]');
     expect(register?.getAttribute("href")).toBe("/register?step=account");
-    expect(container.querySelector('[data-testid="button-hero-demo"]')?.getAttribute("href")).toBe(
-      "/en/book-demo"
-    );
+    expect(container.querySelector('[data-testid="button-hero-demo"]')).toBeNull();
     expect(container.textContent).toContain("then submit it in EmaraTax.");
     // Every homepage section is present, under its own stable anchor.
     for (const id of [
