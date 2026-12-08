@@ -4,6 +4,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { loadLocale, useI18n } from "../../client/src/lib/i18n";
 import {
   COMPANY_ID,
+  apiCalls,
   buttonByText,
   click,
   flush,
@@ -13,6 +14,7 @@ import {
   renderPage,
   resetHarness,
   setFixtures,
+  submit,
   unmountPage,
 } from "./helpers/form-harness";
 import "../../client/src/lib/queryClient";
@@ -93,5 +95,66 @@ describe("[T-818] purchase order declutter", () => {
       (o.textContent ?? "").trim()
     );
     expect(options).toEqual(["0%", "5%"]);
+  });
+
+  it("gives billed and cancelled rows no lifecycle menu, only Download PDF", async () => {
+    resetHarness();
+    setFixtures({
+      [`/api/companies/${COMPANY_ID}/purchase-orders`]: [
+        { ...draftPo, id: "po-billed", number: "PO-002", status: "billed" },
+        { ...draftPo, id: "po-cancelled", number: "PO-003", status: "cancelled" },
+      ],
+    });
+    await renderPage(PurchaseOrders);
+    await flushUntil(() => document.querySelectorAll('[data-cell="actions"]').length === 2);
+    for (const cell of document.querySelectorAll<HTMLElement>('[data-cell="actions"]')) {
+      expect(cell.querySelector('[aria-label="Download PDF"]')).toBeTruthy();
+      // The only menu content is the mobile copy of Download PDF, so the trigger is mobile-only.
+      const trigger = cell.querySelector<HTMLElement>('button[aria-haspopup="menu"]');
+      if (trigger) expect(trigger.className).toContain("md:hidden");
+      if (trigger) {
+        await act(async () => {
+          trigger.dispatchEvent(
+            new PointerEvent("pointerdown", { bubbles: true, button: 0, ctrlKey: false })
+          );
+        });
+        await flush();
+        const items = [...document.querySelectorAll('[role="menu"] [role="menuitem"]')];
+        expect(items.map((i) => (i.textContent ?? "").trim())).toEqual(["Download PDF"]);
+        expect(document.querySelectorAll('[role="menu"] [role="separator"]')).toHaveLength(0);
+        await act(async () => {
+          document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+        });
+        await flush();
+      }
+    }
+  });
+
+  it("shows a legacy 10% line as 5% and saves it as 5%", async () => {
+    resetHarness();
+    setFixtures({
+      [`/api/companies/${COMPANY_ID}/purchase-orders`]: [draftPo],
+      "/api/purchase-orders/po-draft": {
+        ...draftPo,
+        vendorTrn: "",
+        notes: "",
+        lines: [{ description: "Legacy", quantity: 2, unitPrice: 50, vatRate: 0.1 }],
+      },
+    });
+    await renderPage(PurchaseOrders);
+    await flushUntil(() => !!document.querySelector('[data-cell="actions"] button'));
+    await click(document.querySelector('[data-cell="actions"] [aria-label="Edit"]'));
+    await flushUntil(() => !!document.querySelector('[data-testid="editor-shell-footer"]'));
+    const combos = [...document.querySelectorAll<HTMLElement>('[role="combobox"]')];
+    expect(combos.some((c) => /^\s*5%\s*$/.test(c.textContent ?? ""))).toBe(true);
+    await submit(
+      [...document.querySelectorAll("button")].find((b) =>
+        /(save|update)/i.test(b.textContent ?? "")
+      ) ?? null
+    );
+    await flushUntil(() => apiCalls("PUT").length > 0);
+    const put = apiCalls("PUT")[0];
+    expect(put.url).toBe("/api/purchase-orders/po-draft");
+    expect((put.body as { lines: Array<{ vatRate: number }> }).lines[0].vatRate).toBe(0.05);
   });
 });

@@ -140,7 +140,6 @@ const PO_COPY = {
     cancelled: "Purchase order cancelled",
     partiallyReceived: "Partially received",
     receiveAll: "Receive outstanding",
-    numberAssigned: "Assigned on save",
   },
   ar: {
     cancel: "إلغاء أمر الشراء",
@@ -149,7 +148,6 @@ const PO_COPY = {
     cancelled: "تم إلغاء أمر الشراء",
     partiallyReceived: "مستلم جزئيًا",
     receiveAll: "استلام الكميات المتبقية",
-    numberAssigned: "يُحدد عند الحفظ",
   },
 } as const;
 
@@ -385,7 +383,14 @@ export default function PurchaseOrders() {
         expectedDeliveryDate: parseCalendarDate(full.expectedDeliveryDate),
         currency: full.currency,
         notes: full.notes || "",
-        lines: full.lines || [{ description: "", quantity: 1, unitPrice: 0, vatRate: 0.05 }],
+        // The server stores any rate above 0 as the 5% standard rate; a legacy 0.1 line would be
+        // rejected on save, so show and save it as 5%.
+        lines: full.lines
+          ? full.lines.map((l: PurchaseOrder["lines"][number]) => ({
+              ...l,
+              vatRate: Number(l.vatRate) > 0 ? 0.05 : 0,
+            }))
+          : [{ description: "", quantity: 1, unitPrice: 0, vatRate: 0.05 }],
       });
       setEditorOpen(true);
     } catch (error: any) {
@@ -1018,78 +1023,85 @@ export default function PurchaseOrders() {
                     maxInline={1}
                     collapseOnMobile
                     menu={
-                      <>
-                        {po.status === "draft" && (
-                          <DropdownMenuItem
-                            onClick={() =>
-                              updateStatusMutation.mutate({ id: po.id, status: "sent" })
-                            }
-                            disabled={!can("documents.write")}
-                          >
-                            <Send aria-hidden />
-                            {t["screens.markSent"]}
-                          </DropdownMenuItem>
-                        )}
-                        {po.status === "sent" && (
-                          <DropdownMenuItem
-                            onClick={() =>
-                              updateStatusMutation.mutate({ id: po.id, status: "approved" })
-                            }
-                            {...gateApproval("documents.approve", po.createdBy)}
-                            disabled={"disabled" in gateApproval("documents.approve", po.createdBy)}
-                            data-testid={`menu-approve-po-${po.id}`}
-                          >
-                            <CheckCircle aria-hidden />
-                            <T k="pages.approve" />
-                          </DropdownMenuItem>
-                        )}
-                        {RECEIVABLE.includes(po.status) && (
-                          <DropdownMenuItem
-                            onClick={() =>
-                              updateStatusMutation.mutate({ id: po.id, status: "received" })
-                            }
-                          >
-                            <PackageCheck aria-hidden />
-                            {pc.receiveAll}
-                          </DropdownMenuItem>
-                        )}
-                        {CONVERTIBLE.includes(po.status) && (
-                          <DropdownMenuItem
-                            onClick={() =>
-                              updateStatusMutation.mutate({ id: po.id, status: "billed" })
-                            }
-                          >
-                            <FileText aria-hidden />
-                            {pc.convert}
-                          </DropdownMenuItem>
-                        )}
-                        {(CANCELLABLE.includes(po.status) || po.status === "draft") && (
-                          <DropdownMenuSeparator />
-                        )}
-                        {CANCELLABLE.includes(po.status) && (
-                          <DropdownMenuItem
-                            onClick={() =>
-                              updateStatusMutation.mutate({ id: po.id, status: "cancelled" })
-                            }
-                          >
-                            <Ban aria-hidden />
-                            {pc.cancel}
-                          </DropdownMenuItem>
-                        )}
-                        {po.status === "draft" && (
-                          <DropdownMenuItem
-                            className="text-destructive focus:text-destructive"
-                            onClick={async () => {
-                              if (await confirm({ description: t["screens.confirmDeletePo"] })) {
-                                deleteMutation.mutate(po.id);
+                      po.status === "draft" ||
+                      po.status === "sent" ||
+                      CONVERTIBLE.includes(po.status) ||
+                      CANCELLABLE.includes(po.status) ? (
+                        <>
+                          {po.status === "draft" && (
+                            <DropdownMenuItem
+                              onClick={() =>
+                                updateStatusMutation.mutate({ id: po.id, status: "sent" })
                               }
-                            }}
-                          >
-                            <Trash2 aria-hidden />
-                            <T k="pages.delete" />
-                          </DropdownMenuItem>
-                        )}
-                      </>
+                              disabled={!can("documents.write")}
+                            >
+                              <Send aria-hidden />
+                              {t["screens.markSent"]}
+                            </DropdownMenuItem>
+                          )}
+                          {po.status === "sent" && (
+                            <DropdownMenuItem
+                              onClick={() =>
+                                updateStatusMutation.mutate({ id: po.id, status: "approved" })
+                              }
+                              {...gateApproval("documents.approve", po.createdBy)}
+                              disabled={
+                                "disabled" in gateApproval("documents.approve", po.createdBy)
+                              }
+                              data-testid={`menu-approve-po-${po.id}`}
+                            >
+                              <CheckCircle aria-hidden />
+                              <T k="pages.approve" />
+                            </DropdownMenuItem>
+                          )}
+                          {RECEIVABLE.includes(po.status) && (
+                            <DropdownMenuItem
+                              onClick={() =>
+                                updateStatusMutation.mutate({ id: po.id, status: "received" })
+                              }
+                            >
+                              <PackageCheck aria-hidden />
+                              {pc.receiveAll}
+                            </DropdownMenuItem>
+                          )}
+                          {CONVERTIBLE.includes(po.status) && (
+                            <DropdownMenuItem
+                              onClick={() =>
+                                updateStatusMutation.mutate({ id: po.id, status: "billed" })
+                              }
+                            >
+                              <FileText aria-hidden />
+                              {pc.convert}
+                            </DropdownMenuItem>
+                          )}
+                          {(CANCELLABLE.includes(po.status) || po.status === "draft") && (
+                            <DropdownMenuSeparator />
+                          )}
+                          {CANCELLABLE.includes(po.status) && (
+                            <DropdownMenuItem
+                              onClick={() =>
+                                updateStatusMutation.mutate({ id: po.id, status: "cancelled" })
+                              }
+                            >
+                              <Ban aria-hidden />
+                              {pc.cancel}
+                            </DropdownMenuItem>
+                          )}
+                          {po.status === "draft" && (
+                            <DropdownMenuItem
+                              className="text-destructive focus:text-destructive"
+                              onClick={async () => {
+                                if (await confirm({ description: t["screens.confirmDeletePo"] })) {
+                                  deleteMutation.mutate(po.id);
+                                }
+                              }}
+                            >
+                              <Trash2 aria-hidden />
+                              <T k="pages.delete" />
+                            </DropdownMenuItem>
+                          )}
+                        </>
+                      ) : undefined
                     }
                   >
                     {po.status === "draft" && (
