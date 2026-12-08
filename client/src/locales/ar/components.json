@@ -282,6 +282,8 @@
   "components.srv.notification.invoicePaid.message": "الفاتورة {number} مسدّدة بالكامل.",
   "components.srv.notification.portalJoined.message": "قبل {email} دعوتك ويمكنه الآن الاطلاع على الفواتير الصادرة باسم {customer}.",
   "components.srv.notification.paymentReceived.title": "تم استلام دفعة[ للفاتورة {number}]",
+  "components.srv.notification.paymentNeedsReview.title": "دفعة إلكترونية قيد المراجعة: الفاتورة {number}",
+  "components.srv.notification.paymentNeedsReview.message": "تم استلام دفعة إلكترونية للفاتورة {number} عبر {provider}، لكن الدفعة المسجلة سابقًا لها كانت قد عُكست، لذلك لم تُرحَّل مرة أخرى. رابط الدفع محجوز للمراجعة.",
   "components.srv.notification.paymentReceived.message": "تم تسجيل دفعة بمبلغ {amount}[ على الفاتورة {number}].",
   "components.srv.notification.billApproved.title": "تم اعتماد فاتورة المورد {label}",
   "components.srv.notification.billApproved.message": "تم اعتماد فاتورة المورد {label} للدفع.",

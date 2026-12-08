@@ -15,7 +15,8 @@ import {
   upcomingDeadlines,
   whatsappDeepLink,
 } from "../../server/services/document-chasing.service";
-import { DOCUMENT_TYPES, COMPLIANCE_EVENT_TYPES } from "@shared/schema";
+import { CHASE_LEVELS, DOCUMENT_TYPES, COMPLIANCE_EVENT_TYPES } from "@shared/schema";
+import type { ChaseLevel } from "@shared/schema";
 
 const NOW = new Date("2026-04-30T12:00:00.000Z");
 function daysFromNow(d: number) {
@@ -133,14 +134,20 @@ describe("document-chasing: chase escalation", () => {
     expect(nextChaseLevel(null, 90)).toBe("final");
   });
 
-  it("escalates by one level on each subsequent send within the same window", () => {
-    expect(nextChaseLevel("friendly", 0)).toBe("follow_up");
-    expect(nextChaseLevel("follow_up", 0)).toBe("urgent");
-    expect(nextChaseLevel("urgent", 0)).toBe("final");
+  it("does not escalate a requirement that is not yet overdue (T-670)", () => {
+    expect(nextChaseLevel("friendly", 0)).toBe("friendly");
+    expect(nextChaseLevel("follow_up", 0)).toBe("friendly");
+    expect(nextChaseLevel("urgent", -5)).toBe("friendly");
+  });
+
+  it("escalates by one level on each subsequent send once overdue", () => {
+    expect(nextChaseLevel("friendly", 1)).toBe("follow_up");
+    expect(nextChaseLevel("follow_up", 1)).toBe("urgent");
+    expect(nextChaseLevel("urgent", 1)).toBe("final");
   });
 
   it('caps at "final" — repeated sends do not climb past it', () => {
-    expect(nextChaseLevel("final", 0)).toBe("final");
+    expect(nextChaseLevel("final", 1)).toBe("final");
     expect(nextChaseLevel("final", 200)).toBe("final");
   });
 
@@ -237,6 +244,71 @@ describe("document-chasing: reminder schedule", () => {
         NOW
       )
     ).toBe(false);
+  });
+});
+
+describe("document-chasing: consecutive-day simulation (T-670)", () => {
+  const DUE = "2026-06-10";
+  const dueMs = Date.parse(`${DUE}T00:00:00.000Z`);
+  const requirement = { dueDate: DUE, status: "requested", receivedAt: null };
+
+  function run() {
+    const fired: Array<{ daysUntilDue: number; level: ChaseLevel }> = [];
+    let last: { sentAt: Date; chaseLevel: ChaseLevel } | null = null;
+    // 40 days before the due date to 70 days after, at 10:00 Dubai each day.
+    for (let offset = 40; offset >= -70; offset--) {
+      const now = new Date(dueMs - offset * 86_400_000 + 6 * 3_600_000);
+      if (!shouldChaseNow(requirement, last, DEFAULT_REMINDER_DAYS, now)) continue;
+      const overdue = offset < 0 ? -offset : 0;
+      const level = nextChaseLevel(last ? last.chaseLevel : null, overdue);
+      fired.push({ daysUntilDue: offset, level });
+      last = { sentAt: now, chaseLevel: level };
+    }
+    return fired;
+  }
+
+  it("fires once per reminder offset before the due date, all friendly", () => {
+    const before = run().filter((f) => f.daysUntilDue >= 0);
+    expect(before.map((f) => f.daysUntilDue)).toEqual([30, 14, 7, 0]);
+    expect(before.every((f) => f.level === "friendly")).toBe(true);
+  });
+
+  it("after the due date only chases when an escalation stage is crossed, never downgrading", () => {
+    const fired = run();
+    const after = fired.filter((f) => f.daysUntilDue < 0);
+    expect(after.map((f) => -f.daysUntilDue)).toEqual([14, 30, 60]);
+    expect(after.map((f) => f.level)).toEqual(["follow_up", "urgent", "final"]);
+    const idx = fired.map((f) => CHASE_LEVELS.indexOf(f.level));
+    for (let i = 1; i < idx.length; i++) expect(idx[i]).toBeGreaterThanOrEqual(idx[i - 1]);
+  });
+
+  it("a chase sent at 21:30Z (already the next Dubai day) is not repeated the next morning", () => {
+    // Due 2026-06-10. Sent 21:30Z on 8 June = 01:30 Dubai on 9 June, one day before due.
+    const last = { sentAt: new Date("2026-06-08T21:30:00.000Z"), chaseLevel: "friendly" as const };
+    const nextMorning = new Date("2026-06-09T06:00:00.000Z"); // 10:00 Dubai, 9 June: same day
+    expect(shouldChaseNow(requirement, last, DEFAULT_REMINDER_DAYS, nextMorning)).toBe(false);
+  });
+
+  it("a chase sent before the 30-day window does not suppress the 30-day reminder", () => {
+    const last = { sentAt: new Date("2026-04-01T06:00:00.000Z"), chaseLevel: "friendly" as const };
+    const day30 = new Date(dueMs - 30 * 86_400_000 + 6 * 3_600_000);
+    expect(shouldChaseNow(requirement, last, DEFAULT_REMINDER_DAYS, day30)).toBe(true);
+  });
+
+  it("a manual chase 20 days before the due date does not suppress the 14-day reminder", () => {
+    const last = {
+      sentAt: new Date(dueMs - 20 * 86_400_000 + 6 * 3_600_000),
+      chaseLevel: "friendly" as const,
+    };
+    const day15 = new Date(dueMs - 15 * 86_400_000 + 6 * 3_600_000);
+    const day14 = new Date(dueMs - 14 * 86_400_000 + 6 * 3_600_000);
+    expect(shouldChaseNow(requirement, last, DEFAULT_REMINDER_DAYS, day15)).toBe(false);
+    expect(shouldChaseNow(requirement, last, DEFAULT_REMINDER_DAYS, day14)).toBe(true);
+  });
+
+  it("never fires on consecutive days", () => {
+    const days = run().map((f) => f.daysUntilDue);
+    for (let i = 1; i < days.length; i++) expect(days[i - 1] - days[i]).toBeGreaterThan(1);
   });
 });
 

@@ -48,6 +48,7 @@ export const NOTIFICATION_EVENT_TYPES = [
   "payroll.approved",
   "compliance.deadline_due",
   "task.due",
+  "payment.needs_review",
 ] as const;
 export type NotificationEventType = (typeof NOTIFICATION_EVENT_TYPES)[number];
 
@@ -91,6 +92,7 @@ const TYPE_RULES: Record<
     notificationType: "deadline",
   },
   "task.due": { category: null, emailByDefault: true, notificationType: "deadline" },
+  "payment.needs_review": { category: null, emailByDefault: true, notificationType: "system" },
 };
 
 export interface Channels {
