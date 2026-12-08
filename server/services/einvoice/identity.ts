@@ -381,7 +381,7 @@ export function approverLinkState(link: EInvoiceApproverLink, now = new Date()):
   return "active";
 }
 
-function scopedApproverState(
+export function scopedApproverState(
   link: EInvoiceApproverLink,
   company: Company | undefined,
   approvals: Set<string>

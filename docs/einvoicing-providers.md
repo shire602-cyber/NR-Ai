@@ -46,6 +46,33 @@ record its own unverified confirmation (`einvoice_appointment_confirmed_at`).
   `client/src/components/einvoice/EInvoicePartnerCard.tsx`, `TaxReadyModal.tsx`,
   `CompanyTaxIdentityCard.tsx`, `client/src/pages/EInvoicingApprove.tsx`, migration 0128.
 
+### Firm appointment tracker (`/firm/einvoicing-appointments`)
+
+NR's clients must appoint an accredited provider on EmaraTax before 31 Mar 2027. The firm screen
+`GET /api/firm/einvoicing/appointments` (page `/firm/einvoicing-appointments`, reached from the
+Practice strip; permission `firm.clients.read`, handle `FIRM_UI_PERMISSIONS.viewEInvoiceAppointments`)
+lists one row per client the caller may see (the client portfolio's scope: firm owners all firm
+clients, staff the ones assigned to them). It is read-only, adds no column and runs a fixed set of
+set-based queries. It returns booleans for the TRN and identity, never a TRN or TIN value.
+
+The stage is the furthest milestone reached (`deriveAppointmentStage`,
+`shared/firm-einvoice-appointments.ts`), checked in this order:
+
+1. `verified`: the chosen partner's legal entity for this company, in the deployment's partner
+   environment, is `active` (the same entity the Settings card verifies against).
+2. `client_confirmed`: the client's own confirmation (`einvoice_appointment_confirmed_at`, valid only
+   with its scope audit row) or an approver link with `completed_at` (the approver ticked Done).
+3. `link_sent`: an approver link is open or expired unused (a revoked link, or one withdrawn when the
+   partner or taxpayer changed, does not count), or the partner holds a reserved/pending entity.
+4. `identity_missing`: nothing sent yet and `missingSellerFields` is not empty (no link can be created
+   without a TIN).
+5. `not_started`: nothing sent yet and the identity is complete.
+
+Activity: sales invoices not draft/void in the last 12 months, vendor bills not draft/rejected/void
+in the last 12 months, and e-invoice documents in the current subscription year (usage counters)
+only when the latest subscription is the e-invoicing package (null otherwise); the internal cap and
+remaining figures are never returned.
+
 ## Provider-neutral layer (keep in either case)
 
 - `server/services/einvoice-provider.ts` (interface: optional `requiresLegalEntity`, `displayName`,

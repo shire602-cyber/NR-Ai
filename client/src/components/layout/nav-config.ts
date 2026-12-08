@@ -302,7 +302,13 @@ export const NRA_GROUP: NavGroup = {
       url: "/firm/command-center",
       icon: Gauge,
       testId: "firmCommandCenter",
-      matches: ["/firm/health", "/firm/value-ops", "/firm/analytics", "/firm/pipeline"],
+      matches: [
+        "/firm/health",
+        "/firm/value-ops",
+        "/firm/analytics",
+        "/firm/pipeline",
+        "/firm/einvoicing-appointments",
+      ],
     },
     { titleKey: "shell.nav.clients", url: "/firm/clients", icon: Users, testId: "clientPortfolio" },
     {
