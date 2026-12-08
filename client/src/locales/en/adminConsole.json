@@ -900,5 +900,6 @@
   "activityLog.entity.report_delivery_run": "Report delivery run",
   "activityLog.action.firm_time_entry_rate": "Time entry billing rate changed",
   "activityLog.action.firm_time_entry_write_off": "Time entry written off",
-  "activityLog.entity.firm_time_entry": "Time entry"
+  "activityLog.entity.firm_time_entry": "Time entry",
+  "activityLog.action.payment_link.review_resolved": "Gateway payment marked reviewed"
 }

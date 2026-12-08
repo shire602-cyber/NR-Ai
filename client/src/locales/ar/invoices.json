@@ -613,5 +613,16 @@
   "invoices.buyerFields.name": "الاسم",
   "invoices.buyerFields.address": "العنوان",
   "invoices.buyerFields.trn": "الرقم الضريبي",
-  "invoices.checks.sellerAddressMissing": "لا يوجد عنوان لشركتك، لذلك لن تُظهر فاتورة PDF عنوان المورّد. أضفه في الملف التعريفي للشركة."
+  "invoices.checks.sellerAddressMissing": "لا يوجد عنوان لشركتك، لذلك لن تُظهر فاتورة PDF عنوان المورّد. أضفه في الملف التعريفي للشركة.",
+  "invoices.paymentsNeedingReview.title": "مدفوعات تحتاج إلى مراجعة",
+  "invoices.paymentsNeedingReview.hint": "تم تحصيل كل من هذه الدفعات عبر بوابة الدفع، وقد استلمت البوابة المبلغ. كان الإيصال قد سُجّل في محاسب ثم عُكس، لذلك لم تُسجَّل الدفعة مرة أخرى. سجّلها من جديد أو أعد المبلغ إلى العميل عبر البوابة، ثم علّمها كمراجَعة.",
+  "invoices.paymentsNeedingReview.provider": "بوابة الدفع:",
+  "invoices.paymentsNeedingReview.amount": "المبلغ الذي أبلغت عنه البوابة:",
+  "invoices.paymentsNeedingReview.reference": "مرجع البوابة:",
+  "invoices.paymentsNeedingReview.markReviewed": "تعليم كمراجَعة",
+  "invoices.paymentsNeedingReview.reviewed": "تم تعليم الدفعة كمراجَعة.",
+  "invoices.paymentsNeedingReview.reviewFailed": "تعذّر تعليم هذه الدفعة كمراجَعة.",
+  "invoices.paymentsNeedingReview.amountLink": "مبلغ رابط الدفع:",
+  "invoices.paymentsNeedingReview.showing": "عرض {shown} من {total}",
+  "invoices.paymentsNeedingReview.loadMore": "عرض المزيد"
 }

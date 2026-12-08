@@ -1316,6 +1316,7 @@
   "serverErrors.STRIPE_EVENT_IN_PROGRESS": "Stripe sent this event again while the first delivery is still being processed. Stripe will retry shortly.",
   "serverErrors.VAT_IMPORT_UNKNOWN_CATEGORY": "Some rows in the workbook have a category that is not recognised, so nothing was imported. Correct the category on those rows and import again.",
   "serverErrors.VAT_IMPORT_UNREADABLE_AMOUNT": "Some rows in the workbook have an amount that could not be read, so nothing was imported. Correct the amount on those rows and import again.",
+  "serverErrors.PAYMENT_EVENT_NOT_FOUND": "This gateway payment was not found, or it has already been reviewed. Refresh the list and try again.",
   "serverErrors.BULK_VALIDATION_ERROR": "The bulk request is not valid. Check the period, the file and the list of clients, then try again.",
   "serverErrors.BULK_COMPANY_FORBIDDEN": "One or more of the selected clients is outside the clients you can act for, so nothing was changed.",
   "serverErrors.INTAKE_MESSAGE_NOT_FOUND": "This forwarded email could not be found. It may have been removed.",
