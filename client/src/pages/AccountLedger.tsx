@@ -70,7 +70,6 @@ import { accountDisplayName } from "@/lib/account-name";
 import { buildAccountLedgerCsv } from "./account-ledger/csv";
 import {
   fetchArabicFontBase64,
-  hasArabic,
   ledgerPdfNeedsArabic,
   renderAccountLedgerPdf,
 } from "./account-ledger/pdf";
@@ -333,22 +332,17 @@ export default function AccountLedger() {
         allEntries: full.allEntries,
         truncated: full.truncated,
       };
-      const periodLabel =
-        dateRange.from && dateRange.to
-          ? formatMessage(t["journal.ledgerPdfPeriodRange"], {
-              from: format(dateRange.from, "MMM dd, yyyy"),
-              to: format(dateRange.to, "MMM dd, yyyy"),
-            })
-          : t["journal.ledgerPdfPeriodAllTime"];
       // Helvetica has no Arabic glyphs: embed Noto Sans Arabic only when some text needs it.
-      const fontBase64 =
-        ledgerPdfNeedsArabic(input, entryText) || hasArabic(periodLabel)
-          ? await fetchArabicFontBase64()
-          : null;
+      const fontBase64 = ledgerPdfNeedsArabic(input, entryText)
+        ? await fetchArabicFontBase64()
+        : null;
       renderAccountLedgerPdf(doc, input, entryText, {
         generatedAt: new Date(),
         fontBase64,
-        periodLabel,
+        periodLabel:
+          dateRange.from && dateRange.to
+            ? `Period: ${format(dateRange.from, "MMM dd, yyyy")} - ${format(dateRange.to, "MMM dd, yyyy")}`
+            : "Period: All time",
       });
 
       doc.save(

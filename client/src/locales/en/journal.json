@@ -534,7 +534,5 @@
   "journal.ledgerReversalFailed": "Reversal failed",
   "journal.ledgerExportComplete": "Export complete",
   "journal.ledgerCsvDownloaded": "CSV file downloaded",
-  "journal.ledgerPdfDownloaded": "PDF file downloaded",
-  "journal.ledgerPdfPeriodRange": "Period: {from} - {to}",
-  "journal.ledgerPdfPeriodAllTime": "Period: All time"
+  "journal.ledgerPdfDownloaded": "PDF file downloaded"
 }
