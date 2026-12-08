@@ -73,9 +73,9 @@ export interface VatSourceDrift {
   reference: string | null;
   vendorName: string | null;
   date: string;
-  /** Input VAT reversed per the VAT engine (vendor_debit_notes.recoverable_vat_amount), AED. */
+  /** Input VAT reversed per the VAT engine (vendor_debit_notes.recoverable_vat_amount), in the company's functional currency. */
   engineInputVat: number;
-  /** Input VAT reversed per the 1050 / input-VAT lines of the note's journal entries, AED. */
+  /** Input VAT reversed per the 1050 / input-VAT lines of the note's journal entries, in the company's functional currency. */
   glInputVat: number;
   /** glInputVat - engineInputVat. */
   difference: number;
@@ -130,9 +130,9 @@ export async function vatDebitNoteDrift(
                 JOIN journal_lines jl ON jl.entry_id = je.id
                 JOIN accounts a ON a.id = jl.account_id
                WHERE je.company_id = n.company_id AND je.status = 'posted'
-                 AND je.reversed_by_entry_id IS NULL
+                 AND je.reversed_by_entry_id IS NULL AND je.entry_kind <> 'reversal'
                  AND je.source IN ('vendor_debit_note', 'vendor_debit_note_vat_fix')
-                 AND je.source_id::text = n.id::text
+                 AND je.source_id = n.id
                  AND (a.code = '1050' OR (a.is_vat_account AND a.vat_type = 'input'))
             ), 0)::bigint AS gl_fils
        FROM vendor_debit_notes n
@@ -341,6 +341,7 @@ export async function controlAccountTies(
   if (grni) out.push(grni);
   out.push(await fixedAssetsTie(companyId, periodEnd, q));
 
+  let vatComputed: VatComputation | null = null;
   try {
     const vatInput = {
       companyId,
@@ -362,7 +363,7 @@ export async function controlAccountTies(
       ledgerNet,
       ledgerNet - unexplained
     );
-    vatTie.sourceDrift = await vatDebitNoteDrift(companyId, periodStart, periodEnd, vat, q);
+    vatComputed = vat;
     out.push(vatTie);
     if (r.unexplainedOutputFils !== 0 && r.unexplainedInputFils !== 0 && unexplained === 0) {
       // Offsetting output and input differences still mean the return does not tie.
@@ -372,6 +373,21 @@ export async function controlAccountTies(
     }
   } catch {
     // No VAT configuration (unregistered company): nothing to tie.
+  }
+  // T-771: informational per-source drift, in its own savepoint with its own catch so a failure
+  // here never drops the vat tie or aborts the caller's transaction.
+  if (vatComputed) {
+    const computed = vatComputed;
+    const vatTie = out.find((t) => t.key === "vat");
+    try {
+      vatTie!.sourceDrift = tx
+        ? await tx.transaction((sp) =>
+            vatDebitNoteDrift(companyId, periodStart, periodEnd, computed, ledgerQueryable(sp))
+          )
+        : await vatDebitNoteDrift(companyId, periodStart, periodEnd, computed, pool);
+    } catch {
+      // Drift is advisory; the tie itself stands without it.
+    }
   }
 
   if (!(await payrollTablesExist(q))) return out;

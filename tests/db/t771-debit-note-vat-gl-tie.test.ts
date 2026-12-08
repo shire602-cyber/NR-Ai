@@ -8,6 +8,7 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { accountByCode, useHarness, type Tenant } from "./harness";
+import { dubaiIso } from "../helpers/dates";
 
 const h = useHarness();
 const FROM = "2026-01-01";
@@ -118,5 +119,60 @@ describe("T-771 debit-note VAT engine vs GL tie", () => {
       await import("../../server/services/control-account-ties.service");
     const vatTie = (await controlAccountTies(t.company.id, FROM, TO)).find((x) => x.key === "vat");
     expect(vatTie?.sourceDrift).toEqual([]);
+  });
+  it("a foreign-currency, partly recoverable note created through the service shows no drift", async () => {
+    const t = await h.createTenant({
+      name: "T771 usd",
+      companyColumns: {
+        trn_vat_number: "100000000000003",
+        emirate: "dubai",
+        vat_filing_frequency: "Quarterly",
+        vat_period_start_month: 1,
+      },
+    });
+    const day = dubaiIso(new Date(Date.now() - 20 * 86_400_000));
+    const url = `/api/companies/${t.company.id}`;
+    const rate = await t.as.post(`${url}/exchange-rates`, {
+      fromCurrency: "USD",
+      rate: 3.6725,
+      effectiveDate: dubaiIso(new Date(Date.now() - 40 * 86_400_000)),
+    });
+    expect(rate.status, rate.text).toBeLessThan(300);
+    const bill = await t.as.post(`${url}/bills`, {
+      vendor_name: "Supplier",
+      bill_number: `B-${Math.random().toString(36).slice(2, 8)}`,
+      bill_date: day,
+      due_date: "2026-12-31",
+      currency: "USD",
+      recoverable_vat_percent: 50,
+      line_items: [{ description: "Supplies", quantity: 1, unit_price: 1000, vat_rate: 5 }],
+    });
+    expect(bill.status, bill.text).toBe(200);
+    expect((await t.as.post(`/api/bills/${bill.body.id}/approve`, {})).status).toBe(200);
+    const note = await t.as.post(`${url}/debit-notes`, {
+      bill_id: bill.body.id,
+      note_date: day,
+      currency: "USD",
+      reason: "Return",
+      lines: [{ description: "Return", amount: 800, vat_rate: 5 }],
+    });
+    expect(note.status, note.text).toBe(201);
+
+    const { controlAccountTies } =
+      await import("../../server/services/control-account-ties.service");
+    const from = dubaiIso(new Date(Date.now() - 30 * 86_400_000));
+    const to = dubaiIso(new Date(Date.now() + 86_400_000));
+    const vatTie = (await controlAccountTies(t.company.id, from, to)).find((x) => x.key === "vat");
+    expect(vatTie).toBeDefined();
+    expect(vatTie!.sourceDrift).toEqual([]);
+    // Not vacuous: the note did reverse input VAT (half of 40 USD at 3.6725 = 73.45).
+    const [gl] = await h.sql<{ c: string }>(
+      `SELECT COALESCE(SUM(jl.credit), 0)::text AS c FROM journal_lines jl
+         JOIN journal_entries je ON je.id = jl.entry_id
+         JOIN accounts a ON a.id = jl.account_id
+        WHERE je.company_id = $1 AND je.source = 'vendor_debit_note' AND a.code = '1050'`,
+      [t.company.id]
+    );
+    expect(Number(gl.c)).toBeCloseTo(73.45, 2);
   });
 });
