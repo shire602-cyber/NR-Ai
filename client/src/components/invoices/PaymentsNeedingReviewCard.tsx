@@ -1,6 +1,9 @@
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link } from "wouter";
 import { Card } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { useToast } from "@/hooks/use-toast";
+import { apiRequest, refreshAfterWrite } from "@/lib/queryClient";
 import { Money } from "@/components/ui/money";
 import { T } from "@/components/layout/T";
 import { useTranslation } from "@/lib/i18n";
@@ -24,7 +27,15 @@ export interface PaymentsNeedingReviewData {
 }
 
 /** Presentational list: nothing renders when there is nothing to review. */
-export function PaymentsNeedingReviewList({ data }: { data: PaymentsNeedingReviewData }) {
+export function PaymentsNeedingReviewList({
+  data,
+  onResolve,
+  resolvingId,
+}: {
+  data: PaymentsNeedingReviewData;
+  onResolve?: (eventId: string) => void;
+  resolvingId?: string | null;
+}) {
   const { t, locale } = useTranslation();
   if (data.total <= 0) return null;
   return (
@@ -53,14 +64,30 @@ export function PaymentsNeedingReviewList({ data }: { data: PaymentsNeedingRevie
             >
               <bdi dir="ltr">{p.invoiceNumber}</bdi>
             </Link>
-            <Money amount={p.amount} currency={p.currency} />
+            <span>
+              <span className="text-muted-foreground">
+                {t["invoices.paymentsNeedingReview.amount"]}{" "}
+              </span>
+              <Money amount={p.amount} currency={p.currency} />
+            </span>
             <span className="text-muted-foreground">
               {t["invoices.paymentsNeedingReview.provider"]} {p.provider}
             </span>
-            <bdi dir="ltr" className="text-muted-foreground">
-              {p.reference}
-            </bdi>
+            <span className="text-muted-foreground">
+              {t["invoices.paymentsNeedingReview.reference"]} <bdi dir="ltr">{p.reference}</bdi>
+            </span>
             <span className="text-muted-foreground">{formatDate(p.receivedAt, locale)}</span>
+            {onResolve && (
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={resolvingId === p.eventId}
+                onClick={() => onResolve(p.eventId)}
+                data-testid={`button-resolve-payment-${p.eventId}`}
+              >
+                <T k="invoices.paymentsNeedingReview.markReviewed" />
+              </Button>
+            )}
           </li>
         ))}
       </ul>
@@ -69,10 +96,35 @@ export function PaymentsNeedingReviewList({ data }: { data: PaymentsNeedingRevie
 }
 
 export function PaymentsNeedingReviewCard({ companyId }: { companyId: string }) {
+  const { t } = useTranslation();
+  const { toast } = useToast();
   const { data } = useQuery<PaymentsNeedingReviewData>({
     queryKey: ["/api/companies", companyId, "payment-links", "needs-review"],
     enabled: !!companyId,
     retry: false,
   });
-  return data ? <PaymentsNeedingReviewList data={data} /> : null;
+  const resolve = useMutation({
+    mutationFn: (eventId: string) =>
+      apiRequest(
+        "POST",
+        `/api/companies/${companyId}/payment-links/needs-review/${encodeURIComponent(eventId)}/resolve`,
+        {}
+      ),
+    onSuccess: () => {
+      refreshAfterWrite(["/api/companies", companyId, "payment-links", "needs-review"]);
+      toast({ title: t["invoices.paymentsNeedingReview.reviewed"] });
+    },
+    onError: () =>
+      toast({
+        title: t["invoices.paymentsNeedingReview.reviewFailed"],
+        variant: "destructive",
+      }),
+  });
+  return data ? (
+    <PaymentsNeedingReviewList
+      data={data}
+      onResolve={(id) => resolve.mutate(id)}
+      resolvingId={resolve.isPending ? resolve.variables : null}
+    />
+  ) : null;
 }

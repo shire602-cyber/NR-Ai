@@ -6,12 +6,14 @@
  *   POST /api/companies/:companyId/invoices/:invoiceId/payment-links   (503 when no gateway)
  *   POST /api/companies/:companyId/payment-links/:linkId/cancel
  *   GET  /api/companies/:companyId/payment-links/needs-review?limit=&offset=   (T-782)
+ *   POST /api/companies/:companyId/payment-links/needs-review/:eventId/resolve  (T-782)
  */
 import type { Express, Request, Response } from "express";
 import { authMiddleware, requireCustomer } from "../middleware/auth";
 import { asyncHandler } from "../middleware/errorHandler";
 import { strictBody } from "../http/strict-body";
 import { parsedBody } from "../http/parsed-body";
+import { z } from "zod";
 import { DomainError } from "../errors";
 import { assertCompanyReachable } from "../middleware/company-reachable";
 import { createPaymentLinkBody, type CreatePaymentLinkBody } from "../../shared/validators/portal";
@@ -20,6 +22,7 @@ import {
   createPaymentLink,
   listPaymentLinks,
   listPaymentsNeedingReview,
+  resolvePaymentNeedingReview,
   paymentsAvailability,
 } from "../services/payments";
 
@@ -32,6 +35,8 @@ async function access(req: Request): Promise<string> {
   await assertCompanyReachable(req.user!, companyId);
   return companyId;
 }
+
+const resolveReviewBody = z.object({ note: z.string().trim().max(500).optional() }).strict();
 
 export function registerPaymentLinkRoutes(app: Express): void {
   app.get(
@@ -70,6 +75,24 @@ export function registerPaymentLinkRoutes(app: Express): void {
           offset: num(req.query.offset),
         })
       );
+    })
+  );
+
+  app.post(
+    "/api/companies/:companyId/payment-links/needs-review/:eventId/resolve",
+    authMiddleware,
+    requireCustomer,
+    strictBody(resolveReviewBody),
+    asyncHandler(async (req: Request, res: Response) => {
+      const companyId = await access(req);
+      const body = parsedBody<z.infer<typeof resolveReviewBody>>(req);
+      await resolvePaymentNeedingReview(
+        companyId,
+        req.params.eventId,
+        (req.user as { id: string }).id,
+        body.note
+      );
+      res.json({ resolved: true });
     })
   );
 

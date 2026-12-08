@@ -17,6 +17,7 @@ import { and, count, desc, eq, gt, inArray } from "drizzle-orm";
 import { db, pool } from "../../db";
 import {
   accounts,
+  activityLogs,
   companies,
   customerContacts,
   invoicePayments,
@@ -338,9 +339,11 @@ export async function listPaymentLinks(companyId: string, invoiceId: string) {
 }
 
 /**
- * T-782: gateway payment events held for review (the payment was reversed or refunded before
- * settlement). The notification is best-effort; this list is the durable signal. Scoped by the
- * owning payment link's company, newest first.
+ * T-782: gateway events held for review. This happens when the receipt for a gateway payment was
+ * recorded in Muhasib, staff then reversed it, and the gateway reported the same payment paid
+ * again. The gateway did capture the money, so the payment must be recorded again or refunded
+ * by hand. The notification is best-effort; this list is the durable signal. Scoped by the
+ * owning payment link's company, newest first. A reviewed event leaves the list.
  */
 export async function listPaymentsNeedingReview(
   companyId: string,
@@ -357,6 +360,7 @@ export async function listPaymentsNeedingReview(
       eventId: paymentGatewayEvents.eventId,
       provider: paymentGatewayEvents.provider,
       receivedAt: paymentGatewayEvents.receivedAt,
+      detail: paymentGatewayEvents.detail,
       invoiceId: paymentLinks.invoiceId,
       invoiceNumber: invoices.number,
       amountFils: paymentLinks.amountFils,
@@ -378,17 +382,76 @@ export async function listPaymentsNeedingReview(
     total: Number(total),
     limit,
     offset,
-    items: rows.map((r) => ({
-      eventId: r.eventId,
-      provider: r.provider,
-      reference: r.eventId,
-      invoiceId: r.invoiceId,
-      invoiceNumber: r.invoiceNumber,
-      amount: Number(fromFils(r.amountFils)),
-      currency: r.currency,
-      receivedAt: r.receivedAt.toISOString(),
-    })),
+    items: rows.map((r) => {
+      // detail holds the gateway payment reference and the captured amount (older rows: none).
+      let d: { reference?: string; amountFils?: number } = {};
+      try {
+        d = r.detail ? JSON.parse(r.detail) : {};
+      } catch {
+        d = {};
+      }
+      return {
+        eventId: r.eventId,
+        provider: r.provider,
+        reference: d.reference ?? `${r.provider}:${r.eventId}`,
+        invoiceId: r.invoiceId,
+        invoiceNumber: r.invoiceNumber,
+        amount: Number(fromFils(typeof d.amountFils === "number" ? d.amountFils : r.amountFils)),
+        currency: r.currency,
+        receivedAt: r.receivedAt.toISOString(),
+      };
+    }),
   };
+}
+
+/**
+ * T-782: mark a held event reviewed so it leaves the list. One transaction: the outcome moves
+ * from needs_review to reviewed (scoped by the payment link's company; another company's event
+ * is a 404) and an activity log row is written.
+ */
+export async function resolvePaymentNeedingReview(
+  companyId: string,
+  eventId: string,
+  userId: string,
+  note?: string
+): Promise<void> {
+  await db.transaction(async (tx) => {
+    const [row] = await tx
+      .select({
+        provider: paymentGatewayEvents.provider,
+        invoiceId: paymentLinks.invoiceId,
+      })
+      .from(paymentGatewayEvents)
+      .innerJoin(paymentLinks, eq(paymentLinks.id, paymentGatewayEvents.paymentLinkId))
+      .where(
+        and(
+          eq(paymentLinks.companyId, companyId),
+          eq(paymentGatewayEvents.eventId, eventId),
+          eq(paymentGatewayEvents.outcome, "needs_review")
+        )
+      );
+    if (!row) throw new DomainError("PAYMENT_EVENT_NOT_FOUND", 404);
+    const done = await tx
+      .update(paymentGatewayEvents)
+      .set({ outcome: "reviewed" })
+      .where(
+        and(
+          eq(paymentGatewayEvents.provider, row.provider),
+          eq(paymentGatewayEvents.eventId, eventId),
+          eq(paymentGatewayEvents.outcome, "needs_review")
+        )
+      )
+      .returning({ eventId: paymentGatewayEvents.eventId });
+    if (!done.length) throw new DomainError("PAYMENT_EVENT_NOT_FOUND", 404);
+    await tx.insert(activityLogs).values({
+      userId,
+      companyId,
+      action: "payment_link.review_resolved",
+      entityType: "invoice",
+      entityId: row.invoiceId,
+      description: `Gateway payment ${eventId} marked reviewed${note ? `: ${note}` : ""}`,
+    });
+  });
 }
 
 export async function cancelPaymentLink(companyId: string, linkId: string): Promise<boolean> {
@@ -552,6 +615,8 @@ export interface WebhookOutcome {
   status: "processed" | "duplicate" | "ignored" | "in_progress" | "needs_review";
   paymentId?: string;
   invoiceStatus?: string;
+  /** Stored in payment_gateway_events.detail (not returned to the webhook caller). */
+  detail?: string;
 }
 
 /**
@@ -621,8 +686,9 @@ export async function handleGatewayWebhook(
       return { status: "ignored" };
     }
     const out = await applyPaidEvent(link, event, adapter, reclaimed);
-    await finish(out.status, link.id);
-    return out;
+    await finish(out.status, link.id, out.detail);
+    const { detail: _detail, ...outcome } = out;
+    return outcome;
   } catch (err) {
     // Let the gateway retry: forget the claim so the next delivery is processed.
     await pool.query(`DELETE FROM payment_gateway_events WHERE provider = $1 AND event_id = $2`, [
@@ -855,7 +921,8 @@ async function applyPaidEvent(
     // 'processing', which blocks a new paid event, and the event outcome says needs_review.
     // Outside the try above: a notify failure must never reach the catch that resets the link.
     await notifyPaymentNeedsReview(link, adapter, reference);
-    return { status: "needs_review" };
+    // The event's own record of what the gateway reported, shown in the review list (T-782).
+    return { status: "needs_review", detail: JSON.stringify({ reference, amountFils }) };
   }
   const result: { payment: { id: string }; invoice: { status: string } } = {
     payment: { id: settled.id },

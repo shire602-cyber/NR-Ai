@@ -615,6 +615,11 @@
   "invoices.buyerFields.trn": "TRN",
   "invoices.checks.sellerAddressMissing": "Your company has no address, so the invoice PDF will show no supplier address. Add it in Company profile.",
   "invoices.paymentsNeedingReview.title": "Payments needing review",
-  "invoices.paymentsNeedingReview.hint": "These online payments were held because the payment was reversed or refunded before it settled. Check each one and record or refund it by hand.",
-  "invoices.paymentsNeedingReview.provider": "Gateway:"
+  "invoices.paymentsNeedingReview.hint": "Each of these was paid at the gateway, and the money was captured. The receipt had already been recorded in Muhasib and then reversed, so the payment was not recorded again. Record it again or refund the customer at the gateway, then mark it reviewed.",
+  "invoices.paymentsNeedingReview.provider": "Gateway:",
+  "invoices.paymentsNeedingReview.amount": "Amount reported by the gateway:",
+  "invoices.paymentsNeedingReview.reference": "Gateway reference:",
+  "invoices.paymentsNeedingReview.markReviewed": "Mark reviewed",
+  "invoices.paymentsNeedingReview.reviewed": "Marked as reviewed.",
+  "invoices.paymentsNeedingReview.reviewFailed": "Could not mark this payment as reviewed."
 }

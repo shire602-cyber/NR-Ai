@@ -37,6 +37,18 @@ describe("PaymentsNeedingReviewList", () => {
     expect(html).toContain("stripe");
   });
 
+  it("shows a mark-reviewed button per row when a handler is given", () => {
+    const html = renderToString(
+      createElement(PaymentsNeedingReviewList, {
+        data: { total: 1, items: [row("evt_a", "INV-0001", 1050)] },
+        onResolve: () => {},
+      })
+    );
+    expect(html).toContain("button-resolve-payment-evt_a");
+    expect(html).toContain("Mark reviewed");
+    expect(html).toContain("Amount reported by the gateway:");
+  });
+
   it("renders nothing when no payment needs review", () => {
     expect(
       renderToString(createElement(PaymentsNeedingReviewList, { data: { total: 0, items: [] } }))
