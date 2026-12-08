@@ -117,8 +117,15 @@ async function deliverInvitation(
     inv.email,
     `You're invited to ${companyName} on Ticked`,
     `You have been invited to join ${companyName} as ${inv.role}.\n\nAccept the invitation: ${inviteUrl}\n\nThis link expires on ${inv.expiresAt.toUTCString()}.`,
-    // The link is a live credential: the outbox keeps no body once the message is sent.
-    { sensitive: true }
+    {
+      // The link is a live credential: the outbox keeps no body once the message is sent.
+      sensitive: true,
+      companyId: inv.companyId,
+      category: "team_invite",
+      fromName: companyName,
+      relatedEntityType: "company_invitation",
+      relatedEntityId: inv.id,
+    }
   ).catch((err: Error) => ({ sent: false, error: err.message }));
   if (result.sent) return { delivery: "email" };
   log.warn({ invitationId: inv.id }, "Invitation email failed; returning link to inviter");

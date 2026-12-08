@@ -30,11 +30,18 @@ describe("UAE e-invoice preflight", () => {
       );
       if (buyerType === "consumer") {
         expect(checked).toMatchObject({ applicable: false, issues: [] });
-      } else {
+      } else if (buyerType === null) {
+        // Unknown buyer type: may be a walk-in consumer, so the placeholder is never applied.
         expect(checked.applicable).toBe(true);
         expect(checked.issues).toContainEqual(
           expect.objectContaining({ code: "EINVOICE_BUYER_ENDPOINT_MISSING" })
         );
+      } else {
+        // T-717: an explicit business or government buyer in the UAE with no TRN is sent with
+        // the official 9900000098 address.
+        expect(checked.applicable).toBe(true);
+        expect(checked.issues.map((i) => i.code)).not.toContain("EINVOICE_BUYER_ENDPOINT_MISSING");
+        expect(checked.built?.xml).toContain('schemeID="0235">9900000098</cbc:EndpointID>');
       }
     }
   );

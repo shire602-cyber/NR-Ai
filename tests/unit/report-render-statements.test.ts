@@ -194,6 +194,13 @@ vi.mock("../../server/reporting", async (importOriginal) => {
   };
 });
 
+// T-738: the CT estimate comes from the shared ledger preview, which reads the database (the DB
+// suite checks its figures against posted books). Here it is a fixed result so the layout logic
+// (AED estimate row, USD-base note) runs without one; it is never called for a non-AED company.
+vi.mock("../../server/services/corporate-tax/ledger-preview", () => ({
+  ctLedgerPreview: vi.fn(async () => ({ liability: { taxPayable: 42.5 } })),
+}));
+
 vi.mock("../../server/tax/vat-engine", () => ({
   computeVat201: vi.fn(async () => {
     if (state.vatThrows) throw new Error("no VAT setup");

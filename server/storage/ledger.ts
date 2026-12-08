@@ -19,6 +19,8 @@ import type { BankCashCandidateEntry } from "./types";
 import { createJournalEntryCompat } from "../ledger/legacy";
 import { previewEntryNumber } from "../ledger/numbering";
 import { ReportDeliveryStorage } from "./report-delivery";
+import { accountTotals, naturalBalance } from "../reporting/ledger-query";
+import { uaeToday } from "../reporting/dates";
 import { accountLedger, type AccountLedgerOptions } from "../reporting/account-ledger";
 
 /**
@@ -151,51 +153,37 @@ export class LedgerStorage extends ReportDeliveryStorage {
     return lines.length > 0;
   }
 
-  async getAccountsWithBalances(companyId: string, dateRange?: { start: Date; end: Date }) {
-    const accountsList = await db.select().from(accounts).where(eq(accounts.companyId, companyId));
-
-    const results = await Promise.all(
-      accountsList.map(async (account) => {
-        let lines = await db
-          .select({
-            debit: journalLines.debit,
-            credit: journalLines.credit,
-            date: journalEntries.date,
-            status: journalEntries.status,
-          })
-          .from(journalLines)
-          .innerJoin(journalEntries, eq(journalLines.entryId, journalEntries.id))
-          .where(eq(journalLines.accountId, account.id));
-
-        if (dateRange) {
-          lines = lines.filter((line) => {
-            const lineDate = new Date(line.date);
-            return lineDate >= dateRange.start && lineDate <= dateRange.end;
-          });
-        }
-
-        const postedLines = lines.filter((l) => l.status === "posted");
-
-        const debitTotal = postedLines.reduce((sum, l) => sum + (l.debit || 0), 0);
-        const creditTotal = postedLines.reduce((sum, l) => sum + (l.credit || 0), 0);
-
-        let balance = 0;
-        if (["asset", "expense"].includes(account.type)) {
-          balance = debitTotal - creditTotal;
-        } else {
-          balance = creditTotal - debitTotal;
-        }
-
-        return {
-          account,
-          balance,
-          debitTotal,
-          creditTotal,
-        };
-      })
-    );
-
-    return results;
+  /**
+   * T-567 / T-600: grouped SQL aggregates through the reporting kernel (posted entries, UAE-date
+   * bounds, closing entries excluded). Aligned with `trialBalance` (server/reporting/statements.ts):
+   * asset / liability / equity accounts carry their CUMULATIVE totals through `to` (`from` is
+   * ignored for them, so an opening balance before `from` still shows); income / expense accounts
+   * carry the [from, to] activity only. `to` defaults to today's UAE date, so post-dated entries
+   * never count. balance, debitTotal and creditTotal all come from the same totals map for the
+   * account's type. Amounts stay in dirhams for the existing response shape.
+   */
+  async getAccountsWithBalances(
+    companyId: string,
+    dateRange?: { from: string | null; to: string | null }
+  ) {
+    const to = dateRange?.to ?? uaeToday();
+    const from = dateRange?.from ?? null;
+    const [accountsList, cumulative, period] = await Promise.all([
+      db.select().from(accounts).where(eq(accounts.companyId, companyId)),
+      accountTotals(companyId, { to }),
+      from ? accountTotals(companyId, { from, to }) : Promise.resolve(null),
+    ]);
+    return accountsList.map((account) => {
+      const isBs =
+        account.type === "asset" || account.type === "liability" || account.type === "equity";
+      const t = (isBs ? cumulative : (period ?? cumulative)).get(account.id);
+      return {
+        account,
+        balance: naturalBalance(account.type, t) / 100,
+        debitTotal: (t?.debit ?? 0) / 100,
+        creditTotal: (t?.credit ?? 0) / 100,
+      };
+    });
   }
 
   /**

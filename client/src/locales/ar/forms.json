@@ -458,6 +458,7 @@
   "forms.serverErrors.WRITE_OFF_EXCEEDS_BALANCE": "مبلغ الشطب أكبر من الرصيد المفتوح.",
   "forms.serverErrors.PAYMENT_ACCOUNT_NOT_FOUND": "اختر الحساب البنكي أو النقدي الذي استلم الدفعة.",
   "forms.serverErrors.PAYMENT_ACCOUNT_NOT_CASH_OR_BANK": "يمكن إيداع الدفعات في حساب نقدي أو بنكي فقط.",
+  "forms.serverErrors.INVALID_PAYMENT_NOTES": "لا يمكن أن تبدأ ملاحظات الدفعة بـ idempotency-key: لأن هذه البادئة محجوزة.",
   "forms.serverErrors.PAYMENT_METHOD_RESERVED": "طريقة الدفع هذه يحددها النظام. اختر طريقة أخرى.",
   "forms.serverErrors.REINSTATE_BEFORE_WRITE_OFF": "لا يمكن إعادة إثبات الدين المشطوب بتاريخ يسبق تاريخ شطبه.",
   "forms.serverErrors.REINSTATEMENT_NOT_REVERSIBLE": "لا يمكن عكس إعادة الإثبات. اشطب الفاتورة مرة أخرى بدلًا من ذلك.",

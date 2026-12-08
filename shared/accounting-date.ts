@@ -67,3 +67,19 @@ export function toAccountingDate(
 export function todayDubai(timeZone: string = DEFAULT_ACCOUNTING_TIME_ZONE): string {
   return toAccountingDate(new Date(), timeZone)!.businessDate;
 }
+
+/**
+ * True only for a real calendar date written YYYY-MM-DD (rejects 2024-13-45 and 2024-02-30,
+ * which `new Date` would turn into Invalid Date or roll over into the next month).
+ */
+export function isRealIsoDate(value: unknown): value is string {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const [y, m, d] = value.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+}
+
+/** A valid YYYY-MM-DD string, or today (Dubai) when the input is not a real calendar date. */
+export function validIsoDateOrToday(value: unknown): string {
+  return isRealIsoDate(value) ? value : todayDubai();
+}

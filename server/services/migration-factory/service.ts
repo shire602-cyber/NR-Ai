@@ -175,17 +175,24 @@ export async function refreshBatch(
 }
 
 /** Persist totals and discrepancies and move the status the way the rows now allow. */
-async function settle(batch: MigrationBatch, state: BatchState, status?: MigrationBatchStatus) {
+export async function settle(
+  batch: MigrationBatch,
+  state: BatchState,
+  status?: MigrationBatchStatus
+) {
   const required = scopeRequired(batch.scope as MigrationScope);
   const haveRequired = required.every((t) => state.present.has(t));
   let next = status ?? (batch.status as MigrationBatchStatus);
   if (next === "validated" && (!haveRequired || state.unresolved > 0)) next = "mapping";
-  const updated = await storage.updateMigrationBatchIf(batch.companyId, batch.id, null, {
+  // Compare-and-set: only an editable batch may be settled; a concurrent writer that moved it on
+  // (approve, post, reverse) must not have its status overwritten.
+  const updated = await storage.updateMigrationBatchIf(batch.companyId, batch.id, EDITABLE, {
     computedTotals: state.totals as unknown as Record<string, unknown>,
     discrepancies: state.discrepancies as unknown as Record<string, unknown>[],
     status: next,
   });
-  return updated ?? batch;
+  if (!updated) throw new DomainError("BATCH_STATE_CHANGED", 409);
+  return updated;
 }
 
 const scopeRequired = (scope: MigrationScope): readonly MigrationFileType[] =>
@@ -511,12 +518,14 @@ export async function previewFile(input: {
 }
 
 async function resetDraftFields(batch: MigrationBatch, status: MigrationBatchStatus) {
-  return storage.updateMigrationBatchIf(batch.companyId, batch.id, null, {
+  const updated = await storage.updateMigrationBatchIf(batch.companyId, batch.id, EDITABLE, {
     status,
     draftPlan: null,
     draftedAt: null,
     draftedBy: null,
   });
+  if (!updated) throw new DomainError("BATCH_STATE_CHANGED", 409);
+  return updated;
 }
 
 export async function uploadFile(input: {
@@ -590,7 +599,7 @@ export async function uploadFile(input: {
       createdBy: input.userId,
     });
   }
-  const moved = (await resetDraftFields(batch, "mapping")) ?? batch;
+  const moved = await resetDraftFields(batch, "mapping");
   const state = await refreshBatch(moved);
   await settle(moved, state, "mapping");
   log.info(
@@ -645,8 +654,7 @@ export async function resolveRow(input: {
     resolution,
     status: input.action === "exclude" ? "excluded" : "valid",
   });
-  const moved =
-    batch.status === "draft" ? ((await resetDraftFields(batch, "mapping")) ?? batch) : batch;
+  const moved = batch.status === "draft" ? await resetDraftFields(batch, "mapping") : batch;
   const state = await refreshBatch(moved);
   await settle(moved, state);
   await recordAudit({
@@ -679,8 +687,7 @@ export async function reinstateRow(input: {
     resolution: null,
     status: "valid",
   });
-  const moved =
-    batch.status === "draft" ? ((await resetDraftFields(batch, "mapping")) ?? batch) : batch;
+  const moved = batch.status === "draft" ? await resetDraftFields(batch, "mapping") : batch;
   const state = await refreshBatch(moved);
   await settle(moved, state);
   return batchView(input.companyId, batch.id);

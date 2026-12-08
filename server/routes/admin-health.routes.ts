@@ -13,7 +13,8 @@ import { storage } from "../storage";
 import { authMiddleware, adminMiddleware, optionalAuthUser } from "../middleware/auth";
 import { asyncHandler } from "../middleware/errorHandler";
 import { createLogger } from "../config/logger";
-import { getPoolStats, pingDb, pool } from "../db";
+import { db, getPoolStats, pingDb, pool } from "../db";
+import { max } from "drizzle-orm";
 import { activeProviderName } from "../outbox/providers";
 import { tokenEncryptionKeyConfigured } from "../services/secret-vault";
 import { countJobFailuresLast24h } from "../platform/job-registry";
@@ -27,7 +28,13 @@ import { buildLimiter } from "../middleware/rateLimit";
 import { recordAudit } from "../services/audit.service";
 import { strictBody } from "../http/strict-body";
 import { parsedBody } from "../http/parsed-body";
-import { opsTestEventBody, type OpsTestEventBody } from "../../shared/validators/admin";
+import {
+  emailTestSendBody,
+  opsTestEventBody,
+  type EmailTestSendBody,
+  type OpsTestEventBody,
+} from "../../shared/validators/admin";
+import { enqueueEmail } from "../outbox/outbox";
 import { ssoStatus } from "./auth.routes";
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "../../shared/schema";
@@ -164,10 +171,17 @@ export function registerAdminHealthRoutes(app: Express): void {
     asyncHandler(async (req: Request, res: Response) => {
       const companies = await storage.getAllCompanies();
 
+      // Latest invoice created_at per company, aggregated in SQL (never load every invoice).
+      const lastInvoiceRows = await db
+        .select({ companyId: schema.invoices.companyId, last: max(schema.invoices.createdAt) })
+        .from(schema.invoices)
+        .groupBy(schema.invoices.companyId);
+      const lastInvoiceAt = new Map<string, Date>();
+      for (const r of lastInvoiceRows) if (r.last) lastInvoiceAt.set(r.companyId, new Date(r.last));
+
       const healthData = await Promise.all(
         companies.map(async (company) => {
           try {
-            const invoices = await storage.getInvoicesByCompanyId(company.id);
             const complianceTasksList = await storage.getComplianceTasks(company.id);
 
             // Overdue invoices: Dubai due day before Dubai today with an open balance, by the
@@ -205,9 +219,8 @@ export function registerAdminHealthRoutes(app: Express): void {
 
             // Find last activity (most recent invoice or task update)
             const allDates: Date[] = [];
-            invoices.forEach((inv) => {
-              if (inv.createdAt) allDates.push(new Date(inv.createdAt));
-            });
+            const lastInvoice = lastInvoiceAt.get(company.id);
+            if (lastInvoice) allDates.push(lastInvoice);
             complianceTasksList.forEach((task) => {
               if (task.createdAt) allDates.push(new Date(task.createdAt));
             });
@@ -372,6 +385,41 @@ export function registerAdminHealthRoutes(app: Express): void {
     "/admin/auth/sso-status",
     asyncHandler(async (_req: Request, res: Response) => {
       res.json(ssoStatus());
+    })
+  );
+
+  // =========================================
+  // POST /api/admin/email/test-send (T-542)
+  // One fixed plain message through the durable outbox, so a platform admin can prove the email
+  // provider works without abusing forgot-password. 5 per hour per admin. The address and any
+  // provider response text are never logged or audited.
+  // =========================================
+  router.post(
+    "/admin/email/test-send",
+    strictBody(emailTestSendBody),
+    buildLimiter("admin-email-test-send", {
+      windowMs: 60 * 60 * 1000,
+      max: 5,
+      message: "Too many test emails; try again later",
+    }),
+    asyncHandler(async (req: Request, res: Response) => {
+      const { to } = parsedBody<EmailTestSendBody>(req);
+      const text = "This is a test message from Ticked. Email delivery is working.";
+      const row = await enqueueEmail({
+        to,
+        subject: "Ticked email test",
+        html: `<p>${text}</p>`,
+        text,
+        category: "admin_test",
+      });
+      await recordAudit({
+        userId: req.user!.id,
+        action: "email.test_send",
+        entityType: "email_outbox",
+        entityId: row.id,
+        req,
+      });
+      res.json({ outboxId: row.id, provider: activeProviderName() ?? "none" });
     })
   );
 

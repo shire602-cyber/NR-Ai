@@ -101,12 +101,14 @@ export async function confirmEnrollment(userId: string, code: string): Promise<C
   if (!pending) return { ok: false, code: "MFA_NOT_PENDING" };
   const step = matchTotp(pending, code);
   if (step === null) return { ok: false, code: "MFA_CODE_INVALID" };
-  await sql(
+  const updated = await sql<{ id: string }>(
     `UPDATE users SET mfa_enabled = true, mfa_secret_enc = mfa_pending_secret_enc,
             mfa_pending_secret_enc = NULL, mfa_enrolled_at = now(), mfa_last_used_step = $2
-      WHERE id = $1`,
+      WHERE id = $1 AND mfa_enabled = false AND mfa_pending_secret_enc IS NOT NULL
+      RETURNING id`,
     [userId, step]
   );
+  if (updated.rows.length === 0) return { ok: false, code: "MFA_NOT_PENDING" };
   const recoveryCodes = await regenerateRecoveryCodes(userId);
   return { ok: true, recoveryCodes };
 }

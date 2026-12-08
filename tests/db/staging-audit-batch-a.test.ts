@@ -29,9 +29,10 @@ it("keeps expired trial data and billing recovery readable while blocking change
   for (const write of [
     await t.as.post(`${base}/invoices`, body),
     await t.as.delete(`/api/invoices/${draft.body.id}`),
-    await t.as.get(
-      `/api/vat/autopilot/calculate/${t.company.id}?periodStart=2026-07-01&periodEnd=2026-09-30`
-    ),
+    await t.as.post(`/api/vat/autopilot/calculate/${t.company.id}`, {
+      periodStart: "2026-07-01",
+      periodEnd: "2026-09-30",
+    }),
   ]) {
     expect(write.status, write.text).toBe(402);
     expect(write.body.code).toBe("PLAN_REQUIRED");

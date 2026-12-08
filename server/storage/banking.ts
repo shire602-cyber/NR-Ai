@@ -94,6 +94,24 @@ export class BankingStorage extends IntegrationStorage {
       .orderBy(desc(bankTransactions.transactionDate));
   }
 
+  /**
+   * Bank lines still in play: not deleted and not excluded by the user. For
+   * evidence-completeness, where an excluded line carries no document obligation.
+   */
+  async getIncludedBankTransactionsByCompanyId(companyId: string): Promise<BankTransaction[]> {
+    return await db
+      .select()
+      .from(bankTransactions)
+      .where(
+        and(
+          eq(bankTransactions.companyId, companyId),
+          isNull(bankTransactions.deletedAt),
+          isNull(bankTransactions.excludedAt)
+        )
+      )
+      .orderBy(desc(bankTransactions.transactionDate));
+  }
+
   async getUnreconciledBankTransactions(companyId: string): Promise<BankTransaction[]> {
     return await db
       .select()

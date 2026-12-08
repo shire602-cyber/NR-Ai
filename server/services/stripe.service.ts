@@ -166,7 +166,7 @@ async function reserveCheckout(
   subscription: Subscription,
   customerId: string,
   legacySessionCutoff: number
-): Promise<number | null> {
+): Promise<{ expiresAt: number; previous: Date | null } | null> {
   const previous = company.stripeFirstCheckoutExpiresAt ?? null;
 
   // Check Stripe even if creation lost its response or the completion webhook is delayed.
@@ -214,7 +214,44 @@ async function reserveCheckout(
     [company.id, new Date(expiresAt * 1000), previous, subscription.stripeCheckoutCompleted]
   );
   if (!result.rowCount) throw checkoutInProgress();
-  return expiresAt;
+  return { expiresAt, previous };
+}
+
+const DEFINITE_STRIPE_REJECTIONS = new Set([
+  "StripeInvalidRequestError",
+  "StripeAuthenticationError",
+  "StripePermissionError",
+  "StripeRateLimitError",
+  "StripeIdempotencyError",
+]);
+
+/** True only for Stripe 4xx rejections, where no checkout session was created. */
+function isDefiniteStripeRejection(err: unknown): boolean {
+  const type = (err as { type?: unknown } | null)?.type;
+  return typeof type === "string" && DEFINITE_STRIPE_REJECTIONS.has(type);
+}
+
+/**
+ * Puts the reservation back to its previous value, only if it is still the one this call set (a
+ * newer reservation is never cleared). Best effort: the original error is what the caller sees.
+ */
+async function releaseCheckoutReservation(
+  companyId: string,
+  reservedExpiry: number,
+  previous: Date | null
+): Promise<void> {
+  try {
+    await pq(
+      `UPDATE companies SET stripe_first_checkout_expires_at = $3
+        WHERE id = $1 AND stripe_first_checkout_expires_at = $2`,
+      [companyId, new Date(reservedExpiry * 1000), previous]
+    );
+  } catch (releaseErr) {
+    log.warn(
+      { companyId, err: errorMessage(releaseErr) },
+      "Could not release checkout reservation after a failed session create"
+    );
+  }
 }
 
 export async function createCheckoutSession(
@@ -258,52 +295,68 @@ export async function createCheckoutSession(
 
   // A first paid invoice can earn a referral discount even after the product trial ends.
   const firstSubscription = !subscription.stripeCheckoutCompleted && subscription.planId === "free";
-  const checkoutExpiry = await reserveCheckout(
+  const reserved = await reserveCheckout(
     stripeClient,
     company,
     subscription,
     customerId,
     legacySessionCutoff
   );
-  if (checkoutExpiry === null) return successUrl;
-  const quantity = perSeat() ? await billableSeats(companyId) : 1;
-  // Referee reward: a percent-off coupon applied to the first paid invoice.
-  const coupon = firstSubscription ? await refereeCouponFor(companyId) : null;
-  const vatTaxRate = process.env.STRIPE_TAX_RATE_VAT;
+  if (reserved === null) return successUrl;
+  const { expiresAt: checkoutExpiry, previous: previousReservation } = reserved;
+  let createAttempted = false;
+  try {
+    const quantity = perSeat() ? await billableSeats(companyId) : 1;
+    // Referee reward: a percent-off coupon applied to the first paid invoice.
+    const coupon = firstSubscription ? await refereeCouponFor(companyId) : null;
+    const vatTaxRate = process.env.STRIPE_TAX_RATE_VAT;
 
-  const trialEnd =
-    firstSubscription && subscription.trialEndsAt
-      ? Math.floor(subscription.trialEndsAt.getTime() / 1000)
-      : 0;
-  const hasRemainingTrial = trialEnd >= Math.ceil(Date.now() / 1000) + CHECKOUT_MIN_TRIAL_SECONDS;
+    const trialEnd =
+      firstSubscription && subscription.trialEndsAt
+        ? Math.floor(subscription.trialEndsAt.getTime() / 1000)
+        : 0;
+    const hasRemainingTrial = trialEnd >= Math.ceil(Date.now() / 1000) + CHECKOUT_MIN_TRIAL_SECONDS;
 
-  const session = await stripeClient.checkout.sessions.create(
-    {
-      customer: customerId,
-      mode: "subscription",
-      line_items: [
-        { price: priceId, quantity, ...(vatTaxRate ? { tax_rates: [vatTaxRate] } : {}) },
-      ],
-      success_url: successUrl,
-      cancel_url: cancelUrl,
-      metadata: {
-        companyId,
-        planId,
-        billingCycle,
-        firstCheckoutExpiry: String(checkoutExpiry),
+    createAttempted = true;
+    const session = await stripeClient.checkout.sessions.create(
+      {
+        customer: customerId,
+        mode: "subscription",
+        line_items: [
+          { price: priceId, quantity, ...(vatTaxRate ? { tax_rates: [vatTaxRate] } : {}) },
+        ],
+        success_url: successUrl,
+        cancel_url: cancelUrl,
+        metadata: {
+          companyId,
+          planId,
+          billingCycle,
+          firstCheckoutExpiry: String(checkoutExpiry),
+        },
+        expires_at: checkoutExpiry,
+        ...(coupon ? { discounts: [{ coupon }] } : {}),
+        ...(process.env.STRIPE_AUTOMATIC_TAX === "true"
+          ? { automatic_tax: { enabled: true } }
+          : {}),
+        subscription_data: {
+          metadata: { companyId, planId, billingCycle },
+          ...(hasRemainingTrial ? { trial_end: trialEnd } : {}),
+        },
       },
-      expires_at: checkoutExpiry,
-      ...(coupon ? { discounts: [{ coupon }] } : {}),
-      ...(process.env.STRIPE_AUTOMATIC_TAX === "true" ? { automatic_tax: { enabled: true } } : {}),
-      subscription_data: {
-        metadata: { companyId, planId, billingCycle },
-        ...(hasRemainingTrial ? { trial_end: trialEnd } : {}),
-      },
-    },
-    { idempotencyKey: `checkout-session:${companyId}:${checkoutExpiry}` }
-  );
+      { idempotencyKey: `checkout-session:${companyId}:${checkoutExpiry}` }
+    );
 
-  return session.url;
+    return session.url;
+  } catch (err) {
+    // The reservation was committed before Stripe was called. Give it back only when no session
+    // can exist: the create call was never made, or Stripe definitively rejected it. After an
+    // ambiguous failure (connection error, timeout, 5xx) the session may exist or still be
+    // created, and the reservation is the only guard against a second checkout.
+    if (!createAttempted || isDefiniteStripeRejection(err)) {
+      await releaseCheckoutReservation(companyId, checkoutExpiry, previousReservation);
+    }
+    throw err;
+  }
 }
 
 /**
@@ -372,21 +425,43 @@ export async function createPortalSession(
   return session.url;
 }
 
+/** A 'processing' claim older than this is taken over by the next redelivery (T-653). */
+export const STRIPE_EVENT_LEASE_MS = 5 * 60 * 1000;
+
+/**
+ * Idempotency with a lease (T-653). The event is claimed as 'processing' with a lease timestamp and
+ * marked 'processed' only after dispatch succeeds, so a process killed mid-dispatch no longer turns
+ * Stripe's redelivery into a skipped duplicate:
+ *  - processed: skipped with a 2xx (the work is done).
+ *  - fresh 'processing' claim: 409 EVENT_IN_PROGRESS. A 2xx would make Stripe stop retrying, and if
+ *    the holder then died the event would be lost; a 409 makes Stripe retry after the lease expires.
+ *  - stale 'processing' claim: taken over with a compare-and-set on the exact old lease token.
+ *  - dispatch error: the claim is released (lease holder only) and the error rethrown (5xx), so
+ *    Stripe's retry is processed.
+ * A time lease alone is not exactly-once, so a takeover can dispatch a handler twice. Audit:
+ * invoice.paid (billing documents ON CONFLICT, referral credits claimed by unique key, growth
+ * event keyed on the invoice), charge.refunded (growth event keyed on the payment), and the
+ * checkout/subscription handlers (state set from Stripe objects, entity-lost keyed on the
+ * subscription) are idempotent. invoice.payment_failed is idempotent per Stripe invoice attempt too
+ * (T-737: dunning_stage = LEAST(GREATEST(dunning_stage, attempt_count), 3); the email is deduped).
+ */
 export async function handleWebhookEvent(event: Stripe.Event): Promise<void> {
-  // Idempotency: claim the event id atomically. A failed handler releases the claim and
-  // rethrows (the route answers 5xx), so Stripe's retry is processed instead of being
-  // skipped as a duplicate of a delivery that never took effect.
-  const claimed = await storage.createStripeEvent(event.id, event.type);
-  if (!claimed) {
+  const claim = await storage.claimStripeEvent(event.id, event.type, STRIPE_EVENT_LEASE_MS);
+  if (claim.outcome === "processed") {
     log.info({ eventId: event.id }, "Duplicate Stripe event, skipping");
     return;
   }
+  if (claim.outcome === "busy") {
+    log.info({ eventId: event.id }, "Stripe event is being processed, asking Stripe to retry");
+    throw new DomainError("STRIPE_EVENT_IN_PROGRESS", 409);
+  }
+  const lease = claim.lease;
 
   try {
     await dispatchWebhookEvent(event);
   } catch (err) {
     await storage
-      .releaseStripeEvent(event.id)
+      .releaseStripeEvent(event.id, lease)
       .catch((releaseErr: unknown) =>
         log.error(
           { eventId: event.id, err: errorMessage(releaseErr) },
@@ -394,6 +469,10 @@ export async function handleWebhookEvent(event: Stripe.Event): Promise<void> {
         )
       );
     throw err;
+  }
+  const completed = await storage.completeStripeEvent(event.id, lease);
+  if (!completed) {
+    log.warn({ eventId: event.id }, "Stripe event lease was taken over before completion");
   }
 }
 
@@ -944,10 +1023,11 @@ export async function recordPaymentFailure(invoice: {
   const sub = await companyByStripeCustomer(invoice.customer);
   if (!sub) return null;
   const { rows } = await pq<{ dunning_stage: number }>(
-    `UPDATE subscriptions SET status = 'past_due', dunning_stage = LEAST(dunning_stage + 1, 3),
+    `UPDATE subscriptions SET status = 'past_due',
+            dunning_stage = LEAST(GREATEST(dunning_stage, $2::int), 3),
             last_payment_failed_at = now(), updated_at = now()
       WHERE company_id = $1 RETURNING dunning_stage`,
-    [sub.company_id]
+    [sub.company_id, Math.max(1, invoice.attemptCount ?? 1)]
   );
   const stage = rows[0]?.dunning_stage ?? 1;
   const { rows: to } = await pq<{ email: string | null }>(
@@ -1097,48 +1177,82 @@ export async function recordReferralConversion(
         WHERE cu.user_id = $1 AND cu.role = 'owner' ORDER BY s.stripe_customer_id NULLS LAST LIMIT 1`,
       [referral.referrer_id]
     );
-    let status = "ledgered";
-    let stripeRef: string | null = null;
     const customer = refCo[0]?.stripe_customer_id;
-    if (stripeClient && customer) {
-      try {
-        const txn = await stripeClient.customers.createBalanceTransaction(customer, {
-          amount: -referrerFils,
-          currency: "aed",
-          description: `Referral reward (${referral.id})`,
-        });
-        status = "applied_stripe";
-        stripeRef = txn.id;
-      } catch (err) {
-        log.warn({ err, referralId: referral.id }, "Stripe credit failed; reward ledgered");
-      }
-    }
+    // Claim the row first as `ledgered` (the existing pending state; no new column or migration).
+    // Only the call that actually inserted it may apply the Stripe credit, so a webhook retry or a
+    // concurrent duplicate finds the claim and never touches Stripe a second time.
     const res = await pq(
       `INSERT INTO billing_credits (company_id, user_id, referral_id, beneficiary, kind, amount_fils,
           status, stripe_ref, note, applied_at)
-       VALUES ($1, $2, $3, 'referrer', 'credit', $4, $5, $6, $7, $8)
+       VALUES ($1, $2, $3, 'referrer', 'credit', $4, 'ledgered', NULL, $5, NULL)
        ON CONFLICT (referral_id, beneficiary) WHERE referral_id IS NOT NULL DO NOTHING`,
       [
         refCo[0]?.company_id ?? null,
         referral.referrer_id,
         referral.id,
         referrerFils,
-        status,
-        stripeRef,
         "Referral reward: a customer you referred started a paid plan",
-        status === "applied_stripe" ? new Date() : null,
       ]
     );
+    if (res.rowCount === 0) {
+      // Already claimed by an earlier attempt. Never retry Stripe here; flag a stuck claim.
+      const { rows: existing } = await pq<{ status: string; stripe_ref: string | null }>(
+        `SELECT status, stripe_ref FROM billing_credits
+          WHERE referral_id = $1 AND beneficiary = 'referrer'`,
+        [referral.id]
+      );
+      if (existing[0]?.status === "ledgered" && !existing[0].stripe_ref) {
+        log.warn(
+          { referralId: referral.id },
+          "Referral credit is ledgered and not applied in Stripe; needs manual application"
+        );
+      }
+    } else if (stripeClient && customer) {
+      let txnId: string | null = null;
+      try {
+        // The idempotency key also protects a crash between this call and the update below.
+        const txn = await stripeClient.customers.createBalanceTransaction(
+          customer,
+          {
+            amount: -referrerFils,
+            currency: "aed",
+            description: `Referral reward (${referral.id})`,
+          },
+          { idempotencyKey: `referral-reward:${referral.id}:referrer` }
+        );
+        txnId = txn.id;
+      } catch (err) {
+        log.warn({ err, referralId: referral.id }, "Stripe credit failed; reward ledgered");
+      }
+      if (txnId) {
+        try {
+          await pq(
+            `UPDATE billing_credits SET status = 'applied_stripe', stripe_ref = $2, applied_at = now()
+              WHERE referral_id = $1 AND beneficiary = 'referrer'`,
+            [referral.id, txnId]
+          );
+        } catch (err) {
+          // The money is already credited in Stripe; do not apply it again manually.
+          log.error(
+            { err, referralId: referral.id, stripeTransactionId: txnId },
+            "Referral credit applied in Stripe, row not marked"
+          );
+        }
+      }
+    }
     credits += res.rowCount;
   }
 
-  await pq(
+  // T-604: only the call that actually moves the referral to `rewarded` may bump the counters;
+  // a concurrent or replayed delivery matches no row and must not double-count.
+  const flipped = await pq(
     `UPDATE referrals SET status = 'rewarded', qualified_at = COALESCE(qualified_at, now()),
             rewarded_at = now(), referee_reward_status = 'credited', referrer_reward_status = 'credited',
             referee_id = COALESCE(referee_id, $2)
-      WHERE id = $1`,
+      WHERE id = $1 AND status <> 'rewarded'`,
     [referral.id, owner[0]?.user_id ?? null]
   );
+  if (flipped.rowCount === 0) return { referralId: referral.id, credits };
   // An `unverified` row was never counted in total_referrals; count it now so successful <= total.
   await pq(
     `UPDATE referral_codes SET successful_referrals = successful_referrals + 1,

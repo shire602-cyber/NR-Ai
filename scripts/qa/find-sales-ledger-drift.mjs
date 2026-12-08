@@ -72,7 +72,7 @@ try {
               JOIN journal_entries je ON je.id = jl.entry_id
               JOIN accounts a ON a.id = jl.account_id
              WHERE je.source = 'invoice' AND je.source_id = i.id AND je.status = 'posted'
-               AND a.code IN ('4060','4070','4030') AND jl.credit > 0)
+               AND a.code IN ('4060','4070','4030','4035') AND jl.credit > 0)
         ORDER BY i.company_id, i.number`,
     params
   );
@@ -104,11 +104,11 @@ try {
           AND EXISTS (SELECT 1 FROM journal_lines jl JOIN journal_entries je ON je.id = jl.entry_id
                         JOIN accounts a ON a.id = jl.account_id
                        WHERE je.source_id = o.id AND je.source = 'invoice' AND je.status = 'posted'
-                         AND a.code IN ('4060','4070','4030') AND jl.credit > 0)
+                         AND a.code IN ('4060','4070','4030','4035') AND jl.credit > 0)
           AND NOT EXISTS (SELECT 1 FROM journal_lines jl JOIN journal_entries je ON je.id = jl.entry_id
                         JOIN accounts a ON a.id = jl.account_id
                        WHERE je.source_id = cn.id AND je.status = 'posted'
-                         AND a.code IN ('4060','4070','4030') AND jl.debit > 0)
+                         AND a.code IN ('4060','4070','4030','4035') AND jl.debit > 0)
         ORDER BY cn.company_id, cn.number`,
     params
   );

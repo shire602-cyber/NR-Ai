@@ -24,6 +24,7 @@ import {
   type ExportData,
 } from "@/lib/export";
 import { format } from "date-fns";
+import { ledgerExportBlocked, packSourcesPending, packSourcesReady } from "../model/exportGuards";
 import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import type { ReportsWorkspaceStateState } from "./useReportsWorkspaceState";
 import type { ReportsComparisonsAndCloseState } from "./useReportsComparisonsAndClose";
@@ -55,6 +56,7 @@ type UseReportsExportsDeps = Pick<
   | "expenseReport"
   | "exportDateRangeSuffix"
   | "invoiceStatusReport"
+  | "journalHasMore"
   | "ledgerReport"
   | "monthEndCloseExportReport"
   | "monthEndPeriod"
@@ -87,6 +89,7 @@ export function useReportsExports({
   expenseReport,
   exportDateRangeSuffix,
   invoiceStatusReport,
+  journalHasMore,
   ledgerReport,
   monthEndCloseExportReport,
   monthEndPeriod,
@@ -104,9 +107,26 @@ export function useReportsExports({
   vatSummary,
 }: UseReportsExportsDeps) {
   const { can: canExportSheets } = useCompanyPermission();
+  const packSourcesLoading = packSourcesPending({
+    reportLoadErrors,
+    profitLoss,
+    balanceSheet,
+    vatSummary,
+    trialBalance,
+  });
   const handleExportWorkspacePack = async (
     workspace: ReportsWorkspaceSummariesState["workspaceSummaries"][number]
   ) => {
+    if (
+      !packSourcesReady({ reportLoadErrors, profitLoss, balanceSheet, vatSummary, trialBalance })
+    ) {
+      toast({
+        variant: "destructive",
+        title: translateNow("toasts.exportFailed"),
+        description: translateNow("reportCenter.dataLoadError"),
+      });
+      return;
+    }
     setIsExporting(true);
     try {
       await exportToExcel(
@@ -134,6 +154,16 @@ export function useReportsExports({
     workspace: ReportsWorkspaceSummariesState["workspaceSummaries"][number]
   ) => {
     if (!selectedCompanyId || !canExportSheets("settings.company")) return;
+    if (
+      !packSourcesReady({ reportLoadErrors, profitLoss, balanceSheet, vatSummary, trialBalance })
+    ) {
+      toast({
+        variant: "destructive",
+        title: translateNow("toasts.exportFailed"),
+        description: translateNow("reportCenter.dataLoadError"),
+      });
+      return;
+    }
 
     setIsExporting(true);
     const dateRangeTitle =
@@ -182,6 +212,14 @@ export function useReportsExports({
         variant: "destructive",
         title: translateNow("toasts.exportFailed"),
         description: translateNow("reportCenter.dataLoadError"),
+      });
+      return;
+    }
+    if (ledgerExportBlocked(activeTab, journalHasMore)) {
+      toast({
+        variant: "destructive",
+        title: translateNow("toasts.exportFailed"),
+        description: translateNow("reportCenter.ledgerCap.exportBlocked"),
       });
       return;
     }
@@ -314,6 +352,15 @@ export function useReportsExports({
       return;
     }
 
+    if (ledgerExportBlocked(activeTab, journalHasMore)) {
+      toast({
+        variant: "destructive",
+        title: translateNow("toasts.exportFailed"),
+        description: translateNow("reportCenter.ledgerCap.exportBlocked"),
+      });
+      return;
+    }
+
     setIsExporting(true);
     const dateRangeStr =
       dateRange.from && dateRange.to
@@ -429,6 +476,7 @@ export function useReportsExports({
   });
 
   return {
+    packSourcesLoading,
     handleExportWorkspacePack,
     handleExportWorkspacePackToSheets,
     handleExportExcel,

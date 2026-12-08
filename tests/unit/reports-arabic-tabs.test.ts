@@ -494,6 +494,7 @@ describe("Reports in Arabic: no English UI text", () => {
         unpaidCount: 1,
         overdueCurrency: "AED",
         overdueOutstanding: 1,
+        overdueBaseCurrency: "AED",
       },
       overdueCustomerRows: [
         {

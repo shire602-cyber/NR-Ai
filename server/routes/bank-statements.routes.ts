@@ -14,7 +14,7 @@ import { DomainError } from "../errors";
 import { storage } from "../storage";
 import { assertCompanyReachable } from "../middleware/company-reachable";
 import { db } from "../db";
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, isNull, sql, type SQL } from "drizzle-orm";
 import {
   FX_REVALUATION_REVERSAL_SOURCE,
   FX_REVALUATION_SOURCE,
@@ -79,6 +79,7 @@ import { zDate } from "../../shared/validators/primitives";
 import {
   bankImportBatches,
   bankReconciliations,
+  bankTransactions,
   type BankReconciliation,
 } from "../../shared/schema";
 
@@ -377,6 +378,99 @@ function statementQuery(req: Request): ReconciliationStatementBody {
       "periodEnd (YYYY-MM-DD) and statementClosingBalance are required"
     );
   return parsed.data;
+}
+
+/**
+ * T-661: bank line lists are filtered, counted and paged in SQL (never all lines in Node).
+ * Without `limit` a list returns every matching line (the client sizes its stats and matching on
+ * the full array); with `limit` (clamped to 1..BANK_LINES_MAX_PAGE) and `offset` it pages. The
+ * cap applies only to paged requests. The response is a bare array; `X-Total-Count` always
+ * carries the full filtered count. Read-only: no reconciliation state is touched here.
+ */
+export const BANK_LINES_MAX_PAGE = 500;
+const MATCH_STATUSES = new Set(["matched", "suggested", "unmatched"]);
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function pageParams(req: Request): { limit: number | null; offset: number } {
+  const int = (v: unknown) => (typeof v === "string" && /^\d+$/.test(v) ? Number(v) : null);
+  const rawLimit = int(req.query.limit);
+  const limit = rawLimit === null ? null : Math.min(Math.max(rawLimit, 1), BANK_LINES_MAX_PAGE);
+  const offset = int(req.query.offset) ?? 0;
+  if (!Number.isSafeInteger(offset) || offset > 2_147_483_647)
+    throw new DomainError("INVALID_QUERY", 400, { field: "offset" }, "offset is out of range");
+  return { limit, offset };
+}
+
+function queryText(v: unknown): string | null {
+  return typeof v === "string" && v.trim() ? v.trim() : null;
+}
+
+async function pagedBankLines(
+  req: Request,
+  res: Response,
+  companyId: string,
+  extra: SQL[]
+): Promise<void> {
+  const { limit, offset } = pageParams(req);
+  const where: SQL[] = [
+    eq(bankTransactions.companyId, companyId),
+    isNull(bankTransactions.deletedAt),
+    ...extra,
+  ];
+  const bankAccountId = queryText(req.query.bankAccountId);
+  if (bankAccountId) {
+    if (!UUID_RE.test(bankAccountId)) {
+      res.setHeader("X-Total-Count", "0");
+      res.json([]);
+      return;
+    }
+    where.push(eq(bankTransactions.bankStatementAccountId, bankAccountId));
+  }
+  const status = queryText(req.query.matchStatus);
+  if (status) {
+    if (!MATCH_STATUSES.has(status))
+      throw new DomainError(
+        "INVALID_QUERY",
+        400,
+        { field: "matchStatus" },
+        "matchStatus must be one of matched, suggested, unmatched"
+      );
+    where.push(eq(bankTransactions.matchStatus, status));
+  }
+  const from = queryText(req.query.from);
+  const to = queryText(req.query.to);
+  const fromIso = from ? zDate.safeParse(from) : null;
+  const toIso = to ? zDate.safeParse(to) : null;
+  if ((fromIso && !fromIso.success) || (toIso && !toIso.success))
+    throw new DomainError("INVALID_REPORT_DATE", 400);
+  if (fromIso?.success)
+    where.push(sql`${bankTransactions.transactionDate}::date >= ${fromIso.data}::date`);
+  if (toIso?.success)
+    where.push(sql`${bankTransactions.transactionDate}::date <= ${toIso.data}::date`);
+  const search = queryText(req.query.search);
+  if (search) {
+    const like = `%${search.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+    where.push(
+      sql`(${bankTransactions.description} ILIKE ${like} OR COALESCE(${bankTransactions.reference}, '') ILIKE ${like})`
+    );
+  }
+  const cond = and(...where);
+  const [rows, [{ total }]] = await Promise.all([
+    (() => {
+      const q = db
+        .select()
+        .from(bankTransactions)
+        .where(cond)
+        .orderBy(desc(bankTransactions.transactionDate), desc(bankTransactions.id));
+      return limit === null ? q : q.limit(limit).offset(offset);
+    })(),
+    db
+      .select({ total: sql<number>`count(*)::int` })
+      .from(bankTransactions)
+      .where(cond),
+  ]);
+  res.setHeader("X-Total-Count", String(total));
+  res.json(rows);
 }
 
 export function registerBankStatementRoutes(app: Express) {
@@ -801,12 +895,10 @@ export function registerBankStatementRoutes(app: Express) {
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = req.params;
       await assertAccess(req, companyId);
-      const { bankAccountId } = req.query;
-      let transactions = await storage.getUnreconciledBankTransactions(companyId);
-      if (bankAccountId && typeof bankAccountId === "string") {
-        transactions = transactions.filter((t) => t.bankStatementAccountId === bankAccountId);
-      }
-      res.json(transactions);
+      await pagedBankLines(req, res, companyId, [
+        eq(bankTransactions.isReconciled, false),
+        isNull(bankTransactions.excludedAt),
+      ]);
     })
   );
 
@@ -961,13 +1053,12 @@ export function registerBankStatementRoutes(app: Express) {
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = req.params;
       await assertAccess(req, companyId);
-      const { bankAccountId, includeExcluded } = req.query;
-      let transactions = await storage.getBankTransactionsByCompanyId(companyId);
-      if (bankAccountId && typeof bankAccountId === "string") {
-        transactions = transactions.filter((t) => t.bankStatementAccountId === bankAccountId);
-      }
-      if (includeExcluded !== "true") transactions = transactions.filter((t) => !t.excludedAt);
-      res.json(transactions);
+      await pagedBankLines(
+        req,
+        res,
+        companyId,
+        req.query.includeExcluded === "true" ? [] : [isNull(bankTransactions.excludedAt)]
+      );
     })
   );
 
@@ -1078,46 +1169,63 @@ export function registerBankStatementRoutes(app: Express) {
       const { companyId } = req.params;
       await assertAccess(req, companyId);
       const { from, to, bankAccountId } = req.query;
-      let transactions = (await storage.getBankTransactionsByCompanyId(companyId)).filter(
-        (t) => !t.excludedAt
-      );
-      if (bankAccountId && typeof bankAccountId === "string") {
-        transactions = transactions.filter((t) => t.bankStatementAccountId === bankAccountId);
-      }
       const fromIso = typeof from === "string" ? zDate.safeParse(from) : null;
       const toIso = typeof to === "string" ? zDate.safeParse(to) : null;
       if ((fromIso && !fromIso.success) || (toIso && !toIso.success))
         throw new DomainError("INVALID_REPORT_DATE", 400);
-      const day = (d: Date | string) => new Date(d).toISOString().slice(0, 10);
+      const where: SQL[] = [
+        eq(bankTransactions.companyId, companyId),
+        isNull(bankTransactions.deletedAt),
+        isNull(bankTransactions.excludedAt),
+      ];
+      if (bankAccountId && typeof bankAccountId === "string")
+        where.push(
+          UUID_RE.test(bankAccountId)
+            ? eq(bankTransactions.bankStatementAccountId, bankAccountId)
+            : sql`false` // not a bank account id: an empty report, never a 22P02 500
+        );
       if (fromIso?.success)
-        transactions = transactions.filter((t) => day(t.transactionDate) >= fromIso.data);
+        where.push(sql`${bankTransactions.transactionDate}::date >= ${fromIso.data}::date`);
       if (toIso?.success)
-        transactions = transactions.filter((t) => day(t.transactionDate) <= toIso.data);
-
-      const reconciled = transactions.filter((t) => t.isReconciled && t.matchStatus === "matched");
-      const unreconciled = transactions.filter((t) => !t.isReconciled);
-      const suggested = unreconciled.filter((t) => t.matchStatus === "suggested");
-      const sum = (xs: typeof transactions, sign: 1 | -1) =>
-        xs
-          .filter((t) => Math.sign(Number(t.amount)) === sign)
-          .reduce((s, t) => s + Math.abs(dbFils(t.amount)), 0);
-      const totalCredits = sum(transactions, 1);
-      const totalDebits = sum(transactions, -1);
-      const reconciledCredits = sum(reconciled, 1);
-      const reconciledDebits = sum(reconciled, -1);
+        where.push(sql`${bankTransactions.transactionDate}::date <= ${toIso.data}::date`);
+      // One aggregate query; amounts are summed as integer fils (numeric(15,2) * 100, half up).
+      const fils = sql`ROUND(ABS(${bankTransactions.amount}) * 100)`;
+      const isRec = sql`(${bankTransactions.isReconciled} AND ${bankTransactions.matchStatus} = 'matched')`;
+      const isUnrec = sql`NOT ${bankTransactions.isReconciled}`;
+      const [agg] = await db
+        .select({
+          total: sql<number>`count(*)::int`,
+          reconciled: sql<number>`(count(*) FILTER (WHERE ${isRec}))::int`,
+          unreconciled: sql<number>`(count(*) FILTER (WHERE ${isUnrec}))::int`,
+          suggested: sql<number>`(count(*) FILTER (WHERE ${isUnrec} AND ${bankTransactions.matchStatus} = 'suggested'))::int`,
+          credits: sql<string>`COALESCE(SUM(${fils}) FILTER (WHERE ${bankTransactions.amount} > 0), 0)::text`,
+          debits: sql<string>`COALESCE(SUM(${fils}) FILTER (WHERE ${bankTransactions.amount} < 0), 0)::text`,
+          recCredits: sql<string>`COALESCE(SUM(${fils}) FILTER (WHERE ${isRec} AND ${bankTransactions.amount} > 0), 0)::text`,
+          recDebits: sql<string>`COALESCE(SUM(${fils}) FILTER (WHERE ${isRec} AND ${bankTransactions.amount} < 0), 0)::text`,
+        })
+        .from(bankTransactions)
+        .where(and(...where));
+      const totalCredits = Number(agg.credits);
+      const totalDebits = Number(agg.debits);
+      const reconciledCredits = Number(agg.recCredits);
+      const reconciledDebits = Number(agg.recDebits);
+      const counts = {
+        total: agg.total,
+        reconciled: agg.reconciled,
+        unreconciled: agg.unreconciled,
+        suggested: agg.suggested,
+      };
       const n = (f: number) => Number(fromFils(f));
 
       res.json({
         period: { from: from || null, to: to || null },
         summary: {
-          totalTransactions: transactions.length,
-          reconciledCount: reconciled.length,
-          unreconciledCount: unreconciled.length,
-          suggestedCount: suggested.length,
+          totalTransactions: counts.total,
+          reconciledCount: counts.reconciled,
+          unreconciledCount: counts.unreconciled,
+          suggestedCount: counts.suggested,
           reconciledPct:
-            transactions.length > 0
-              ? Math.round((reconciled.length / transactions.length) * 100)
-              : 0,
+            counts.total > 0 ? Math.round((counts.reconciled / counts.total) * 100) : 0,
         },
         amounts: {
           totalCredits: n(totalCredits),
@@ -1255,7 +1363,7 @@ export function registerBankStatementRoutes(app: Express) {
         throw new DomainError(
           "RECONCILIATION_DIFFERENCE",
           422,
-          { difference: fromFils(statement.differenceFils) },
+          { difference: fromFils(statement.differenceFils), warnings: statement.warnings },
           "The statement does not reconcile; resolve the difference before signing off"
         );
       }

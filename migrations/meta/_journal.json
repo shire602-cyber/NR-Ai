@@ -1212,6 +1212,27 @@
    "when": 1795713700688,
    "tag": "0173_einvoice_transaction_details",
    "breakpoints": false
+  },
+  {
+   "idx": 173,
+   "version": "7",
+   "when": 1795713710688,
+   "tag": "0174_bank_tx_processing_since",
+   "breakpoints": false
+  },
+  {
+   "idx": 174,
+   "version": "7",
+   "when": 1795713720688,
+   "tag": "0175_stripe_events_status",
+   "breakpoints": false
+  },
+  {
+   "idx": 175,
+   "version": "7",
+   "when": 1795713730688,
+   "tag": "0176_payroll_settlement_reversed_at",
+   "breakpoints": false
   }
  ]
 }

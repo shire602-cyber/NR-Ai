@@ -20,7 +20,13 @@ import type { Request } from "express";
 import { DomainError } from "../../errors";
 import { emitDomainEventInTx } from "../../platform/event-outbox";
 import { recordAudit } from "../audit.service";
-import { postJournal, reverseEntry, withLedgerTx, type PostJournalLineInput } from "../../ledger";
+import {
+  postJournal,
+  reverseEntry,
+  withLedgerTx,
+  type LedgerTx,
+  type PostJournalLineInput,
+} from "../../ledger";
 import { fromFils, toFils } from "../../../shared/money";
 import { addDays, calculateSettlement, isoDay, utcDate, type SettlementResult } from "./calc";
 import {
@@ -51,10 +57,16 @@ interface Prepared {
   provisionFils: number;
 }
 
-async function prepare(companyId: string, body: SettlementRequest): Promise<Prepared> {
+/** Every read uses `tx` when given (the PGlite pool is 1: a pool read inside a tx deadlocks). */
+async function prepare(
+  companyId: string,
+  body: SettlementRequest,
+  tx?: LedgerTx
+): Promise<Prepared> {
   const employee = await q1<Prepared["employee"]>(
     `SELECT * FROM employees WHERE id = $1 AND company_id = $2`,
-    [body.employeeId, companyId]
+    [body.employeeId, companyId],
+    tx
   );
   if (!employee) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
   const join = dayOf(employee.join_date);
@@ -74,23 +86,25 @@ async function prepare(companyId: string, body: SettlementRequest): Promise<Prep
       "Termination date cannot be before the join date"
     );
   }
-  const settings = await loadPayrollSettings(companyId);
+  const settings = await loadPayrollSettings(companyId, tx);
   const unpaidLeaveDays = await unpaidLeaveDaysBetween(
     companyId,
     employee.id,
     join,
-    body.terminationDate
+    body.terminationDate,
+    tx
   );
   let leaveEncashmentDays = body.leaveEncashmentDays;
   if (leaveEncashmentDays === undefined) {
-    const balances = await leaveBalances(companyId, employee.id, body.terminationDate);
+    const balances = await leaveBalances(companyId, employee.id, body.terminationDate, tx);
     leaveEncashmentDays = Math.max(0, balances.find((b) => b.code === "annual")?.balanceDays ?? 0);
   }
   const provision = await q1<{ total: string }>(
     `SELECT COALESCE(SUM(pi.gratuity_accrual), 0)::text AS total
        FROM payroll_items pi JOIN payroll_runs pr ON pr.id = pi.payroll_run_id
       WHERE pr.company_id = $1 AND pi.employee_id = $2 AND pr.status IN ('approved', 'paid')`,
-    [companyId, employee.id]
+    [companyId, employee.id],
+    tx
   );
   // Runs' accruals plus any provision booked before go-live (X4: opening balance in 2036).
   const provisionFils = fils(provision?.total) + fils(employee.opening_gratuity_provision ?? 0);
@@ -208,16 +222,19 @@ export async function postSettlement(
   body: SettlementRequest,
   req?: Request
 ) {
-  const p = await prepare(companyId, body);
-  if (p.result.netFils < 0) {
-    throw new DomainError(
-      "NEGATIVE_SETTLEMENT",
-      422,
-      { net: fromFils(p.result.netFils) },
-      "Deductions exceed the settlement amount"
-    );
-  }
   return withLedgerTx(async (tx) => {
+    await q(`SELECT pg_advisory_xact_lock(hashtext('payroll-run:' || $1::text))`, [companyId], tx);
+    // T-599c: the provision (approved/paid runs' accruals) is read under the payroll lock, so an
+    // approval or unapproval cannot change it between the read and the posting.
+    const p = await prepare(companyId, body, tx);
+    if (p.result.netFils < 0) {
+      throw new DomainError(
+        "NEGATIVE_SETTLEMENT",
+        422,
+        { net: fromFils(p.result.netFils) },
+        "Deductions exceed the settlement amount"
+      );
+    }
     const emp = await q1<{
       status: string;
       termination_date: unknown;
@@ -257,8 +274,9 @@ export async function postSettlement(
       `INSERT INTO payroll_settlements (
          company_id, employee_id, termination_date, reason, service_days, unpaid_leave_days,
          gratuity_amount, gratuity_provision_used, notice_pay, leave_encashment, other_additions,
-         deductions, net_amount, breakdown, status, payment_account_id, created_by)
-       VALUES ($1, $2, $3::date, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::jsonb, $15, $16, $17)
+         deductions, net_amount, breakdown, status, payment_account_id, created_by, created_at)
+       VALUES ($1, $2, $3::date, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::jsonb, $15, $16, $17,
+               clock_timestamp())
        RETURNING id`,
       [
         companyId,
@@ -311,7 +329,8 @@ export async function postSettlement(
       );
     }
     await q(
-      `UPDATE employees SET status = 'terminated', termination_date = $3::date, termination_reason = $4
+      `UPDATE employees SET status = 'terminated', termination_date = $3::date, termination_reason = $4,
+              terminated_at = clock_timestamp()
         WHERE id = $1 AND company_id = $2`,
       [p.employee.id, companyId, body.terminationDate, body.reason],
       tx
@@ -456,6 +475,7 @@ export async function reverseSettlement(
   req?: Request
 ) {
   return withLedgerTx(async (tx) => {
+    await q(`SELECT pg_advisory_xact_lock(hashtext('payroll-run:' || $1::text))`, [companyId], tx);
     const s = await q1<{
       id: string;
       status: string;
@@ -512,7 +532,7 @@ export async function reverseSettlement(
     }
     if (s.journal_entry_id) await reverseOne(s.journal_entry_id);
     const updated = await q1(
-      `UPDATE payroll_settlements SET status = 'reversed'
+      `UPDATE payroll_settlements SET status = 'reversed', reversed_at = clock_timestamp()
         WHERE id = $1 AND company_id = $2 AND status <> 'reversed' RETURNING *`,
       [s.id, companyId],
       tx
@@ -527,7 +547,8 @@ export async function reverseSettlement(
     };
     const prior = bd.priorEmployee;
     await q(
-      `UPDATE employees SET status = $3, termination_date = $4::date, termination_reason = $5
+      `UPDATE employees SET status = $3, termination_date = $4::date, termination_reason = $5,
+              terminated_at = NULL
         WHERE id = $1 AND company_id = $2`,
       [
         s.employee_id,

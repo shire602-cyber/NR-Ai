@@ -38,6 +38,7 @@ import {
 import { useDefaultCompany } from "@/hooks/useDefaultCompany";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
+import { isVatReconciliationDifference } from "@/lib/vat-reconciliation-error";
 import { Money } from "@/components/ui/money";
 import { ReasonDialog } from "@/components/ReasonDialog";
 import { useCompanyPermission } from "@/hooks/useCompanyPermission";
@@ -102,6 +103,8 @@ function statusKeyFor(status: VatPeriodStatus, lifecycle?: ReturnLifecycle | nul
 interface CalculationResult {
   companyId: string;
   periodId: string | null;
+  /** False when the period's return is submitted or filed: live figures, stored ones kept. */
+  snapshotSaved?: boolean;
   period: { start: string; end: string; dueDate: string; frequency: "monthly" | "quarterly" };
   boxes: {
     standardRatedSales: number;
@@ -227,14 +230,22 @@ function periodLabel(
   return `${formatDate(period.periodStart, locale)} - ${formatDate(period.periodEnd, locale)} (${t[FREQUENCY_KEY[period.frequency]] ?? period.frequency})`;
 }
 
-function calculationPath(companyId: string, period: VatPeriodSummary, readOnly: boolean): string {
-  const params = new URLSearchParams({
+function calculationBody(period: VatPeriodSummary) {
+  return {
     periodStart: period.periodStart,
     periodEnd: period.periodEnd,
     frequency: period.frequency,
-  });
-  if (readOnly) params.set("persist", "false");
-  return `/api/vat/autopilot/calculate/${companyId}?${params.toString()}`;
+  };
+}
+
+/** T-700: GET is a read-only preview; saving the snapshot is the POST. */
+function calculate(companyId: string, period: VatPeriodSummary, readOnly: boolean) {
+  const path = `/api/vat/autopilot/calculate/${companyId}`;
+  if (readOnly) {
+    const params = new URLSearchParams(calculationBody(period));
+    return apiRequest("GET", `${path}?${params.toString()}`);
+  }
+  return apiRequest("POST", path, calculationBody(period));
 }
 
 // ─── Page ───────────────────────────────────────────────────────────────────
@@ -253,7 +264,9 @@ export default function VATAutopilot() {
 
 export function VatPeriodsPanel() {
   const readOnly = useContext(TrialReadOnlyContext);
-  const { gate } = useCompanyPermission();
+  const { gate, can } = useCompanyPermission();
+  // T-700: saving the snapshot needs tax.submit; everyone else (and the read-only trial) previews.
+  const previewOnly = readOnly || !can("tax.submit");
   const { t, locale } = useTranslation();
   const { companyId, isLoading: companyLoading } = useDefaultCompany();
   const { toast } = useToast();
@@ -291,15 +304,16 @@ export function VatPeriodsPanel() {
   const calcMutation = useMutation<CalculationResult, Error, VatPeriodSummary>({
     mutationFn: (period) => {
       if (!companyId) throw new Error(t["compliance.autopilotChooseCompanyFirst"]);
-      return apiRequest("GET", calculationPath(companyId, period, readOnly));
+      return calculate(companyId, period, previewOnly);
     },
     onSuccess: (calc) => {
       setSelectedPeriodKey(
         periodKey({ periodStart: calc.period.start, periodEnd: calc.period.end })
       );
-      if (readOnly) return;
+      if (previewOnly) return;
       queryClient.invalidateQueries({ queryKey: ["/api/vat/autopilot/periods", companyId] });
       queryClient.invalidateQueries({ queryKey: ["/api/vat/autopilot/due-dates", companyId] });
+      if (calc.snapshotSaved === false) return;
       toast({
         title: t["compliance.autopilotRecalculated"],
         description: formatMessage(t["compliance.autopilotRecalculatedBody"], {
@@ -399,11 +413,7 @@ export function VatPeriodsPanel() {
     },
     onError: (err: Error, vars) => {
       // W4-E (R12-03): an unexplained VAT-to-GL difference needs an audited override reason.
-      if (
-        vars.status === "ready" &&
-        !vars.overrideReason &&
-        /VAT control accounts/.test(err?.message || "")
-      ) {
+      if (vars.status === "ready" && !vars.overrideReason && isVatReconciliationDifference(err)) {
         setReconRequest({ periodId: vars.periodId, status: vars.status });
         return;
       }
@@ -599,6 +609,14 @@ export function VatPeriodsPanel() {
               ),
               period: periodLabel(selectedPeriod, locale, t),
             })}
+          </CardContent>
+        </Card>
+      )}
+
+      {visibleCalc && !previewOnly && visibleCalc.snapshotSaved === false && (
+        <Card>
+          <CardContent className="p-4 text-sm text-muted-foreground">
+            {t["compliance.autopilotLiveFiguresKept"]}
           </CardContent>
         </Card>
       )}

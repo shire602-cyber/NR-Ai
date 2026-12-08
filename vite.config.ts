@@ -27,7 +27,9 @@ export default defineConfig({
     !FIRM_BUILD && {
       name: "marketing-brand-html",
       transformIndexHtml(html: string) {
-        return html.replaceAll("{{MARKETING_BRAND}}", MARKETING_BRAND.name.en);
+        return html
+          .replaceAll("{{MARKETING_BRAND}}", MARKETING_BRAND.name.en)
+          .replaceAll("{{MARKETING_ORIGIN}}", MARKETING_BRAND.origin);
       },
     },
     dialogChunkUrls(),

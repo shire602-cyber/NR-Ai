@@ -16,7 +16,7 @@
  * `firm.generateRecurringTasks`.
  */
 import { and, asc, eq, gte, inArray, lte } from "drizzle-orm";
-import { db } from "../../db";
+import { db, pool } from "../../db";
 import { createLogger } from "../../config/logger";
 import { has, resolve } from "../../platform/service-registry";
 import { listJobs, registerJob } from "../../platform/job-registry";
@@ -200,6 +200,21 @@ async function complianceRows(companyId: string, days: number, now: Date) {
   }
 }
 
+/**
+ * Client company ids that run payroll: an active employee or any payroll run.
+ * One grouped query for the whole batch, scoped to the given client ids.
+ */
+export async function companiesWithPayroll(companyIds: string[]): Promise<Set<string>> {
+  if (companyIds.length === 0) return new Set();
+  const r = await pool.query<{ company_id: string }>(
+    `SELECT company_id FROM employees WHERE company_id = ANY($1::uuid[]) AND status = 'active'
+     UNION
+     SELECT company_id FROM payroll_runs WHERE company_id = ANY($1::uuid[])`,
+    [companyIds]
+  );
+  return new Set(r.rows.map((row) => row.company_id));
+}
+
 function applies(t: FirmTaskTemplate, c: ClientRow, hasPayroll: boolean): boolean {
   if (t.appliesTo === "vat_registered") return !!c.trnVatNumber;
   if (t.appliesTo === "ct_registered") return !!c.corporateTaxId || !!c.trnVatNumber;
@@ -248,11 +263,13 @@ export async function generateRecurringTasks(
       )
     )) as ClientRow[];
 
+  const payrollClients = await companiesWithPayroll(clients.map((c) => c.id));
   const created: FirmTask[] = [];
   for (const client of clients) {
+    const hasPayroll = payrollClients.has(client.id);
     const obligations = await complianceRows(client.id, horizon, now);
     for (const t of templates) {
-      if (!applies(t, client, false)) continue;
+      if (!applies(t, client, hasPayroll)) continue;
       const candidates: Array<{ period: Period; due: IsoDate; source: string }> = [];
       const fromCompliance = obligations.filter(
         (o) => o.obligationType === COMPLIANCE_TYPE_FOR_TEMPLATE[t.code] && o.periodEnd

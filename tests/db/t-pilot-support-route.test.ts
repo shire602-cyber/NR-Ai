@@ -10,11 +10,12 @@
  */
 import { randomUUID } from "node:crypto";
 import { afterEach, describe, expect, it } from "vitest";
+import { supportEmail } from "../../shared/marketing-brand";
 import { useHarness } from "./harness";
 
 const h = useHarness();
 // Sensitive rows keep no body at rest (text_body is null); content is asserted on the transport.
-const DEFAULT_INBOX = "support@ticked.ae";
+const DEFAULT_INBOX = supportEmail;
 const CUSTOM_INBOX = "pilot-support@example.test";
 
 afterEach(async () => {

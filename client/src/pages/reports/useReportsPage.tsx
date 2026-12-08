@@ -269,6 +269,7 @@ export function useReportsPage() {
   } = deliveryActions;
   const {
     handleExportWorkspacePack,
+    packSourcesLoading,
     handleExportWorkspacePackToSheets,
     handleExportExcel,
     handleExportGoogleSheets,
@@ -368,6 +369,7 @@ export function useReportsPage() {
     handleExportExcel,
     handleExportGoogleSheets,
     handleExportWorkspacePack,
+    packSourcesLoading,
     handleExportWorkspacePackToSheets,
     hasFocusedReportSelection,
     hasReportWorkflowContextFilters,

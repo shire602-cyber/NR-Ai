@@ -14,7 +14,8 @@ import { eq, and, desc, gte, lte, sql, type SQL } from "drizzle-orm";
 import { activityLogs } from "../../shared/schema";
 import { uaeTrnFieldMessage, validateUaeTrn } from "../../shared/uae-trn";
 import { createSpreadsheetBuffer, parseSpreadsheet } from "../services/spreadsheet.service";
-import { errorMessage } from "../errors";
+import { DomainError, errorMessage } from "../errors";
+import { recordAudit } from "../services/audit.service";
 import { z } from "zod";
 import { strictBody } from "../http/strict-body";
 import { adminIntegrationStatus } from "../services/admin-integrations";
@@ -99,6 +100,25 @@ function companyUpdates(body: AdminUpdateCompanyBody): Record<string, unknown> {
     if (value !== undefined && key !== "vatRegistered") out[key] = value;
   }
   return out;
+}
+
+/** Same freeze as the owner route (R14-08): base currency is fixed once books exist. */
+async function assertBaseCurrencyUnlocked(
+  companyId: string,
+  currentBaseCurrency: string,
+  updates: Record<string, unknown>
+): Promise<void> {
+  if (typeof updates.baseCurrency !== "string" || updates.baseCurrency === currentBaseCurrency) {
+    return;
+  }
+  if (await storage.companyHasPostedJournal(companyId)) {
+    throw new DomainError(
+      "BASE_CURRENCY_LOCKED",
+      409,
+      { currentBaseCurrency },
+      "Base currency cannot change after journal entries have been posted."
+    );
+  }
 }
 
 // =============================================
@@ -240,7 +260,19 @@ export function registerAdminRoutes(app: Express): void {
       }
       if (Object.keys(updates).length === 0) return res.json(company);
 
+      await assertBaseCurrencyUnlocked(companyId, company.baseCurrency, updates);
+
       const updatedCompany = await storage.updateCompany(companyId, updates);
+      await recordAudit({
+        userId: req.user!.id,
+        companyId,
+        action: "admin.company.update",
+        entityType: "company",
+        entityId: companyId,
+        before: company,
+        after: updatedCompany,
+        req,
+      });
       res.json(updatedCompany);
     })
   );
@@ -469,6 +501,7 @@ export function registerAdminRoutes(app: Express): void {
       const existing = await storage.getCompany(clientId);
       if (!existing) return res.status(404).json({ message: "Client not found" });
       if (Object.keys(updates).length === 0) return res.json(existing);
+      await assertBaseCurrencyUnlocked(clientId, existing.baseCurrency, updates);
       const company = await storage.updateCompany(clientId, updates);
 
       // Log activity

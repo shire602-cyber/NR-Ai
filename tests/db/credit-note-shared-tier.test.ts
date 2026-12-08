@@ -376,7 +376,7 @@ it("CN-SHARED (order, USD 0.2723): a no-centre zero-rated line never takes the s
     expect(await residue(t)).toEqual({});
   }
   expect(out[0]).toEqual(out[1]);
-  expect(out[0]["4030@B"]).toBeUndefined();
+  expect(out[0]["4035@B"]).toBeUndefined();
 });
 
 for (const rate of [3.6725, 3.67301]) {

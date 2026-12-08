@@ -95,7 +95,8 @@ const updateSourceBody = z
 
 /** Load a company's bank transactions as the BankLine shape the completeness math expects. */
 async function loadBankLines(companyId: string): Promise<BankLine[]> {
-  const txns = await storage.getBankTransactionsByCompanyId(companyId);
+  // Excluded lines carry no evidence obligation, so they are not completeness gaps.
+  const txns = await storage.getIncludedBankTransactionsByCompanyId(companyId);
   return txns.map((t) => ({
     id: t.id,
     transactionDate: t.transactionDate,

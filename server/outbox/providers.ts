@@ -91,7 +91,20 @@ function resendFrom(fromName?: string | null): string {
   return `${name} <noreply@ticked.ae>`;
 }
 
-function smtpFrom(fromName?: string | null): string {
+/** Bare sender address: parsed from SMTP_FROM (may be `Name <a@b>`), else SMTP_USER, else the default. */
+export function smtpSenderAddress(): string {
+  const raw = env("SMTP_FROM") || env("SMTP_USER") || "";
+  const bracketed = raw.match(/<([^<>\s]+@[^<>\s]+)>/)?.[1];
+  const candidate = bracketed ?? raw;
+  return /^[^<>\s@]+@[^<>\s@]+$/.test(candidate) ? candidate : "noreply@ticked.ae";
+}
+
+/** Message-ID domain follows the sender so it matches the From domain. */
+export function smtpMessageId(outboxId: string): string {
+  return `<outbox-${outboxId}@${smtpSenderAddress().split("@")[1]}>`;
+}
+
+export function smtpFrom(fromName?: string | null): string {
   const address = env("SMTP_FROM") || env("SMTP_USER") || "noreply@ticked.ae";
   if (address.includes("<") || !fromName) return address;
   const name = fromName.replace(/[<>"\r\n]/g, "").slice(0, 80);
@@ -202,7 +215,7 @@ const smtpTransport: EmailTransport = {
       socketTimeout: 30_000,
       auth: { user: env("SMTP_USER")!, pass: env("SMTP_PASS")! },
     });
-    const messageId = `<outbox-${m.outboxId}@ticked.ae>`;
+    const messageId = smtpMessageId(m.outboxId);
     try {
       const info = await transporter.sendMail({
         from: smtpFrom(m.fromName),

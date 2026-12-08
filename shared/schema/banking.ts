@@ -151,6 +151,8 @@ export const bankTransactions = pgTable(
     deletedBy: uuid("deleted_by"),
     importBatchId: uuid("import_batch_id"),
     externalId: text("external_id"),
+    // T-628 (migration 0174): when a bank match claimed the line (matched_type = 'processing').
+    processingSince: timestamp("processing_since"),
     createdAt: timestamp("created_at").defaultNow().notNull(),
   },
   (table) => ({

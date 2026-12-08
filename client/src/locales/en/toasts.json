@@ -441,7 +441,7 @@
   "toasts.unableExportCostCenterPl": "Unable to export cost center P&L.",
   "toasts.errorsSeeDetails": "{count} errors — see details.",
   "toasts.assignmentsSaved": "{success} assignment(s) saved",
-  "toasts.rowsAddedAsApproved": "{count} row(s) added as approved import rows.",
+  "toasts.rowsAddedAsApproved": "{count} row(s) added as draft import rows. Review and approve them.",
   "toasts.noDraftRowsToApprove": "No draft rows to approve",
   "toasts.queuedForRun": "{title} queued for {when}.",
   "toasts.queuedAsReminder": "{title} queued as an in-app reminder.",

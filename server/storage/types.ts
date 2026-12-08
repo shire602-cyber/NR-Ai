@@ -363,7 +363,7 @@ export interface IStorage {
   // Account Ledger & Balance
   getAccountsWithBalances(
     companyId: string,
-    dateRange?: { start: Date; end: Date }
+    dateRange?: { from: string | null; to: string | null }
   ): Promise<
     {
       account: Account;
@@ -541,6 +541,7 @@ export interface IStorage {
   bulkCreateBankTransactions(transactions: InsertBankTransaction[]): Promise<BankTransaction[]>;
   getBankTransactionById(id: string, companyId: string): Promise<BankTransaction | undefined>;
   getBankTransactionsByCompanyId(companyId: string): Promise<BankTransaction[]>;
+  getIncludedBankTransactionsByCompanyId(companyId: string): Promise<BankTransaction[]>;
   getUnreconciledBankTransactions(companyId: string): Promise<BankTransaction[]>;
   // W3-C: reconcileBankTransaction was removed. Every reconcile path goes through
   // services/bank-reconciliation.service.ts applyMatch (it wrote raw Dr Bank / Cr AR journals).
@@ -934,11 +935,15 @@ export interface IStorage {
     paymentAccountCurrency?: string | null;
     receivableAccountId: string;
     createdBy: string;
+    /** T-646: dedupe key (kept in notes); a repeat under the invoice lock replays the receipt. */
+    idempotencyKey?: string | null;
   }): Promise<{
     payment: InvoicePayment;
     invoice: Invoice;
     journalEntryId: string;
     totalPaid: number;
+    /** T-646: true when a keyed repeat returned the stored receipt (nothing was written). */
+    idempotentReplay?: true;
   }>;
   /**
    * Delete an invoice safely. Refuses if any associated journal entry is

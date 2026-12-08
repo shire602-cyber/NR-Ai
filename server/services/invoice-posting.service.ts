@@ -6,7 +6,7 @@
 //     change, inside the invoice's document lock:
 //       Dr  Accounts Receivable                       total
 //       Cr  revenue account per supply-type role       net (after discounts)
-//             standard 4010 · zero-rated 4060 · exempt 4070 · out of scope 4030
+//             standard 4010 · zero-rated 4060 · exempt 4070 · out of scope 4035
 //       Cr  VAT Payable (Output VAT)                  VAT
 //     Foreign-currency documents post every line at the invoice's rate with
 //     the original amounts on the line (foreignCurrency / foreign*).
@@ -147,6 +147,13 @@ const EXTRA_ACCOUNT_SPECS: Record<
     subType: "current_liability",
     description: "Credit notes and refunds owed to customers (W3-A)",
   },
+  [REVENUE_ACCOUNT_CODES.out_of_scope_revenue]: {
+    nameEn: "Out-of-Scope Sales",
+    nameAr: "مبيعات خارج النطاق",
+    type: "income",
+    subType: "operating_revenue",
+    description: "Sales outside the scope of UAE VAT (T-611); reported as revenue",
+  },
 };
 
 /** Find an account by code, creating it from the default chart when missing. */
@@ -155,7 +162,20 @@ async function getOrCreateAccount(tx: LedgerTx, companyId: string, code: string)
     .select({ id: accounts.id })
     .from(accounts)
     .where(and(eq(accounts.companyId, companyId), eq(accounts.code, code)));
-  if (found) return found.id;
+  if (found) {
+    // T-611: 4035 is the system account this module creates for out-of-scope sales. A tenant's
+    // own account on that code is never adopted (nor matched by name): they recode it first.
+    if (code === REVENUE_ACCOUNT_CODES.out_of_scope_revenue) {
+      const [row] = await tx
+        .select({ type: accounts.type, isSystem: accounts.isSystemAccount })
+        .from(accounts)
+        .where(eq(accounts.id, found.id));
+      if (row?.type !== "income" || row.isSystem !== true) {
+        throw new DomainError("OUT_OF_SCOPE_ACCOUNT_INVALID", 422, { code });
+      }
+    }
+    return found.id;
+  }
   const tpl = defaultChartOfAccounts.find((a) => a.code === code);
   const spec = tpl
     ? {
@@ -205,7 +225,7 @@ export interface SalesAccounts {
 /**
  * Resolve the accounts a sales document posts to. A chart without A/R or a
  * standard revenue account is "not seeded" (422); the supply-type accounts
- * (4060 / 4070 / 4030) are created on demand so the split is never folded
+ * (4060 / 4070 / 4035) are created on demand so the split is never folded
  * back into 4010.
  */
 export async function resolveSalesAccounts(
@@ -1358,7 +1378,7 @@ async function originalLegs(
 ): Promise<OriginalLeg[]> {
   // Original revenue entry(ies) of the invoice (non-reversal, still posted).
   const res = await tx.execute(sql`
-    SELECT jl.account_id, jl.cost_center_id, a.code,
+    SELECT jl.account_id, jl.cost_center_id, a.code, a.is_system_account,
            SUM(jl.debit)::text AS debit, SUM(jl.credit)::text AS credit,
            SUM(COALESCE(jl.foreign_debit, 0))::text AS fdebit,
            SUM(COALESCE(jl.foreign_credit, 0))::text AS fcredit
@@ -1368,7 +1388,7 @@ async function originalLegs(
      WHERE je.company_id = ${original.companyId} AND je.source = 'invoice'
        AND je.source_id = ${original.id} AND je.status = 'posted'
        AND je.entry_kind <> 'reversal' AND je.reversed_by_entry_id IS NULL
-     GROUP BY jl.account_id, jl.cost_center_id, a.code`);
+     GROUP BY jl.account_id, jl.cost_center_id, a.code, a.is_system_account`);
   const rows = ((res as { rows?: unknown[] }).rows ?? res) as Array<Record<string, string | null>>;
   if (!rows.length) {
     throw new DomainError(
@@ -1428,21 +1448,30 @@ async function originalLegs(
       accountId: String(r.account_id),
       costCenterId: r.cost_center_id ?? null,
       kind: isAr ? "ar" : isVat ? "vat" : "revenue",
-      role: isAr || isVat ? null : revenueRoleForCode(String(r.code)),
+      role:
+        isAr || isVat
+          ? null
+          : revenueRoleForCode(String(r.code), (r.is_system_account as unknown) === true),
       altRoles:
         !isAr &&
         !isVat &&
         hasStandardLines &&
-        revenueRoleForCode(String(r.code)) !== "standard_sales" &&
-        !classRoles.has(revenueRoleForCode(String(r.code)))
+        revenueRoleForCode(String(r.code), (r.is_system_account as unknown) === true) !==
+          "standard_sales" &&
+        !classRoles.has(
+          revenueRoleForCode(String(r.code), (r.is_system_account as unknown) === true)
+        )
           ? ["standard_sales"]
           : undefined,
       sharedRoles:
         !isAr &&
         !isVat &&
         hasStandardLines &&
-        revenueRoleForCode(String(r.code)) !== "standard_sales" &&
-        classRoles.has(revenueRoleForCode(String(r.code)))
+        revenueRoleForCode(String(r.code), (r.is_system_account as unknown) === true) !==
+          "standard_sales" &&
+        classRoles.has(
+          revenueRoleForCode(String(r.code), (r.is_system_account as unknown) === true)
+        )
           ? ["standard_sales"]
           : undefined,
       remainingBase,
@@ -1451,7 +1480,8 @@ async function originalLegs(
         !isAr &&
         !isVat &&
         hasStandardLines &&
-        revenueRoleForCode(String(r.code)) !== "standard_sales"
+        revenueRoleForCode(String(r.code), (r.is_system_account as unknown) === true) !==
+          "standard_sales"
           ? true
           : undefined,
       reservedBase: reserves.get(key(r.account_id, r.cost_center_id))?.base ?? 0,
@@ -1491,7 +1521,10 @@ async function ownTypeReserves(
     originalLines
   ).filter((b) => b.role !== "standard_sales");
   const roleLegs = legRows
-    .map((r) => ({ r, role: revenueRoleForCode(String(r.code)) }))
+    .map((r) => ({
+      r,
+      role: revenueRoleForCode(String(r.code), (r.is_system_account as unknown) === true),
+    }))
     .filter(({ role }) => role !== "standard_sales");
   if (!originalBuckets.length || !roleLegs.length) return out;
   const roleByAccount = new Map(roleLegs.map(({ r, role }) => [String(r.account_id), role]));

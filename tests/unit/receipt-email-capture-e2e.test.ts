@@ -86,8 +86,23 @@ vi.mock("../../server/storage", () => ({
       return { entry: { id: `je-${db.postedEntries.length}` } };
     }),
     updateReceipt: vi.fn(async () => undefined),
+    // T-573: the autopilot re-reads the receipt row to plan the journal like a manual post.
+    getReceipt: vi.fn(async (id: string) => db.receipts.find((r) => r.id === id)),
   },
 }));
+// T-573: planner, ledger tx and VAT-treatment save are replaced (no database here); the in-memory
+// planner mirrors the plan shape and the real recovery rules are covered by the T-573 DB test.
+vi.mock("../../server/services/receipt-posting.service", async () => {
+  const { makeFakePlanReceiptJournal } = await import("./helpers/receipt-plan-fake");
+  return { planReceiptJournal: makeFakePlanReceiptJournal(() => []) };
+});
+vi.mock("../../server/tax/vat-recovery", () => ({
+  saveReceiptVatTreatment: vi.fn(async () => undefined),
+}));
+vi.mock("../../server/ledger", async () => {
+  const actual = await vi.importActual<any>("../../server/ledger");
+  return { ...actual, withLedgerTx: vi.fn(async (fn: any) => fn({})) };
+});
 vi.mock("../../server/db", () => ({ pool: { query: vi.fn(async () => ({ rows: [] })) } }));
 // T-119: the webhook resolves routable senders from the firm-wide live-client set via Drizzle
 // (not storage), which this test has no database for; serve the same single mapping here.
@@ -101,6 +116,7 @@ vi.mock("../../server/services/email-intake-mapping.service", async () => {
       {
         id: "src-1",
         companyId: COMPANY,
+        firmId: "firm-1",
         senderEmail: "billing@acme.ae",
         status: "active",
         requireDkimPass: true,

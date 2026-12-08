@@ -254,6 +254,7 @@
   "reportCenter.activeInvoices": "الفواتير النشطة",
   "reportCenter.unpaidInvoices": "الفواتير غير المدفوعة",
   "reportCenter.overdueOutstanding": "المتأخرات المستحقة",
+  "reportCenter.overdueOutstandingNoRate": "غير متاح: لا يوجد سعر صرف لعملة واحدة أو أكثر",
   "reportCenter.mixedCurrencies": "عملات متعددة",
   "reportCenter.openCollections": "فتح التحصيل",
   "reportCenter.overdue": "متأخر",
@@ -1007,7 +1008,8 @@
   "reportCenter.partyStatementClosing": "الرصيد الختامي",
   "reportCenter.balanceReportsFileName": "تقارير الأرصدة",
   "reportCenter.ledgerCap.notice": "يغطي هذا العرض أحدث {count} قيد يومية فقط. لا تشمل الإجماليات وعدد القيود ونشاط الحسابات أدناه القيود الأقدم.",
-  "reportCenter.ledgerCap.export": "استخدم التصدير إلى Excel أو تنزيل دفتر الأستاذ العام للحصول على دفتر الأستاذ الكامل.",
+  "reportCenter.ledgerCap.export": "استخدم تنزيل دفتر الأستاذ العام للحصول على دفتر الأستاذ الكامل.",
+  "reportCenter.ledgerCap.exportBlocked": "التصدير إلى Excel وGoogle Sheets غير متاح ما دامت هناك قيود أقدم. استخدم تنزيل دفتر الأستاذ العام للحصول على دفتر الأستاذ الكامل.",
   "reportCenter.ledgerCap.kpi": "أحدث {count} قيد فقط",
   "reportCenter.activityCap.notice": "يعرض هذا القسم أحدث {count} حدث نشاط فقط. لا تشمل الأعداد والجداول أدناه الأحداث الأقدم.",
   "reportCenter.activityCap.history": "افتح السجل الكامل للاطلاع على جميع الأحداث.",
@@ -1016,5 +1018,6 @@
   "reportCenter.deliveryNeedsCompanyQueue": "اختر شركة قبل إضافة التسليم إلى الطابور.",
   "reportCenter.deliveryNeedsCompanyRetry": "اختر شركة قبل إعادة محاولة التسليم.",
   "reportCenter.deliverySettingsSavedToast": "تم حفظ إعدادات تسليم التقارير",
-  "reportCenter.deliveryHandoffGapsQueueAgain": "{title} فيه ثغرات مراجعة في تسليم المحاسب. اضغط على الإضافة إلى الطابور مرة أخرى للإرسال مع الإقرار بهذه الثغرات."
+  "reportCenter.deliveryHandoffGapsQueueAgain": "{title} فيه ثغرات مراجعة في تسليم المحاسب. اضغط على الإضافة إلى الطابور مرة أخرى للإرسال مع الإقرار بهذه الثغرات.",
+  "reportCenter.expenseClaimsOwnScopeNotice": "تظهر مطالباتك فقط."
 }

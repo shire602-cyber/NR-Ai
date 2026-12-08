@@ -43,6 +43,7 @@ import {
   toBase,
   txRows,
   vendorBillsTable,
+  type BillLineRow,
   type BillRow,
 } from "../services/bill-posting.service";
 import {
@@ -63,6 +64,8 @@ import {
   resolvePaymentAccount,
   runRecurringBill,
   updateBillInPlace,
+  recomputePoBilledForBill,
+  deleteBillReleasingPo,
   voidBillPayment,
 } from "../services/bill-payment.service";
 import {
@@ -322,8 +325,8 @@ export function registerBillPayRoutes(app: Express) {
     asyncHandler(async (req: Request, res: Response) => {
       const bill = await loadBill(req);
       assertTransition(billMachine, String(bill.status), "pending");
-      const row = await withLedgerTx((tx) =>
-        transitionRow(
+      const row = await withLedgerTx(async (tx) => {
+        const moved = await transitionRow(
           tx,
           vendorBillsTable,
           bill.id,
@@ -334,8 +337,13 @@ export function registerBillPayRoutes(app: Express) {
             machine: billMachine,
             where: eq(vendorBillsTable.companyId, bill.company_id),
           }
-        )
-      );
+        );
+        // T-629: a rejected bill gave its PO quantity back; resubmitting takes it again.
+        if (moved) {
+          await recomputePoBilledForBill(tx, bill.company_id, bill.id, { enforce: true });
+        }
+        return moved;
+      });
       if (!row) throw new DomainError("BILL_STATE_CHANGED", 409);
       res.json(await billWithLines(bill.id));
     })
@@ -359,28 +367,6 @@ export function registerBillPayRoutes(app: Express) {
       }
       const actor = actorFromRequest(req);
       await assertCompanyPermission(actor, bill.company_id, ["documents.approve"]);
-      const lines = (
-        await pool.query(
-          `SELECT description, amount, vat_amount, account_id,
-                  reverse_charge, vat_supply_type
-             FROM bill_line_items WHERE bill_id = $1 ORDER BY created_at`,
-          [bill.id]
-        )
-      ).rows;
-      const vendorDefault = bill.vendor_id
-        ? ((
-            await pool.query(`SELECT default_expense_account_id FROM vendors WHERE id = $1`, [
-              bill.vendor_id,
-            ])
-          ).rows[0]?.default_expense_account_id ?? null)
-        : null;
-      const plan = await planBillJournal(bill, lines, { vendorDefaultAccountId: vendorDefault });
-      const billBase = await loadBaseCurrency(String(bill.company_id));
-      const amountFils = toBase(
-        filsOf(bill.total_amount),
-        rateTextOf(bill, billBase),
-        isForeign(bill, billBase)
-      );
       const outcome = await withLedgerTx(async (tx) => {
         const locked = (
           await txRows<BillRow>(tx, `SELECT * FROM vendor_bills WHERE id = $1 FOR UPDATE`, [
@@ -389,6 +375,37 @@ export function registerBillPayRoutes(app: Express) {
         )[0];
         if (locked.status !== "pending")
           throw new DomainError("BILL_NOT_PENDING", 409, { status: locked.status });
+        // T-610: the plan and the approval amount come from the locked row and its lines, read in
+        // this transaction after FOR UPDATE. A PATCH of the pending bill that committed before the
+        // lock is therefore seen; one that arrives later waits on the row lock (updateBillInPlace).
+        const lines = await txRows<BillLineRow>(
+          tx,
+          `SELECT description, amount, vat_amount, account_id,
+                  reverse_charge, vat_supply_type
+             FROM bill_line_items WHERE bill_id = $1 ORDER BY created_at`,
+          [bill.id]
+        );
+        const vendorDefault = locked.vendor_id
+          ? ((
+              await txRows<{ default_expense_account_id: string | null }>(
+                tx,
+                `SELECT default_expense_account_id FROM vendors WHERE id = $1`,
+                [locked.vendor_id]
+              )
+            )[0]?.default_expense_account_id ?? null)
+          : null;
+        const plan = await planBillJournal(
+          locked,
+          lines,
+          { vendorDefaultAccountId: vendorDefault },
+          tx
+        );
+        const billBase = await loadBaseCurrency(String(locked.company_id), tx);
+        const amountFils = toBase(
+          filsOf(locked.total_amount),
+          rateTextOf(locked, billBase),
+          isForeign(locked, billBase)
+        );
         const gate = await evaluateApproval(tx, {
           companyId: bill.company_id,
           documentType: "bill",
@@ -472,6 +489,7 @@ export function registerBillPayRoutes(app: Express) {
         );
         if (!row) throw new DomainError("BILL_STATE_CHANGED", 409);
         await clearApprovalDecisions(tx, bill.company_id, "bill", bill.id);
+        await recomputePoBilledForBill(tx, bill.company_id, bill.id, { enforce: false });
       });
       await recordAudit({
         userId: actor.id,
@@ -643,6 +661,7 @@ export function registerBillPayRoutes(app: Express) {
         );
         if (!row) throw new DomainError("BILL_STATE_CHANGED", 409);
         await clearApprovalDecisions(tx, bill.company_id, "bill", bill.id);
+        await recomputePoBilledForBill(tx, bill.company_id, bill.id, { enforce: false });
         return reversals.map((r) => r.reversal.id);
       });
       await recordAudit({
@@ -700,10 +719,7 @@ export function registerBillPayRoutes(app: Express) {
           "Vendor bill"
         );
       }
-      await pool.query("DELETE FROM vendor_bills WHERE id = $1 AND company_id = $2", [
-        bill.id,
-        bill.company_id,
-      ]);
+      await deleteBillReleasingPo(bill.company_id, bill.id);
       await recordAudit({
         userId: req.user!.id,
         companyId: bill.company_id,
@@ -893,7 +909,7 @@ export function registerBillPayRoutes(app: Express) {
           });
           const pays = (
             await pool.query(
-              `SELECT * FROM bill_payments WHERE bill_id = $1 AND kind = 'payment'`,
+              `SELECT * FROM bill_payments WHERE bill_id = $1 AND kind = 'payment' AND status = 'active'`,
               [bill.id]
             )
           ).rows;

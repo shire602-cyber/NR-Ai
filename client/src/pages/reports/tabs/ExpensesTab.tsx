@@ -45,9 +45,18 @@ export default function ExpensesTab() {
   } = useReportsPageContext();
   return (
     <>
-      <SecondaryQueryError error={secondaryLoadErrors.receipts} testId="expenses-tab-receipts-error" />
-      <SecondaryQueryError error={secondaryLoadErrors.expenseClaims} testId="expenses-tab-expense-claims-error" />
-      <SecondaryQueryError error={secondaryLoadErrors.expenseClaimSummary} testId="expenses-tab-claim-summary-error" />
+      <SecondaryQueryError
+        error={secondaryLoadErrors.receipts}
+        testId="expenses-tab-receipts-error"
+      />
+      <SecondaryQueryError
+        error={secondaryLoadErrors.expenseClaims}
+        testId="expenses-tab-expense-claims-error"
+      />
+      <SecondaryQueryError
+        error={secondaryLoadErrors.expenseClaimSummary}
+        testId="expenses-tab-claim-summary-error"
+      />
       <div
         className={reportSectionClass(
           ["expenses-vendor", "expenses-category"],
@@ -282,6 +291,14 @@ export default function ExpensesTab() {
           </div>
         </CardHeader>
         <CardContent>
+          {expenseClaimReport?.summary?.scope === "own" ? (
+            <p
+              className="mb-3 text-sm text-muted-foreground"
+              data-testid="expense-claims-own-scope"
+            >
+              <T k="reportCenter.expenseClaimsOwnScopeNotice" />
+            </p>
+          ) : null}
           {expensesLoading ? (
             <Skeleton className="h-80" />
           ) : expenseClaimReport.claimCount ? (

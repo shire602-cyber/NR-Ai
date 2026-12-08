@@ -210,7 +210,7 @@ describe("W3-A sales cycle", () => {
     expect(je.map((x) => x.d)).toEqual([daysAgo(2)]);
   });
 
-  it("[R07-01] zero_rated, exempt and out_of_scope lines persist their supply type and post to 4060 / 4070 / 4030", async () => {
+  it("[R07-01] zero_rated, exempt and out_of_scope lines persist their supply type and post to 4060 / 4070 / 4035", async () => {
     const t = await h.createTenant();
     const noType = await createInvoice(t, {}, [
       { description: "Ambiguous", quantity: 1, unitPrice: 100, vatRate: 0 },
@@ -248,7 +248,7 @@ describe("W3-A sales cycle", () => {
     expect(b["4020"]).toBe(-1000);
     expect(b["4060"]).toBe(-500);
     expect(b["4070"]).toBe(-250);
-    expect(b["4030"]).toBe(-100);
+    expect(b["4035"]).toBe(-100);
     expect(b["2020"]).toBe(-50);
     expect(b["1040"]).toBe(1900);
     // update also keeps the supply type (draft edit)

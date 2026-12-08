@@ -165,6 +165,34 @@ async function assertAccountArchivable(
 }
 
 /**
+ * T-586: system, control (1040, 2010, bank/cash, inventory, every product stock account via
+ * `controlAccountsAmong`) and VAT accounts cannot be deactivated: posting, settlement and the VAT
+ * engine find them by role and the kernel rejects later posts to an inactive account. 409
+ * SYSTEM_ACCOUNT_LOCKED (same code the archive and delete routes use for system accounts).
+ */
+async function assertAccountDeactivatable(
+  account: Pick<Account, "id" | "companyId" | "code" | "isSystemAccount" | "isVatAccount">,
+  tx?: LedgerTx
+): Promise<void> {
+  const kinds: string[] = [];
+  if (account.isSystemAccount) kinds.push("system");
+  if (account.isVatAccount === true) kinds.push("vat");
+  if (CONTROL_ACCOUNT_CODES[account.code]) kinds.push("control");
+  else if (
+    (await controlAccountsAmong(account.companyId, [account.id], ledgerQueryable(tx))).length
+  ) {
+    kinds.push("control");
+  }
+  if (kinds.length === 0) return;
+  throw new DomainError(
+    "SYSTEM_ACCOUNT_LOCKED",
+    409,
+    { kinds },
+    "System, control and VAT accounts cannot be deactivated. They are essential for proper bookkeeping."
+  );
+}
+
+/**
  * Lock the account row so the in-use check and the archive/deactivate write see the same state.
  * FOR NO KEY UPDATE, not FOR UPDATE: posting takes KEY SHARE on accounts (journal_lines FK) and
  * FOR UPDATE would deadlock against it. This lock therefore does NOT block a concurrent posting
@@ -437,6 +465,7 @@ export function registerAccountRoutes(app: Express) {
       const updatedAccount = deactivating
         ? await withLedgerTx(async (tx) => {
             await lockAccountRow(tx, id, account.companyId);
+            await assertAccountDeactivatable(account, tx);
             await assertAccountArchivable(account, tx);
             const [row] = await tx
               .update(accounts)
@@ -652,15 +681,9 @@ export function registerAccountRoutes(app: Express) {
 
       await assertCompanyReachable(req.user!, companyId);
 
-      const { dateStart, dateEnd } = req.query;
-      let dateRange: { start: Date; end: Date } | undefined;
-
-      if (dateStart && dateEnd) {
-        dateRange = {
-          start: new Date(dateStart as string),
-          end: new Date(dateEnd as string),
-        };
-      }
+      const from = parseReportDate(req.query.dateStart, "dateStart");
+      const to = parseReportDate(req.query.dateEnd, "dateEnd");
+      const dateRange = from || to ? { from, to } : undefined;
 
       const accountsWithBalances = await storage.getAccountsWithBalances(companyId, dateRange);
       res.json(accountsWithBalances);

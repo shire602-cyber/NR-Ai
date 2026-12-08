@@ -1,4 +1,5 @@
 import type { EcommerceIntegration } from "../../../shared/schema";
+import type { Queryable } from "../connectors/pq";
 
 /** The platform refused the credentials (HTTP 401/403). */
 export class PlatformAuthError extends Error {
@@ -50,10 +51,14 @@ export interface AdapterContext {
   actorUserId: string | null;
   integration: EcommerceIntegration;
   credentials: { accessToken: string | null; apiKey: string | null };
-  /** Insert once; false when this external id was already imported. */
-  recordTransaction(input: RecordTransactionInput): Promise<string | null>;
+  /** Refresh the sync claim so a long run is not taken over as stale. */
+  heartbeat(): Promise<void>;
+  /** Run `fn` in one database transaction (commit on return, roll back on throw). */
+  transaction<T>(fn: (tx: Queryable) => Promise<T>): Promise<T>;
+  /** Insert once; null when this external id was already imported. Pass `tx` to join a transaction. */
+  recordTransaction(input: RecordTransactionInput, tx?: Queryable): Promise<string | null>;
   linkDocument(externalId: string, invoiceId: string, status?: string): Promise<void>;
-  linkBankTransaction(externalId: string, bankTransactionId: string): Promise<void>;
+  linkBankTransaction(externalId: string, bankTransactionId: string, tx?: Queryable): Promise<void>;
   documentFor(externalId: string): Promise<{ id: string; status: string } | null>;
   pendingRefunds(): Promise<StoredTransaction[]>;
 }

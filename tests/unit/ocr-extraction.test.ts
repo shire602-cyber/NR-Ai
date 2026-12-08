@@ -162,3 +162,22 @@ describe("OCR provider selection", () => {
     ).toBe("Anthropic: quota exceeded; OpenAI: invalid key");
   });
 });
+
+describe("normalizeOcrJson - calendar date validation (T-638)", () => {
+  it("falls back to today for impossible dates", () => {
+    for (const bad of ["2024-13-45", "2024-02-30", "2023-02-29", "2024-00-10", "2024-04-31"]) {
+      const r = normalizeOcrJson({ total: 10, date: bad }, { today: TODAY });
+      expect(r.date).toBe(TODAY);
+      expect(Number.isNaN(new Date(r.date).getTime())).toBe(false);
+    }
+  });
+
+  it("keeps a real date, including a leap day", () => {
+    expect(normalizeOcrJson({ total: 10, date: "2024-02-29" }, { today: TODAY }).date).toBe(
+      "2024-02-29"
+    );
+    expect(normalizeOcrJson({ total: 10, date: "2026-03-15" }, { today: TODAY }).date).toBe(
+      "2026-03-15"
+    );
+  });
+});

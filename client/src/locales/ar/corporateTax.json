@@ -52,6 +52,8 @@
   "corporateTax.statusReviewed": "مراجَع",
   "corporateTax.statusUpdateFailed": "تعذر تحديث الإقرار",
   "corporateTax.statusUpdated": "تم تحديث الإقرار",
+  "corporateTax.incorporationDate": "تاريخ التأسيس",
+  "corporateTax.incorporationDateHelp": "يُستخدم لتحديد الموعد النهائي للتسجيل في ضريبة الشركات (قرار الهيئة 3/2024). وبدونه يُقدَّر الموعد من تاريخ الاشتراك.",
   "corporateTax.tradeLicenceExpiry": "تاريخ انتهاء الرخصة التجارية",
   "corporateTax.voidReturn": "إلغاء هذه المسودة",
   "corporateTax.pageSubtitle": "ضريبة الشركات في الإمارات — 9% على الدخل الخاضع للضريبة الذي يتجاوز 375,000 درهم",
@@ -104,5 +106,9 @@
   "corporateTax.deferredReversed": "معكوس",
   "corporateTax.deferredPostedShort": "مُرحَّل",
   "corporateTax.nonAedBaseTitle": "ضريبة الشركات غير متاحة لهذه العملة الأساسية",
-  "corporateTax.nonAedBaseBody": "تُحتسب ضريبة الشركات بالدرهم الإماراتي، والعملة الأساسية لهذه الشركة ليست الدرهم. الاحتساب والإنشاء والسحب من الدفاتر والاستحقاق متوقفة إلى أن يُدعم التحويل إلى الدرهم."
+  "corporateTax.nonAedBaseBody": "تُحتسب ضريبة الشركات بالدرهم الإماراتي، والعملة الأساسية لهذه الشركة ليست الدرهم. الاحتساب والإنشاء والسحب من الدفاتر والاستحقاق متوقفة إلى أن يُدعم التحويل إلى الدرهم.",
+  "corporateTax.totalAddBacks": "الإضافات (البنود غير القابلة للخصم)",
+  "corporateTax.sbrApplied": "يُطبَّق إعفاء المنشآت الصغيرة: يُعامل الدخل الخاضع للضريبة على أنه صفر.",
+  "corporateTax.sbrEligibleNotElected": "مؤهل لإعفاء المنشآت الصغيرة (لم يُختر).",
+  "corporateTax.serverDeductions": "الخصومات والدخل المعفى (من الاحتساب)"
 }

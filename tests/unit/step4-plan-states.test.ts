@@ -19,7 +19,7 @@ import {
   planFeatures,
   resolveEntitlement,
 } from "../../shared/plans";
-import { TRIAL_DAYS, trialState } from "../../shared/trial";
+import { TRIAL_DAYS, UPGRADE_CONTACT_EMAIL, trialState } from "../../shared/trial";
 import { applySignupChange, readSignupPlan } from "../../client/src/components/auth/signup-plan";
 import { planCta, planPhase } from "../../client/src/lib/plan-state";
 
@@ -390,7 +390,7 @@ describe.each(["en", "ar"] as const)("trial lock screen and plan-limit dialog (%
       const links = el.querySelectorAll("a");
       expect(links).toHaveLength(2);
       expect(links[0].textContent).toBe(cta);
-      expect(links[1].getAttribute("href")).toBe("mailto:support@ticked.ae");
+      expect(links[1].getAttribute("href")).toBe(`mailto:${UPGRADE_CONTACT_EMAIL}`);
     }
   );
 

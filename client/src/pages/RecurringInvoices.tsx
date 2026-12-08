@@ -14,6 +14,7 @@ import { useEditorRoute } from "@/hooks/useEditorRoute";
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useForm, useFieldArray } from "react-hook-form";
+import { editNextRunDate } from "@/lib/recurring-schedule";
 import { uaeTodayAsLocalDate } from "@/lib/uae-calendar";
 import { zodResolver } from "@/lib/zod-resolver";
 import { z } from "zod";
@@ -218,13 +219,18 @@ export default function RecurringInvoices() {
 
   const updateMutation = useMutation({
     mutationFn: async ({ id, data }: { id: string; data: RecurringInvoiceFormData }) => {
+      const startDate = format(data.startDate, "yyyy-MM-dd");
       return await apiRequest("PATCH", `/api/recurring-invoices/${id}`, {
         customerName: data.customerName,
         customerTrn: data.customerTrn || null,
         currency: data.currency,
         frequency: data.frequency,
-        startDate: format(data.startDate, "yyyy-MM-dd"),
-        nextRunDate: format(data.startDate, "yyyy-MM-dd"),
+        startDate,
+        ...editNextRunDate({
+          totalGenerated: editingItem?.totalGenerated,
+          previousStartDate: String(editingItem?.startDate ?? ""),
+          newStartDate: startDate,
+        }),
         endDate: data.endDate ? format(data.endDate, "yyyy-MM-dd") : null,
         lines: data.lines.map(linePayload),
         autoIssue: data.autoIssue,
@@ -302,6 +308,9 @@ export default function RecurringInvoices() {
       startDate: uaeTodayAsLocalDate(),
       endDate: null,
       lines: [{ description: "", quantity: 1, unitPrice: 0, vatRate: 0.05 }],
+      autoIssue: true,
+      autoSend: false,
+      sendToEmail: "",
     });
     setEditorOpen(true);
   };

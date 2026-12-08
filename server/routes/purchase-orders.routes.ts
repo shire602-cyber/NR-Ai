@@ -49,7 +49,12 @@ import {
 import { zUuid } from "../../shared/validators/primitives";
 import { fromFils, mulRate, toFils } from "../../shared/money";
 import { todayDubai } from "@shared/accounting-date";
-import { nextDocNumber, createBill, resolveDocRate } from "../services/bill-payment.service";
+import {
+  nextDocNumber,
+  createBill,
+  resolveDocRate,
+  recomputePoBilledQuantity,
+} from "../services/bill-payment.service";
 import { computeBillTotals, txRows } from "../services/bill-posting.service";
 import { resolveVendor } from "../services/vendor.service";
 import { assertRefsOwned } from "../tenancy";
@@ -789,73 +794,115 @@ export function registerPurchaseOrderRoutes(app: Express) {
         );
       }
       const body = parsedBody<PoConvertInput>(req);
-      const lines = await linesOf(po.id);
-      const tracksReceipts = lines.some((l) => Number(l.quantityReceived) > 0);
-      const wanted = body.lines
-        ? body.lines.map(({ lineId, quantity }) => {
-            const parsed = zPoQuantity.safeParse(quantity);
-            if (!parsed.success) throw new DomainError("INVALID_QUANTITY", 422, { lineId });
-            return { lineId, quantity: parsed.data };
-          })
-        : lines
-            .map((l) => ({
-              lineId: l.id,
-              quantity: quantityRemaining(
-                tracksReceipts ? l.quantityReceived : l.quantity,
-                l.quantityBilled
-              ),
-            }))
-            .filter((l) => l.quantity > 0);
-      if (wanted.length === 0)
-        throw new DomainError("PO_NOTHING_TO_BILL", 409, undefined, "Nothing outstanding to bill");
-      const billLines = wanted.map((w) => {
-        const l = lines.find((x) => x.id === w.lineId);
-        if (!l) throw new DomainError("PO_LINE_NOT_FOUND", 404, { lineId: w.lineId });
-        if (w.quantity > quantityRemaining(l.quantity, l.quantityBilled)) {
+      const billDate = body.billDate ?? todayDubai();
+      // T-707: recompute, re-read, pre-check and createBill share one tx. The recompute locks the
+      // PO lines (FOR UPDATE), so two concurrent converts serialise and the second re-reads the
+      // first's committed quantities. Every read goes through tx (a pool read would deadlock
+      // when the pool holds one connection).
+      const out = await withLedgerTx(async (tx) => {
+        // Lock order: PO row, then its lines. Re-check the status under the lock.
+        const locked = await txRows<{ status: string }>(
+          tx,
+          `SELECT status FROM purchase_orders WHERE id = $1 AND company_id = $2 FOR UPDATE`,
+          [po.id, po.companyId]
+        );
+        const status = locked[0]?.status;
+        if (!status) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
+        if (!["approved", "partially_received", "received"].includes(status)) {
           throw new DomainError(
-            "PO_OVER_BILLED",
+            "PO_NOT_APPROVED",
             409,
-            { lineId: l.id },
-            "Billed quantity exceeds the ordered quantity"
+            { status },
+            "Only approved purchase orders can be billed"
           );
         }
-        return { l, quantity: w.quantity };
-      });
-      const billDate = body.billDate ?? todayDubai();
-      const input = {
-        vendor_id: po.vendorId ?? null,
-        vendor_name: po.vendorName,
-        vendor_trn: po.vendorTrn && /^\d{15}$/.test(po.vendorTrn) ? po.vendorTrn : null,
-        bill_number: body.billNumber ?? null,
-        bill_date: billDate,
-        due_date: body.dueDate ?? null,
-        currency: po.currency,
-        exchange_rate: body.exchangeRate ?? null,
-        notes: `From purchase order ${po.number}`,
-        line_items: billLines.map(({ l, quantity }) => ({
-          description: l.description,
-          quantity,
-          unit_price: toFils(String(l.unitPrice), { rounding: "halfUp" }),
-          vat_rate: Number(l.vatRate) > 0 ? 5 : 0,
-          vat_supply_type: (l.vatSupplyType as never) ?? undefined,
-          account_id: l.accountId ?? null,
-          product_id: l.productId ?? null,
-        })),
-      } as BillCreateInput;
-      const out = await withLedgerTx(async (tx) => {
-        for (const { l, quantity } of billLines) {
-          const upd = await tx
-            .update(purchaseOrderLines)
-            .set({ quantityBilled: sql`${purchaseOrderLines.quantityBilled} + ${quantity}` })
-            .where(
-              and(
-                eq(purchaseOrderLines.id, l.id),
-                sql`${purchaseOrderLines.quantityBilled} + ${quantity} <= ${purchaseOrderLines.quantity}`
-              )
-            )
-            .returning();
-          if (!upd[0]) throw new DomainError("PO_OVER_BILLED", 409, { lineId: l.id });
+        const allLines = await tx
+          .select({ id: purchaseOrderLines.id })
+          .from(purchaseOrderLines)
+          .where(eq(purchaseOrderLines.purchaseOrderId, po.id));
+        // Lines billed only by pre-deploy voided bills free up before the remaining check.
+        // The recompute counts only bill lines that still carry purchase_order_line_id. A live
+        // bill on this PO with an unlinked line (edits before the link was kept) would have its
+        // quantity freed and the PO billed twice, so then keep the stored quantities (old
+        // behaviour) and skip the recompute.
+        const unlinked = await txRows(
+          tx,
+          `SELECT 1 FROM vendor_bills vb
+             JOIN bill_line_items bli ON bli.bill_id = vb.id
+            WHERE vb.purchase_order_id = $1 AND vb.company_id = $2
+              AND vb.status NOT IN ('rejected', 'void')
+              AND bli.purchase_order_line_id IS NULL
+            LIMIT 1`,
+          [po.id, po.companyId]
+        );
+        if (unlinked.length === 0) {
+          await recomputePoBilledQuantity(
+            tx,
+            po.companyId,
+            allLines.map((l) => l.id),
+            { enforce: false }
+          );
         }
+        const lines = await tx
+          .select()
+          .from(purchaseOrderLines)
+          .where(eq(purchaseOrderLines.purchaseOrderId, po.id));
+        const tracksReceipts = lines.some((l) => Number(l.quantityReceived) > 0);
+        const wanted = body.lines
+          ? body.lines.map(({ lineId, quantity }) => {
+              const parsed = zPoQuantity.safeParse(quantity);
+              if (!parsed.success) throw new DomainError("INVALID_QUANTITY", 422, { lineId });
+              return { lineId, quantity: parsed.data };
+            })
+          : lines
+              .map((l) => ({
+                lineId: l.id,
+                quantity: quantityRemaining(
+                  tracksReceipts ? l.quantityReceived : l.quantity,
+                  l.quantityBilled
+                ),
+              }))
+              .filter((l) => l.quantity > 0);
+        if (wanted.length === 0)
+          throw new DomainError(
+            "PO_NOTHING_TO_BILL",
+            409,
+            undefined,
+            "Nothing outstanding to bill"
+          );
+        const billLines = wanted.map((w) => {
+          const l = lines.find((x) => x.id === w.lineId);
+          if (!l) throw new DomainError("PO_LINE_NOT_FOUND", 404, { lineId: w.lineId });
+          if (w.quantity > quantityRemaining(l.quantity, l.quantityBilled)) {
+            throw new DomainError(
+              "PO_OVER_BILLED",
+              409,
+              { lineId: l.id },
+              "Billed quantity exceeds the ordered quantity"
+            );
+          }
+          return { l, quantity: w.quantity };
+        });
+        const input = {
+          vendor_id: po.vendorId ?? null,
+          vendor_name: po.vendorName,
+          vendor_trn: po.vendorTrn && /^\d{15}$/.test(po.vendorTrn) ? po.vendorTrn : null,
+          bill_number: body.billNumber ?? null,
+          bill_date: billDate,
+          due_date: body.dueDate ?? null,
+          currency: po.currency,
+          exchange_rate: body.exchangeRate ?? null,
+          notes: `From purchase order ${po.number}`,
+          line_items: billLines.map(({ l, quantity }) => ({
+            description: l.description,
+            quantity,
+            unit_price: toFils(String(l.unitPrice), { rounding: "halfUp" }),
+            vat_rate: Number(l.vatRate) > 0 ? 5 : 0,
+            vat_supply_type: (l.vatSupplyType as never) ?? undefined,
+            account_id: l.accountId ?? null,
+            product_id: l.productId ?? null,
+          })),
+        } as BillCreateInput;
         return createBill({
           companyId: po.companyId,
           actorId: req.user!.id,

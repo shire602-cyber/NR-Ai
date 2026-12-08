@@ -7,7 +7,8 @@ import { google, sheets_v4 } from "googleapis";
 import type { JWT, OAuth2Client } from "google-auth-library";
 import { createLogger } from "../config/logger";
 import { errorMessage } from "../errors";
-import { todayDubai } from "@shared/accounting-date";
+import { parseSheetAmount, parseSheetInvoiceRows } from "./sheet-invoice-rows";
+import { fromFils } from "@shared/money";
 
 const logger = createLogger("google-sheets");
 
@@ -115,6 +116,35 @@ export async function createSpreadsheet(title: string): Promise<string> {
 }
 
 // Export data to a spreadsheet
+/** Text cells that start with one of these run as formulas under USER_ENTERED. */
+const FORMULA_TRIGGER = /^[=+\-@\t\r]/;
+/**
+ * A plain amount string ("1234.50", "-5.00", "0", up to 12 integer digits) stays unescaped so
+ * Sheets reads it as a number. Leading zeros ("00123") and longer digit runs (a 15-digit TRN) do not
+ * qualify, so they are written as text.
+ */
+const PLAIN_AMOUNT = /^-?(0|[1-9]\d{0,11})(\.\d+)?$/;
+/** ISO dates are exported on purpose as dates. */
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+/** Text Sheets would otherwise coerce under USER_ENTERED: digit-led ("1/2", "00123"), booleans. */
+const COERCIBLE = /^(\s*[\d.$\u20AC\u00A3(]|(true|false)$)/i;
+
+/**
+ * T-657 / T-726: stop USER_ENTERED turning text into formulas (T-657) or into numbers/dates
+ * ("00123" loses its zeros, "1/2" becomes a date). An apostrophe prefix keeps the cell as text and is
+ * not shown. Numbers, plain amount strings, ISO dates and ordinary text pass through.
+ */
+export function escapeSheetCell(cell: unknown): unknown {
+  if (typeof cell !== "string") return cell;
+  if (PLAIN_AMOUNT.test(cell) || ISO_DATE.test(cell)) return cell;
+  if (FORMULA_TRIGGER.test(cell) || COERCIBLE.test(cell)) return `'${cell}`;
+  return cell;
+}
+
+export function escapeSheetRows(data: ReadonlyArray<ReadonlyArray<unknown>>): unknown[][] {
+  return data.map((row) => row.map(escapeSheetCell));
+}
+
 export async function exportToSheet(
   spreadsheetId: string,
   sheetName: string,
@@ -151,7 +181,7 @@ export async function exportToSheet(
     range: `${sheetName}!A1`,
     valueInputOption: "USER_ENTERED",
     requestBody: {
-      values: data as unknown[][],
+      values: escapeSheetRows(data),
     },
   });
 }
@@ -162,12 +192,63 @@ function cellText(cell: unknown): string {
   return cell === null || cell === undefined ? "" : String(cell);
 }
 
+const DISPLAY_NUMBER_FORMATS = new Set(["DATE", "TIME", "DATE_TIME"]);
+
+/**
+ * T-730: turn one `spreadsheets.get` grid into the same values `readFromSheet` returns: raw numbers,
+ * strings, booleans; dates stay display text; a number shown with a trailing "%" keeps its display
+ * text so the amount parser rejects it (T-656). Cell value and display text come from the same
+ * response, so they cannot be misaligned by an edit between two reads.
+ */
+export function gridToAmountRows(grid: sheets_v4.Schema$GridData | undefined): unknown[][] {
+  const rows = (grid?.rowData ?? []).map((row) => {
+    const cells = (row.values ?? []).map((cell): unknown => {
+      const value = cell.effectiveValue;
+      if (!value) return "";
+      if (typeof value.numberValue === "number") {
+        const shown = cell.formattedValue;
+        const formatType = cell.effectiveFormat?.numberFormat?.type ?? "";
+        if (
+          typeof shown === "string" &&
+          (DISPLAY_NUMBER_FORMATS.has(formatType) || shown.trim().endsWith("%"))
+        ) {
+          return shown;
+        }
+        return value.numberValue;
+      }
+      if (typeof value.stringValue === "string") return value.stringValue;
+      if (typeof value.boolValue === "boolean") return value.boolValue;
+      return cell.formattedValue ?? "";
+    });
+    while (cells.length > 0 && cells[cells.length - 1] === "") cells.pop();
+    return cells;
+  });
+  while (rows.length > 0 && rows[rows.length - 1].length === 0) rows.pop();
+  return rows;
+}
+
+/** T-730: one atomic `spreadsheets.get` read (value, display text and format of every cell). */
+async function readAmountsFromSheet(spreadsheetId: string, range: string): Promise<unknown[][]> {
+  const sheets = await getGoogleSheetsClient();
+  const response = await sheets.spreadsheets.get({
+    spreadsheetId,
+    ranges: [range],
+    includeGridData: true,
+    fields:
+      "sheets(data(rowData(values(effectiveValue,formattedValue,effectiveFormat(numberFormat(type))))))",
+  });
+  return gridToAmountRows(response.data.sheets?.[0]?.data?.[0]);
+}
+
 export async function readFromSheet(spreadsheetId: string, range: string): Promise<unknown[][]> {
   const sheets = await getGoogleSheetsClient();
 
   const response = await sheets.spreadsheets.values.get({
     spreadsheetId,
     range,
+    // T-656: raw numbers (not "1,234.50" / "AED 100" display text); dates stay strings.
+    valueRenderOption: "UNFORMATTED_VALUE",
+    dateTimeRenderOption: "FORMATTED_STRING",
   });
 
   return response.data.values || [];
@@ -456,30 +537,69 @@ export async function importInvoicesFromSheet(spreadsheetId: string) {
   }
 
   // Read from first sheet
-  const data = await readFromSheet(spreadsheetId, `${firstSheet}!A:K`);
+  const data = await readAmountsFromSheet(spreadsheetId, `${firstSheet}!A:K`);
 
   if (data.length < 2) {
-    return [];
+    return { invoices: [], rejected: [] };
   }
 
   // Skip header row
   const rows = data.slice(1);
 
-  return rows
-    .map((row) => ({
-      invoiceNumber: cellText(row[0]) || "",
-      customerName: cellText(row[1]) || "",
-      customerEmail: cellText(row[2]) || "",
-      customerTrn: cellText(row[3]) || "",
-      issueDate: cellText(row[4]),
-      dueDate: cellText(row[5]) || todayDubai(),
-      subtotal: parseFloat(row[6] as string) || 0,
-      vatAmount: parseFloat(row[7] as string) || 0,
-      total: parseFloat(row[8] as string) || 0,
-      status: cellText(row[9]) || "draft",
-      notes: cellText(row[10]) || "",
-    }))
-    .filter((inv) => inv.subtotal > 0);
+  return parseSheetInvoiceRows(rows);
+}
+
+export interface ParsedSheetExpense {
+  rowNumber: number;
+  date: string;
+  merchant: string;
+  description: string;
+  category: string;
+  /** Major units, derived from integer fils. */
+  amount: number;
+  vatAmount: number;
+  paymentMethod: string;
+  status: string;
+}
+
+export interface RejectedSheetExpense {
+  rowNumber: number;
+  error: string;
+}
+
+/** T-656: expense rows -> fils-parsed expenses; bad amounts are rejected, never 0. */
+export function parseSheetExpenseRows(rows: ReadonlyArray<ReadonlyArray<unknown>>): {
+  expenses: ParsedSheetExpense[];
+  rejected: RejectedSheetExpense[];
+} {
+  const expenses: ParsedSheetExpense[] = [];
+  const rejected: RejectedSheetExpense[] = [];
+  rows.forEach((row, index) => {
+    const rowNumber = index + 2;
+    const amount = parseSheetAmount(row[4]);
+    const merchant = cellText(row[1]);
+    if (amount === null && !merchant && !cellText(row[0])) return; // blank row
+    const reject = (error: string) => rejected.push({ rowNumber, error });
+    if (amount === undefined || amount === null)
+      return reject("Amount is missing or not a valid amount");
+    if (amount <= 0) return reject("Amount must be greater than zero");
+    const vat = parseSheetAmount(row[5]);
+    if (vat === undefined) return reject("VAT amount is not a valid amount");
+    if (vat !== null && vat < 0) return reject("VAT amount cannot be negative");
+    if (vat !== null && vat > amount) return reject("VAT amount cannot exceed the amount");
+    expenses.push({
+      rowNumber,
+      date: cellText(row[0]),
+      merchant,
+      description: cellText(row[2]),
+      category: cellText(row[3]),
+      amount: Number(fromFils(amount)),
+      vatAmount: Number(fromFils(vat ?? 0)),
+      paymentMethod: cellText(row[6]),
+      status: cellText(row[7]) || "pending",
+    });
+  });
+  return { expenses, rejected };
 }
 
 // Import expenses from a Google Sheet
@@ -498,25 +618,14 @@ export async function importExpensesFromSheet(spreadsheetId: string) {
   }
 
   // Read from first sheet
-  const data = await readFromSheet(spreadsheetId, `${firstSheet}!A:H`);
+  const data = await readAmountsFromSheet(spreadsheetId, `${firstSheet}!A:H`);
 
   if (data.length < 2) {
-    return [];
+    return { expenses: [], rejected: [] };
   }
 
   // Skip header row
   const rows = data.slice(1);
 
-  return rows
-    .map((row) => ({
-      date: cellText(row[0]),
-      merchant: cellText(row[1]) || "",
-      description: cellText(row[2]) || "",
-      category: cellText(row[3]) || "",
-      amount: parseFloat(row[4] as string) || 0,
-      vatAmount: parseFloat(row[5] as string) || 0,
-      paymentMethod: cellText(row[6]) || "",
-      status: cellText(row[7]) || "pending",
-    }))
-    .filter((exp) => exp.amount > 0);
+  return parseSheetExpenseRows(rows);
 }

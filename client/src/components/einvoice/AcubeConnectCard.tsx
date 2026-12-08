@@ -8,6 +8,7 @@
  * mandate timeline and the scope notes. When A-Cube is not connected on this server it says so
  * and offers nothing that would pretend otherwise.
  */
+import { MARKETING_BRAND } from "@shared/marketing-brand";
 import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Loader2, RefreshCw } from "lucide-react";
@@ -166,7 +167,7 @@ export function AcubeConnectCard({ companyId }: { companyId: string }) {
             <p className="mt-1 text-muted-foreground">{t["einvoicing.acubeNotConnectedBody"]}</p>
             <Button asChild className="mt-3" data-testid="acube-request-connection">
               <a
-                href={`mailto:hello@ticked.ae?subject=${encodeURIComponent(
+                href={`mailto:${MARKETING_BRAND.contactEmail}?subject=${encodeURIComponent(
                   t["einvoicing.requestConnectionSubject"]
                 )}`}
               >

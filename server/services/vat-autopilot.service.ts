@@ -24,6 +24,7 @@ import { DomainError } from "../errors";
 import { uaeToday } from "../../shared/uae-date";
 import { periodContaining } from "../tax/vat-periods";
 import { resolveNrClientVatPeriodStartMonth } from "./firm-clients.service";
+import { nrTableEligibleSqlText } from "./firm/nr-table-eligibility";
 import { isFiledReturnStatus, loadVatApplicability, periodApplies } from "./vat-applicability";
 import { computeVat201, type VatComputation } from "../tax/vat-engine";
 import { DERIVED_BOX_KEYS, EMIRATE_BOX_PREFIX, type Vat201Key } from "../tax/vat-boxes";
@@ -237,6 +238,11 @@ export async function loadReturnLifecycle(
     byEnd.set(row.periodEnd, entry);
   }
   return out;
+}
+
+/** A return that is submitted or filed: its figures, not the autopilot snapshot, are the period's. */
+export function isReturnFinalised(lifecycle: ReturnLifecycle): boolean {
+  return lifecycle.filed || ["submitted", "paid", "accepted"].includes(lifecycle.returnStatus);
 }
 
 /** The calendar end date of a period (synthetic periods end on the last UTC instant of the day). */
@@ -572,7 +578,8 @@ async function loadCompanyConfig(companyId: string): Promise<CompanyVatConfig | 
             vat_filing_frequency,
             COALESCE(vat_period_start_month, 1) AS vat_period_start_month,
             COALESCE(vat_auto_calculate, true) AS vat_auto_calculate,
-            COALESCE(exempt_supply_ratio, 0) AS exempt_supply_ratio
+            COALESCE(exempt_supply_ratio, 0) AS exempt_supply_ratio,
+            ${nrTableEligibleSqlText("companies.id")} AS nr_table_eligible
      FROM companies
      WHERE id = $1`,
     [companyId]
@@ -587,7 +594,8 @@ async function loadCompanyConfig(companyId: string): Promise<CompanyVatConfig | 
     vatPeriodStartMonth: resolveNrClientVatPeriodStartMonth(
       String(r.name),
       Number(r.vat_period_start_month) || 1,
-      (r.company_type as string | null) ?? null
+      (r.company_type as string | null) ?? null,
+      r.nr_table_eligible === true
     ),
     vatAutoCalculate: Boolean(r.vat_auto_calculate),
     exemptSupplyRatio: Number(r.exempt_supply_ratio) || 0,
@@ -690,13 +698,30 @@ export function autopilotViewOf(c: VatComputation, period: VatPeriod): VatAutopi
  * Persist the latest auto-calculated snapshot to vat_return_periods so the
  * dashboard can show last-calculated totals without re-running aggregation.
  * Upserts on (company_id, period_start, period_end).
+ *
+ * A period that is already submitted/accepted, or whose return is submitted, filed, paid,
+ * accepted or amended, keeps its stored figures and snapshot (T-620): the conflict update is
+ * skipped and `saved` is false, so every caller leaves a filed period untouched.
  */
-export async function upsertCalculatedPeriod(calc: VatAutopilotCalculation): Promise<string> {
+export async function upsertCalculatedPeriod(
+  calc: VatAutopilotCalculation
+): Promise<{ periodId: string | null; saved: boolean }> {
+  // A period is frozen when a return for the same company, start date and end date is submitted,
+  // filed, paid, accepted or amended (a monthly period ending on a filed quarterly return's end
+  // date is a different period).
   const res = await pool.query(
     `INSERT INTO vat_return_periods
        (company_id, period_start, period_end, due_date, frequency,
         output_vat, input_vat, net_vat_payable, reconciliation_snapshot, calculated_at, updated_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, now(), now())
+     SELECT $1::uuid, $2::timestamp, $3::timestamp, $4::timestamp, $5::text,
+            $6::numeric, $7::numeric, $8::numeric, $9::jsonb, now(), now()
+      WHERE NOT EXISTS (
+        SELECT 1 FROM vat_returns r
+         WHERE r.company_id = $1::uuid
+           AND r.period_start::date = $2::timestamp::date
+           AND r.period_end::date = $3::timestamp::date
+           AND r.status IN ('submitted', 'filed', 'paid', 'accepted', 'amended')
+      )
      ON CONFLICT (company_id, period_start, period_end)
      DO UPDATE SET output_vat = EXCLUDED.output_vat,
                    input_vat = EXCLUDED.input_vat,
@@ -704,6 +729,14 @@ export async function upsertCalculatedPeriod(calc: VatAutopilotCalculation): Pro
                    reconciliation_snapshot = EXCLUDED.reconciliation_snapshot,
                    calculated_at = now(),
                    updated_at = now()
+     WHERE vat_return_periods.status NOT IN ('submitted', 'accepted')
+       AND NOT EXISTS (
+         SELECT 1 FROM vat_returns r
+          WHERE r.company_id = vat_return_periods.company_id
+            AND r.period_start::date = vat_return_periods.period_start::date
+            AND r.period_end::date = vat_return_periods.period_end::date
+            AND r.status IN ('submitted', 'filed', 'paid', 'accepted', 'amended')
+       )
      RETURNING id`,
     [
       calc.companyId,
@@ -717,7 +750,14 @@ export async function upsertCalculatedPeriod(calc: VatAutopilotCalculation): Pro
       JSON.stringify(calc.ledgerReconciliation ?? null),
     ]
   );
-  return String(res.rows[0].id);
+  if (res.rows[0]) return { periodId: String(res.rows[0].id), saved: true };
+  const existing = await pool.query(
+    `SELECT id FROM vat_return_periods
+      WHERE company_id = $1 AND period_start = $2 AND period_end = $3`,
+    [calc.companyId, calc.period.start, calc.period.end]
+  );
+  // No row and nothing inserted: the period's return is finalised, so there is no snapshot to keep.
+  return { periodId: existing.rows[0] ? String(existing.rows[0].id) : null, saved: false };
 }
 
 /**
@@ -786,9 +826,9 @@ export async function listPeriodsForCompany(
     lifecycle: ReturnLifecycle | null,
     stored: { output: number; input: number; net: number; calculated: boolean }
   ) =>
-    // A filed return carries the filed figures; an unfiled one fills in a period the autopilot
+    // A submitted or filed return carries its own figures; an unfiled one fills in a period the autopilot
     // has not calculated; otherwise the autopilot snapshot.
-    lifecycle && (lifecycle.filed || !stored.calculated)
+    lifecycle && (isReturnFinalised(lifecycle) || !stored.calculated)
       ? {
           outputVat: lifecycle.outputVat,
           inputVat: lifecycle.inputVat,
@@ -1002,7 +1042,8 @@ export async function listDueDates(
   const companyRes = await pool.query(
     `SELECT id, name, company_type, trn_vat_number,
             COALESCE(vat_filing_frequency, 'Quarterly') AS vat_filing_frequency,
-            COALESCE(vat_period_start_month, 1) AS vat_period_start_month
+            COALESCE(vat_period_start_month, 1) AS vat_period_start_month,
+            ${nrTableEligibleSqlText("companies.id")} AS nr_table_eligible
      FROM companies
      WHERE id = ANY($1::uuid[])`,
     [companyIds]
@@ -1029,7 +1070,8 @@ export async function listDueDates(
     const periodStartMonth = resolveNrClientVatPeriodStartMonth(
       String(c.name),
       Number(c.vat_period_start_month),
-      (c.company_type as string | null) ?? null
+      (c.company_type as string | null) ?? null,
+      c.nr_table_eligible === true
     );
     const synthetic = listRecentPeriods(freq, periodStartMonth, 8, now);
     const syntheticKeys = new Set(synthetic.map((period) => periodKey(period.start, period.end)));

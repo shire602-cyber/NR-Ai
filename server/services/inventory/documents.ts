@@ -800,6 +800,8 @@ export async function onCreditNoteIssued(
         : isStocked(p)
           ? [{ productId: p.id, quantity: 1 }]
           : [];
+    // T-578: services and other non-stocked products have no stock to return (fractional qty is fine).
+    if (!parts.length) continue;
     const qty = wholeQty(line.quantity, { creditNoteLineId: line.id });
     for (const part of parts) {
       const sold = (

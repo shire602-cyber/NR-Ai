@@ -207,6 +207,10 @@ interface FkRow {
   is_nullable: string;
   columns: string[];
   ref_columns: string[];
+  /** ON DELETE CASCADE: the referenced row owns this row. */
+  cascades?: boolean;
+  /** Catalog type of the referenced column (format_type), used to compare without a text cast. */
+  ref_type?: string;
 }
 
 export async function buildBackupManifest(client: Queryable = pool): Promise<BackupManifest> {
@@ -251,6 +255,8 @@ export async function buildBackupManifest(client: Queryable = pool): Promise<Bac
       `SELECT c.conrelid::regclass::text AS table_name, a.attname AS column_name,
               c.confrelid::regclass::text AS ref_table, af.attname AS ref_column,
               CASE WHEN a.attnotnull THEN 'NO' ELSE 'YES' END AS is_nullable,
+              (c.confdeltype = 'c') AS cascades,
+              format_type(af.atttypid, af.atttypmod) AS ref_type,
               ARRAY(SELECT attname::text FROM unnest(c.conkey) WITH ORDINALITY k(num, ord)
                     JOIN pg_attribute ON attrelid = c.conrelid AND attnum = k.num ORDER BY k.ord) AS columns,
               ARRAY(SELECT attname::text FROM unnest(c.confkey) WITH ORDINALITY k(num, ord)
@@ -839,6 +845,207 @@ function planRestore(
     table.protectedFromDelete = deleteProtection(entry);
   }
   return plan;
+}
+
+/**
+ * Merge keeps existing rows as they are. A child row (journal_lines, invoice_lines,
+ * bill_line_items, ...) belongs to its cascade-owning parent: when that parent already
+ * exists live, the live child set is authoritative (the ledger kernel rewrites lines with
+ * new ids on edit) and the snapshot's child rows must not be added back. Children of a
+ * skipped child are skipped too. Must run before any insert, so parents restored by this
+ * same merge still bring their children.
+ */
+async function dropChildrenOfLiveParents(
+  client: Queryable,
+  initial: RestoreTable[],
+  fks: FkRow[]
+): Promise<RestoreTable[]> {
+  const dropped = new Map<string, Set<string>>();
+  let plan = initial;
+  const total = (p: RestoreTable[]) => p.reduce((s, e) => s + e.rowCount, 0);
+  for (;;) {
+    const before = total(plan);
+    plan = await dropOwnedChildren(client, plan, fks, dropped);
+    const next = await clearDroppedReferences(client, plan, fks, dropped);
+    plan = next.plan;
+    // Rows removed in either pass can orphan rows examined earlier; each round only removes rows,
+    // so this terminates.
+    if (total(plan) === before) return plan;
+  }
+}
+
+/** Only a type name that came from the catalog and looks like one is ever interpolated. */
+const SAFE_TYPE = /^[a-z][a-z0-9_ ]*(\(\d+(,\d+)?\))?( with(out)? time zone)?$/i;
+
+/**
+ * Which of `values` exist in the referenced column of f.ref_table. Compares in the column's own
+ * type (index-friendly) and returns the values as text; falls back to a text compare only when
+ * the catalog type is unavailable.
+ */
+async function liveValues(client: Queryable, f: FkRow, values: string[]): Promise<string[]> {
+  const refCol = f.ref_columns[0];
+  const typed = f.ref_type && SAFE_TYPE.test(f.ref_type);
+  try {
+    const { rows } = await client.query(
+      typed
+        ? `SELECT ${q(refCol)}::text AS v FROM ${q(f.ref_table)} WHERE ${q(refCol)} = ANY($1::${f.ref_type}[])`
+        : `SELECT ${q(refCol)}::text AS v FROM ${q(f.ref_table)} WHERE ${q(refCol)}::text = ANY($1::text[])`,
+      [values]
+    );
+    return (rows as Array<{ v: string }>).map((r) => r.v);
+  } catch (error) {
+    // A malformed id in an old snapshot is a 422, as validateSnapshotRows reports it.
+    if (errorCode(error)?.startsWith("22")) incompatible(f.table_name, "invalid column value");
+    throw error;
+  }
+}
+
+/**
+ * After the cascade pass: a kept row whose non-cascade FK points at a dropped row that is not live
+ * would fail the insert. Null the column when it is nullable (bill_line_items.purchase_order_line_id);
+ * a NOT NULL column cannot be nulled, so that row is dropped with the row it depended on (and its
+ * own children follow on the next cascade pass). Runs after all drops, so plan order is irrelevant.
+ * The NOT NULL branch is unreachable in today's schema (the only non-cascade refs into child
+ * tables are nullable); it is kept so a future NOT NULL ref fails closed. Not handled: a
+ * company-scoped table with a cascade FK to a dropped child row.
+ */
+async function clearDroppedReferences(
+  client: Queryable,
+  plan: RestoreTable[],
+  fks: FkRow[],
+  dropped: Map<string, Set<string>>
+): Promise<{ plan: RestoreTable[]; removed: boolean }> {
+  let removed = false;
+  const out: RestoreTable[] = [];
+  for (const entry of plan) {
+    const refs = fks.filter(
+      (f) =>
+        !f.cascades &&
+        f.table_name === entry.table.name &&
+        f.columns.length === 1 &&
+        entry.table.columns.includes(f.columns[0]) &&
+        (dropped.get(`${f.ref_table}.${f.ref_columns[0]}`)?.size ?? 0) > 0
+    );
+    if (!refs.length || entry.rowCount === 0) {
+      out.push(entry);
+      continue;
+    }
+    let rows = JSON.parse(entry.json) as Record<string, unknown>[];
+    let changed = false;
+    for (const f of refs) {
+      const col = f.columns[0];
+      const gone = dropped.get(`${f.ref_table}.${f.ref_columns[0]}`)!;
+      const candidates = [
+        ...new Set(
+          rows
+            .map((r) => r[col])
+            .filter((v) => v !== null && v !== undefined && gone.has(String(v)))
+        ),
+      ].map(String);
+      if (!candidates.length) continue;
+      // A dropped snapshot row that still exists live (same id) is a valid target.
+      const live = new Set(await liveValues(client, f, candidates));
+      const missing = new Set(candidates.filter((v) => !live.has(v)));
+      if (!missing.size) continue;
+      const hit = (r: Record<string, unknown>) =>
+        r[col] !== null && r[col] !== undefined && missing.has(String(r[col]));
+      changed = true;
+      if (f.is_nullable === "YES") {
+        rows = rows.map((r) => (hit(r) ? { ...r, [col]: null } : r));
+      } else {
+        const lost = rows.filter(hit);
+        rows = rows.filter((r) => !hit(r));
+        removed = true;
+        const referenced = new Set(
+          fks.filter((x) => x.ref_table === entry.table.name).map((x) => x.ref_columns[0])
+        );
+        for (const refCol of referenced) {
+          const set = dropped.get(`${entry.table.name}.${refCol}`) ?? new Set<string>();
+          for (const r of lost) if (r[refCol] != null) set.add(String(r[refCol]));
+          dropped.set(`${entry.table.name}.${refCol}`, set);
+        }
+      }
+    }
+    out.push(changed ? { ...entry, json: JSON.stringify(rows), rowCount: rows.length } : entry);
+  }
+  return { plan: out, removed };
+}
+
+async function dropOwnedChildren(
+  client: Queryable,
+  plan: RestoreTable[],
+  fks: FkRow[],
+  dropped: Map<string, Set<string>>
+): Promise<RestoreTable[]> {
+  const names = new Set(plan.map((e) => e.table.name));
+  const out: RestoreTable[] = [];
+  for (const entry of plan) {
+    const t = entry.table;
+    const owners = fks.filter(
+      (f) =>
+        t.scope === "child" &&
+        f.table_name === t.name &&
+        f.cascades &&
+        f.ref_table !== t.name &&
+        names.has(f.ref_table) &&
+        f.columns.length === 1
+    );
+    if (!owners.length || entry.rowCount === 0) {
+      out.push(entry);
+      continue;
+    }
+    const rows = JSON.parse(entry.json) as Record<string, unknown>[];
+    // Per owner FK: the set of values that are live or dropped ("gone from the restore").
+    const stateByOwner = new Map<FkRow, { live: Set<string>; lost: Set<string> }>();
+    for (const f of owners) {
+      const col = f.columns[0];
+      const refCol = f.ref_columns[0];
+      const values = [
+        ...new Set(rows.map((r) => r[col]).filter((v) => v !== null && v !== undefined)),
+      ].map(String);
+      const live = new Set(values.length ? await liveValues(client, f, values) : []);
+      // Dropped by this merge and not live under the same id: that owner will not exist.
+      const lost = new Set(
+        [...(dropped.get(`${f.ref_table}.${refCol}`) ?? [])].filter((v) => !live.has(v))
+      );
+      stateByOwner.set(f, { live, lost });
+    }
+    // A child with several cascade owners (stocktake_lines, purchase_order_receipt_lines,
+    // vat_workpaper_attachments) is dropped only when every owner it points at is live or dropped;
+    // an owner this same merge restores keeps the child. A child of an owner that was dropped and
+    // is not live cannot be inserted (its FK would fail), so it is dropped even if another owner
+    // is restorable.
+    const skip = new Set<number>();
+    rows.forEach((r, i) => {
+      let owned = false;
+      let orphan = false;
+      let allGone = true;
+      for (const f of owners) {
+        const v = r[f.columns[0]];
+        if (v === null || v === undefined) continue;
+        owned = true;
+        const s = stateByOwner.get(f)!;
+        if (s.lost.has(String(v))) orphan = true;
+        else if (!s.live.has(String(v))) allGone = false;
+      }
+      if (owned && (orphan || allGone)) skip.add(i);
+    });
+    if (!skip.size) {
+      out.push(entry);
+      continue;
+    }
+    const referenced = new Set(
+      fks.filter((f) => f.ref_table === t.name).map((f) => f.ref_columns[0])
+    );
+    for (const refCol of referenced) {
+      const set = dropped.get(`${t.name}.${refCol}`) ?? new Set<string>();
+      for (const i of skip) if (rows[i][refCol] != null) set.add(String(rows[i][refCol]));
+      dropped.set(`${t.name}.${refCol}`, set);
+    }
+    const kept = rows.filter((_, i) => !skip.has(i));
+    out.push({ ...entry, json: JSON.stringify(kept), rowCount: kept.length });
+  }
+  return out;
 }
 
 function deleteProtection(
@@ -1968,7 +2175,8 @@ export async function restoreCompanyBackup(
               ],
       });
     }
-    const plan = planRestore(snapshot, manifest, manifest.tables);
+    let plan = planRestore(snapshot, manifest, manifest.tables);
+    if (args.mode === "merge") plan = await dropChildrenOfLiveParents(client, plan, manifest.fks);
     await validateSnapshotRows(client, plan);
     if (args.mode === "replace") {
       await validateReplaceExternalState(client, args.companyId, plan);

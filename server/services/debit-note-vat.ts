@@ -48,7 +48,12 @@ function recoveredShare(vatFils: number, bill: DebitNoteBillVat | null): number 
 
 export function planDebitNoteVat(
   lines: Array<{ amountFils: number; vatFils: number }>,
-  bill: DebitNoteBillVat | null
+  bill: DebitNoteBillVat | null,
+  /**
+   * T-615: a company that is not VAT registered recovers no input VAT and self-accounts no
+   * reverse-charge VAT (same rule bill posting applies): any VAT on the note is part of cost.
+   */
+  vatRegistered = true
 ): DebitNoteVatPlan {
   const netFils = lines.reduce((s, l) => s + l.amountFils, 0);
   const weights = lines.map((l) => (netFils > 0 ? l.amountFils : 1));
@@ -59,6 +64,25 @@ export function planDebitNoteVat(
       recoverableFils: 0,
       lineCostFils: lines.map(() => 0),
       apFils: netFils,
+    };
+  }
+  if (!vatRegistered) {
+    const vatFils = lines.reduce((s, l) => s + l.vatFils, 0);
+    if (bill?.reverseCharge) {
+      return {
+        treatment: "reverse_charge",
+        vatFils: 0,
+        recoverableFils: 0,
+        lineCostFils: lines.map(() => 0),
+        apFils: netFils,
+      };
+    }
+    return {
+      treatment: "standard",
+      vatFils,
+      recoverableFils: 0,
+      lineCostFils: vatFils > 0 ? allocate(vatFils, weights) : lines.map(() => 0),
+      apFils: netFils + vatFils,
     };
   }
   const vatFils = lines.reduce((s, l) => s + l.vatFils, 0);

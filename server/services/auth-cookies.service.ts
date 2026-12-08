@@ -13,15 +13,41 @@ export function refreshCookieName(): string {
   return isProduction() ? "__Host-muhasib-refresh" : "muhasib-refresh";
 }
 
-function parseCookieHeader(header: string | undefined): Record<string, string> {
+export function parseCookieHeader(header: string | undefined): Record<string, string> {
   const result: Record<string, string> = {};
   if (!header) return result;
   for (const part of header.split(";")) {
     const [rawName, ...rawValue] = part.trim().split("=");
     if (!rawName || rawValue.length === 0) continue;
-    result[rawName] = decodeURIComponent(rawValue.join("="));
+    const raw = rawValue.join("=");
+    try {
+      result[rawName] = decodeURIComponent(raw);
+    } catch {
+      // A malformed percent-escape must not break the request: keep the raw value.
+      result[rawName] = raw;
+    }
   }
   return result;
+}
+
+/**
+ * True when any cookie value in the header has an undecodable percent-escape.
+ * parseCookieHeader tolerates these (so HTTP requests keep working and a bad auth
+ * cookie fails token verification as "Invalid token"); the socket handshake uses this
+ * to refuse such a header outright, as T-078 requires, rather than treat it as absent.
+ */
+export function hasMalformedCookie(header: string | undefined): boolean {
+  if (!header) return false;
+  for (const part of header.split(";")) {
+    const [rawName, ...rawValue] = part.trim().split("=");
+    if (!rawName || rawValue.length === 0) continue;
+    try {
+      decodeURIComponent(rawValue.join("="));
+    } catch {
+      return true;
+    }
+  }
+  return false;
 }
 
 function baseCookieOptions(): CookieOptions {

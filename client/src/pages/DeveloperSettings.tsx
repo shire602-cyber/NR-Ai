@@ -233,7 +233,7 @@ function ApiKeysTab({ companyId }: { companyId: string }) {
       setCreateOpen(false);
       setShowKeyDialog(true);
       setNewKeyName("");
-      setNewKeyScopes(["read"]);
+      setNewKeyScopes(["read:invoices"]);
     },
     onError: (error: any) => {
       toast({

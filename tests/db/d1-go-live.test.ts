@@ -195,8 +195,9 @@ describe("D1 go-live: gratuity, PPE, opening position in the cash flow (m1)", ()
       csv: "assetName,category,purchaseDate,purchaseCost,usefulLifeYears,depreciationMethod,accumulatedDepreciation\nPrinter,equipment,2025-01-01,3000,5,straight_line,500\n",
       openingBalance: true,
     });
-    expect(again.status, again.text).toBe(409);
-    expect(again.body.code).toBe("OPENING_TB_ALREADY_COMMITTED");
+    expect(again.status, again.text).toBe(422);
+    expect(again.body.code).toBe("IMPORT_INVALID");
+    expect(again.body.errors[0].code).toBe("OPENING_TB_ALREADY_COMMITTED");
     expect(await gl(t, "1210")).toBe(0);
 
     // October: the legacy customer pays OLD-1 into the bank.

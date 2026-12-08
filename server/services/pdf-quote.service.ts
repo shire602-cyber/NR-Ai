@@ -1,7 +1,29 @@
+import { fromFils, toFils } from "../../shared/money";
+import { computeSalesDocument } from "./document-totals.service";
 import { isDraftStatus, pdfLocale, stampDraftWatermark } from "./pdf-fonts";
-import { bi, date, lineVatPercent, ltr, renderSimpleDocument } from "./pdf-ledger";
+import { bi, date, lineVatPercent, ltr, money, renderSimpleDocument } from "./pdf-ledger";
 import { loadCompanyLogo } from "./pdf-logo";
 import type { Quote, QuoteLine, Company } from "../../shared/schema";
+
+/**
+ * Per-line amount after the line discount and the line's allocated share of the document
+ * discount, in integer fils: the same computeSalesDocument figures the stored quote subtotal
+ * comes from, so the printed lines add up to the Subtotal.
+ */
+export function quoteLineNetFils(quote: Quote, lines: QuoteLine[]): number[] {
+  const doc = computeSalesDocument(
+    lines.map((line) => ({
+      quantity: line.quantity,
+      unitPriceFils: toFils(line.unitPrice),
+      vatRate: line.vatRate,
+      vatSupplyType: line.vatSupplyType,
+      discountType: line.discountType,
+      discountValue: line.discountValue,
+    })),
+    { discountType: quote.discountType, discountValue: quote.discountValue }
+  );
+  return doc.lines.map((l) => l.netFils);
+}
 
 /**
  * Quotation / estimate PDF in the "Ledger" layout (server/services/pdf-ledger.ts).
@@ -15,6 +37,7 @@ export async function generateQuotePDF(
   // S1 (R14-13): the uploaded company logo (companies.logo_path), never an inline data: URL.
   const logo = await loadCompanyLogo(company);
   const isVATRegistered = !!company.trnVatNumber;
+  const netFils = quoteLineNetFils(quote, lines);
   return renderSimpleDocument({
     locale: pdfLocale(company),
     info: { Title: `Quotation ${quote.number}`, Author: company.name },
@@ -44,14 +67,24 @@ export async function generateQuotePDF(
       trn: quote.customerTrn,
     },
     currency: quote.currency || "AED",
-    lines: lines.map((line) => ({
+    lines: lines.map((line, i) => ({
       description: line.description,
       quantity: line.quantity,
       unitPrice: line.unitPrice,
       vatPercent: lineVatPercent(line),
-      amount: line.quantity * line.unitPrice,
+      amount: Number(fromFils(netFils[i])),
     })),
     totals: {
+      leadRows:
+        Number(quote.discountAmount) > 0
+          ? [
+              {
+                label: bi("Discount", "الخصم"),
+                // A true minus with no space, as on the invoice PDF.
+                value: `−${money(quote.discountAmount, quote.currency || "AED")}`,
+              },
+            ]
+          : undefined,
       subtotal: quote.subtotal,
       vat: quote.vatAmount,
       total: quote.total,

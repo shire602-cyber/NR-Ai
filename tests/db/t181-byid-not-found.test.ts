@@ -495,9 +495,11 @@ async function seedRows(owner: Tenant): Promise<Rows> {
             tax_registration_date = '2025-01-01' WHERE id = $1`,
     [companyId]
   );
-  const calc = await owner.as.get(
-    `/api/vat/autopilot/calculate/${companyId}?periodStart=2026-07-01&periodEnd=2026-09-30&frequency=quarterly`
-  );
+  const calc = await owner.as.post(`/api/vat/autopilot/calculate/${companyId}`, {
+    periodStart: "2026-07-01",
+    periodEnd: "2026-09-30",
+    frequency: "quarterly",
+  });
   expect(calc.status, calc.text).toBe(200);
   const period = [{ id: calc.body.periodId as string }];
   const template = await owner.as.post(`/api/chasing/templates/${companyId}`, {

@@ -12,16 +12,26 @@ vi.mock("../../server/config/env", () => ({
   getEnv: () => ({ OPENAI_API_KEY: "sk-test", AI_REQUEST_TIMEOUT_MS: undefined }),
 }));
 vi.mock("../../server/storage", () => ({ storage: {} }));
-vi.mock("../../server/db", () => ({
-  pool: {
-    query: vi.fn(async (sql: string, params: any[]) => {
-      if (/FROM bank_transactions/.test(sql)) return { rows: queries.txns };
-      if (/INSERT INTO ai_gl_queue/.test(sql)) queries.inserts.push(params);
-      if (/FROM companies/.test(sql)) return { rows: [{ locale: "en" }] };
-      return { rows: [] };
+vi.mock("../../server/db", () => {
+  const query = vi.fn(async (sql: string, params: any[]) => {
+    if (/FROM bank_transactions/.test(sql)) return { rows: queries.txns };
+    if (/INSERT INTO ai_gl_queue/.test(sql)) queries.inserts.push(params);
+    if (/FROM companies/.test(sql)) return { rows: [{ locale: "en" }] };
+    return { rows: [] };
+  });
+  // insertQueueRowOnce takes a dedicated client: BEGIN, advisory lock, recheck (no row yet),
+  // insert, COMMIT. The client forwards the insert to the recorded pool.query above.
+  const connect = vi.fn(async () => ({
+    query: vi.fn(async (sql: string, params: any[] = []) => {
+      if (/^(BEGIN|COMMIT|ROLLBACK)$/.test(sql.trim())) return { rows: [], rowCount: 0 };
+      if (/pg_advisory_xact_lock/.test(sql)) return { rows: [], rowCount: 1 };
+      if (/SELECT 1 FROM ai_gl_queue/.test(sql)) return { rows: [], rowCount: 0 };
+      return query(sql, params);
     }),
-  },
-}));
+    release: vi.fn(),
+  }));
+  return { pool: { query, connect } };
+});
 // Hanging provider: every call ends in the SDK's timeout error (what a stalled socket becomes).
 vi.mock("../../server/services/ai/openai-client", async () => {
   const actual = await vi.importActual<typeof import("../../server/services/ai/openai-client")>(

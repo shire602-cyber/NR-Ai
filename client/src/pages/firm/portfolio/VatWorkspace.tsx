@@ -55,7 +55,11 @@ import { apiUrl } from "@/lib/api";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import {
   evaluateAmountExpression,
+  evaluateAmountStrict,
   parseVatPasteRows,
+  vatIssueRows,
+  vatRowHasBlockingIssue,
+  vatRowImportPayload,
   vat201CopyGroups,
   vatEmirates,
   vatRowCategories,
@@ -88,6 +92,7 @@ import {
 } from "./helpers";
 import { translateNow, formatMessage } from "@/lib/i18n";
 import { useConfirm } from "@/components/ConfirmDialog";
+import { vatWorkpaperTiles } from "@/lib/vat-workpaper-tiles";
 import { failedDownloadMessage } from "@/lib/validation-messages";
 
 const VX_AR: Record<string, string> = {
@@ -443,6 +448,17 @@ export function VatWorkspaceDialog({
       return { ...form, [field]: String(computed) };
     });
 
+  // A typed amount that cannot be read is an error, never a silent 0.
+  const AMOUNT_FIELDS = ["taxableAmount", "vatAmount", "grossAmount", "adjustmentAmount"] as const;
+  const badAmountFields = AMOUNT_FIELDS.filter(
+    (field) => evaluateAmountStrict(rowForm[field]).error
+  );
+  const assertAmountsValid = () => {
+    if (badAmountFields.length > 0) throw new Error(translateNow("components.vwAmountInvalid"));
+  };
+  const amountInputClass = (field: (typeof AMOUNT_FIELDS)[number]) =>
+    badAmountFields.includes(field) ? "border-destructive" : "";
+
   const rowPayload = (overrides?: Partial<Pick<VatWorkpaperRow, "status" | "sourceMethod">>) => ({
     rowCategory: rowForm.rowCategory,
     vat201Box: rowForm.rowCategory === "manual_adjustment" ? rowForm.vat201Box : undefined,
@@ -451,10 +467,10 @@ export function VatWorkspaceDialog({
     counterpartyName: rowForm.counterpartyName || null,
     counterpartyTrn: rowForm.counterpartyTrn || null,
     emirate: rowForm.emirate || null,
-    taxableAmount: evaluateAmountExpression(rowForm.taxableAmount),
-    vatAmount: evaluateAmountExpression(rowForm.vatAmount),
-    adjustmentAmount: evaluateAmountExpression(rowForm.adjustmentAmount),
-    grossAmount: evaluateAmountExpression(rowForm.grossAmount),
+    taxableAmount: evaluateAmountExpression(rowForm.taxableAmount), // validated by assertAmountsValid
+    vatAmount: evaluateAmountExpression(rowForm.vatAmount), // validated by assertAmountsValid
+    adjustmentAmount: evaluateAmountExpression(rowForm.adjustmentAmount), // validated by assertAmountsValid
+    grossAmount: evaluateAmountExpression(rowForm.grossAmount), // validated by assertAmountsValid
     status: overrides?.status ?? rowForm.status,
     sourceMethod: overrides?.sourceMethod ?? rowForm.sourceMethod,
     notes: rowForm.notes || null,
@@ -503,15 +519,17 @@ export function VatWorkspaceDialog({
   };
 
   const addRowMutation = useMutation({
-    mutationFn: () =>
-      apiRequest(
+    mutationFn: () => {
+      assertAmountsValid();
+      return apiRequest(
         "POST",
         `/api/firm/vat-workpapers/${selectedWorkpaperId}/rows`,
         rowPayload({
           status: "approved",
           sourceMethod: "manual",
         })
-      ),
+      );
+    },
     onSuccess: () => {
       invalidateWorkspace();
       resetRowForm();
@@ -527,6 +545,7 @@ export function VatWorkspaceDialog({
   const saveRowMutation = useMutation({
     mutationFn: () => {
       if (!editingRowId) throw new Error(translateNow("components.vwChooseRowFirst"));
+      assertAmountsValid();
       return apiRequest(
         "PATCH",
         `/api/firm/vat-workpapers/${selectedWorkpaperId}/rows/${editingRowId}`,
@@ -546,20 +565,49 @@ export function VatWorkspaceDialog({
       }),
   });
 
+  // The form's category applies only when the paste has no category column.
   const pastePreviewRows = useMemo(
-    () => parseVatPasteRows(pastedVatRows, rowForm.emirate),
-    [pastedVatRows, rowForm.emirate]
+    () =>
+      parseVatPasteRows(pastedVatRows, rowForm.emirate, {
+        fallbackCategory: rowForm.rowCategory,
+      }),
+    [pastedVatRows, rowForm.emirate, rowForm.rowCategory]
   );
+
+  const pasteBadAmountRows = vatIssueRows(pastePreviewRows, "invalid_amount");
+  const pasteUnknownCategoryRows = vatIssueRows(pastePreviewRows, "unknown_category");
+  const pasteBlocked = pastePreviewRows.some(vatRowHasBlockingIssue);
 
   const importRowsMutation = useMutation({
     mutationFn: async () => {
       if (!selectedWorkpaperId) throw new Error(translateNow("components.vwSelectFirst"));
-      const rowsToImport = parseVatPasteRows(pastedVatRows, rowForm.emirate);
+      const rowsToImport = pastePreviewRows;
       if (rowsToImport.length === 0) throw new Error(translateNow("components.vwPasteFirst"));
-      for (const row of rowsToImport) {
-        await apiRequest("POST", `/api/firm/vat-workpapers/${selectedWorkpaperId}/rows`, row);
+      if (pasteBlocked) {
+        throw new Error(
+          [
+            pasteBadAmountRows.length > 0
+              ? formatMessage(translateNow("components.vwPasteBadAmounts"), {
+                  rows: pasteBadAmountRows.join(", "),
+                })
+              : "",
+            pasteUnknownCategoryRows.length > 0
+              ? formatMessage(translateNow("components.vwPasteUnknownCategory"), {
+                  rows: pasteUnknownCategoryRows.join(", "),
+                })
+              : "",
+          ]
+            .filter(Boolean)
+            .join(" ")
+        );
       }
-      return rowsToImport.length;
+      // One transactional request: every row saves or none does, so a retry cannot duplicate.
+      const result = await apiRequest(
+        "POST",
+        `/api/firm/vat-workpapers/${selectedWorkpaperId}/rows/bulk`,
+        { rows: rowsToImport.map(vatRowImportPayload) }
+      );
+      return typeof result?.created === "number" ? result.created : rowsToImport.length;
     },
     onSuccess: (count: number) => {
       invalidateWorkspace();
@@ -582,6 +630,7 @@ export function VatWorkspaceDialog({
       if (evidenceFile && evidenceFile.size > MAX_UPLOAD_BYTES) {
         throw new Error(translateNow("serverErrors.FILE_TOO_LARGE"));
       }
+      assertAmountsValid();
       const uploadedEvidence = evidenceFile
         ? {
             fileDataBase64: await readFileAsBase64(evidenceFile),
@@ -713,8 +762,7 @@ export function VatWorkspaceDialog({
   const sourceBackedRows = approvedRows.filter(
     (row) => row.sourceMethod !== "manual" || row.invoiceNumber || row.counterpartyName
   );
-  const outputVat = Number(totals.box8TotalVat ?? 0);
-  const inputVat = Number(totals.box11TotalVat ?? 0);
+  const { outputVat, inputVat } = vatWorkpaperTiles(totals);
   const payableVat = Number(totals.box14PayableTax ?? 0);
   // T-086: the workpaper's Box 14 is its own sum; the VAT 201 engine figure is shown beside it.
   const engineBox14 = detail?.engineBox14PayableTax ?? null;
@@ -1250,7 +1298,7 @@ export function VatWorkspaceDialog({
                               </TableCell>
                               <TableCell>
                                 <Input
-                                  className="h-8 min-w-24 text-end"
+                                  className={`h-8 min-w-24 text-end ${amountInputClass("taxableAmount")}`}
                                   placeholder="0.00"
                                   value={rowForm.taxableAmount}
                                   onChange={(e) =>
@@ -1260,30 +1308,33 @@ export function VatWorkspaceDialog({
                                     }))
                                   }
                                   onBlur={() => normalizeAmountField("taxableAmount")}
+                                  aria-invalid={badAmountFields.includes("taxableAmount")}
                                   title={vx("Tip: you can type a sum like 7800+1850")}
                                 />
                               </TableCell>
                               <TableCell>
                                 <Input
-                                  className="h-8 min-w-24 text-end"
+                                  className={`h-8 min-w-24 text-end ${amountInputClass("vatAmount")}`}
                                   placeholder="0.00"
                                   value={rowForm.vatAmount}
                                   onChange={(e) =>
                                     setRowForm((form) => ({ ...form, vatAmount: e.target.value }))
                                   }
                                   onBlur={() => normalizeAmountField("vatAmount")}
+                                  aria-invalid={badAmountFields.includes("vatAmount")}
                                   title={vx("Tip: you can type a sum like 7800+1850")}
                                 />
                               </TableCell>
                               <TableCell>
                                 <Input
-                                  className="h-8 min-w-24 text-end"
+                                  className={`h-8 min-w-24 text-end ${amountInputClass("grossAmount")}`}
                                   placeholder="0.00"
                                   value={rowForm.grossAmount}
                                   onChange={(e) =>
                                     setRowForm((form) => ({ ...form, grossAmount: e.target.value }))
                                   }
                                   onBlur={() => normalizeAmountField("grossAmount")}
+                                  aria-invalid={badAmountFields.includes("grossAmount")}
                                   title={vx("Tip: you can type a sum like 7800+1850")}
                                 />
                               </TableCell>
@@ -1322,7 +1373,11 @@ export function VatWorkspaceDialog({
                                     <Button
                                       size="sm"
                                       onClick={() => saveRowMutation.mutate()}
-                                      disabled={!selectedWorkpaperId || saveRowMutation.isPending}
+                                      disabled={
+                                        !selectedWorkpaperId ||
+                                        badAmountFields.length > 0 ||
+                                        saveRowMutation.isPending
+                                      }
                                     >
                                       {vx("Save")}
                                     </Button>
@@ -1330,7 +1385,11 @@ export function VatWorkspaceDialog({
                                     <Button
                                       size="sm"
                                       onClick={() => addRowMutation.mutate()}
-                                      disabled={!selectedWorkpaperId || addRowMutation.isPending}
+                                      disabled={
+                                        !selectedWorkpaperId ||
+                                        badAmountFields.length > 0 ||
+                                        addRowMutation.isPending
+                                      }
                                     >
                                       {vx("Add")}
                                     </Button>
@@ -1557,8 +1616,15 @@ export function VatWorkspaceDialog({
                             setRowForm((form) => ({ ...form, adjustmentAmount: e.target.value }))
                           }
                           onBlur={() => normalizeAmountField("adjustmentAmount")}
+                          aria-invalid={badAmountFields.includes("adjustmentAmount")}
+                          className={amountInputClass("adjustmentAmount")}
                           title={vx("Tip: you can type a sum like 7800+1850")}
                         />
+                        {badAmountFields.length > 0 && (
+                          <p role="alert" className="text-xs text-destructive">
+                            {translateNow("components.vwAmountInvalid")}
+                          </p>
+                        )}
                         <Textarea
                           placeholder={vx("Notes / OCR text")}
                           value={rowForm.notes}
@@ -1602,6 +1668,20 @@ export function VatWorkspaceDialog({
                           className="min-h-36 tabular-nums text-xs"
                           data-testid="textarea-vat-paste-rows"
                         />
+                        {pasteBadAmountRows.length > 0 && (
+                          <p role="alert" className="text-xs text-destructive">
+                            {formatMessage(translateNow("components.vwPasteBadAmounts"), {
+                              rows: pasteBadAmountRows.join(", "),
+                            })}
+                          </p>
+                        )}
+                        {pasteUnknownCategoryRows.length > 0 && (
+                          <p role="alert" className="text-xs text-destructive">
+                            {formatMessage(translateNow("components.vwPasteUnknownCategory"), {
+                              rows: pasteUnknownCategoryRows.join(", "),
+                            })}
+                          </p>
+                        )}
                         {pastePreviewRows.length > 0 && (
                           <div className="rounded-md bg-muted/40 p-2 text-xs text-muted-foreground">
                             Preview:{" "}
@@ -1624,6 +1704,7 @@ export function VatWorkspaceDialog({
                             disabled={
                               !selectedWorkpaperId ||
                               pastePreviewRows.length === 0 ||
+                              pasteBlocked ||
                               importRowsMutation.isPending
                             }
                           >

@@ -180,7 +180,9 @@ describe("R01-15 OAuth flow with a mocked provider", () => {
   it.each(["google", "microsoft"])(
     "sends legacy banking returns to statement import through %s sign-in and MFA",
     async (provider) => {
-      const tenant = await h.createTenant({ name: "OAuth Return" });
+      // Verified owner: the T-572 reset applies only to unverified rows and would revoke the
+      // pre-link session and MFA this test relies on.
+      const tenant = await h.createTenant({ name: "OAuth Return", emailVerified: true });
       request.nextPath = `/banking/callback?code=fixture&state=fixture`;
       try {
         const account = profile(`return-${provider}`, tenant.email, provider);
@@ -389,7 +391,9 @@ describe("R01-15 OAuth flow with a mocked provider", () => {
   });
 
   it("keeps an MFA-enabled account in the second-factor step after mailbox proof", async () => {
-    const t = await h.createTenant();
+    // Verified owner: an UNVERIFIED row with MFA is wiped by the T-572 pre-hijack reset (see
+    // oauth-prehijack-t572.test.ts), so a legitimate second factor needs a verified account.
+    const t = await h.createTenant({ emailVerified: true });
     const enrol = await t.as.post("/api/auth/mfa/enroll", {});
     expect(enrol.status, enrol.text).toBe(200);
     const confirm = await t.as.post("/api/auth/mfa/enroll/confirm", {

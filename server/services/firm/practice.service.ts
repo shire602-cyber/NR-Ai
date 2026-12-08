@@ -10,7 +10,8 @@
  * submits anything to the FTA.
  */
 import { todayDubai } from "@shared/accounting-date";
-import { and, desc, eq, gte, inArray, lte } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, lte, sql } from "drizzle-orm";
+import { activeVatReturnFilter, vatFilingVersionOrder } from "../../tax/vat-filing-filter";
 import { db } from "../../db";
 import { DomainError } from "../../errors";
 import {
@@ -225,11 +226,13 @@ export async function buildFilingPack(
       .where(
         and(
           eq(vatReturns.companyId, companyId),
-          gte(vatReturns.periodStart, start),
-          lte(vatReturns.periodEnd, end)
+          // Exact period (not containment), and only the active return of that period.
+          sql`${vatReturns.periodStart}::date = ${input.periodStart}::date`,
+          sql`${vatReturns.periodEnd}::date = ${input.periodEnd}::date`,
+          activeVatReturnFilter
         )
       )
-      .orderBy(desc(vatReturns.periodEnd))
+      .orderBy(...vatFilingVersionOrder)
       .limit(1);
     exports.push({
       key: "vat201_export",
@@ -257,6 +260,12 @@ export async function buildFilingPack(
           gte(corporateTaxReturns.taxPeriodStart, start),
           lte(corporateTaxReturns.taxPeriodEnd, end)
         )
+      )
+      .orderBy(
+        desc(corporateTaxReturns.taxPeriodEnd),
+        desc(corporateTaxReturns.amendmentNumber),
+        desc(corporateTaxReturns.createdAt),
+        desc(corporateTaxReturns.id)
       )
       .limit(1);
     exports.push({

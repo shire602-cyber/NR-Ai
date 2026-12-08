@@ -74,6 +74,7 @@ function webpWithExif(): Buffer {
 const source = {
   id: "s1",
   companyId: "c1",
+  firmId: "u1",
   senderEmail: "a@b.test",
   status: "active" as const,
   requireDkimPass: false,

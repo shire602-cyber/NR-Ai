@@ -293,6 +293,82 @@ describe("W4-E firm VAT workpaper", () => {
     }
   });
 
+  it("[T-633] a posted row's journal VAT line equals the row VAT; a row VAT no rate produces is refused", async () => {
+    const { t, base } = await setup();
+    const override = "Partial exemption agreed with client";
+    for (const vatAmount of [0, 3.33]) {
+      const bad = await t.as.post(
+        `${base}/rows`,
+        row({ taxableAmount: 100, vatAmount, vatOverrideReason: override })
+      );
+      expect(bad.status, bad.text).toBe(201);
+      const refused = await t.as.post(`${base}/rows/${bad.body.id}/post`, {});
+      expect(refused.status, refused.text).toBe(422);
+      expect(refused.body.code).toBe("VAT_POSTING_AMOUNT_MISMATCH");
+    }
+    const none = await h.sql<{ n: number }>(
+      `SELECT count(*)::int AS n FROM journal_entries WHERE company_id = $1 AND source = 'invoice'`,
+      [t.company.id]
+    );
+    expect(none[0].n).toBe(0);
+
+    const ok = await t.as.post(`${base}/rows`, row({ taxableAmount: 333.33, vatAmount: 16.67 }));
+    expect(ok.status, ok.text).toBe(201);
+    const posted = await t.as.post(`${base}/rows/${ok.body.id}/post`, {});
+    expect(posted.status, posted.text).toBe(200);
+    const lines = await h.sql<{ debit: string; credit: string }>(
+      `SELECT jl.debit::text AS debit, jl.credit::text AS credit
+         FROM journal_lines jl WHERE jl.entry_id = $1`,
+      [posted.body.journalEntryId]
+    );
+    expect(lines.some((l) => Number(l.credit) === 16.67)).toBe(true);
+    expect(lines.some((l) => Number(l.debit) === 350)).toBe(true);
+  });
+
+  it("[T-633] purchase rows: reverse charge with VAT 0 posts, with VAT 5% posts; wrong VAT is refused", async () => {
+    const { t, base } = await setup();
+    const rc = (over: Record<string, unknown>) =>
+      row({
+        rowCategory: "reverse_charge_input",
+        counterpartyName: "Foreign Supplier",
+        taxableAmount: 200,
+        ...over,
+      });
+    const bad = await t.as.post(`${base}/rows`, rc({ vatAmount: 7, vatOverrideReason: "Agreed" }));
+    expect(bad.status, bad.text).toBe(201);
+    const refused = await t.as.post(`${base}/rows/${bad.body.id}/post`, {});
+    expect(refused.status, refused.text).toBe(422);
+    expect(refused.body.code).toBe("VAT_POSTING_AMOUNT_MISMATCH");
+    const ok = await t.as.post(`${base}/rows`, rc({ vatAmount: 10 }));
+    expect(ok.status, ok.text).toBe(201);
+    const posted = await t.as.post(`${base}/rows/${ok.body.id}/post`, {});
+    expect(posted.status, posted.text).toBe(200);
+    expect(posted.body.documentType).toBe("bill");
+  });
+
+  it("[T-633] an import row posts the customs-declared VAT, not 5% of net", async () => {
+    const { t, base } = await setup();
+    const created = await t.as.post(
+      `${base}/rows`,
+      row({
+        rowCategory: "import",
+        counterpartyName: "Overseas Supplier",
+        taxableAmount: 10000,
+        vatAmount: 512.4,
+        vatOverrideReason: "Customs declaration",
+      })
+    );
+    expect(created.status, created.text).toBe(201);
+    const posted = await t.as.post(`${base}/rows/${created.body.id}/post`, {});
+    expect(posted.status, posted.text).toBe(200);
+    const bill = await h.sql<{ vat_amount: string; import_vat_amount: string }>(
+      `SELECT vat_amount::text, import_vat_amount::text FROM vendor_bills WHERE id = $1`,
+      [posted.body.documentId]
+    );
+    expect(Number(bill[0].vat_amount)).toBe(512.4);
+    expect(Number(bill[0].import_vat_amount)).toBe(512.4);
+  });
+
   it("[R07-03] pull-from-books reads the VAT engine: out-of-scope lines produce no row, rows carry the invoice emirate", async () => {
     const { t, base } = await setup();
     const c = await t.as.post(`/api/companies/${t.company.id}/invoices`, {

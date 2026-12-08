@@ -133,6 +133,8 @@ export interface EInvoiceStatusView {
     environmentVerification?: EInvoiceEnvironmentVerification | null;
   };
   issues: EInvoiceIssue[];
+  /** T-717: the official placeholder address the buyer is sent with (no TRN, no endpoint). */
+  buyerEndpointDefaulted?: "export" | "domestic" | null;
   rejection: {
     environment?: "sandbox" | "production" | null;
     creditNoteRequired?: boolean;
@@ -396,6 +398,8 @@ const KNOWN_ERRORS = new Set([
   "ACUBE_NO_DOCUMENT_ID",
   "ACUBE_DOCUMENT_ID_MISMATCH",
   "TRANSPORT_ERROR",
+  "PROVIDER_AUTH",
+  "PROVIDER_ENDPOINT",
   "EINVOICE_REPORT_FAILED",
   "EINVOICE_NEW_DOCUMENT_REQUIRED",
 ]);

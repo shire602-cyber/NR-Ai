@@ -417,6 +417,9 @@ export default function MonthEndClose() {
         queryKey: [`/api/companies/${companyId}/month-end/reopen-requests`],
       });
       invalidateClose();
+      for (const key of ["month-end/year-end-close", "period-lock"]) {
+        queryClient.invalidateQueries({ queryKey: [`/api/companies/${companyId}/${key}`] });
+      }
     },
     onError: (error: Error) => {
       toast({ title: errorHeading(error), description: error?.message, variant: "destructive" });

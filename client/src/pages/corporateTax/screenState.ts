@@ -61,12 +61,15 @@ export function buildDraftBody<R extends { amount: number; notes?: string }>(inp
 }) {
   const figures = input.manual ?? input.calculation;
   if (!figures || !input.periodStart || !input.periodEnd) return null;
-  // R08-09: the server computes taxable income, rate and liability.
+  // R08-09: the server computes taxable income, rate and liability. Without typed rows the
+  // totals are left out so the server pulls the books itself (booksOverrides) and the
+  // add-backs, exempt income and interest limitation reach the saved return (T-565).
   return {
     taxPeriodStart: input.periodStart,
     taxPeriodEnd: input.periodEnd,
-    totalRevenue: figures.totalRevenue,
-    totalExpenses: figures.totalExpenses,
+    ...(input.manual
+      ? { totalRevenue: input.manual.totalRevenue, totalExpenses: input.manual.totalExpenses }
+      : {}),
     totalDeductions: input.deductions,
     workpaper: {
       source: input.manual ? ("manual_workpaper" as const) : ("journal_calculation" as const),
@@ -74,4 +77,79 @@ export function buildDraftBody<R extends { amount: number; notes?: string }>(inp
     },
     ...(input.notes ? { notes: input.notes } : {}),
   };
+}
+
+/** Server preview fields (GET /corporate-tax/calculate) the screen renders. */
+export interface ServerCtFigures {
+  periodStart: string;
+  periodEnd: string;
+  totalRevenue: number;
+  totalExpenses: number;
+  totalDeductions: number;
+  totalAddBacks?: number;
+  taxableIncome: number;
+  exemptionThreshold: number;
+  taxableAmount: number;
+  taxRate: number;
+  taxPayable: number;
+  journalEntriesProcessed: number;
+  smallBusinessRelief?: { eligible: boolean; elected: boolean; applied: boolean };
+}
+
+export interface ScreenFigures extends ServerCtFigures {
+  grossProfit: number;
+}
+
+const r2 = (n: number) => Math.round(n * 100) / 100;
+
+/**
+ * The figures the screen shows. Ledger path (no typed workpaper rows): the server's computation,
+ * including any typed deduction it was asked for, is passed through untouched; nothing is
+ * computed here. Only the manual workpaper path is arithmetic done in the client.
+ */
+export function deriveScreenFigures(input: {
+  calculation: ServerCtFigures | null;
+  manual: { totalRevenue: number; totalExpenses: number } | null;
+  deductions: number;
+  periodStart: string;
+  periodEnd: string;
+  defaults: { exemptionThreshold: number; taxRate: number };
+}): ScreenFigures | null {
+  const { calculation, manual, deductions } = input;
+  if (!manual) {
+    if (!calculation) return null;
+    return {
+      ...calculation,
+      grossProfit: r2(calculation.totalRevenue - calculation.totalExpenses),
+    };
+  }
+  const { totalRevenue, totalExpenses } = manual;
+  const exemptionThreshold = calculation?.exemptionThreshold ?? input.defaults.exemptionThreshold;
+  const taxRate = calculation?.taxRate ?? input.defaults.taxRate;
+  const taxableIncome = totalRevenue - totalExpenses - deductions;
+  const taxableAmount = Math.max(0, taxableIncome - exemptionThreshold);
+  return {
+    periodStart: calculation?.periodStart ?? new Date(input.periodStart).toISOString(),
+    periodEnd: calculation?.periodEnd ?? new Date(input.periodEnd).toISOString(),
+    totalRevenue,
+    totalExpenses,
+    grossProfit: totalRevenue - totalExpenses,
+    totalDeductions: deductions,
+    totalAddBacks: 0,
+    taxableIncome,
+    exemptionThreshold,
+    taxableAmount,
+    taxRate,
+    taxPayable: Math.round(taxableAmount * taxRate * 100) / 100,
+    journalEntriesProcessed: calculation?.journalEntriesProcessed ?? 0,
+  };
+}
+
+/** Largest deduction the preview accepts (the server validates the same bound). */
+export const CT_MAX_DEDUCTION = 1e12;
+
+/** A typed deduction as a settled value: finite, 0..CT_MAX_DEDUCTION, at most 2 decimals. */
+export function clampDeduction(raw: number): number {
+  if (!Number.isFinite(raw) || raw <= 0) return 0;
+  return Math.round(Math.min(raw, CT_MAX_DEDUCTION) * 100) / 100;
 }

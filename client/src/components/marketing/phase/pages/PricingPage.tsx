@@ -221,7 +221,11 @@ export function PricingPage({ base, locale, tr }: LegacySectionProps) {
             />
             <p className="mz-price-note" data-testid="billing-cycle-note">
               <WhenPriced fallback={null}>
-                {() => formatMessage(t["marketing.prYearlyNote"], { percent: yearlySavePercent() })}
+                {() =>
+                  yearlySavePercent() > 0
+                    ? formatMessage(t["marketing.prYearlyNote"], { percent: yearlySavePercent() })
+                    : null
+                }
               </WhenPriced>
             </p>
           </div>

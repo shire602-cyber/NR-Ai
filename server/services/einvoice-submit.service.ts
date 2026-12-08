@@ -401,6 +401,8 @@ export async function submitEInvoice(args: {
 /** Provider error codes that mean "could not ask", not "the document failed". */
 const TRANSIENT_POLL_CODES = new Set([
   "TRANSPORT_ERROR",
+  "PROVIDER_AUTH",
+  "PROVIDER_ENDPOINT",
   "ACUBE_UNAVAILABLE",
   "ACUBE_AUTH_FAILED",
   "ACUBE_RATE_LIMITED",

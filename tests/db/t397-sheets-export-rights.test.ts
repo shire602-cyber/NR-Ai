@@ -22,8 +22,8 @@ beforeEach(() => {
     spreadsheetId: id ?? "new-sheet-id",
     url: url(id ?? "new-sheet-id"),
   }));
-  sheets.importInvoicesFromSheet.mockResolvedValue([]);
-  sheets.importExpensesFromSheet.mockResolvedValue([]);
+  sheets.importInvoicesFromSheet.mockResolvedValue({ invoices: [], rejected: [] });
+  sheets.importExpensesFromSheet.mockResolvedValue({ expenses: [], rejected: [] });
 });
 
 function record(companyId: string, syncType: "import" | "export", externalId: string) {

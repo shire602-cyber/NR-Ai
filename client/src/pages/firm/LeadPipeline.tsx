@@ -344,15 +344,14 @@ function AddLeadDialog({ open, onClose }: { open: boolean; onClose: () => void }
 
 // ─── Edit Lead dialog ─────────────────────────────────────────────────────────
 
-function EditLeadDialog({ lead, onClose }: { lead: Lead | null; onClose: () => void }) {
+function EditLeadDialog({ lead, onClose }: { lead: Lead; onClose: () => void }) {
   const { t, locale } = useTranslation();
   const { toast } = useToast();
-  const [notes, setNotes] = useState(lead?.notes ?? "");
-  const score = String(lead?.score ?? 50);
-  const [stage, setStage] = useState<Stage>(lead?.stage ?? "prospect");
+  const [notes, setNotes] = useState(lead.notes ?? "");
+  const [stage, setStage] = useState<Stage>(lead.stage);
 
   const updateMutation = useMutation({
-    mutationFn: (data: object) => apiRequest("PUT", `/api/firm/pipeline/leads/${lead!.id}`, data),
+    mutationFn: (data: object) => apiRequest("PUT", `/api/firm/pipeline/leads/${lead.id}`, data),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/firm/pipeline"] });
       toast({ title: t["leadPipeline.leadUpdated"] });
@@ -362,7 +361,7 @@ function EditLeadDialog({ lead, onClose }: { lead: Lead | null; onClose: () => v
   });
 
   const deleteMutation = useMutation({
-    mutationFn: () => apiRequest("DELETE", `/api/firm/pipeline/leads/${lead!.id}`),
+    mutationFn: () => apiRequest("DELETE", `/api/firm/pipeline/leads/${lead.id}`),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/firm/pipeline"] });
       toast({ title: t["leadPipeline.leadRemoved"] });
@@ -371,10 +370,8 @@ function EditLeadDialog({ lead, onClose }: { lead: Lead | null; onClose: () => v
     onError: () => toast({ title: translateNow("toasts.failedToDelete"), variant: "destructive" }),
   });
 
-  if (!lead) return null;
-
   return (
-    <Dialog open={!!lead} onOpenChange={(v) => !v && onClose()}>
+    <Dialog open onOpenChange={(v) => !v && onClose()}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>{t["firmOps.editLead"]}</DialogTitle>
@@ -441,7 +438,7 @@ function EditLeadDialog({ lead, onClose }: { lead: Lead | null; onClose: () => v
             </Button>
             <Button
               onClick={() =>
-                updateMutation.mutate({ stage, notes: notes || null, score: Number(score) })
+                updateMutation.mutate({ stage, notes: notes || null, score: lead.score })
               }
               disabled={updateMutation.isPending}
             >
@@ -658,7 +655,9 @@ export default function LeadPipeline() {
 
       {/* Dialogs */}
       <AddLeadDialog open={addOpen} onClose={() => setAddOpen(false)} />
-      <EditLeadDialog lead={editLead} onClose={() => setEditLead(null)} />
+      {editLead && (
+        <EditLeadDialog key={editLead.id} lead={editLead} onClose={() => setEditLead(null)} />
+      )}
     </div>
   );
 }

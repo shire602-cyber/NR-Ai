@@ -51,6 +51,10 @@ vi.mock("../../server/storage", () => ({
       return c;
     }),
     hasCompanyAccess: vi.fn(async () => true),
+    // T-573: the autopilot re-reads the receipt row to plan the journal like a manual post.
+    getReceipt: vi.fn(async (id: string, _companyId: string) =>
+      state.receipts.find((x) => x.id === id)
+    ),
     createAuditLog: vi.fn(async (row: any) => {
       state.auditLogs.push(row);
       return row;
@@ -88,6 +92,24 @@ vi.mock("../../server/storage", () => ({
     }),
   },
 }));
+
+// T-573: autopilot posts through planReceiptJournal + withLedgerTx + saveReceiptVatTreatment (the
+// manual-post path). No database here: a faithful in-memory planner (tests/unit/helpers/
+// receipt-plan-fake.ts) and spies; the real recovery rules are covered by the T-573 DB test.
+const vatTreatmentSaves = vi.hoisted(() => [] as any[]);
+vi.mock("../../server/services/receipt-posting.service", async () => {
+  const { makeFakePlanReceiptJournal } = await import("./helpers/receipt-plan-fake");
+  return { planReceiptJournal: makeFakePlanReceiptJournal(() => state.accounts) };
+});
+vi.mock("../../server/tax/vat-recovery", () => ({
+  saveReceiptVatTreatment: vi.fn(async (t: any) => {
+    vatTreatmentSaves.push(t);
+  }),
+}));
+vi.mock("../../server/ledger", async () => {
+  const actual = await vi.importActual<any>("../../server/ledger");
+  return { ...actual, withLedgerTx: vi.fn(async (fn: any) => fn({})) };
+});
 
 vi.mock("../../server/db", () => ({
   pool: {
@@ -145,6 +167,7 @@ import {
 import { storage as storageMock } from "../../server/storage";
 
 beforeEach(() => {
+  vatTreatmentSaves.length = 0;
   state.accounts = [
     {
       id: "a-utilities",
@@ -469,6 +492,10 @@ describe("runAutopilot pipeline", () => {
     expect(vatLine.debit).toBeCloseTo(4.76, 2);
     expect(payment.accountId).toBe("a-cash");
     expect(payment.credit).toBeCloseTo(100, 2);
+    // T-573: the autopilot saves the VAT treatment for the receipt it posted (feeds VAT 201 Box 9).
+    expect(vatTreatmentSaves).toHaveLength(1);
+    expect(vatTreatmentSaves[0]).toMatchObject({ receiptId: je.sourceId, companyId: "co-1" });
+    expect(vatTreatmentSaves[0].recoverableVatFils).toBe(476);
   });
 
   it("falls back to a 2-line entry when no VAT input account is configured", async () => {

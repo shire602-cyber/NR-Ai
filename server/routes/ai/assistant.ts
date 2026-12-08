@@ -19,6 +19,7 @@ import {
 } from "../../services/ai/usage-meter";
 import { allowedClientModels, resolveModel } from "../../services/ai/model-router";
 import { getEnv } from "../../config/env";
+import { getAiRequestTimeoutMs } from "../../services/ai/openai-client";
 import { storage } from "../../storage";
 import { z } from "zod";
 import { AiHandlerContext, ProviderCallTracker, log, sendAiError } from "./shared";
@@ -310,27 +311,94 @@ ${DATA_BLOCK_INSTRUCTION}`;
         res.setHeader("X-Accel-Buffering", "no"); // Disable nginx buffering
         isStreaming = true; // Mark that headers are committed
 
-        try {
-          const stream = await ai.chat.completions.create({
-            model: validated.model,
-            messages: [
-              { role: "system", content: systemPrompt },
-              { role: "user", content: userContent },
-            ],
-            temperature: 0.4,
-            max_tokens: 2000,
-            stream: true,
-          });
+        // Abort the upstream call when the client goes away or the provider stalls, so a closed
+        // tab stops pulling tokens and a hung stream cannot hold the request open.
+        const abort = new AbortController();
+        let clientGone = false;
+        let idleTimer: ReturnType<typeof setTimeout> | undefined;
+        let rejectIdle: ((err: Error) => void) | undefined;
+        const idleAbort = new Promise<never>((_resolve, reject) => {
+          rejectIdle = reject;
+        });
+        idleAbort.catch(() => undefined); // never an unhandled rejection when nobody races it
+        const idleMs = getAiRequestTimeoutMs();
+        const armIdle = () => {
+          if (idleTimer) clearTimeout(idleTimer);
+          idleTimer = setTimeout(() => {
+            const err = new Error("AI stream idle timeout");
+            abort.abort(err);
+            rejectIdle?.(err);
+          }, idleMs);
+        };
+        const onClose = () => {
+          if (res.writableFinished) return;
+          clientGone = true;
+          abort.abort();
+        };
+        res.on("close", onClose);
+        const cleanup = () => {
+          if (idleTimer) clearTimeout(idleTimer);
+          idleTimer = undefined;
+          res.off("close", onClose);
+        };
 
-          // Stream the response
-          for await (const chunk of stream) {
-            const content = chunk.choices[0]?.delta?.content || "";
-            if (content) {
-              fullResponse += content;
-              res.write(`data: ${JSON.stringify({ content, done: false })}\n\n`);
+        try {
+          armIdle();
+          const stream = await ai.chat.completions.create(
+            {
+              model: validated.model,
+              messages: [
+                { role: "system", content: systemPrompt },
+                { role: "user", content: userContent },
+              ],
+              temperature: 0.4,
+              max_tokens: 2000,
+              stream: true,
+            },
+            { signal: abort.signal }
+          );
+
+          // Stream the response. Each next() races the idle timer, so a stalled upstream ends
+          // here even when it ignores the signal.
+          const iterator = stream[Symbol.asyncIterator]();
+          try {
+            while (!clientGone) {
+              const next = await Promise.race([iterator.next(), idleAbort]);
+              if (next.done) break;
+              armIdle();
+              const content = next.value.choices[0]?.delta?.content || "";
+              if (content && !clientGone) {
+                fullResponse += content;
+                res.write(`data: ${JSON.stringify({ content, done: false })}
+
+`);
+              }
             }
+          } finally {
+            // Closes the metered generator so usage is recorded for what was streamed.
+            await Promise.resolve(iterator.return?.()).catch(() => undefined);
           }
+          cleanup();
         } catch (streamError: unknown) {
+          cleanup();
+          if (clientGone) {
+            // Nothing can be written to a closed response; keep what was streamed.
+            try {
+              await storage.createAiConversation({
+                userId,
+                companyId: validated.companyId || null,
+                prompt: validated.message,
+                response: fullResponse,
+                model: validated.model,
+                systemPrompt: `tone:${validated.tone}`,
+                responseTime: Date.now() - startTime,
+                error: ASK_FAILED_MARKER,
+              });
+            } catch (dbError) {
+              log.error({ err: dbError }, "Failed to store aborted conversation");
+            }
+            return;
+          }
           // Error occurred during streaming - headers already sent, must use SSE format
           log.error({ err: streamError }, "/api/ask streaming error");
 
@@ -364,6 +432,24 @@ ${DATA_BLOCK_INSTRUCTION}`;
           }
 
           return; // Exit early, response already sent
+        }
+
+        if (clientGone) {
+          // Client left mid-stream: keep the partial answer, write nothing more.
+          try {
+            await storage.createAiConversation({
+              userId,
+              companyId: validated.companyId || null,
+              prompt: validated.message,
+              response: fullResponse,
+              model: validated.model,
+              systemPrompt: `tone:${validated.tone}`,
+              responseTime: Date.now() - startTime,
+            });
+          } catch (dbError) {
+            log.error({ err: dbError }, "Failed to store conversation");
+          }
+          return;
         }
 
         // Store conversation BEFORE sending completion signal to avoid race condition

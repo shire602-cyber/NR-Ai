@@ -2,6 +2,7 @@ import { T } from "@/components/layout/T";
 import { commsSendOutcome, queuedBodyKey } from "./commsSendOutcome";
 import { CommStatusBadge } from "./CommStatusBadge";
 import type { CommStatus } from "./commsStatus";
+import { recipientForClient } from "./commsRecipient";
 import { PageHeader } from "@/components/ui/page-header";
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -38,6 +39,7 @@ import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 import { useTranslation, translateNow, formatMessage } from "@/lib/i18n";
 import { formatDate } from "@/lib/format-date";
+import { fillTemplatePlaceholders } from "@/lib/template-placeholders";
 import {
   Mail,
   MessageCircle,
@@ -328,7 +330,7 @@ function InboxTab() {
 // ─── Compose Tab ──────────────────────────────────────────────────────────────
 
 function ComposeTab() {
-  const { t } = useTranslation();
+  const { t, locale } = useTranslation();
   const { toast } = useToast();
   const queryClient = useQueryClient();
 
@@ -396,15 +398,19 @@ function ComposeTab() {
     const tmpl = templates?.find((t) => t.id === templateId);
     if (!tmpl) return;
     setSelectedTemplate(templateId);
-    if (tmpl.subjectTemplate) setSubject(tmpl.subjectTemplate);
-    setBody(tmpl.bodyTemplate);
+    const client = clients?.find((c) => c.id === companyId);
+    const fill = (text: string) =>
+      fillTemplatePlaceholders(text, { company: client?.name, date: new Date() }, locale);
+    if (tmpl.subjectTemplate) setSubject(fill(tmpl.subjectTemplate));
+    setBody(fill(tmpl.bodyTemplate));
   }
 
   function handleClientChange(id: string) {
     setCompanyId(id);
     const client = clients?.find((c) => c.id === id);
-    if (client?.contactEmail) setRecipientEmail(client.contactEmail);
-    if (client?.contactPhone) setRecipientPhone(client.contactPhone ?? "");
+    const recipient = recipientForClient(client);
+    setRecipientEmail(recipient.email);
+    setRecipientPhone(recipient.phone);
   }
 
   function handleSend() {

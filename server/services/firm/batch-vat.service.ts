@@ -25,6 +25,8 @@ export interface BatchVatCompany {
   companyType?: string | null;
   vatFilingFrequency?: string | null;
   vatPeriodStartMonth?: number | null;
+  /** The NR VAT-group name table may apply (NR link in force or no firm link; T-664). */
+  nrTableEligible: boolean;
 }
 
 export interface BatchVatRow {
@@ -76,7 +78,8 @@ export function batchVatPeriod(
   const startMonth = resolveNrClientVatPeriodStartMonth(
     company.name,
     company.vatPeriodStartMonth,
-    company.companyType
+    company.companyType,
+    company.nrTableEligible
   );
   const w = currentVatPeriodForCompany(now, startMonth, company.vatFilingFrequency);
   return { from: isoDay(w.periodStart), to: isoDay(w.periodEnd) };

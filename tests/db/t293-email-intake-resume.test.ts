@@ -37,6 +37,7 @@ async function setup(label: string) {
     {
       id: src.id,
       companyId: t.company.id,
+      firmId: t.user.id,
       senderEmail: sender,
       status: "active" as const,
       requireDkimPass: false,

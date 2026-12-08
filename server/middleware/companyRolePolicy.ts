@@ -222,6 +222,8 @@ export const POLICY_RULES: readonly PolicyRule[] = [
   r("POST", "companies/*/period-lock/unlock", "period.unlock"),
   r("POST", "companies/*/month-end/year-end-close", "period.lock"),
   r("POST", "companies/*/month-end/year-end-close/reopen", "period.unlock"),
+  // T-612: approving or rejecting a reopen request unlocks (and may reopen the fiscal year).
+  r("POST", "companies/*/month-end/reopen-requests/*/*", "period.unlock"),
   r("PUT", "companies/*/month-end/settings", "settings.company"),
   r("PUT", "companies/*/inventory/settings", "settings.company"),
 
@@ -365,6 +367,8 @@ export const POLICY_RULES: readonly PolicyRule[] = [
   r("POST", "vat-returns/*/settlement/reverse", "tax.submit"),
   r("PATCH", "vat/autopilot/periods/*/status", "tax.submit"),
   r("POST", "vat/autopilot/adjustments", "tax.submit"),
+  // T-700: saving the calculated snapshot to vat_return_periods (GET is a read-only preview).
+  r("POST", "vat/autopilot/calculate/*", "tax.submit"),
   // T-134: generating or regenerating a return is the checker side of the workpaper flow.
   r("POST", "companies/*/vat-workpapers/*/generate-return", "tax.submit"),
   r("POST", "companies/*/vat-returns/generate", "tax.submit"),

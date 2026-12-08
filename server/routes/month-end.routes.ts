@@ -28,6 +28,7 @@ import {
   listLockedPeriods,
   lockPeriod,
   reopenFiscalYear,
+  findClosedFiscalYearEndingOn,
   unlockPeriod,
   updateCloseSettings,
   type ChecklistItem,
@@ -493,7 +494,7 @@ export function registerMonthEndRoutes(app: Express) {
         allowSingleOwner: single || isFirmOrAdmin(actor),
       });
       const note = (req.body.note as string | undefined) ?? null;
-      const { decided, unlocked } = await withLedgerTx(async (tx) => {
+      const { decided, unlocked, reopenedYear } = await withLedgerTx(async (tx) => {
         const decided = await decideReopenRequest(
           companyId,
           requestId,
@@ -502,16 +503,30 @@ export function registerMonthEndRoutes(app: Express) {
           note,
           ledgerQueryable(tx)
         );
-        const unlocked =
-          decided.status === "approved"
-            ? await unlockPeriod(
-                companyId,
-                decided.periodEnd,
-                { userId: req.user!.id, reason: `Reopen approved: ${decided.reason}` },
-                tx
-              )
-            : null;
-        return { decided, unlocked };
+        if (decided.status !== "approved") {
+          return { decided, unlocked: null, reopenedYear: null };
+        }
+        const unlocked = await unlockPeriod(
+          companyId,
+          decided.periodEnd,
+          { userId: req.user!.id, reason: `Reopen approved: ${decided.reason}` },
+          tx
+        );
+        // T-612: unlocking the year-end lock alone leaves a closed fiscal year closed (closing entry in place,
+        // statements and posting unchanged). Reopen the year in the same transaction; a
+        // hard-closed year is refused (FISCAL_YEAR_HARD_CLOSED) and the approval rolls back.
+        const year = await findClosedFiscalYearEndingOn(companyId, decided.periodEnd, tx);
+        const reopenedYear = year
+          ? await reopenFiscalYear(
+              companyId,
+              year.fiscalYearEnd,
+              req.user!.id,
+              `Reopen approved: ${decided.reason}`,
+              { canReopenHardClose: false },
+              tx
+            )
+          : null;
+        return { decided, unlocked, reopenedYear };
       });
       const { recordAudit } = await import("../services/audit.service");
       if (decided.status === "approved") {
@@ -533,6 +548,18 @@ export function registerMonthEndRoutes(app: Express) {
           req,
         });
       }
+      if (reopenedYear) {
+        await recordAudit({
+          userId: req.user!.id,
+          companyId,
+          action: "fiscal_year.reopen",
+          entityType: "fiscal_year",
+          entityId: reopenedYear.fiscalYearEnd,
+          before: { status: "closed" },
+          after: { status: "reopened", reopenRequestId: decided.id, reason: decided.reason },
+          req,
+        });
+      }
       await recordAudit({
         userId: req.user!.id,
         companyId,
@@ -543,7 +570,7 @@ export function registerMonthEndRoutes(app: Express) {
         after: decided,
         req,
       });
-      res.json({ request: decided, period: unlocked });
+      res.json({ request: decided, period: unlocked, fiscalYear: reopenedYear });
     })
   );
 

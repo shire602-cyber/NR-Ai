@@ -4,6 +4,7 @@
  * schematron (release 2026.11, PINT AE 1.0.5, vendored under server/assets/einvoice/) — the
  * rule id that checks each list is noted next to it.
  */
+import { resolveCountryCode } from "../../../shared/countries";
 import type {
   EInvoiceSettingsPaymentMeansCode,
   UNSPECIFIED_CARD_PAYMENT_MEANS_CODE,
@@ -160,14 +161,47 @@ export function tinFromTrn(trn: string | null | undefined): string | null {
 }
 
 /**
- * Predefined 0235 buyer endpoints (PINT AE 1.0.5, guideline sections 10.2.2 and 10.4; the
- * section wording is not reproduced in docs/ yet: to be confirmed). The bundled schematron
+ * Predefined 0235 buyer endpoints (PINT AE 1.0.5, guideline sections 10.2.2 and 10.4; see
+ * isExportSupply below for the sources behind the export rule). The bundled schematron
  * already exempts both values (ibr-101-ae, ibr-180-ae, ibr-183-ae, see
  * docs/einvoicing-pint-ae-1.0.5.md). 9900000099 is for an export, 9900000098 for a domestic
- * buyer without a TRN. They are never auto-filled: the user records them on the customer.
+ * buyer without a TRN. Since T-717 they are filled in automatically at validation and XML-build
+ * time (buyerEndpointDefault in einvoice.service.ts) when the buyer has neither a TRN nor an
+ * endpoint and the case is clear; they are never written back to the customer.
  */
 export const PREDEFINED_EXPORT_ENDPOINT = "9900000099";
 export const PREDEFINED_DOMESTIC_ENDPOINT = "9900000098";
+
+/**
+ * The single "is this an export" rule for a PINT AE invoice. It decides the transaction flag
+ * "exports" (BTAE-02 position 8, ProfileExecutionID ends in 1), the ibr-152-ae deliver-to
+ * address requirement, and the predefined 0235:9900000099 buyer endpoint, so the three never
+ * disagree (T-717, T-724).
+ *
+ * Sources: PINT AE BIS 1.5.2 and the transactiontype codelist define position 8 "Exports" as
+ * "Supply of goods or services outside the country", set per invoice; BIS 1.5.3 lists
+ * 0235:9900000099 for "Exports (receiver not registered in Peppol)", and IBT-049 says the buyer
+ * address is that predefined endpoint when Exports is selected and the buyer has no electronic
+ * address. No rule requires every line to be zero-rated and no schematron rule ties the flag to
+ * a tax category.
+ *
+ * Chosen rule (owner decision N-05 / T-717 / T-724): a foreign buyer and ANY zero-rated ("Z")
+ * line. Requiring all lines to be Z would drop the flag and the deliver-to address on a mixed
+ * invoice that contains an export.
+ *
+ * A blank country means the UAE (existing convention). A non-blank country that
+ * resolveCountryCode cannot resolve is never guessed: it is not an export here, and validation
+ * reports EINVOICE_BUYER_COUNTRY_UNRESOLVED.
+ */
+export function isExportSupply(
+  country: string | null | undefined,
+  categories: readonly string[]
+): boolean {
+  if (!country || !country.trim()) return false;
+  const resolved = resolveCountryCode(country);
+  if (!resolved || resolved === "AE") return false;
+  return categories.includes("Z");
+}
 
 /** The 0235 participant must identify the same UAE taxpayer as the statutory registration. */
 export function uaePeppolEndpointIssue(
