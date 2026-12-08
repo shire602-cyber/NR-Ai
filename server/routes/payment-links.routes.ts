@@ -36,7 +36,12 @@ async function access(req: Request): Promise<string> {
   return companyId;
 }
 
-const resolveReviewBody = z.object({ note: z.string().trim().max(500).optional() }).strict();
+const resolveReviewBody = z
+  .object({
+    provider: z.string().trim().min(1).max(50),
+    note: z.string().trim().max(500).optional(),
+  })
+  .strict();
 
 export function registerPaymentLinkRoutes(app: Express): void {
   app.get(
@@ -88,6 +93,7 @@ export function registerPaymentLinkRoutes(app: Express): void {
       const body = parsedBody<z.infer<typeof resolveReviewBody>>(req);
       await resolvePaymentNeedingReview(
         companyId,
+        body.provider,
         req.params.eventId,
         (req.user as { id: string }).id,
         body.note

@@ -621,5 +621,8 @@
   "invoices.paymentsNeedingReview.reference": "مرجع البوابة:",
   "invoices.paymentsNeedingReview.markReviewed": "تعليم كمراجَعة",
   "invoices.paymentsNeedingReview.reviewed": "تم تعليم الدفعة كمراجَعة.",
-  "invoices.paymentsNeedingReview.reviewFailed": "تعذّر تعليم هذه الدفعة كمراجَعة."
+  "invoices.paymentsNeedingReview.reviewFailed": "تعذّر تعليم هذه الدفعة كمراجَعة.",
+  "invoices.paymentsNeedingReview.amountLink": "مبلغ رابط الدفع:",
+  "invoices.paymentsNeedingReview.showing": "عرض {shown} من {total}",
+  "invoices.paymentsNeedingReview.loadMore": "عرض المزيد"
 }

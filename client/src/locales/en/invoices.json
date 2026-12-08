@@ -621,5 +621,8 @@
   "invoices.paymentsNeedingReview.reference": "Gateway reference:",
   "invoices.paymentsNeedingReview.markReviewed": "Mark reviewed",
   "invoices.paymentsNeedingReview.reviewed": "Marked as reviewed.",
-  "invoices.paymentsNeedingReview.reviewFailed": "Could not mark this payment as reviewed."
+  "invoices.paymentsNeedingReview.reviewFailed": "Could not mark this payment as reviewed.",
+  "invoices.paymentsNeedingReview.amountLink": "Payment link amount:",
+  "invoices.paymentsNeedingReview.showing": "Showing {shown} of {total}",
+  "invoices.paymentsNeedingReview.loadMore": "Load more"
 }

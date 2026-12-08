@@ -1,4 +1,4 @@
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation } from "@tanstack/react-query";
 import { Link } from "wouter";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -6,7 +6,7 @@ import { useToast } from "@/hooks/use-toast";
 import { apiRequest, refreshAfterWrite } from "@/lib/queryClient";
 import { Money } from "@/components/ui/money";
 import { T } from "@/components/layout/T";
-import { useTranslation } from "@/lib/i18n";
+import { formatMessage, useTranslation } from "@/lib/i18n";
 import { formatDate } from "@/lib/format";
 
 /** T-782: one gateway payment event held for review (GET .../payment-links/needs-review). */
@@ -17,6 +17,8 @@ export interface PaymentNeedingReview {
   invoiceId: string;
   invoiceNumber: string;
   amount: number;
+  /** "gateway": captured amount reported by the gateway; "link": the payment link amount (older rows). */
+  amountSource?: "gateway" | "link";
   currency: string;
   receivedAt: string;
 }
@@ -31,10 +33,14 @@ export function PaymentsNeedingReviewList({
   data,
   onResolve,
   resolvingId,
+  onLoadMore,
+  loadingMore,
 }: {
   data: PaymentsNeedingReviewData;
-  onResolve?: (eventId: string) => void;
+  onResolve?: (item: PaymentNeedingReview) => void;
   resolvingId?: string | null;
+  onLoadMore?: () => void;
+  loadingMore?: boolean;
 }) {
   const { t, locale } = useTranslation();
   if (data.total <= 0) return null;
@@ -54,7 +60,7 @@ export function PaymentsNeedingReviewList({
       <ul className="mt-3 divide-y text-sm">
         {data.items.map((p) => (
           <li
-            key={p.eventId}
+            key={`${p.provider}:${p.eventId}`}
             className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-2"
             data-testid={`row-payment-needing-review-${p.eventId}`}
           >
@@ -66,7 +72,9 @@ export function PaymentsNeedingReviewList({
             </Link>
             <span>
               <span className="text-muted-foreground">
-                {t["invoices.paymentsNeedingReview.amount"]}{" "}
+                {p.amountSource === "link"
+                  ? t["invoices.paymentsNeedingReview.amountLink"]
+                  : t["invoices.paymentsNeedingReview.amount"]}{" "}
               </span>
               <Money amount={p.amount} currency={p.currency} />
             </span>
@@ -81,8 +89,8 @@ export function PaymentsNeedingReviewList({
               <Button
                 size="sm"
                 variant="outline"
-                disabled={resolvingId === p.eventId}
-                onClick={() => onResolve(p.eventId)}
+                disabled={resolvingId === `${p.provider}:${p.eventId}`}
+                onClick={() => onResolve(p)}
                 data-testid={`button-resolve-payment-${p.eventId}`}
               >
                 <T k="invoices.paymentsNeedingReview.markReviewed" />
@@ -91,6 +99,30 @@ export function PaymentsNeedingReviewList({
           </li>
         ))}
       </ul>
+      {data.items.length < data.total && (
+        <div className="mt-3 flex items-center justify-between gap-2 text-sm">
+          <span
+            className="text-muted-foreground"
+            data-testid="text-payments-needing-review-showing"
+          >
+            {formatMessage(t["invoices.paymentsNeedingReview.showing"], {
+              shown: data.items.length,
+              total: data.total,
+            })}
+          </span>
+          {onLoadMore && (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={loadingMore}
+              onClick={onLoadMore}
+              data-testid="button-payments-needing-review-load-more"
+            >
+              <T k="invoices.paymentsNeedingReview.loadMore" />
+            </Button>
+          )}
+        </div>
+      )}
     </Card>
   );
 }
@@ -98,20 +130,38 @@ export function PaymentsNeedingReviewList({
 export function PaymentsNeedingReviewCard({ companyId }: { companyId: string }) {
   const { t } = useTranslation();
   const { toast } = useToast();
-  const { data } = useQuery<PaymentsNeedingReviewData>({
-    queryKey: ["/api/companies", companyId, "payment-links", "needs-review"],
+  const key = ["/api/companies", companyId, "payment-links", "needs-review"];
+  const PAGE = 50;
+  const query = useInfiniteQuery<PaymentsNeedingReviewData>({
+    queryKey: key,
+    queryFn: ({ pageParam }) =>
+      apiRequest(
+        "GET",
+        `/api/companies/${companyId}/payment-links/needs-review?limit=${PAGE}&offset=${pageParam}`
+      ),
+    initialPageParam: 0,
+    getNextPageParam: (last, all) => {
+      const loaded = all.reduce((n, pg) => n + pg.items.length, 0);
+      return loaded < last.total && last.items.length > 0 ? loaded : undefined;
+    },
     enabled: !!companyId,
     retry: false,
   });
+  const data: PaymentsNeedingReviewData | null = query.data
+    ? {
+        total: query.data.pages[query.data.pages.length - 1].total,
+        items: query.data.pages.flatMap((pg) => pg.items),
+      }
+    : null;
   const resolve = useMutation({
-    mutationFn: (eventId: string) =>
+    mutationFn: (p: PaymentNeedingReview) =>
       apiRequest(
         "POST",
-        `/api/companies/${companyId}/payment-links/needs-review/${encodeURIComponent(eventId)}/resolve`,
-        {}
+        `/api/companies/${companyId}/payment-links/needs-review/${encodeURIComponent(p.eventId)}/resolve`,
+        { provider: p.provider }
       ),
     onSuccess: () => {
-      refreshAfterWrite(["/api/companies", companyId, "payment-links", "needs-review"]);
+      refreshAfterWrite(key);
       toast({ title: t["invoices.paymentsNeedingReview.reviewed"] });
     },
     onError: () =>
@@ -123,8 +173,14 @@ export function PaymentsNeedingReviewCard({ companyId }: { companyId: string }) 
   return data ? (
     <PaymentsNeedingReviewList
       data={data}
-      onResolve={(id) => resolve.mutate(id)}
-      resolvingId={resolve.isPending ? resolve.variables : null}
+      onResolve={(p) => resolve.mutate(p)}
+      resolvingId={
+        resolve.isPending && resolve.variables
+          ? `${resolve.variables.provider}:${resolve.variables.eventId}`
+          : null
+      }
+      onLoadMore={() => void query.fetchNextPage()}
+      loadingMore={query.isFetchingNextPage}
     />
   ) : null;
 }

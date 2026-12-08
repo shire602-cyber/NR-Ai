@@ -397,6 +397,9 @@ export async function listPaymentsNeedingReview(
         invoiceId: r.invoiceId,
         invoiceNumber: r.invoiceNumber,
         amount: Number(fromFils(typeof d.amountFils === "number" ? d.amountFils : r.amountFils)),
+        // "gateway": the captured amount stored with the event; "link": older rows with no detail
+        // fall back to the payment link amount.
+        amountSource: typeof d.amountFils === "number" ? ("gateway" as const) : ("link" as const),
         currency: r.currency,
         receivedAt: r.receivedAt.toISOString(),
       };
@@ -411,6 +414,7 @@ export async function listPaymentsNeedingReview(
  */
 export async function resolvePaymentNeedingReview(
   companyId: string,
+  provider: string,
   eventId: string,
   userId: string,
   note?: string
@@ -418,7 +422,6 @@ export async function resolvePaymentNeedingReview(
   await db.transaction(async (tx) => {
     const [row] = await tx
       .select({
-        provider: paymentGatewayEvents.provider,
         invoiceId: paymentLinks.invoiceId,
       })
       .from(paymentGatewayEvents)
@@ -426,6 +429,7 @@ export async function resolvePaymentNeedingReview(
       .where(
         and(
           eq(paymentLinks.companyId, companyId),
+          eq(paymentGatewayEvents.provider, provider),
           eq(paymentGatewayEvents.eventId, eventId),
           eq(paymentGatewayEvents.outcome, "needs_review")
         )
@@ -436,7 +440,7 @@ export async function resolvePaymentNeedingReview(
       .set({ outcome: "reviewed" })
       .where(
         and(
-          eq(paymentGatewayEvents.provider, row.provider),
+          eq(paymentGatewayEvents.provider, provider),
           eq(paymentGatewayEvents.eventId, eventId),
           eq(paymentGatewayEvents.outcome, "needs_review")
         )
