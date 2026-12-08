@@ -42,6 +42,13 @@ describe("T-740 MFA pending token single-use gate", () => {
     expect(replay.status, replay.text).toBe(401);
     expect(replay.body.code).toBe("MFA_TOKEN_INVALID");
     expect(replay.body.token).toBeUndefined();
+
+    // T-787: the refused replay still consumed codes[1], so it is audited like the winner's use.
+    const used = await h.sql(
+      `SELECT id FROM audit_logs WHERE user_id = $1 AND action = 'mfa.recovery_code_used'`,
+      [t.user.id]
+    );
+    expect(used).toHaveLength(2);
   });
 
   it("concurrent verifications with the same pending token and different recovery codes: one session", async (ctx) => {

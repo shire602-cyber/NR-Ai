@@ -15,12 +15,17 @@ import { useHarness, type Tenant } from "./harness";
 
 const h = useHarness();
 
-async function untilBlocked(): Promise<void> {
+/**
+ * `table` is the guarded insert's table: the probe matches the blocked statement itself, so a
+ * lock wait from some other query cannot satisfy it (T-787).
+ */
+async function untilBlocked(table: string): Promise<void> {
   for (let i = 0; i < 100; i++) {
     // A row-lock wait is an ungranted transactionid lock, whose pg_locks.database is NULL, so
     // filtering pg_locks by database never sees it. pg_stat_activity reports it as a Lock wait.
     const waiting = await h.sql(
-      `SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND pid <> pg_backend_pid() LIMIT 1`
+      `SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND pid <> pg_backend_pid() AND query ILIKE $1 LIMIT 1`,
+      [`%${table}%`]
     );
     if (waiting.length > 0) return;
     await new Promise((r) => setTimeout(r, 50));
@@ -29,7 +34,11 @@ async function untilBlocked(): Promise<void> {
 }
 
 /** Hold users.id FOR UPDATE with token_version bumped, run `during`, then commit. */
-async function withResetInFlight<T>(t: Tenant, during: () => Promise<T>): Promise<T> {
+async function withResetInFlight<T>(
+  t: Tenant,
+  table: string,
+  during: () => Promise<T>
+): Promise<T> {
   const client = new pg.Client({ connectionString: h.databaseUrl });
   await client.connect();
   try {
@@ -39,7 +48,7 @@ async function withResetInFlight<T>(t: Tenant, during: () => Promise<T>): Promis
       t.user.id,
     ]);
     const pending = during();
-    await untilBlocked();
+    await untilBlocked(table);
     await client.query("COMMIT");
     return await pending;
   } catch (error) {
@@ -54,7 +63,7 @@ describe("T-602 inserts are guarded by the creator's token_version", () => {
   it("an API key created while a reset commits first is refused and leaves no row", async (ctx) => {
     ctx.skip(!h.concurrencySupported);
     const t = await h.createTenant({ name: "T602key" });
-    const res = await withResetInFlight(t, () =>
+    const res = await withResetInFlight(t, "api_keys", () =>
       t.as.post(`/api/companies/${t.company.id}/api-keys`, {
         name: "Late key",
         scopes: ["read:accounts"],
@@ -69,7 +78,7 @@ describe("T-602 inserts are guarded by the creator's token_version", () => {
   it("an invitation sent while a reset commits first is refused and leaves no row", async (ctx) => {
     ctx.skip(!h.concurrencySupported);
     const t = await h.createTenant({ name: "T602inv" });
-    const res = await withResetInFlight(t, () =>
+    const res = await withResetInFlight(t, "company_invitations", () =>
       t.as.post(`/api/companies/${t.company.id}/team/invite`, {
         email: "late-invite@harness.test",
         role: "viewer",

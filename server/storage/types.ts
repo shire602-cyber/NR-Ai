@@ -787,7 +787,10 @@ export interface IStorage {
   getInvitationsByCompany(companyId: string): Promise<Invitation[]>;
   getInvitationByToken(token: string): Promise<Invitation | undefined>;
   getInvitationByEmail(email: string): Promise<Invitation | undefined>;
-  createInvitation(invitation: InsertInvitation): Promise<Invitation>;
+  createInvitation(
+    invitation: InsertInvitation,
+    opts?: { requireTokenVersion?: number }
+  ): Promise<Invitation>;
   updateInvitation(id: string, data: Partial<InsertInvitation>): Promise<Invitation>;
   deleteInvitation(id: string): Promise<void>;
 

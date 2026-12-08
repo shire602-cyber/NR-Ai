@@ -860,6 +860,14 @@ export function registerAuthRoutes(app: Express): void {
       // gate: only the request that inserts it may issue tokens, so two concurrent verifications
       // with the same pending token cannot both succeed.
       if (!(await blacklistToken(mfaToken))) {
+        // T-787: the losing request already consumed a recovery code in verifySecondFactor, so
+        // record that before refusing (the winner records its own use below).
+        if (verdict.method === "recovery_code") {
+          await auditSecurityEvent(req, "mfa.recovery_code_used", user.id, {
+            remaining: verdict.recoveryCodesRemaining,
+            outcome: "pending_token_already_used",
+          });
+        }
         return res.status(401).json({
           message: "Your sign-in expired. Enter your password again.",
           code: "MFA_TOKEN_INVALID",
@@ -1059,9 +1067,14 @@ export function registerAuthRoutes(app: Express): void {
 
     if (await isTokenBlacklisted(refreshToken)) {
       if (!payload.sid) {
-        await auditSecurityEvent(req, "auth.token_reuse_detected", payload.userId, {
-          legacy: true,
-        });
+        // T-787: a legacy token blacklisted by a normal logout is replayed by stale tabs and
+        // retry loops, which is not theft. blacklist rows carry no reason, so audit once per
+        // token: a marker row keyed on the token (insert wins once) de-duplicates replays.
+        if (await blacklistToken(`reuse-audited:${refreshToken}`)) {
+          await auditSecurityEvent(req, "auth.token_reuse_detected", payload.userId, {
+            legacy: true,
+          });
+        }
       }
       if (payload.sid) {
         const revoked = await revokeRefreshSession(payload.sid, { reuse: true });
