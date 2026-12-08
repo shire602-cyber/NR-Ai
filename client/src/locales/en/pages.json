@@ -934,6 +934,7 @@
   "pages.teamSentTitle": "Invitation sent",
   "pages.teamReadOnly": "Your role can view the team but not change it.",
   "pages.teamYourRole": "Your role",
+  "pages.teamRoleFallback": "Member",
   "pages.teamRemoveTitle": "Remove team member?",
   "pages.teamRemoveBody": "They will lose access to this company immediately.",
   "pages.teamFailed": "Something went wrong",
