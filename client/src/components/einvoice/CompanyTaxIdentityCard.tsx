@@ -56,22 +56,12 @@ function hiddenKeys(groups: IdentityGroup[] | undefined): (keyof TaxIdentityForm
   return ALL_KEYS.filter((k) => !visible.has(k));
 }
 
-/** Raw company columns for the hidden fields (the identity view falls back, e.g. street to business address). */
-export interface RawCompanyIdentityFields {
-  legalName: string | null;
-  addressStreet: string | null;
-  addressCity: string | null;
-}
-
 export function CompanyTaxIdentityCard({
   companyId,
   groups,
-  rawCompany,
 }: {
   companyId: string;
   groups?: IdentityGroup[];
-  /** Raw columns of the company (from the page's company query); used for hidden fields. */
-  rawCompany?: RawCompanyIdentityFields;
 }) {
   const { t } = useTranslation();
   const { toast } = useToast();
@@ -127,24 +117,13 @@ export function CompanyTaxIdentityCard({
         onSubmit={(e) => {
           e.preventDefault();
           setErrors({});
-          // Only keys the user touched here come from local state. Every other key (visible or
-          // hidden, edited in the main company form) comes from fresh server data, so a stale card
-          // never reverts another form's save. Hidden street/legal name/city use the raw company
-          // columns: the identity view falls back (street to business address) and a save would
-          // otherwise copy that fallback into the column.
+          // PUT is a partial update: send only the keys the user touched in this card, never a
+          // hidden key (legal name, street, city belong to the main company form), so a stale card
+          // cannot revert another form's save or copy the identity view's fallbacks into a column.
           const hiddenNow = hiddenKeys(groups);
-          const latest = identity.data ? formFromIdentity(identity.data) : form;
-          const submitted = { ...latest };
-          for (const k of ALL_KEYS)
-            if (touched.current.has(k) && !hiddenNow.includes(k)) submitted[k] = form[k];
-          if (rawCompany) {
-            if (hiddenNow.includes("legalName")) submitted.legalName = rawCompany.legalName ?? "";
-            if (hiddenNow.includes("addressStreet"))
-              submitted.addressStreet = rawCompany.addressStreet ?? "";
-            if (hiddenNow.includes("addressCity"))
-              submitted.addressCity = rawCompany.addressCity ?? "";
-          }
-          save.mutate(bodyFromForm(submitted, ALL_KEYS), {
+          const keys = ALL_KEYS.filter((k) => touched.current.has(k) && !hiddenNow.includes(k));
+          if (keys.length === 0) return;
+          save.mutate(bodyFromForm(form, keys), {
             onSuccess: () => {
               setDirty(false);
               touched.current.clear();

@@ -1129,15 +1129,10 @@ export default function CompanySettings() {
         </Form>
 
         {/* WQ5: e-invoicing identity (TIN, seller ID, district, PO box and Arabic fields). */}
-        {companyId && company && (
+        {companyId && (
           <CompanyTaxIdentityCard
             companyId={companyId}
             groups={COMPANY_SETTINGS_TAX_IDENTITY_GROUPS}
-            rawCompany={{
-              legalName: company.legalName ?? null,
-              addressStreet: company.addressStreet ?? null,
-              addressCity: company.addressCity ?? null,
-            }}
           />
         )}
 
