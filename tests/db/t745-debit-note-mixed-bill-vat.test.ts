@@ -88,8 +88,9 @@ describe("T-745 debit note on a partly-VAT bill", () => {
     // First note wrongly carries 5% on the zero-rated line: it takes the whole 50.
     const n1 = await post(t, billId, [{ description: "Return", amount: 1000, vat_rate: 5 }]);
     expect(n1.status, n1.text).toBe(201);
-    // Second note: 5% of 1000 = 50 but nothing is left. The excess is refused, not rewritten.
-    const n2 = await post(t, billId, [{ description: "Return", amount: 1000, vat_rate: 5 }]);
+    // Second note: 5% of 900 = 45 but no VAT is left. Its total (945) is within the 1000 still open
+    // on the bill, so the amount cap passes and the VAT excess is refused, not rewritten.
+    const n2 = await post(t, billId, [{ description: "Return", amount: 900, vat_rate: 5 }]);
     expect(n2.status, n2.text).toBe(422);
     expect(n2.text).toContain("DEBIT_NOTE_VAT_EXCEEDS_BILL");
     // The same return with vat_rate 0 is fine.

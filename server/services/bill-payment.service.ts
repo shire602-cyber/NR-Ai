@@ -1991,23 +1991,27 @@ export async function createDebitNote(args: {
   });
   // T-745: the notes on a supplier-VAT bill together never reverse more VAT than the bill posted,
   // whatever vat_rate they carry (an explicit rate is capped too, pro rata across the lines).
+  // The refusal is raised after the total-amount cap below (T-452 first, under the same bill lock):
+  // a note over the amount cap is DEBIT_NOTE_EXCEEDS_BILL; the VAT cap covers only notes within it.
+  let vatCapError: DomainError | null = null;
   if (billRemainingVatFils !== null) {
     const noteVat = sumFils(lineCalcs.map((l) => l.vatFils));
     if (noteVat > billRemainingVatFils) {
       // A few fils of rounding are capped silently; a real excess is refused, never rewritten.
       if (noteVat - billRemainingVatFils > VAT_CAP_ROUNDING_FILS) {
-        throw new DomainError(
+        vatCapError = new DomainError(
           "DEBIT_NOTE_VAT_EXCEEDS_BILL",
           422,
           { remainingVat: fromFils(billRemainingVatFils) },
           `The VAT on this debit note exceeds the VAT left on the bill (${fromFils(billRemainingVatFils)}). Lower the VAT rate or amount.`
         );
+      } else {
+        const capped = allocate(
+          billRemainingVatFils,
+          lineCalcs.map((l) => l.vatFils)
+        );
+        lineCalcs = lineCalcs.map((l, i) => ({ ...l, vatFils: capped[i] }));
       }
-      const capped = allocate(
-        billRemainingVatFils,
-        lineCalcs.map((l) => l.vatFils)
-      );
-      lineCalcs = lineCalcs.map((l, i) => ({ ...l, vatFils: capped[i] }));
     }
   }
   // C1 (RM1): a debit-note line credits the expense / asset it reverses, never a control account.
@@ -2082,6 +2086,7 @@ export async function createDebitNote(args: {
         });
       }
     }
+    if (vatCapError) throw vatCapError;
     const number =
       input.debit_note_number ??
       `DN-${String(await nextDocNumber(tx, companyId, "debit_note")).padStart(4, "0")}`;
