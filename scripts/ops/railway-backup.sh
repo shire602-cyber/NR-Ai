@@ -18,7 +18,11 @@
 #   BACKUP_PREFIX           object prefix (default muhasib/db)
 #   BACKUP_RETENTION_DAYS   prune window (default 30). A bucket lifecycle rule on the same prefix is the
 #                           primary retention control; this prune is the backstop.
-#   PG_BIN                  directory with pg_dump (default PATH)
+#   PG_CLIENT_MAJOR         PostgreSQL client major version (default 16). pg_dump refuses a server newer than
+#                           itself, so raise this (workflows: repository variable PG_CLIENT_MAJOR) when the
+#                           source database moves to a newer major version.
+#   PG_BIN                  directory with pg_dump (default /usr/lib/postgresql/$PG_CLIENT_MAJOR/bin when
+#                           present, else PATH)
 #   BACKUP_OUTPUT_FILE      write "key=<object key>" and "sha256=<hash>" lines here (workflow outputs)
 set -euo pipefail
 
@@ -37,13 +41,16 @@ done
 : "${BACKUP_PREFIX:=muhasib/db}"
 : "${BACKUP_RETENTION_DAYS:=30}"
 export PGCONNECT_TIMEOUT="${PGCONNECT_TIMEOUT:-15}"
+: "${PG_CLIENT_MAJOR:=16}"
+case "$PG_CLIENT_MAJOR" in ''|*[!0-9]*) fail "PG_CLIENT_MAJOR must be a whole number (the PostgreSQL client major version, default 16)" ;; esac
+if [ -z "${PG_BIN:-}" ] && [ -d "/usr/lib/postgresql/$PG_CLIENT_MAJOR/bin" ]; then PG_BIN="/usr/lib/postgresql/$PG_CLIENT_MAJOR/bin"; fi
 if [ -n "${PG_BIN:-}" ]; then PATH="$PG_BIN:$PATH"; fi
 
 # Data residency guard: an undeclared or non-UAE region is a hard failure.
 [ "${BACKUP_REGION:-}" = "uae" ] || fail "BACKUP_REGION must be 'uae'; customer data may not leave the UAE"
 case "$BACKUP_AGE_RECIPIENT" in age1*) ;; *) fail "BACKUP_AGE_RECIPIENT must be an age public recipient (age1...); never a private identity" ;; esac
 case "$BACKUP_RETENTION_DAYS" in ''|*[!0-9]*) fail "BACKUP_RETENTION_DAYS must be a whole number of days" ;; esac
-for tool in pg_dump age sha256sum; do command -v "$tool" >/dev/null || fail "$tool is not installed"; done
+for tool in pg_dump psql age sha256sum; do command -v "$tool" >/dev/null || fail "$tool is not installed"; done
 
 if [ -n "$LOCAL_TARGET" ]; then
   MODE=local
@@ -86,6 +93,19 @@ on_exit() {
   rm -rf "$WORK"
 }
 trap on_exit EXIT
+
+# Pre-flight: pg_dump refuses to dump a server newer than itself. Compare majors first so the failure names
+# the setting to change. The server's own messages go to ERRF (scrubbed on exit), never straight to the log.
+CLIENT_VERSION=$(pg_dump --version | head -n 1)
+CLIENT_MAJOR=$(printf '%s' "$CLIENT_VERSION" | sed -n 's/^[^0-9]*\([0-9][0-9]*\).*$/\1/p')
+[ -n "$CLIENT_MAJOR" ] || fail "could not read the pg_dump version"
+SERVER_NUM=$(psql "$SOURCE_DATABASE_URL" -Atq -c "SHOW server_version_num" 2>>"$ERRF") || fail "could not read the source server version (the source-side message is kept out of the log)"
+case "$SERVER_NUM" in ''|*[!0-9]*) fail "unexpected server_version_num from the source database" ;; esac
+SERVER_MAJOR=$(( SERVER_NUM / 10000 ))
+if [ "$SERVER_MAJOR" -gt "$CLIENT_MAJOR" ]; then
+  fail "source database is PostgreSQL $SERVER_MAJOR but pg_dump is $CLIENT_MAJOR; set the repository variable PG_CLIENT_MAJOR (script env PG_CLIENT_MAJOR) to $SERVER_MAJOR or higher"
+fi
+echo "railway-backup: preflight ok (pg_dump $CLIENT_MAJOR, server $SERVER_MAJOR)"
 
 START=$(date +%s)
 pg_dump -Fc --no-owner --no-privileges "$SOURCE_DATABASE_URL" 2>>"$ERRF" | age -r "$BACKUP_AGE_RECIPIENT" -o "$OUT.tmp" || fail "pg_dump or age failed (the source-side message is kept out of the log)"
