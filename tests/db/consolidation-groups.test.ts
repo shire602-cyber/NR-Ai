@@ -390,6 +390,37 @@ describe("R14-18 / R12-12 company groups and eliminations", () => {
     expect((await other.as.get(url)).status).toBe(404);
   });
 
+  it("T-BS-ASOF-2: asOf dates the consolidated balance sheet (it wins over to) and keeps the 404/403 gates", async () => {
+    const { p, s } = await seedAedPair();
+    const g = await createGroup(p);
+    await addMember(p, g.id, s);
+    const base = `/api/company-groups/${g.id}/consolidated-statements`;
+    // Sales posted after 2026-03-31 (e.g. 2026-04-10) are outside the early snapshot.
+    const early = await p.as.get(`${base}?asOf=2026-03-31`);
+    expect(early.status, early.text).toBe(200);
+    expect(early.body.period.to).toBe("2026-03-31");
+    const late = await p.as.get(`${base}?asOf=2026-12-31`);
+    expect(late.status, late.text).toBe(200);
+    expect(late.body.period.to).toBe("2026-12-31");
+    expect(late.body.consolidated.balanceSheet.totalAssets).toBeGreaterThan(
+      early.body.consolidated.balanceSheet.totalAssets
+    );
+    // asOf wins over to; without asOf the period query is unchanged.
+    const both = await p.as.get(`${base}?from=${FROM}&to=${TO}&asOf=2026-03-31`);
+    expect(both.body.period.to).toBe("2026-03-31");
+    expect(both.body.consolidated.balanceSheet.totalAssets).toBe(
+      early.body.consolidated.balanceSheet.totalAssets
+    );
+    expect((await statements(p, g.id)).body.period.to).toBe(TO);
+    expect((await p.as.get(`${base}?asOf=not-a-date`)).status).toBe(400);
+    // Another tenant's group stays a 404; a partial-access user stays a 403.
+    const outsider = await h.createTenant({ name: "Outsider" });
+    expect((await outsider.as.get(`${base}?asOf=2026-03-31`)).status).toBe(404);
+    const partial = await h.createTenant({ name: "Partial" });
+    await ownerOf(partial, p, "accountant");
+    expect((await partial.as.get(`${base}?asOf=2026-03-31`)).status).toBe(403);
+  });
+
   it("R14-18: a user without access to one member gets 403; outsiders get 404; adding a company needs its settings permission", async () => {
     const { p, s } = await seedAedPair();
     const g = await createGroup(p);

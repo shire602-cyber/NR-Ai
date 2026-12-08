@@ -54,7 +54,7 @@ import {
 import { useMemo } from "react";
 import { ACTIVITY_LOG_REPORT_CAP } from "../model/activityLogCap";
 import { EMPTY_JOURNAL_ENTRIES, fetchJournalPage, type JournalPage } from "../model/journalPage";
-import { balanceSheetAsOfParams } from "../model/balanceSheetAsOf";
+import { balanceSheetAsOfParams, workspacePackBalanceSheetAsOf } from "../model/balanceSheetAsOf";
 import { useQuery } from "@tanstack/react-query";
 import type { ReportsWorkspaceStateState } from "./useReportsWorkspaceState";
 
@@ -63,6 +63,7 @@ type UseReportsDataQueriesDeps = Pick<
   | "accessibleCompanies"
   | "activeReportWorkspaceTab"
   | "balanceSheetAsOf"
+  | "balanceSheetAsOfChoice"
   | "dateRange"
   | "hasFocusedReportSelection"
   | "selectedCompanyId"
@@ -73,6 +74,7 @@ export function useReportsDataQueries({
   accessibleCompanies,
   activeReportWorkspaceTab,
   balanceSheetAsOf,
+  balanceSheetAsOfChoice,
   dateRange,
   hasFocusedReportSelection,
   selectedCompanyId,
@@ -82,9 +84,17 @@ export function useReportsDataQueries({
     dateRange.from && dateRange.to
       ? `?startDate=${format(dateRange.from, "yyyy-MM-dd")}&endDate=${format(dateRange.to, "yyyy-MM-dd")}`
       : "";
-  // Balance sheet: a snapshot as of one date. In as-of mode the query carries `asOf` (no
-  // startDate, so equity shows fiscal-year-to-date earnings); otherwise it follows the range.
-  const balanceSheetParams = balanceSheetAsOf ? balanceSheetAsOfParams(balanceSheetAsOf) : dateParams;
+  // Balance sheet: a snapshot as of ONE date, never a period. On the balance sheet report it is
+  // the chosen as-of; elsewhere (workspace pack, documents) it is the chosen as-of, else the
+  // period end clamped to the UAE day. No startDate is sent, so equity shows fiscal-year-to-date
+  // earnings; the prior-year-end comparison rides along for the exports.
+  const balanceSheetParams = balanceSheetAsOfParams(
+    balanceSheetAsOf ??
+      workspacePackBalanceSheetAsOf(
+        balanceSheetAsOfChoice,
+        dateRange.to ? format(dateRange.to, "yyyy-MM-dd") : null
+      )
+  );
   const salesProductServiceParams = dateParams;
   const trialBalanceParams =
     dateRange.from && dateRange.to

@@ -83,6 +83,24 @@ export function useServerConsolidatedStatements(
   });
 }
 
+/**
+ * Server management consolidation balance sheet as of ONE date (`?asOf=`, no period). The
+ * consolidated P&L is read separately with the period range (useServerConsolidatedStatements).
+ */
+export function useServerConsolidatedBalanceSheet(
+  groupId: string | null | undefined,
+  asOf: string,
+  enabled = true
+) {
+  return useQuery<ServerConsolidatedPayload>({
+    queryKey: ["/api/company-groups", groupId, "consolidated-statements", "as-of", asOf],
+    queryFn: () =>
+      apiRequest("GET", `/api/company-groups/${groupId}/consolidated-statements?asOf=${asOf}`),
+    enabled: Boolean(groupId) && enabled,
+    ...groupQueryOptions,
+  });
+}
+
 export function serverConsolidationCurrency(payload: ServerConsolidatedPayload | undefined) {
   return (
     payload?.consolidated?.profitAndLoss?.reportingCurrency ??

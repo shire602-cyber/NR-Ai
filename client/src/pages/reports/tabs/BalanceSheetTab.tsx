@@ -16,31 +16,9 @@ import { formatMessage, useTranslation } from "@/lib/i18n";
 import { formatDate } from "@/lib/format-date";
 import { Money } from "@/components/ui/money";
 import { useReportsPageContext } from "../context";
+import { mergeBalanceSheetRows, priorSectionLines } from "../model/balanceSheetAsOf";
 import { reportQueryState } from "../model/reportQueryState";
 import { ReportBody } from "../ReportQueryNotice";
-
-type Line = {
-  accountCode?: string;
-  accountName?: string | null;
-  accountNameAr?: string | null;
-  amount?: number;
-};
-
-/** Current lines plus any account that only exists in the prior snapshot, by account code. */
-function mergeRows(items: readonly Line[], priorItems: readonly Line[] | undefined) {
-  const priorByCode = new Map((priorItems ?? []).map((p) => [p.accountCode ?? "", p.amount ?? 0]));
-  const rows = items.map((item) => ({
-    item,
-    amount: item.amount ?? 0,
-    priorAmount: priorByCode.get(item.accountCode ?? "") ?? 0,
-  }));
-  const seen = new Set(items.map((i) => i.accountCode ?? ""));
-  for (const p of priorItems ?? []) {
-    if (!seen.has(p.accountCode ?? ""))
-      rows.push({ item: p, amount: 0, priorAmount: p.amount ?? 0 });
-  }
-  return rows;
-}
 
 export default function BalanceSheetTab() {
   const {
@@ -74,8 +52,6 @@ export default function BalanceSheetTab() {
         date: formatDate(prior.asOf, locale),
       })
     : "";
-  const priorLines = (parts?: { current: { lines: Line[] }; nonCurrent: { lines: Line[] } }) =>
-    parts ? [...parts.current.lines, ...parts.nonCurrent.lines] : undefined;
   const sections = [
     {
       id: "assets",
@@ -83,7 +59,7 @@ export default function BalanceSheetTab() {
       headingKey: "reportCenter.assets",
       totalKey: "pages.totalAssets",
       items: balanceSheet?.assets ?? [],
-      priorItems: priorLines(prior?.assets),
+      priorItems: priorSectionLines(prior?.assets),
       total: balanceSheet?.totalAssets,
       priorTotal: prior?.totalAssets,
     },
@@ -93,7 +69,7 @@ export default function BalanceSheetTab() {
       headingKey: "reportCenter.liabilities",
       totalKey: "pages.totalLiabilities",
       items: balanceSheet?.liabilities ?? [],
-      priorItems: priorLines(prior?.liabilities),
+      priorItems: priorSectionLines(prior?.liabilities),
       total: balanceSheet?.totalLiabilities,
       priorTotal: prior?.totalLiabilities,
     },
@@ -187,22 +163,24 @@ export default function BalanceSheetTab() {
                       </TableHeader>
                     ) : null}
                     <TableBody>
-                      {mergeRows(section.items, section.priorItems).map((row, index) => (
-                        <TableRow key={row.item.accountCode || `${section.id}-${index}`}>
-                          <TableCell className="tabular-nums text-xs text-muted-foreground">
-                            {row.item.accountCode || "-"}
-                          </TableCell>
-                          <TableCell>{accountLabel(row.item)}</TableCell>
-                          <TableCell data-numeric className=" font-medium">
-                            <Money amount={row.amount} currency={currency} />
-                          </TableCell>
-                          {prior ? (
-                            <TableCell data-numeric className="font-medium text-muted-foreground">
-                              <Money amount={row.priorAmount} currency={currency} />
+                      {mergeBalanceSheetRows(section.items, section.priorItems).map(
+                        (row, index) => (
+                          <TableRow key={row.item.accountCode || `${section.id}-${index}`}>
+                            <TableCell className="tabular-nums text-xs text-muted-foreground">
+                              {row.item.accountCode || "-"}
                             </TableCell>
-                          ) : null}
-                        </TableRow>
-                      ))}
+                            <TableCell>{accountLabel(row.item)}</TableCell>
+                            <TableCell data-numeric className=" font-medium">
+                              <Money amount={row.amount} currency={currency} />
+                            </TableCell>
+                            {prior ? (
+                              <TableCell data-numeric className="font-medium text-muted-foreground">
+                                <Money amount={row.priorAmount} currency={currency} />
+                              </TableCell>
+                            ) : null}
+                          </TableRow>
+                        )
+                      )}
                       <TableRow className="border-t-2">
                         <TableCell colSpan={2} className="font-semibold">
                           <T k={section.totalKey} />
