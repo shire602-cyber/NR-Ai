@@ -385,6 +385,16 @@ export async function computeVat201(
   return single;
 }
 
+/**
+ * T-728: scale a functional-currency treatment amount (fils) to the AED document by
+ * value * cur / book. The multiply comes first so there is a single rounding, which is exact
+ * while value * cur stays below 2^53, as in the bill path. A zero booked amount scales to 0
+ * (the caller falls back to the document figure where it needs one).
+ */
+export function scaleTreatmentFils(value: number, cur: number, book: number): number {
+  return book === 0 ? 0 : Math.round((value * cur) / book);
+}
+
 /** Issues that make a return incomplete (warnings are listed but never block). */
 export function blockingIssues(issues: VatIssue[]): VatIssue[] {
   return issues.filter((i) => i.severity !== "warning");
@@ -1459,12 +1469,12 @@ async function collectReceipts(
           netBase = fils(r.t_net) || netBase;
         } else {
           // The treatment row is stored in the functional currency: scale it to the AED
-          // document by the same ratio (document amount / booked amount) for T-634.
-          const rv = book.vat === 0 ? 0 : cur.vat / book.vat;
-          const rn = book.net === 0 ? 0 : cur.net / book.net;
-          vatBase = Math.round(fils(r.t_vat) * rv);
-          recoverable = Math.min(vatBase, Math.round(fils(r.t_rec) * rv));
-          netBase = Math.round(fils(r.t_net) * rn) || netBase;
+          // document by the same ratio (document amount / booked amount) for T-634. The multiply
+          // comes first so there is a single rounding, exact while value * cur stays below 2^53
+          // (T-728, like the bill path).
+          vatBase = scaleTreatmentFils(fils(r.t_vat), cur.vat, book.vat);
+          recoverable = Math.min(vatBase, scaleTreatmentFils(fils(r.t_rec), cur.vat, book.vat));
+          netBase = scaleTreatmentFils(fils(r.t_net), cur.net, book.net) || netBase;
         }
         supplyType = r.t_supply || supplyType;
       }
