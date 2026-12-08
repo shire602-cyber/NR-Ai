@@ -93,3 +93,14 @@ it("T-795: a stored draft row inside the gap gives the same answer", async () =>
   expect(mine?.level).not.toBe("ok");
   expect(mine?.daysUntilDue).toBeLessThan(0);
 });
+
+it("T-795: quarterly filer with only monthly March filed still owes Q1 (clock July)", async () => {
+  const t = await tenant("Quarterly");
+  await fileReturn(t, "2026-03-01", "2026-03-31", "ET-MAR");
+  const { listDueDates } = await import("../../server/services/vat-autopilot.service");
+  const dues = await listDueDates([t.company.id], new Date("2026-07-10T00:00:00Z"));
+  const mine = dues.find((d) => d.companyId === t.company.id);
+  expect(mine?.periodEnd.toISOString().slice(0, 10)).toBe("2026-03-31");
+  expect(mine?.level).not.toBe("ok");
+  expect(mine?.daysUntilDue).toBeLessThan(0);
+});

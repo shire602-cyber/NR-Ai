@@ -1172,7 +1172,7 @@ export async function listDueDates(
     // A proven gap (still to file, yet ends before the latest filed return) is the oldest overdue
     // item and wins over newer periods; otherwise the newest still-to-file period (newest-first).
     const gapPeriods = dueCandidates.filter(
-      (p) => lastFiledEnd && periodEndDate(p.end) < lastFiledEnd
+      (p) => lastFiledEnd && periodEndDate(p.end) <= lastFiledEnd
     );
     const scheduled =
       (gapPeriods.length > 0
