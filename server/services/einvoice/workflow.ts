@@ -1263,16 +1263,17 @@ async function processQueuedSubmission(
   if (!dispatched) return null;
   const dispatch: SubmissionDispatch = { ...dispatched, claimAmbiguous: claim.ambiguous };
   const { companyId, id } = claim.invoice;
+  const adoptedId = dispatch.adoptedFromConflict ? dispatch.result.providerMessageId : "";
   return db.transaction(async (tx) => {
+    // Lock order matches adoptRecoveredEInvoice: the provider-document lock comes first.
+    if (adoptedId) await lockProviderDocument(tx, provider, companyId, adoptedId);
     const invoice = await lockEInvoiceInvoice(companyId, id, tx);
     const current = await getEInvoiceDocument(companyId, id, tx, "update");
     if (!invoice || invoice.einvoiceProviderMessageId || !holdsSubmissionClaim(current, claim))
       return null;
     let outcome = dispatch;
-    const adoptedId = dispatch.adoptedFromConflict ? dispatch.result.providerMessageId : "";
     if (adoptedId) {
       // T-790: the id was proven at dispatch, but another invoice may have taken it since.
-      await lockProviderDocument(tx, provider, companyId, adoptedId);
       if (await providerDocumentAlreadyAdopted(tx, provider, invoice, adoptedId)) {
         outcome = { ...dispatch, result: needsLink(), adoptedFromConflict: false };
       }

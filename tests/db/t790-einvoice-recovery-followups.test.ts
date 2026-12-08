@@ -2,6 +2,7 @@
 // ONE invoice across ALL companies. Also: a successful poll settles mayHaveLanded, and a stored
 // id resets notFoundPolls.
 import { sql } from "drizzle-orm";
+import pg from "pg";
 import { describe, expect, it, vi } from "vitest";
 import { HttpEInvoiceProvider } from "../../server/services/einvoice-provider-http";
 import { useHarness } from "./harness";
@@ -232,6 +233,49 @@ describe("T-790 auto-adopt race", () => {
       einvoice_provider_message_id: null,
     });
     expect(await stored(b.invoice.id)).toMatchObject({ provider_message_id: "asp-race" });
+  });
+});
+
+describe("T-790 auto-adopt lock", () => {
+  it("the persist step waits on the provider-document advisory lock", async (ctx) => {
+    ctx.skip(!h.concurrencySupported);
+    const a = await readyInvoice();
+    const s = scripted((c, n) =>
+      c.method === "GET"
+        ? json(200, { id: "asp-lock", status: "accepted" })
+        : n === 1
+          ? timeout()
+          : json(409, { message: "duplicate", id: "asp-lock" })
+    );
+    const now = await queue(a, s.provider);
+    const first = await runOnce(a, s.provider, now);
+
+    // The HTTP adapter has no submission scope, so the key carries no company.
+    const key = JSON.stringify([null, s.provider.name, s.provider.environment, "asp-lock"]);
+    const blocker = new pg.Client({ connectionString: h.databaseUrl });
+    try {
+      await blocker.connect();
+      const { rows } = await blocker.query<{ pid: number }>(
+        `SELECT pg_backend_pid() AS pid, pg_advisory_lock(hashtextextended($1, 0))`,
+        [key]
+      );
+      const second = runOnce(a, s.provider, new Date(first.next_retry_at));
+      await vi.waitFor(
+        async () => {
+          const blocked = await h.sql(
+            `SELECT 1 FROM pg_stat_activity WHERE datname = current_database()
+              AND $1::int = ANY(pg_blocking_pids(pid))`,
+            [rows[0].pid]
+          );
+          expect(blocked).toHaveLength(1);
+        },
+        { timeout: 8_000, interval: 25 }
+      );
+      await blocker.query("SELECT pg_advisory_unlock(hashtextextended($1, 0))", [key]);
+      expect(await second).toMatchObject({ provider_message_id: "asp-lock" });
+    } finally {
+      await blocker.end();
+    }
   });
 });
 
