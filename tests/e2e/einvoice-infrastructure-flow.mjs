@@ -888,7 +888,8 @@ async function sendInvoice(browser, persona) {
     const listReporting = page
       .getByTestId(`einvoice-indicator-${invoiceId}`)
       .filter({ visible: true });
-    await listReporting.and(page.getByText(copies[lang].reportByOrOverdue)).waitFor();
+    // The label sits in a child span of the badge (T-893), so match the badge by its text content.
+    await listReporting.filter({ hasText: copies[lang].reportByOrOverdue }).waitFor();
     await assertUnclippedOutcome(
       page.getByTestId(`einvoice-indicator-${invoiceId}`).filter({ visible: true }),
       `${lang} issuer invoice list at 360px`
@@ -1103,10 +1104,11 @@ async function verifyUnconfirmedDelivery(browser, persona) {
     const labels = copies[lang];
     const list = page.getByTestId(`einvoice-cell-${invoiceId}`).filter({ visible: true });
     await assertUnclippedOutcome(
-      list.getByTitle(`${labels.delivery}: ${labels.deliveryUnconfirmed}`, { exact: true }),
+      list.and(page.getByTitle(labels.deliveryUnconfirmed)),
       `${lang} issuer unconfirmed delivery at 360px`
     );
-    const unknown = list.getByTitle(labels.reportingUnknown, { exact: true });
+    // T-893: the single indicator names both tracks in the button title; the badge shows one.
+    const unknown = list.and(page.getByTitle(labels.reportingUnknown));
     await assertUnclippedOutcome(unknown, `${lang} issuer unknown reporting requirement at 360px`);
     await list
       .and(page.getByRole("button", { name: new RegExp(labels.reportingUnknown) }))
