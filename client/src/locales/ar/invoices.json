@@ -531,6 +531,8 @@
   "invoices.receive.date": "التاريخ",
   "invoices.receive.amount": "المبلغ المستلم ({currency})",
   "invoices.receive.fee": "رسوم البنك ({currency}، اختياري)",
+  "invoices.receive.addFee": "إضافة رسوم بنكية",
+  "invoices.receive.removeFee": "إزالة الرسوم البنكية",
   "invoices.receive.reference": "المرجع",
   "invoices.receive.rate": "السعر: {base} لكل 1 {currency}",
   "invoices.receive.ratePlaceholder": "فارغ: السعر المسجل لهذا التاريخ",

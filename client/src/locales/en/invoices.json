@@ -531,6 +531,8 @@
   "invoices.receive.date": "Date",
   "invoices.receive.amount": "Amount received ({currency})",
   "invoices.receive.fee": "Bank fee ({currency}, optional)",
+  "invoices.receive.addFee": "Add bank fee",
+  "invoices.receive.removeFee": "Remove bank fee",
   "invoices.receive.reference": "Reference",
   "invoices.receive.rate": "Rate: {base} per 1 {currency}",
   "invoices.receive.ratePlaceholder": "Blank: the rate on file for the date",
