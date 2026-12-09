@@ -9,6 +9,8 @@ import { describe, expect, it } from "vitest";
 import { useHarness, type Tenant } from "./harness";
 
 const h = useHarness();
+// Literal copy of IMPORT_RECOVERY_REASON: importing the service here would load server/db before the harness sets DATABASE_URL.
+const IMPORT_RECOVERY_REASON = "Recoverable share of import VAT";
 
 async function setup() {
   const t = await h.createTenant({
@@ -39,13 +41,14 @@ async function insertRow(
     method: "manual" | "generated";
     docId?: string | null;
     status?: string;
+    reason?: string | null;
   }
 ): Promise<string> {
   const res = await h.sql<{ id: string }>(
     `INSERT INTO vat_workpaper_rows
        (workpaper_id, company_id, row_category, vat201_box, taxable_amount, vat_amount, status,
-        source_method, source_document_type, source_document_id, created_by, document_date)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'2026-08-10') RETURNING id`,
+        source_method, source_document_type, source_document_id, created_by, vat_override_reason, document_date)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'2026-08-10') RETURNING id`,
     [
       wpId,
       t.company.id,
@@ -58,6 +61,7 @@ async function insertRow(
       r.docId ? "bill" : null,
       r.docId ?? null,
       t.user.id,
+      r.reason ?? null,
     ]
   );
   return res[0].id;
@@ -98,6 +102,7 @@ describe("T-749 Box 13 import mirror", () => {
       taxable: 6000,
       vat: 300,
       method: "manual",
+      reason: IMPORT_RECOVERY_REASON,
     });
     const detail = await t.as.get(base);
     expect(detail.status, detail.text).toBe(200);
@@ -106,8 +111,22 @@ describe("T-749 Box 13 import mirror", () => {
     expect(detail.body.totals.box13RecoverableTax).toBe(340);
   });
 
-  it("falls back to the mirror when no explicit Box 10 row exists", async () => {
+  it("an untagged manual services reverse charge next to a manual import keeps the full mirror", async () => {
     const { t, wpId, base } = await setup();
+    await insertRow(t, wpId, {
+      category: "reverse_charge_output",
+      box: "box3ReverseChargeAmount",
+      taxable: 2000,
+      vat: 100,
+      method: "manual",
+    });
+    await insertRow(t, wpId, {
+      category: "reverse_charge_input",
+      box: "box10ReverseChargeAmount",
+      taxable: 2000,
+      vat: 100,
+      method: "manual",
+    });
     await insertRow(t, wpId, {
       category: "import",
       box: "box6ImportsAmount",
@@ -116,7 +135,9 @@ describe("T-749 Box 13 import mirror", () => {
       method: "manual",
     });
     const detail = await t.as.get(base);
-    expect(detail.body.totals.box13RecoverableTax).toBe(500);
+    expect(detail.status, detail.text).toBe(200);
+    expect(detail.body.totals.box13RecoverableTax).toBe(600);
+    expect(detail.body.totals.box14PayableTax).toBe(0);
   });
 });
 
@@ -162,5 +183,45 @@ describe("T-750 generated recovery row delete", () => {
     });
     const ok = await t.as.delete(`${base}/rows/${manual}`);
     expect(ok.status, ok.text).toBe(200);
+  });
+
+  it("refuses PATCH changes to the pairing fields of generated rows (409) and deleting the import while the recovery row exists", async () => {
+    const { t, wpId, base } = await setup();
+    const doc = randomUUID();
+    const importRow = await insertRow(t, wpId, {
+      category: "import",
+      box: "box6ImportsAmount",
+      taxable: 10000,
+      vat: 500,
+      method: "generated",
+      docId: doc,
+    });
+    const recovery = await insertRow(t, wpId, {
+      category: "reverse_charge_input",
+      box: "box10ReverseChargeAmount",
+      taxable: 5000,
+      vat: 250,
+      method: "generated",
+      docId: doc,
+    });
+    for (const [id, body] of [
+      [recovery, { sourceDocumentId: null }],
+      [recovery, { rowCategory: "standard_expense", emirate: "dubai" }],
+      [importRow, { sourceMethod: "ocr" }],
+    ] as const) {
+      const r = await t.as.patch(`${base}/rows/${id}`, body);
+      expect(r.status, r.text).toBe(409);
+    }
+    const rows = await h.sql<{ c: string; m: string; d: string | null }>(
+      `SELECT row_category AS c, source_method AS m, source_document_id AS d
+         FROM vat_workpaper_rows WHERE workpaper_id = $1 ORDER BY row_category`,
+      [wpId]
+    );
+    expect(rows.map((x) => [x.c, x.m, x.d])).toEqual([
+      ["import", "generated", doc],
+      ["reverse_charge_input", "generated", doc],
+    ]);
+    const del = await t.as.delete(`${base}/rows/${importRow}`);
+    expect(del.status, del.text).toBe(409);
   });
 });
