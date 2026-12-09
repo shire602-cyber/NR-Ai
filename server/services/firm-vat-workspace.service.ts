@@ -619,7 +619,7 @@ export function validateVatWorkpaperRow(
   const expected5 = taxableFils === 0 ? 0 : mulRate(Math.abs(taxableFils), "0.05");
   if (row.rowCategory === "import_recovery") {
     // A recovered share of import VAT: never negative, never above 5% of its taxable value.
-    if (vatFils < 0 || vatFils > expected5 + 1) {
+    if (taxableFils < 0 || vatFils < 0 || vatFils > expected5 + 1) {
       throw new DomainError(
         "VAT_RATE_MISMATCH",
         422,
@@ -1429,6 +1429,9 @@ export async function recalculateVatWorkpaper(workpaperId: string) {
 export function assertImportRecoveryWithinImportVat(
   rows: Array<
     Pick<VatWorkpaperRow, "rowCategory" | "status" | "vatAmount"> & {
+      vat201Box?: string | null;
+      adjustmentAmount?: string | number | null;
+      taxableAmount?: string | number | null;
       sourceMethod?: string | null;
       sourceDocumentId?: string | null;
       vatOverrideReason?: string | null;
@@ -1451,7 +1454,14 @@ export function assertImportRecoveryWithinImportVat(
   for (const row of rows) {
     if (row.status !== "approved") continue;
     if (isImportRecoveryRow(row)) recovery += toWorkpaperFils(row.vatAmount);
-    else if (row.rowCategory === "import" || row.rowCategory === "import_adjustment") {
+    else if (row.rowCategory === "manual_adjustment") {
+      // Same amount precedence as calculateVatWorkpaperTotals.
+      if (row.vat201Box === "box6ImportsVat" || row.vat201Box === "box7ImportsAdjVat")
+        importVat +=
+          toWorkpaperFils(row.adjustmentAmount) ||
+          toWorkpaperFils(row.vatAmount) ||
+          toWorkpaperFils(row.taxableAmount);
+    } else if (row.rowCategory === "import" || row.rowCategory === "import_adjustment") {
       if (
         row.sourceMethod === "generated" &&
         row.sourceDocumentId &&
@@ -1461,7 +1471,7 @@ export function assertImportRecoveryWithinImportVat(
       importVat += toWorkpaperFils(row.vatAmount);
     }
   }
-  if (recovery > importVat) {
+  if (recovery > 0 && recovery > importVat) {
     throw new DomainError(
       "IMPORT_RECOVERY_EXCEEDS_IMPORT_VAT",
       422,

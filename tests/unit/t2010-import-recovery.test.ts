@@ -94,6 +94,26 @@ describe("T-2010 import recovery category", () => {
     expect(() => assertImportRecoveryWithinImportVat([{ ...rec, status: "draft" }])).not.toThrow();
   });
 
+  it("negative import VAT with no recovery does not throw; manual box6/7 adjustments add headroom", () => {
+    const negImport = { ...importRow, vatAmount: "-500" };
+    expect(() => assertImportRecoveryWithinImportVat([negImport] as never)).not.toThrow();
+    const rec = { ...base, rowCategory: "import_recovery", vatAmount: "300" };
+    expect(() => assertImportRecoveryWithinImportVat([rec] as never)).toThrow();
+    const adj = {
+      ...base,
+      rowCategory: "manual_adjustment",
+      vat201Box: "box7ImportsAdjVat",
+      adjustmentAmount: "300",
+    };
+    expect(() => assertImportRecoveryWithinImportVat([rec, adj] as never)).not.toThrow();
+  });
+
+  it("import_recovery rejects a negative taxable amount", () => {
+    expect(() =>
+      check({ rowCategory: "import_recovery", taxableAmount: -1000, vatAmount: 0 })
+    ).toThrow();
+  });
+
   it("a pulled import already recovered by its generated partner is no headroom; legacy tag counts", () => {
     const doc = "11111111-1111-4111-8111-111111111111";
     const pulled = {
