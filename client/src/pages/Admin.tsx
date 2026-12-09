@@ -12,6 +12,7 @@ import { IntegrationsTab } from "@/pages/admin/IntegrationsTab";
 import { useQuery, useMutation, useIsFetching } from "@tanstack/react-query";
 import {
   Users,
+  Building2,
   Shield,
   Plug,
   Edit2,
@@ -65,6 +66,7 @@ export default function Admin() {
   const { toast } = useToast();
   const [activeTab, setActiveTab] = useState("overview");
   const [searchTerm, setSearchTerm] = useState("");
+  const [companySearchTerm, setCompanySearchTerm] = useState("");
   const [editingUser, setEditingUser] = useState<User | null>(null);
   const [editingCompany, setEditingCompany] = useState<Company | null>(null);
 
@@ -179,7 +181,7 @@ export default function Admin() {
   );
 
   const filteredCompanies = companies.filter((company) =>
-    company.name.toLowerCase().includes(searchTerm.toLowerCase())
+    company.name.toLowerCase().includes(companySearchTerm.toLowerCase())
   );
 
   return (
@@ -234,6 +236,10 @@ export default function Admin() {
             <Users className="w-4 h-4 me-2" />
             <T k="pages.users" />
           </TabsTrigger>
+          <TabsTrigger value="companies" data-testid="tab-companies">
+            <Building2 className="w-4 h-4 me-2" />
+            <T k="pages.companies" />
+          </TabsTrigger>
           <TabsTrigger value="integrations" data-testid="tab-integrations">
             <Plug className="w-4 h-4 me-2" />
             <T k="pageLabels.integrations" />
@@ -271,7 +277,7 @@ export default function Admin() {
             onOpen={(companyId) => {
               const company = companies.find((c) => c.id === companyId);
               if (!company) return;
-              setActiveTab("users");
+              setActiveTab("companies");
               setEditingCompany(company);
             }}
           />
@@ -469,11 +475,23 @@ export default function Admin() {
               )}
             </DialogContent>
           </Dialog>
+        </TabsContent>
 
-          {/* Companies Table */}
-          <h3 className="text-lg font-semibold mt-8">
-            <T k="pages.companies" />
-          </h3>
+        {/* Companies Tab */}
+        <TabsContent value="companies" className="space-y-6">
+          <div className="flex items-center gap-4">
+            <div className="relative flex-1 max-w-md">
+              <Search className="absolute start-3 top-1/2 transform -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+              <Input
+                placeholder={t["admin.searchCompanies"]}
+                className="ps-10"
+                value={companySearchTerm}
+                onChange={(e) => setCompanySearchTerm(e.target.value)}
+                data-testid="input-search-companies"
+              />
+            </div>
+          </div>
+
           <Card>
             <CardContent className="p-0">
               <Table>

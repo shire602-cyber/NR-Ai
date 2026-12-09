@@ -24,6 +24,7 @@
   "admin.adminDashboard": "Platform admin",
   "admin.managePlatformSettingsUsersAnd": "Manage platform settings, users, and subscriptions",
   "admin.searchUsers": "Search users...",
+  "admin.searchCompanies": "Search companies...",
   "admin.searchAuditLogs": "Search audit logs...",
   "admin.filterByAction": "Filter by action",
   "adminDashboard.manageYourAccountingFirmS": "Manage your accounting firm's clients and system",
