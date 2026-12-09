@@ -52,7 +52,6 @@ const NAV_ITEMS = [
   { labelKey: "shell.portalDocuments", href: "/client-portal/documents", icon: FolderOpen },
   { labelKey: "shell.portalStatements", href: "/client-portal/statements", icon: BarChart2 },
   { labelKey: "shell.portalMessages", href: "/client-portal/messages", icon: MessageSquare },
-  { labelKey: "portal.account.nav", href: "/client-portal/account", icon: UserRound },
 ];
 
 interface PortalAccountRow {
@@ -158,7 +157,12 @@ export function PortalLayout({ children }: { children: React.ReactNode }) {
       : null) || getRemovedPortalSupplier();
 
   const title =
-    t[NAV_ITEMS.find((n) => location.startsWith(n.href))?.labelKey ?? "shell.portalFallbackTitle"];
+    t[
+      NAV_ITEMS.find((n) => location.startsWith(n.href))?.labelKey ??
+        (location.startsWith("/client-portal/account")
+          ? "portal.account.nav"
+          : "shell.portalFallbackTitle")
+    ];
   const companyName =
     company?.name ?? (removed ? t["portal.doc.clientPortal"] : t["shell.myCompany"]);
   // The browser tab, history and screen readers name the page ("Invoices · Al Noor Trading").
@@ -248,20 +252,6 @@ export function PortalLayout({ children }: { children: React.ReactNode }) {
             })}
           </nav>
         )}
-
-        {/* Footer */}
-        <div className="border-t border-border px-3.5 py-5">
-          <Button
-            variant="ghost"
-            size="sm"
-            className="w-full justify-start text-muted-foreground hover:text-foreground"
-            onClick={handleLogout}
-            data-testid="portal-sign-out-side"
-          >
-            <LogOut className="me-2 h-4 w-4" aria-hidden />
-            {t["portal.doc.signOut"]}
-          </Button>
-        </div>
       </aside>
 
       {/* Main content */}
@@ -289,16 +279,10 @@ export function PortalLayout({ children }: { children: React.ReactNode }) {
               <Suspense fallback={null}>
                 <PortalMotion />
               </Suspense>
-              {/* While access is removed the brand already reads "Client portal": show it once. */}
-              {!removed && (
+              {/* "Client portal" already shows in the sidebar header; keep only the firm name here. */}
+              {!removed && company?.firmName && (
                 <span className="hidden max-w-48 truncate text-caption text-muted-foreground lg:inline xl:max-w-64">
-                  {company?.firmName ? (
-                    <>
-                      <bdi translate="no">{company.firmName}</bdi> · {t["portal.doc.clientPortal"]}
-                    </>
-                  ) : (
-                    t["portal.doc.clientPortal"]
-                  )}
+                  <bdi translate="no">{company.firmName}</bdi>
                 </span>
               )}
               {company && accounts.length > 1 && (
@@ -379,7 +363,7 @@ export function PortalLayout({ children }: { children: React.ReactNode }) {
                     </span>
                   </DropdownMenuItem>
                   <DropdownMenuItem onSelect={handleLogout} data-testid="portal-sign-out">
-                    <LogOut className="h-4 w-4" aria-hidden />
+                    <LogOut className="h-4 w-4 rtl:-scale-x-100" aria-hidden />
                     {t["portal.doc.signOut"]}
                   </DropdownMenuItem>
                 </DropdownMenuContent>

@@ -22,7 +22,7 @@ import { vatReturns } from "../../shared/schema";
 import { UAE_VAT_RATE } from "../constants";
 import { DomainError } from "../errors";
 import { uaeToday } from "../../shared/uae-date";
-import { periodContaining } from "../tax/vat-periods";
+import { addDaysIso, periodContaining } from "../tax/vat-periods";
 import { resolveNrClientVatPeriodStartMonth } from "./firm-clients.service";
 import { nrTableEligibleSqlText } from "./firm/nr-table-eligibility";
 import { isFiledReturnStatus, loadVatApplicability, periodApplies } from "./vat-applicability";
@@ -156,6 +156,8 @@ export interface VatPeriodSummary {
   deadline: DeadlineStatus;
   /** E3 (J3-r3): the period's VAT return on the Returns tab (the lifecycle's one source). */
   lifecycle: ReturnLifecycle | null;
+  /** T-789: id of the filed return that contains this period (it has no return of its own). */
+  coveredByReturnId: string | null;
 }
 
 export interface DueDateView {
@@ -851,11 +853,51 @@ export async function listPeriodsForCompany(
         }
       : { outputVat: stored.output, inputVat: stored.input, netVatPayable: stored.net };
 
+  // T-789: a month inside an already-filed quarter is never shown overdue. The status stays what
+  // the period's own return says: nothing was filed under its own start+end.
+  // Covered means containment: the period's start and end lie inside one filed return's range, or
+  // inside a contiguous run of filed returns (e.g. three filed months for a quarter). A filed
+  // March return does not cover an unfiled January or February.
+  const filedRanges = [...returns.entries()]
+    .filter(([, r]) => r.filed)
+    .map(([key, r]) => ({
+      start: key.slice(0, key.indexOf("|")),
+      end: lifecycleKeyEnd(key),
+      returnId: r.returnId,
+    }))
+    .sort((a, b) => a.start.localeCompare(b.start));
+  /** The id of the filed return that contains the period (first of the run), or null. */
+  const coveringReturnId = (
+    start: Date | string,
+    end: Date | string,
+    lifecycle: ReturnLifecycle | null
+  ): string | null => {
+    if (lifecycle) return null;
+    const from = periodEndDate(start);
+    const to = periodEndDate(end);
+    let cursor = from;
+    let first: string | null = null;
+    while (cursor <= to) {
+      const next = filedRanges.find((r) => r.start <= cursor && r.end >= cursor);
+      if (!next) return null;
+      first ??= next.returnId;
+      cursor = addDaysIso(next.end, 1);
+    }
+    return first;
+  };
+  const coveredDeadline = (dueDate: Date): DeadlineStatus => ({
+    ...deadlineStatus(dueDate, now),
+    level: "ok",
+    isOverdue: false,
+  });
+
   const summaries: VatPeriodSummary[] = applicable.map((p) => {
     const key = periodKey(p.start, p.end);
     const row = storedByKey.get(key);
     if (row) storedByKey.delete(key);
     const lifecycle = returns.get(lifecycleKey(p.start, p.end)) ?? null;
+    const coveredByReturnId = coveringReturnId(p.start, p.end, lifecycle);
+    const covered = !!coveredByReturnId;
     return {
       id: row ? String(row.id) : null,
       companyId,
@@ -871,8 +913,9 @@ export async function listPeriodsForCompany(
         calculated: !!row?.calculated_at,
       }),
       calculatedAt: row?.calculated_at ? new Date(row.calculated_at).toISOString() : null,
-      deadline: lifecycleDeadline(p.dueDate, now, lifecycle),
+      deadline: covered ? coveredDeadline(p.dueDate) : lifecycleDeadline(p.dueDate, now, lifecycle),
       lifecycle,
+      coveredByReturnId,
     };
   });
 
@@ -884,6 +927,8 @@ export async function listPeriodsForCompany(
 
     const due = new Date(row.due_date);
     const lifecycle = returns.get(lifecycleKey(row.period_start, periodEnd)) ?? null;
+    const coveredByReturnId = coveringReturnId(row.period_start, periodEnd, lifecycle);
+    const covered = !!coveredByReturnId;
     summaries.push({
       id: String(row.id),
       companyId,
@@ -899,8 +944,9 @@ export async function listPeriodsForCompany(
         calculated: !!row.calculated_at,
       }),
       calculatedAt: row.calculated_at ? new Date(row.calculated_at).toISOString() : null,
-      deadline: lifecycleDeadline(due, now, lifecycle),
+      deadline: covered ? coveredDeadline(due) : lifecycleDeadline(due, now, lifecycle),
       lifecycle,
+      coveredByReturnId,
     });
   }
 

@@ -12,23 +12,40 @@ import {
 } from "@/components/ui/dropdown-menu";
 
 // Section eyebrows are passed as English literals across ~65 pages; mapping
-// them to i18n keys HERE gives every page Arabic section labels from one
-// place. Unknown eyebrows render as passed.
+// them to i18n keys HERE gives every page sidebar-aligned section labels in
+// English and Arabic from one place. Unknown eyebrows render as passed.
 const EYEBROW_KEYS: Record<string, string> = {
   Settings: "eyebrowSettings",
   Accounting: "eyebrowAccounting",
+  Banking: "eyebrowBanking",
+  Inventory: "eyebrowInventory",
   Firm: "eyebrowFirm",
+  Practice: "eyebrowFirm",
   Admin: "eyebrowAdmin",
+  "Platform admin": "eyebrowAdmin",
   Sales: "eyebrowSales",
   Workspace: "eyebrowWorkspace",
   Insights: "eyebrowInsights",
   Compliance: "eyebrowCompliance",
+  Tax: "eyebrowCompliance",
   Purchases: "eyebrowPurchases",
   Operations: "eyebrowOperations",
   Reports: "eyebrowReports",
   "HR & Payroll": "eyebrowPayroll",
+  "HR & payroll": "eyebrowPayroll",
+  Payroll: "eyebrowPayroll",
   "AI hub": "eyebrowAi",
+  Assistant: "eyebrowAi",
 };
+
+// Pages that pass legacy translated keys (e.g. pages.eyebrowCompliance) resolve
+// to the pre-alignment Arabic text; remap those here so Arabic matches the sidebar too.
+const LEGACY_EYEBROW_ALIASES = new Map<string, string>([
+  ["الامتثال", "eyebrowCompliance"],
+  ["الإدارة", "eyebrowAdmin"],
+  ["الموارد البشرية والرواتب", "eyebrowPayroll"],
+  ["مركز الذكاء الاصطناعي", "eyebrowAi"],
+]);
 
 export interface PageHeaderProps {
   /** Short uppercase context label rendered above the title, e.g. "Sales" */
@@ -84,17 +101,16 @@ export function PageHeader({
   testId,
 }: PageHeaderProps) {
   const { t } = useTranslation();
-  const translatedEyebrow =
-    eyebrow && EYEBROW_KEYS[eyebrow]
-      ? ((t as Record<string, string>)[EYEBROW_KEYS[eyebrow]] ?? eyebrow)
-      : eyebrow;
+  const eyebrowKey = eyebrow
+    ? EYEBROW_KEYS[eyebrow] || LEGACY_EYEBROW_ALIASES.get(eyebrow)
+    : undefined;
+  const translatedEyebrow = eyebrowKey
+    ? ((t as Record<string, string>)[eyebrowKey] ?? eyebrow)
+    : eyebrow;
   const hasActions = Boolean(actions || primaryAction || secondaryActions || overflow);
   return (
     <header
-      className={cn(
-        "flex flex-wrap items-end justify-between gap-stack lg:gap-8",
-        className
-      )}
+      className={cn("flex flex-wrap items-end justify-between gap-stack lg:gap-8", className)}
     >
       <div className="min-w-0 flex-[1_1_100%] md:flex-[1_1_24rem]">
         {backHref && (

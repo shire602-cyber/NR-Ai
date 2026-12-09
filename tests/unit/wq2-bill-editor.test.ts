@@ -542,10 +542,58 @@ describe("[WQ2 8.15] bill status tabs", () => {
     expect(byTestId("bill-tab-count-to_complete")?.textContent).toBe("1");
     expect(byTestId("bill-tab-count-to_approve")?.textContent).toBe("2");
     expect(byTestId("bill-tab-count-to_pay")?.textContent).toBe("1");
-    expect(byTestId("bill-tab-count-overdue")?.textContent).toBe("1");
     expect(byTestId("bill-awaiting-me")?.textContent).toMatch(/^1 waiting for your approval/);
     const rows = [...byTestId("bills-table")!.querySelectorAll("tbody tr")];
     expect(rows.map((r) => r.textContent?.includes("Waiting for you"))).toEqual([true, false]);
+  });
+});
+
+describe("[T-817] overdue-only toggle on To pay", () => {
+  it("?status=overdue opens To pay with the switch on; switching it off lists every payable bill", async () => {
+    const bill = (id: string, status: string, due: string) => ({
+      id,
+      company_id: COMPANY_ID,
+      vendor_name: `Vendor ${id}`,
+      vendor_trn: null,
+      bill_number: `B-${id}`,
+      bill_date: "2026-03-01",
+      due_date: due,
+      currency: "AED",
+      subtotal: "100",
+      vat_amount: "5",
+      total_amount: "105",
+      amount_paid: "0",
+      status,
+      created_at: "2026-03-01",
+    });
+    setFixtures({
+      [`${C}/bills/aging`]: null,
+      [`${C}/bills`]: [
+        bill("1", "approved", "2000-01-01"),
+        bill("2", "approved", "2099-01-01"),
+        bill("3", "approved", "2099-01-01"),
+        bill("4", "paid", "2000-01-01"),
+      ],
+      [`${C}/bills/approval-queue`]: [],
+    });
+    const { default: BillPay } = await import("../../client/src/pages/BillPay");
+    await renderAt(BillPay, "/bill-pay?status=overdue");
+    await flushUntil(() => !!byTestId("bill-tab-count-overdue"));
+    expect(byTestId("bill-tab-to_pay")?.getAttribute("data-state")).toBe("active");
+    expect(byTestId("bill-overdue-only")?.getAttribute("aria-checked")).toBe("true");
+    expect(byTestId("bill-tab-count-overdue")?.textContent).toBe("1");
+    const rowsText = () =>
+      [...byTestId("bills-table")!.querySelectorAll("tbody tr")].map((r) => r.textContent ?? "");
+    expect(rowsText()).toHaveLength(1);
+    expect(rowsText()[0]).toContain("B-1");
+
+    await act(async () => {
+      byTestId("bill-overdue-only")!.click();
+    });
+    await flushUntil(() => rowsText().length === 3);
+    expect(byTestId("bill-overdue-only")?.getAttribute("aria-checked")).toBe("false");
+    expect(byTestId("bill-tab-to_pay")?.getAttribute("data-state")).toBe("active");
+    expect(rowsText().some((t) => t.includes("B-4"))).toBe(false);
   });
 });
 

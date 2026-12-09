@@ -538,13 +538,31 @@ export interface ReceiptReportRow {
   autoPosted: boolean;
 }
 
-export interface BankTransactionReportRow {
-  id: string;
-  transactionDate: string;
-  amount: number | string;
-  matchStatus: string;
-  isReconciled: boolean;
+/** One period of GET /bank-statements/comparison-aggregate (values in AED major units, absolute). */
+export interface BankPeriodAggregate {
+  total: number;
+  reconciledCount: number;
+  reconciledValue: number;
+  unreconciledCount: number;
+  unreconciledValue: number;
+  suggestedCount: number;
+  suggestedValue: number;
 }
+
+export interface BankComparisonAggregate {
+  current: BankPeriodAggregate;
+  previous: BankPeriodAggregate;
+}
+
+export const EMPTY_BANK_PERIOD_AGGREGATE: BankPeriodAggregate = {
+  total: 0,
+  reconciledCount: 0,
+  reconciledValue: 0,
+  unreconciledCount: 0,
+  unreconciledValue: 0,
+  suggestedCount: 0,
+  suggestedValue: 0,
+};
 
 export interface ExpenseSummaryRow {
   label: string;

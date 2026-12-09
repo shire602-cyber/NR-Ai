@@ -1,12 +1,4 @@
-import {
-  BadgeCheck,
-  Banknote,
-  CreditCard,
-  FileCheck2,
-  Languages,
-  Receipt,
-  type LucideIcon,
-} from "lucide-react";
+import { Banknote, FileCheck2, Languages, Receipt, type LucideIcon } from "lucide-react";
 import type { SectionProps } from "./types";
 import { useMarketingText, type MarketingKey } from "./text";
 
@@ -15,8 +7,6 @@ const CHIPS: readonly { key: MarketingKey; Icon: LucideIcon }[] = [
   { key: "hxChipBilingual", Icon: Languages },
   { key: "hxChipVat", Icon: Receipt },
   { key: "hxChipPint", Icon: FileCheck2 },
-  { key: "hxChipWps", Icon: BadgeCheck },
-  { key: "hxChipNoCard", Icon: CreditCard },
 ];
 
 export function TrustChips({ locale }: SectionProps) {

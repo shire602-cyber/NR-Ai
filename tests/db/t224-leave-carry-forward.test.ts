@@ -72,6 +72,17 @@ beforeAll(async () => {
 });
 
 describe("T-224 leave carry-forward", () => {
+  it("T-986: every balance row carries its accrualMethod (monthly vs none)", async () => {
+    const e = await employee("Accrual Method", "2023-03-15");
+    const r = await t.as.get(`/api/employees/${e.id}/leave-balances?asOf=2027-01-20`);
+    expect(r.status, r.text).toBe(200);
+    const rows = r.body as Array<Bal & { accrualMethod: string }>;
+    expect(rows.find((b) => b.code === "annual")!.accrualMethod).toBe("monthly");
+    const unpaid = rows.find((b) => b.code === "unpaid")!;
+    expect(unpaid.accrualMethod).toBe("none");
+    expect(unpaid.balanceDays).toBe(0);
+  });
+
   it("joined 2023, no leave taken: 2.5 accrued + 15 carried (capped) = 17.5", async () => {
     const e = await employee("No Leave", "2023-03-15");
     const b = await annual(e.id, "2027-01-20");

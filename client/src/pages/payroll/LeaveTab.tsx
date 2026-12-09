@@ -63,10 +63,49 @@ interface Balance {
   leaveTypeId: string;
   nameEn: string;
   nameAr: string | null;
+  accrualMethod?: string;
   accruedDays: number;
+  carriedInDays?: number;
   takenDays: number;
   pendingDays: number;
   balanceDays: number;
+}
+
+/** Leave balance cards; non-accruing types headline taken days, not a (zero) remaining balance. */
+export function LeaveBalanceCards({
+  balances,
+  columnsClassName,
+}: {
+  balances: Balance[];
+  columnsClassName: string;
+}) {
+  const { tx, locale } = useHr();
+  const name = (en: string, ar: string | null) => (locale === "ar" && ar ? ar : en);
+  return (
+    <div className={columnsClassName}>
+      {balances.map((b) => (
+        <div key={b.leaveTypeId} className="space-y-1 rounded-lg border p-3">
+          <div className="text-sm font-medium text-muted-foreground">
+            {name(b.nameEn, b.nameAr)}
+          </div>
+          <div className="text-lg font-semibold tabular-nums text-foreground">
+            {b.accrualMethod === "none"
+              ? tx("hr.daysTaken", { days: b.takenDays })
+              : tx("hr.daysRemaining", { days: b.balanceDays })}
+          </div>
+          <div className="text-xs tabular-nums text-muted-foreground">
+            {tx("hr.balanceDetails", {
+              accrued: b.accruedDays,
+              taken: b.takenDays,
+              pending: b.pendingDays,
+            })}
+            {(b.carriedInDays ?? 0) > 0 &&
+              ` · ${tx("hr.carriedInDays", { days: b.carriedInDays ?? 0 })}`}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
 }
 
 export function LeaveTab({ companyId }: { companyId: string }) {
@@ -140,25 +179,7 @@ export function LeaveTab({ companyId }: { companyId: string }) {
   });
 
   const renderBalanceCards = (columnsClassName: string) => (
-    <div className={columnsClassName}>
-      {balances.map((b) => (
-        <div key={b.leaveTypeId} className="space-y-1 rounded-lg border p-3">
-          <div className="text-sm font-medium text-muted-foreground">
-            {name(b.nameEn, b.nameAr)}
-          </div>
-          <div className="text-lg font-semibold tabular-nums text-foreground">
-            {tx("hr.daysRemaining", { days: b.balanceDays })}
-          </div>
-          <div className="text-xs tabular-nums text-muted-foreground">
-            {tx("hr.balanceDetails", {
-              accrued: b.accruedDays,
-              taken: b.takenDays,
-              pending: b.pendingDays,
-            })}
-          </div>
-        </div>
-      ))}
-    </div>
+    <LeaveBalanceCards balances={balances} columnsClassName={columnsClassName} />
   );
 
   return (

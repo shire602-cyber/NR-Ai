@@ -68,6 +68,8 @@ interface VatPeriodSummary {
   calculatedAt: string | null;
   deadline: DeadlineStatus;
   lifecycle?: ReturnLifecycle | null;
+  /** The filed return that contains this period (it has no return of its own). */
+  coveredByReturnId?: string | null;
 }
 
 /** E3 (J3-r3): the period's return on the Returns tab (server: vat-autopilot ReturnLifecycle). */
@@ -523,7 +525,7 @@ export function VatPeriodsPanel() {
                       <TableCell>
                         <div className="flex items-center gap-2">
                           {formatDate(p.dueDate, locale)}
-                          {p.lifecycle?.filed ? null : (
+                          {p.lifecycle?.filed || p.coveredByReturnId ? null : (
                             <Badge className={LEVEL_BADGE[p.deadline.level].className}>
                               {t[LEVEL_BADGE[p.deadline.level].labelKey]}
                             </Badge>
@@ -548,25 +550,34 @@ export function VatPeriodsPanel() {
                         <Money amount={p.netVatPayable} />
                       </TableCell>
                       <TableCell className="text-end">
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant={isSelected ? "default" : "outline"}
-                          onClick={() => {
-                            setSelectedPeriodKey(key);
-                            calcMutation.mutate(p);
-                          }}
-                          disabled={calcMutation.isPending}
-                          aria-pressed={isSelected}
-                          data-testid={`button-select-vat-period-${p.periodStart.slice(0, 10)}`}
-                        >
-                          {calcMutation.isPending && isSelected ? (
-                            <Loader2 className="h-4 w-4 me-2 animate-spin" />
-                          ) : null}
-                          {p.status === "draft"
-                            ? t["compliance.periodsPrepare"]
-                            : t["compliance.periodsReview"]}
-                        </Button>
+                        {p.coveredByReturnId ? (
+                          <span
+                            className="text-xs text-muted-foreground"
+                            data-testid={`text-vat-period-covered-${p.periodStart.slice(0, 10)}`}
+                          >
+                            {t["compliance.periodsCovered"]}
+                          </span>
+                        ) : (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant={isSelected ? "default" : "outline"}
+                            onClick={() => {
+                              setSelectedPeriodKey(key);
+                              calcMutation.mutate(p);
+                            }}
+                            disabled={calcMutation.isPending}
+                            aria-pressed={isSelected}
+                            data-testid={`button-select-vat-period-${p.periodStart.slice(0, 10)}`}
+                          >
+                            {calcMutation.isPending && isSelected ? (
+                              <Loader2 className="h-4 w-4 me-2 animate-spin" />
+                            ) : null}
+                            {p.status === "draft"
+                              ? t["compliance.periodsPrepare"]
+                              : t["compliance.periodsReview"]}
+                          </Button>
+                        )}
                       </TableCell>
                     </TableRow>
                   );

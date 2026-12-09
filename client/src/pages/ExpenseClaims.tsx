@@ -986,6 +986,7 @@ export default function ExpenseClaims() {
   // Spec 2.2 / Fable P2: a claim has line items, so it is written on a full page (EditorShell),
   // not in a dialog.
   if (claimDialogOpen) {
+    const watchedItems = claimForm.watch("items");
     return (
       <EditorShell
         testId="dialog-claim-form"
@@ -1097,169 +1098,187 @@ export default function ExpenseClaims() {
               }
             >
               <LineItemList>
-                {fields.map((field, index) => (
-                  <LineItem
-                    key={field.id}
-                    index={index}
-                    onRemove={() => remove(index)}
-                    canRemove={fields.length > 1}
-                    gridClassName="sm:grid-cols-3"
-                    main={
+                {fields.map((field, index) => {
+                  const itemValues = watchedItems?.[index];
+                  const showVatFields =
+                    (Number(itemValues?.vat_amount) || 0) > 0 ||
+                    Boolean(itemValues?.supplier_trn?.trim()) ||
+                    itemValues?.has_tax_invoice === false;
+                  return (
+                    <LineItem
+                      key={field.id}
+                      index={index}
+                      onRemove={() => remove(index)}
+                      canRemove={fields.length > 1}
+                      gridClassName="sm:grid-cols-2"
+                      main={
+                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                          <FormField
+                            control={claimForm.control}
+                            name={`items.${index}.description`}
+                            render={({ field }) => (
+                              <FormItem>
+                                <FormLabel required className={lineLabelClass}>
+                                  {t.description}
+                                </FormLabel>
+                                <FormControl>
+                                  <Input
+                                    dir="auto"
+                                    placeholder={t["screens.describeExpense"]}
+                                    {...field}
+                                  />
+                                </FormControl>
+                                <FormMessage />
+                              </FormItem>
+                            )}
+                          />
+                          <FormField
+                            control={claimForm.control}
+                            name={`items.${index}.merchant_name`}
+                            render={({ field }) => (
+                              <FormItem>
+                                <FormLabel className={lineLabelClass}>
+                                  <T k="pages.merchant" />
+                                </FormLabel>
+                                <FormControl>
+                                  <Input dir="auto" {...field} value={field.value || ""} />
+                                </FormControl>
+                                <FormMessage />
+                              </FormItem>
+                            )}
+                          />
+                        </div>
+                      }
+                    >
                       <FormField
                         control={claimForm.control}
-                        name={`items.${index}.description`}
+                        name={`items.${index}.expense_date`}
                         render={({ field }) => (
                           <FormItem>
                             <FormLabel required className={lineLabelClass}>
-                              {t.description}
+                              {t.date}
                             </FormLabel>
                             <FormControl>
-                              <Input
-                                dir="auto"
-                                placeholder={t["screens.describeExpense"]}
-                                {...field}
-                              />
+                              <DatePicker value={field.value ?? ""} onChange={field.onChange} />
                             </FormControl>
                             <FormMessage />
                           </FormItem>
                         )}
                       />
-                    }
-                  >
-                    <FormField
-                      control={claimForm.control}
-                      name={`items.${index}.expense_date`}
-                      render={({ field }) => (
-                        <FormItem>
-                          <FormLabel required className={lineLabelClass}>
-                            {t.date}
-                          </FormLabel>
-                          <FormControl>
-                            <DatePicker value={field.value ?? ""} onChange={field.onChange} />
-                          </FormControl>
-                          <FormMessage />
-                        </FormItem>
-                      )}
-                    />
-                    <FormField
-                      control={claimForm.control}
-                      name={`items.${index}.category`}
-                      render={({ field }) => (
-                        <FormItem>
-                          <FormLabel required className={lineLabelClass}>
-                            {t["forms.claim.category"]}
-                          </FormLabel>
-                          <Select onValueChange={field.onChange} value={field.value}>
+                      <FormField
+                        control={claimForm.control}
+                        name={`items.${index}.category`}
+                        render={({ field }) => (
+                          <FormItem>
+                            <FormLabel required className={lineLabelClass}>
+                              {t["forms.claim.category"]}
+                            </FormLabel>
+                            <Select onValueChange={field.onChange} value={field.value}>
+                              <FormControl>
+                                <SelectTrigger>
+                                  <SelectValue placeholder={t["screens.selectCategory"]} />
+                                </SelectTrigger>
+                              </FormControl>
+                              <SelectContent>
+                                {EXPENSE_CATEGORIES.map((cat) => (
+                                  <SelectItem key={cat} value={cat}>
+                                    {t[`forms.claim.cat.${cat}`] || cat}
+                                  </SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
+                            <FormMessage />
+                          </FormItem>
+                        )}
+                      />
+                      <FormField
+                        control={claimForm.control}
+                        name={`items.${index}.amount`}
+                        render={({ field }) => (
+                          <FormItem>
+                            <FormLabel required className={lineLabelClass}>
+                              {t["forms.claim.amountExclVatAed"]}
+                            </FormLabel>
                             <FormControl>
-                              <SelectTrigger>
-                                <SelectValue placeholder={t["screens.selectCategory"]} />
-                              </SelectTrigger>
+                              <Input type="number" step="0.01" min="0" {...field} />
                             </FormControl>
-                            <SelectContent>
-                              {EXPENSE_CATEGORIES.map((cat) => (
-                                <SelectItem key={cat} value={cat}>
-                                  {t[`forms.claim.cat.${cat}`] || cat}
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-                          <FormMessage />
-                        </FormItem>
+                            <FormMessage />
+                          </FormItem>
+                        )}
+                      />
+                      <FormField
+                        control={claimForm.control}
+                        name={`items.${index}.vat_amount`}
+                        render={({ field }) => (
+                          <FormItem>
+                            <FormLabel className={lineLabelClass}>
+                              {t["screens.vatAmountAed"]}
+                            </FormLabel>
+                            <FormControl>
+                              <Input type="number" step="0.01" min="0" {...field} />
+                            </FormControl>
+                            <FormMessage />
+                          </FormItem>
+                        )}
+                      />
+                      {showVatFields && (
+                        <>
+                          <FormField
+                            control={claimForm.control}
+                            name={`items.${index}.supplier_trn`}
+                            render={({ field }) => (
+                              <FormItem className="col-span-2 sm:col-span-1">
+                                <FormLabel className={lineLabelClass}>{cc.supplierTrn}</FormLabel>
+                                <FormControl>
+                                  <Input
+                                    ltr
+                                    inputMode="numeric"
+                                    {...field}
+                                    value={field.value || ""}
+                                  />
+                                </FormControl>
+                                <FormMessage />
+                              </FormItem>
+                            )}
+                          />
+                          <FormField
+                            control={claimForm.control}
+                            name={`items.${index}.has_tax_invoice`}
+                            render={({ field }) => (
+                              <FormItem className="col-span-2 flex items-center gap-2 space-y-0 sm:col-span-1 sm:mt-6">
+                                <FormControl>
+                                  <Checkbox
+                                    checked={field.value}
+                                    onCheckedChange={(v) => field.onChange(v === true)}
+                                  />
+                                </FormControl>
+                                <FormLabel className="font-normal">{cc.taxInvoice}</FormLabel>
+                              </FormItem>
+                            )}
+                          />
+                        </>
                       )}
-                    />
-                    <FormField
-                      control={claimForm.control}
-                      name={`items.${index}.merchant_name`}
-                      render={({ field }) => (
-                        <FormItem>
-                          <FormLabel className={lineLabelClass}>
-                            <T k="pages.merchant" />
-                          </FormLabel>
-                          <FormControl>
-                            <Input dir="auto" {...field} value={field.value || ""} />
-                          </FormControl>
-                          <FormMessage />
-                        </FormItem>
-                      )}
-                    />
-                    <FormField
-                      control={claimForm.control}
-                      name={`items.${index}.amount`}
-                      render={({ field }) => (
-                        <FormItem>
-                          <FormLabel required className={lineLabelClass}>
-                            {t["forms.claim.amountExclVatAed"]}
-                          </FormLabel>
-                          <FormControl>
-                            <Input type="number" step="0.01" min="0" {...field} />
-                          </FormControl>
-                          <FormMessage />
-                        </FormItem>
-                      )}
-                    />
-                    <FormField
-                      control={claimForm.control}
-                      name={`items.${index}.vat_amount`}
-                      render={({ field }) => (
-                        <FormItem>
-                          <FormLabel className={lineLabelClass}>
-                            {t["screens.vatAmountAed"]}
-                          </FormLabel>
-                          <FormControl>
-                            <Input type="number" step="0.01" min="0" {...field} />
-                          </FormControl>
-                          <FormMessage />
-                        </FormItem>
-                      )}
-                    />
-                    <FormField
-                      control={claimForm.control}
-                      name={`items.${index}.supplier_trn`}
-                      render={({ field }) => (
-                        <FormItem>
-                          <FormLabel className={lineLabelClass}>{cc.supplierTrn}</FormLabel>
-                          <FormControl>
-                            <Input ltr inputMode="numeric" {...field} value={field.value || ""} />
-                          </FormControl>
-                          <FormMessage />
-                        </FormItem>
-                      )}
-                    />
-                    {/* WQ2 (8.7): the receipt file (an old receipt link on the line is kept). */}
-                    <ClaimReceiptUpload
-                      companyId={companyId}
-                      index={index}
-                      receiptName={claimForm.watch(`items.${index}.receipt_name`)}
-                      hasReceipt={!!claimForm.watch(`items.${index}.receipt_ref`)}
-                      viewPath={claimForm.watch(`items.${index}.receipt_view`)}
-                      onUploaded={(ref, name) => {
-                        claimForm.setValue(`items.${index}.receipt_ref`, ref);
-                        claimForm.setValue(`items.${index}.receipt_name`, name);
-                        claimForm.setValue(`items.${index}.receipt_view`, "");
-                      }}
-                      onClear={() => {
-                        claimForm.setValue(`items.${index}.receipt_ref`, "");
-                        claimForm.setValue(`items.${index}.receipt_name`, "");
-                        claimForm.setValue(`items.${index}.receipt_view`, "");
-                      }}
-                    />
-                    <FormField
-                      control={claimForm.control}
-                      name={`items.${index}.has_tax_invoice`}
-                      render={({ field }) => (
-                        <FormItem className="col-span-2 flex items-center gap-2 space-y-0 sm:col-span-1 sm:mt-6">
-                          <FormControl>
-                            <Checkbox
-                              checked={field.value}
-                              onCheckedChange={(v) => field.onChange(v === true)}
-                            />
-                          </FormControl>
-                          <FormLabel className="font-normal">{cc.taxInvoice}</FormLabel>
-                        </FormItem>
-                      )}
-                    />
-                  </LineItem>
-                ))}
+                      {/* WQ2 (8.7): the receipt file (an old receipt link on the line is kept). */}
+                      <ClaimReceiptUpload
+                        companyId={companyId}
+                        index={index}
+                        receiptName={claimForm.watch(`items.${index}.receipt_name`)}
+                        hasReceipt={!!claimForm.watch(`items.${index}.receipt_ref`)}
+                        viewPath={claimForm.watch(`items.${index}.receipt_view`)}
+                        onUploaded={(ref, name) => {
+                          claimForm.setValue(`items.${index}.receipt_ref`, ref);
+                          claimForm.setValue(`items.${index}.receipt_name`, name);
+                          claimForm.setValue(`items.${index}.receipt_view`, "");
+                        }}
+                        onClear={() => {
+                          claimForm.setValue(`items.${index}.receipt_ref`, "");
+                          claimForm.setValue(`items.${index}.receipt_name`, "");
+                          claimForm.setValue(`items.${index}.receipt_view`, "");
+                        }}
+                      />
+                    </LineItem>
+                  );
+                })}
               </LineItemList>
 
               {claimForm.formState.errors.items?.message && (
@@ -1359,29 +1378,33 @@ export default function ExpenseClaims() {
           <TabsTrigger value="my-claims">
             <FileText aria-hidden />
             <T k="pages.myClaims" />
+            <StatusBadge tone="neutral" className="ms-1 px-1.5 py-0 text-xs tabular-nums">
+              {myClaims.length}
+            </StatusBadge>
           </TabsTrigger>
           {/* E3 (J3-r3): reviewing claims needs the approve permission (an employee only submits). */}
           {can("documents.approve") && (
             <TabsTrigger value="review">
               <CheckCircle aria-hidden />
               {t["screens.review"]}
-              {submittedClaims.length > 0 && (
-                <StatusBadge tone="info" className="ms-1 px-1.5 py-0 text-xs">
-                  {submittedClaims.length}
-                </StatusBadge>
-              )}
+              <StatusBadge
+                tone={submittedClaims.length > 0 ? "info" : "neutral"}
+                className="ms-1 px-1.5 py-0 text-xs tabular-nums"
+              >
+                {submittedClaims.length}
+              </StatusBadge>
             </TabsTrigger>
           )}
           <TabsTrigger value="all-claims">
             <Receipt aria-hidden />
             <T k="pages.allClaims" />
+            <StatusBadge tone="neutral" className="ms-1 px-1.5 py-0 text-xs tabular-nums">
+              {visibleClaims.length}
+            </StatusBadge>
           </TabsTrigger>
         </TabsList>
 
         <TabsContent value="my-claims" className="space-y-3">
-          <p className="text-small text-muted-foreground" role="status" aria-live="polite">
-            {formatMessage(t["screens.claimsSubmittedCountPlural"], { count: myClaims.length })}
-          </p>
           <ClaimsTable
             claims={myClaims}
             loading={isLoadingClaims}
@@ -1396,9 +1419,6 @@ export default function ExpenseClaims() {
         </TabsContent>
 
         <TabsContent value="review" className="space-y-3">
-          <p className="text-small text-muted-foreground" role="status" aria-live="polite">
-            {formatMessage(t["screens.claimsPendingApproval"], { count: submittedClaims.length })}
-          </p>
           <ClaimsTable
             claims={submittedClaims}
             loading={isLoadingClaims}
@@ -1409,9 +1429,6 @@ export default function ExpenseClaims() {
         </TabsContent>
 
         <TabsContent value="all-claims" className="space-y-3">
-          <p className="text-small text-muted-foreground" role="status" aria-live="polite">
-            {formatMessage(t["screens.claimsAcrossCompanyPlural"], { count: visibleClaims.length })}
-          </p>
           <ClaimsTable
             claims={visibleClaims}
             loading={isLoadingClaims}

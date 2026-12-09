@@ -6,10 +6,20 @@ import { FileDrop } from "@/components/ui/file-drop";
 import { EmptyState } from "@/components/ui/empty-state";
 import { formatDate } from "@/lib/format-date";
 import { useMutation, useQuery } from "@tanstack/react-query";
+import { Link } from "wouter";
 import { LoadErrorState } from "@/components/ui/load-error-state";
 import { FileSearch, Save, ShieldAlert } from "lucide-react";
+import { Alert } from "@/components/ui/alert";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
@@ -248,6 +258,9 @@ export function WpsTab({ companyId }: { companyId: string }) {
   const { toast } = useToast();
   const runsKey = [`/api/companies/${companyId}/payroll-runs`];
   const { data: runs = [] } = useQuery<PayrollRun[]>({ queryKey: runsKey });
+  const { data: wpsSettings } = useQuery<WpsSettings>({
+    queryKey: [`/api/companies/${companyId}/payroll/wps-settings`],
+  });
   const {
     data: expiries = [],
     isPending: expiriesPending,
@@ -258,6 +271,7 @@ export function WpsTab({ companyId }: { companyId: string }) {
   } = useQuery<ExpiryRow[]>({
     queryKey: [`/api/companies/${companyId}/payroll/expiries`],
   });
+  const [validatorOpen, setValidatorOpen] = useState(false);
   const [content, setContent] = useState("");
   const [sifName, setSifName] = useState<string | null>(null);
   const [result, setResult] = useState<ValidationResult | null>(null);
@@ -265,6 +279,10 @@ export function WpsTab({ companyId }: { companyId: string }) {
   const [status, setStatus] = useState("submitted");
   const [notes, setNotes] = useState("");
   const withSif = runs.filter((r) => r.sif_file_content);
+  const establishmentId = wpsSettings?.mohreEstablishmentId?.trim() || "";
+  const routingCode = wpsSettings?.wpsEmployerRoutingCode?.trim() || "";
+  const wpsSettingsComplete = Boolean(establishmentId && routingCode);
+  const wpsSettingsMissing = wpsSettings !== undefined && !wpsSettingsComplete;
   const fail = (err: unknown) =>
     toast({ title: errorHeading(err), description: errorMessage(err), variant: "destructive" });
 
@@ -290,12 +308,41 @@ export function WpsTab({ companyId }: { companyId: string }) {
 
   return (
     <div className="max-w-narrow space-y-6">
-      <WpsSettingsCard companyId={companyId} />
+      <Alert
+        tone={wpsSettingsMissing ? "warning" : "neutral"}
+        data-testid="wps-settings-status"
+        role="note"
+        action={
+          <Button asChild size="sm" variant="outline">
+            <Link href="/settings/company" data-testid="wps-company-settings-link">
+              {tx("hr.wps.companySettingsLink")}
+            </Link>
+          </Button>
+        }
+      >
+        {wpsSettingsMissing
+          ? tx("hr.wps.settingsMissing")
+          : wpsSettingsComplete
+            ? tx("hr.wps.settingsConfigured", { establishmentId, routingCode })
+            : tx("hr.wps.settingsManagedInCompany")}
+      </Alert>
 
       <Card>
-        <CardHeader>
-          <CardTitle>{tx("hr.wps.statusTitle")}</CardTitle>
-          <CardDescription>{tx("hr.sifExternalNote")}</CardDescription>
+        <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
+          <div>
+            <CardTitle>{tx("hr.wps.statusTitle")}</CardTitle>
+            <CardDescription>{tx("hr.sifExternalNote")}</CardDescription>
+          </div>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => setValidatorOpen(true)}
+            data-testid="button-open-sif-validator"
+          >
+            <FileSearch className="me-2 h-4 w-4" aria-hidden />
+            {tx("hr.wps.validateSifButton")}
+          </Button>
         </CardHeader>
         <CardContent className="grid grid-cols-1 gap-3 md:grid-cols-4">
           <Select value={runId || undefined} onValueChange={setRunId}>
@@ -333,53 +380,68 @@ export function WpsTab({ companyId }: { companyId: string }) {
         </CardContent>
       </Card>
 
-      <Card>
-        <CardHeader>
-          <CardTitle>{tx("hr.wps.validatorTitle")}</CardTitle>
-          <CardDescription>{tx("hr.wps.validatorHint")}</CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-3">
-          <FileDrop
-            id="wps-sif-file"
-            accept=".sif,.SIF,.txt,.csv"
-            value={sifName}
-            onClear={() => {
-              setSifName(null);
-              setContent("");
-            }}
-            onFiles={async ([file]) => {
-              if (!file) return;
-              setSifName(file.name);
-              setContent(await file.text());
-            }}
-          />
-          <Textarea
-            rows={6}
-            value={content}
-            onChange={(e) => setContent(e.target.value)}
-            className="tabular-nums text-xs"
-          />
-          <Button disabled={!content || validate.isPending} onClick={() => validate.mutate()}>
-            <FileSearch className="me-2 h-4 w-4" />
-            {tx("hr.wps.validate")}
-          </Button>
-          {result && (
-            <div className="text-sm">
-              {result.valid ? (
-                <p className="text-success">{tx("hr.wps.valid", { count: result.edrs.length })}</p>
-              ) : (
-                <ul className="space-y-1">
-                  {result.errors.map((er, i) => (
-                    <li key={i}>
-                      {tx("hr.wps.lineError", { line: er.line })}: {er.message}
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          )}
-        </CardContent>
-      </Card>
+      <Dialog open={validatorOpen} onOpenChange={setValidatorOpen}>
+        <DialogContent size="md">
+          <DialogHeader>
+            <DialogTitle>{tx("hr.wps.validatorTitle")}</DialogTitle>
+            <DialogDescription>{tx("hr.wps.validatorHint")}</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3">
+            <FileDrop
+              id="wps-sif-file"
+              accept=".sif,.SIF,.txt,.csv"
+              value={sifName}
+              onClear={() => {
+                setSifName(null);
+                setContent("");
+                setResult(null);
+              }}
+              onFiles={async ([file]) => {
+                if (!file) return;
+                setSifName(file.name);
+                setContent(await file.text());
+                setResult(null);
+              }}
+            />
+            <Textarea
+              rows={6}
+              value={content}
+              onChange={(e) => setContent(e.target.value)}
+              className="tabular-nums text-xs"
+            />
+            {result && (
+              <div className="text-sm">
+                {result.valid ? (
+                  <p className="text-success">
+                    {tx("hr.wps.valid", { count: result.edrs.length })}
+                  </p>
+                ) : (
+                  <ul className="space-y-1">
+                    {result.errors.map((er, i) => (
+                      <li key={i}>
+                        {tx("hr.wps.lineError", { line: er.line })}: {er.message}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setValidatorOpen(false)}>
+              {tx("hr.close")}
+            </Button>
+            <Button
+              type="button"
+              disabled={!content || validate.isPending}
+              onClick={() => validate.mutate()}
+            >
+              <FileSearch className="me-2 h-4 w-4" aria-hidden />
+              {tx("hr.wps.validate")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <Card>
         <CardHeader>

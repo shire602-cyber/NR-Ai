@@ -554,6 +554,10 @@ export class SalesStorage extends LedgerStorage {
     allowCredit?: boolean;
     /** T-646: dedupe key (kept in notes); a repeat under the invoice lock replays the receipt. */
     idempotencyKey?: string | null;
+    /** T-757: payment-account repair re-records under the key it moved: skip the replay lookup. */
+    idempotencyReclass?: boolean;
+    /** T-757: reason appended to the journal memo (the receipt notes hold the key). */
+    journalNote?: string | null;
     /** WQ1: run inside the caller's transaction (receive payment, cash sale) as a savepoint. */
     tx?: typeof db;
   }): Promise<{
@@ -603,7 +607,7 @@ export class SalesStorage extends LedgerStorage {
         );
       }
       // T-646: under the invoice lock, a repeat of a keyed request replays the stored receipt.
-      if (input.idempotencyKey) {
+      if (input.idempotencyKey && !input.idempotencyReclass) {
         const replay = await findKeyedPayment(tx, {
           companyId: input.companyId,
           invoiceId: input.invoiceId,
@@ -816,10 +820,16 @@ export class SalesStorage extends LedgerStorage {
         {
           companyId: input.companyId,
           date: uaeToday(input.date),
-          ...journalMemo("paymentReceived", {
-            ref: lockedInvoice.number || input.invoiceId,
-            method: input.method,
-          }),
+          ...(input.journalNote
+            ? journalMemo("paymentReceivedNote", {
+                ref: lockedInvoice.number || input.invoiceId,
+                method: input.method,
+                note: input.journalNote,
+              })
+            : journalMemo("paymentReceived", {
+                ref: lockedInvoice.number || input.invoiceId,
+                method: input.method,
+              })),
           status: "posted",
           source: "payment",
           sourceId: input.invoiceId,

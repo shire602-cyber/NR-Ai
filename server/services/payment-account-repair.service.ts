@@ -25,6 +25,8 @@ import type { LedgerTx } from "../ledger/types";
 import { primaryBankGlAccountId } from "./payment-accounts.service";
 import { assertPeriodNotLocked } from "./period-lock.service";
 import { liveReceiptSql } from "../reporting/settlement";
+import { WRONG_ACCOUNT_SQL } from "./payment-account-misposting";
+import { keyOfIdempotencyNotes } from "./invoice-payment-idempotency";
 import { registerBillServices } from "./bill-payment.service";
 import { registerInvoicePaymentService } from "./invoice-payment.service";
 
@@ -38,6 +40,8 @@ export interface MispostedPayment {
   exchangeRate: string | null;
   method: string | null;
   reference: string | null;
+  /** T-757: the public API Idempotency-Key held in the receipt notes (invoice payments). */
+  idempotencyKey?: string | null;
   postedAccountId: string;
   postedAccountCode: string;
   reason: "header_account" | "generic_bank_account";
@@ -46,14 +50,6 @@ export interface MispostedPayment {
   /** True when a bank statement line is already matched to this payment's journal entry. */
   matched: boolean;
 }
-
-const WRONG_ACCOUNT_SQL = (alias: string) => `
-  (EXISTS (SELECT 1 FROM accounts c WHERE c.parent_id = ${alias}.id AND c.is_archived = false)
-   OR (${alias}.code = '1020'
-       AND NOT EXISTS (SELECT 1 FROM bank_accounts b WHERE b.gl_account_id = ${alias}.id)
-       AND EXISTS (SELECT 1 FROM bank_accounts b
-                    WHERE b.company_id = ${alias}.company_id AND b.is_active = true
-                      AND b.gl_account_id IS NOT NULL AND b.gl_account_id <> ${alias}.id)))`;
 
 /** Read-only: every active payment posted to a header / generic bank account. */
 export async function findMispostedPayments(
@@ -84,7 +80,7 @@ export async function findMispostedPayments(
     `SELECT 'invoice_payment' AS kind, ip.id AS payment_id, ip.invoice_id AS document_id,
             ip.company_id, ((ip.date + interval '4 hours')::date)::text AS date,
             ip.amount::text AS amount, ip.exchange_rate::text AS exchange_rate,
-            ip.method, ip.reference, a.id AS account_id, a.code AS account_code,
+            ip.method, ip.reference, ip.notes, a.id AS account_id, a.code AS account_code,
             EXISTS (SELECT 1 FROM accounts c WHERE c.parent_id = a.id AND c.is_archived = false)
               AS is_header,
             EXISTS (SELECT 1 FROM bank_transactions bt
@@ -112,6 +108,8 @@ export async function findMispostedPayments(
       exchangeRate: r.exchange_rate ?? null,
       method: r.method ?? null,
       reference: r.reference ?? null,
+      idempotencyKey:
+        r.kind === "invoice_payment" ? keyOfIdempotencyNotes(r.notes as string | null) : null,
       postedAccountId: r.account_id,
       postedAccountCode: r.account_code,
       reason: r.is_header ? "header_account" : "generic_bank_account",
@@ -174,6 +172,9 @@ type RecordInvoice = (i: {
   method?: string;
   reference?: string | null;
   notes?: string | null;
+  idempotencyKey?: string | null;
+  idempotencyReclass?: boolean;
+  journalNote?: string | null;
   paymentAccountId: string;
   paymentExchangeRate?: number | null;
   createdBy: string;
@@ -253,7 +254,12 @@ export async function repairMispostedPayments(
             date: new Date(`${f.date}T00:00:00Z`),
             method: f.method ?? "bank",
             reference: f.reference,
-            notes: reason,
+            // T-757: a keyed receipt keeps its key (notes cannot also hold the reason); the reason
+            // goes to the journal memo.
+            ...(f.idempotencyKey
+              ? { idempotencyKey: f.idempotencyKey, idempotencyReclass: true }
+              : { notes: reason }),
+            journalNote: reason,
             paymentAccountId: targetAccountId,
             paymentExchangeRate: f.exchangeRate ? Number(f.exchangeRate) : null,
             createdBy: actorId,

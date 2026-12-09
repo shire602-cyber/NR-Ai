@@ -1729,7 +1729,7 @@ export const reportCatalog: ReportCatalogItem[] = [
     comparison: "As of date",
     automation: "Exposure flags",
     decisionQuestion: "How much currency exposure moved profit or balances?",
-    href: "/exchange-rates",
+    href: "/exchange-rates?tab=revaluation",
     commandIcon: "wallet",
     commandKeywords: "reports foreign currency exchange gains losses",
   },
@@ -2639,7 +2639,7 @@ export const reportManagementBriefProfiles: ReportManagementBriefProfile[] = [
     batchAction: {
       label: "Prepare client batch",
       detail:
-        "Use the advisory pack delivery and handoff guardrails as the batch-ready path until multi-client queue selection is added.",
+        "Use the advisory pack delivery and handoff guardrails as the batch-ready path.",
     },
     commandKeywords:
       "accountant advisory management brief client kpi dimensional cost center payroll entity batch",

@@ -4,6 +4,7 @@ import { PageHeader } from "@/components/ui/page-header";
 import { SectionCard } from "@/components/ui/section-card";
 import { StatCard } from "@/components/ui/stat-card";
 import { Money } from "@/components/ui/money";
+import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { RankedBars, type RankedBarItem } from "@/components/ui/ranked-bars";
 import { formatMessage, useTranslation } from "@/lib/i18n";
@@ -33,6 +34,12 @@ const ISSUE_LABEL: Record<string, string> = {
   overdue_invoices: "firmOps.issueOverdueInvoices",
   overdue_vat: "firmOps.issueOverdueVat",
 };
+
+const HEALTH_STATES = [
+  { key: "healthy", variant: "success", labelKey: "pages.healthy" },
+  { key: "attention", variant: "warning", labelKey: "pages.needsAttention" },
+  { key: "critical", variant: "danger", labelKey: "pages.critical" },
+] as const;
 
 /** Firm analytics (NR-only, spec 3.17): revenue, utilisation and client health. */
 export default function FirmAnalytics() {
@@ -77,11 +84,15 @@ export default function FirmAnalytics() {
   const byClient = (revenue?.revenueByClient ?? []).slice(0, 10);
   const dist = health?.healthDistribution;
   const healthRows: RankedBarItem[] = dist
-    ? [
-        { key: "healthy", label: t["firmOps.healthHealthy"], value: dist.healthy },
-        { key: "attention", label: t["firmOps.healthAttention"], value: dist.attention },
-        { key: "critical", label: t["firmOps.healthCritical"], value: dist.critical },
-      ]
+    ? HEALTH_STATES.map((s) => ({
+        key: s.key,
+        value: dist[s.key],
+        label: (
+          <Badge variant={s.variant} dot>
+            {t[s.labelKey]}
+          </Badge>
+        ),
+      }))
         .filter((r) => r.value > 0)
         .map((r) => ({ id: r.key, label: r.label, value: r.value, display: r.value }))
     : [];

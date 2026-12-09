@@ -106,13 +106,6 @@ function formatAed(amount: number | null) {
   return formatAedText(amount);
 }
 
-function activeServiceScope(
-  company: { serviceScope?: ClientServiceCode[] },
-  editData: ClientEditData
-): ClientServiceCode[] {
-  return editData.serviceScope ?? company.serviceScope ?? DEFAULT_CLIENT_SERVICE_CODES;
-}
-
 /** Emirate id (`abu_dhabi`) as its label; a free-text value is shown as typed. */
 function emirateLabel(t: Record<string, string>, value: string): string {
   return t[`invoices.emirate.${value}`] ?? value.replace(/_/g, " ");
@@ -160,7 +153,10 @@ export default function ClientProfile() {
   const [location, navigate] = useLocation();
   const search = useSearch();
   const tabParam = new URLSearchParams(search).get("tab");
-  const tab = tabParam === "documents" || tabParam === "tasks" ? tabParam : "overview";
+  const tab =
+    tabParam === "details" || tabParam === "documents" || tabParam === "tasks"
+      ? tabParam
+      : "overview";
   const selectTab = (next: string) =>
     navigate(`${location.split("?")[0]}${next === "overview" ? "" : `?tab=${next}`}`, {
       replace: true,
@@ -172,6 +168,8 @@ export default function ClientProfile() {
   const canManageStaff = can(FIRM_UI_PERMISSIONS.manageStaff);
   const [editing, setEditing] = useState(false);
   const [editData, setEditData] = useState<ClientEditData>({});
+  const [editingScope, setEditingScope] = useState(false);
+  const [scopeDraft, setScopeDraft] = useState<ClientServiceCode[] | null>(null);
   const [assignOpen, setAssignOpen] = useState(false);
   const [selectedStaff, setSelectedStaff] = useState("");
 
@@ -210,13 +208,19 @@ export default function ClientProfile() {
 
   const updateMutation = useMutation({
     mutationFn: (data: ClientEditData) => apiRequest("PUT", `/api/firm/clients/${companyId}`, data),
-    onSuccess: () => {
+    onSuccess: (_, variables) => {
       queryClient.invalidateQueries({ queryKey: [`/api/firm/clients/${companyId}/summary`] });
       queryClient.invalidateQueries({ queryKey: ["/api/firm/clients"] });
       queryClient.invalidateQueries({ queryKey: ["/api/firm/bookkeeper-dashboard"] });
       toast({ title: t["clientProfile.clientUpdatedSuccessfully"] });
-      setEditing(false);
-      setEditData({});
+      const keys = Object.keys(variables);
+      if (keys.length === 1 && keys[0] === "serviceScope") {
+        setEditingScope(false);
+        setScopeDraft(null);
+      } else {
+        setEditing(false);
+        setEditData({});
+      }
     },
     onError: (e: any) => {
       toast({
@@ -299,11 +303,12 @@ export default function ClientProfile() {
 
   const { company, stats } = summary;
   const current = { ...company, ...editData };
-  const serviceScope = activeServiceScope(company, editData);
+  const serviceScope = scopeDraft ?? company.serviceScope ?? DEFAULT_CLIENT_SERVICE_CODES;
 
   const handleEdit = () => {
     setEditData({});
     setEditing(true);
+    if (tab !== "details") selectTab("details");
   };
 
   const handleSave = () => {
@@ -317,6 +322,30 @@ export default function ClientProfile() {
   const handleCancel = () => {
     setEditing(false);
     setEditData({});
+  };
+
+  const handleEditScope = () => {
+    setScopeDraft(company.serviceScope ?? DEFAULT_CLIENT_SERVICE_CODES);
+    setEditingScope(true);
+  };
+
+  const handleCancelScope = () => {
+    setEditingScope(false);
+    setScopeDraft(null);
+  };
+
+  const handleSaveScope = () => {
+    const savedScope = company.serviceScope ?? DEFAULT_CLIENT_SERVICE_CODES;
+    if (
+      !scopeDraft ||
+      (scopeDraft.length === savedScope.length &&
+        scopeDraft.every((code) => savedScope.includes(code)))
+    ) {
+      setEditingScope(false);
+      setScopeDraft(null);
+      return;
+    }
+    updateMutation.mutate({ serviceScope: scopeDraft });
   };
 
   const field = (key: keyof Company) => ({
@@ -384,6 +413,9 @@ export default function ClientProfile() {
           <TabsTrigger value="overview" data-testid="client-tab-overview-trigger">
             {t["firmOps.clientTabOverview"]}
           </TabsTrigger>
+          <TabsTrigger value="details" data-testid="client-tab-details-trigger">
+            {t["firmOps.clientTabDetails"]}
+          </TabsTrigger>
           <TabsTrigger value="documents" data-testid="client-tab-documents-trigger">
             {t["firmOps.clientTabDocuments"]}
           </TabsTrigger>
@@ -449,14 +481,41 @@ export default function ClientProfile() {
           </div>
 
           <Card>
-            <CardHeader className="pb-3">
+            <CardHeader className="pb-3 flex flex-row items-center justify-between gap-2">
               <CardTitle className="text-base flex items-center gap-2">
                 <Shield className="w-4 h-4 text-primary" />
                 <T k="pages.nrServiceScope" />
               </CardTitle>
+              {editingScope ? (
+                <div className="flex items-center gap-2">
+                  <Button size="sm" variant="outline" onClick={handleCancelScope}>
+                    <X className="w-4 h-4 me-1" />
+                    <T k="pages.cancel" />
+                  </Button>
+                  <Button
+                    size="sm"
+                    onClick={handleSaveScope}
+                    disabled={updateMutation.isPending}
+                    data-testid="button-save-service-scope"
+                  >
+                    <Save className="w-4 h-4 me-1" />
+                    {t["firmOps.save"]}
+                  </Button>
+                </div>
+              ) : (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={handleEditScope}
+                  data-testid="button-edit-service-scope"
+                >
+                  <Edit className="w-4 h-4 me-1" />
+                  {t["firmOps.edit"]}
+                </Button>
+              )}
             </CardHeader>
             <CardContent>
-              {editing ? (
+              {editingScope ? (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
                   {CLIENT_SERVICE_OPTIONS.map((option) => (
                     <label
@@ -466,18 +525,13 @@ export default function ClientProfile() {
                       <Checkbox
                         checked={serviceScope.includes(option.code)}
                         onCheckedChange={(checked) => {
-                          setEditData((data) => {
+                          setScopeDraft((prev) => {
                             const existing =
-                              data.serviceScope ??
-                              company.serviceScope ??
-                              DEFAULT_CLIENT_SERVICE_CODES;
+                              prev ?? company.serviceScope ?? DEFAULT_CLIENT_SERVICE_CODES;
                             const next = checked
                               ? Array.from(new Set([...existing, option.code]))
                               : existing.filter((service) => service !== option.code);
-                            return {
-                              ...data,
-                              serviceScope: next.length > 0 ? next : existing,
-                            };
+                            return next.length > 0 ? next : existing;
                           });
                         }}
                       />
@@ -503,6 +557,146 @@ export default function ClientProfile() {
             </CardContent>
           </Card>
 
+          <Card data-testid="client-key-facts">
+            <CardHeader className="pb-3 flex flex-row items-center justify-between gap-2">
+              <CardTitle className="text-base">{t["firmOps.clientKeyFacts"]}</CardTitle>
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => selectTab("details")}
+                data-testid="button-view-client-details"
+              >
+                {t["firmOps.clientTabDetails"]}
+              </Button>
+            </CardHeader>
+            <CardContent className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4">
+              <div className="grid gap-1">
+                <p className="text-xs text-muted-foreground">{t["clientProfile.trnVatNumber"]}</p>
+                <p className="text-sm font-medium">{current.trnVatNumber || "—"}</p>
+              </div>
+              <div className="grid gap-1">
+                <p className="text-xs text-muted-foreground">{t["forms.contact.email"]}</p>
+                <p className="text-sm font-medium break-all">{current.contactEmail || "—"}</p>
+              </div>
+              <div className="grid gap-1">
+                <p className="text-xs text-muted-foreground">{t["pages.phone"]}</p>
+                <p className="text-sm font-medium">{current.contactPhone || "—"}</p>
+              </div>
+              <div className="grid gap-1">
+                <p className="text-xs text-muted-foreground">{t["pages.vatFiling"]}</p>
+                <p className="text-sm font-medium">
+                  {current.vatFilingFrequency === "monthly"
+                    ? t["pages.monthly"]
+                    : t["pages.quarterly"]}
+                </p>
+              </div>
+            </CardContent>
+          </Card>
+
+          {/* Assigned Staff */}
+          <Card>
+            <CardHeader className="pb-3 flex flex-row items-center justify-between">
+              <CardTitle className="text-base">
+                <T k="pages.assignedNraStaff" />
+              </CardTitle>
+              {canManageStaff && (
+                <Button size="sm" variant="outline" onClick={() => setAssignOpen(true)}>
+                  <UserPlus className="w-4 h-4 me-1.5" />
+                  <T k="pages.assignStaff" />
+                </Button>
+              )}
+            </CardHeader>
+            <CardContent>
+              {stats.assignedStaff.length === 0 ? (
+                <div className="text-center py-6 text-muted-foreground">
+                  <Users className="w-8 h-8 mx-auto mb-2 opacity-40" />
+                  <p className="text-sm">
+                    <T k="pages.noStaffAssignedToThisClientYet" />
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {stats.assignedStaff.map((staff) => (
+                    <div
+                      key={staff.id}
+                      className="flex items-center justify-between p-3 rounded-lg border"
+                    >
+                      <div className="flex items-center gap-3">
+                        <div className="w-8 h-8 rounded-full bg-primary/10 flex items-center justify-center text-sm font-semibold text-primary">
+                          {staff.name.charAt(0).toUpperCase()}
+                        </div>
+                        <div>
+                          <p className="text-sm font-medium">{staff.name}</p>
+                          <p className="text-xs text-muted-foreground">{staff.email}</p>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <Badge variant="outline">
+                          {t[`firm.assignmentRole.${staff.role}`] ?? statusLabel(t, staff.role)}
+                        </Badge>
+                        {canManageStaff && (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            aria-label={formatMessage(t["firm.unassignStaff"], {
+                              name: staff.name,
+                            })}
+                            className="text-muted-foreground hover:text-destructive"
+                            onClick={() =>
+                              assignMutation.mutate({ staffUserId: staff.id, action: "unassign" })
+                            }
+                            disabled={assignMutation.isPending}
+                          >
+                            <UserMinus className="w-4 h-4" aria-hidden />
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+
+          {/* Recent Activity */}
+          {summary.recentInvoices.length > 0 && (
+            <Card>
+              <CardHeader className="pb-3">
+                <CardTitle className="text-base">
+                  <T k="pages.recentInvoices" />
+                </CardTitle>
+              </CardHeader>
+              <CardContent>
+                <div className="space-y-1">
+                  {summary.recentInvoices.slice(0, 5).map((inv: any) => (
+                    <div
+                      key={inv.id}
+                      className="flex items-center justify-between py-2 border-b last:border-0"
+                    >
+                      <div className="flex items-center gap-3">
+                        <FileText className="w-4 h-4 text-muted-foreground" />
+                        <div>
+                          <p className="text-sm font-medium">{inv.number}</p>
+                          <p className="text-xs text-muted-foreground">{inv.customerName}</p>
+                        </div>
+                      </div>
+                      <div className="text-end">
+                        <p className="text-sm font-medium">{formatAed(inv.total)}</p>
+                        <Badge
+                          variant={inv.status === "paid" ? "outline" : "secondary"}
+                          className="text-xs"
+                        >
+                          {statusLabel(t, inv.status)}
+                        </Badge>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </CardContent>
+            </Card>
+          )}
+        </TabsContent>
+        <TabsContent value="details" className="mt-6 space-y-6" data-testid="client-tab-details">
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
             {/* Company Info */}
             <Card className="md:col-span-2">
@@ -511,7 +705,7 @@ export default function ClientProfile() {
                   <T k="pages.companyInformation" />
                 </CardTitle>
               </CardHeader>
-              <CardContent className="grid grid-cols-2 gap-4">
+              <CardContent className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <EditableField label={t["pages.companyName"]} {...field("name")} />
                 <EditableField label={t["clientProfile.trnVatNumber"]} {...field("trnVatNumber")} />
                 <EditableField label={t["pages.legalStructure"]} {...field("legalStructure")} />
@@ -527,7 +721,7 @@ export default function ClientProfile() {
                     company.emirate ? emirateLabel(t, current.emirate ?? company.emirate) : null
                   }
                 />
-                <div className="col-span-2">
+                <div className="sm:col-span-2">
                   <EditableField
                     label={t["pages.businessAddress"]}
                     {...field("businessAddress")}
@@ -660,109 +854,6 @@ export default function ClientProfile() {
               </Card>
             </div>
           </div>
-
-          {/* Assigned Staff */}
-          <Card>
-            <CardHeader className="pb-3 flex flex-row items-center justify-between">
-              <CardTitle className="text-base">
-                <T k="pages.assignedNraStaff" />
-              </CardTitle>
-              {canManageStaff && (
-                <Button size="sm" variant="outline" onClick={() => setAssignOpen(true)}>
-                  <UserPlus className="w-4 h-4 me-1.5" />
-                  <T k="pages.assignStaff" />
-                </Button>
-              )}
-            </CardHeader>
-            <CardContent>
-              {stats.assignedStaff.length === 0 ? (
-                <div className="text-center py-6 text-muted-foreground">
-                  <Users className="w-8 h-8 mx-auto mb-2 opacity-40" />
-                  <p className="text-sm">
-                    <T k="pages.noStaffAssignedToThisClientYet" />
-                  </p>
-                </div>
-              ) : (
-                <div className="space-y-2">
-                  {stats.assignedStaff.map((staff) => (
-                    <div
-                      key={staff.id}
-                      className="flex items-center justify-between p-3 rounded-lg border"
-                    >
-                      <div className="flex items-center gap-3">
-                        <div className="w-8 h-8 rounded-full bg-primary/10 flex items-center justify-center text-sm font-semibold text-primary">
-                          {staff.name.charAt(0).toUpperCase()}
-                        </div>
-                        <div>
-                          <p className="text-sm font-medium">{staff.name}</p>
-                          <p className="text-xs text-muted-foreground">{staff.email}</p>
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <Badge variant="outline">
-                          {t[`firm.assignmentRole.${staff.role}`] ?? statusLabel(t, staff.role)}
-                        </Badge>
-                        {canManageStaff && (
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            aria-label={formatMessage(t["firm.unassignStaff"], {
-                              name: staff.name,
-                            })}
-                            className="text-muted-foreground hover:text-destructive"
-                            onClick={() =>
-                              assignMutation.mutate({ staffUserId: staff.id, action: "unassign" })
-                            }
-                            disabled={assignMutation.isPending}
-                          >
-                            <UserMinus className="w-4 h-4" aria-hidden />
-                          </Button>
-                        )}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </CardContent>
-          </Card>
-
-          {/* Recent Activity */}
-          {summary.recentInvoices.length > 0 && (
-            <Card>
-              <CardHeader className="pb-3">
-                <CardTitle className="text-base">
-                  <T k="pages.recentInvoices" />
-                </CardTitle>
-              </CardHeader>
-              <CardContent>
-                <div className="space-y-1">
-                  {summary.recentInvoices.slice(0, 5).map((inv: any) => (
-                    <div
-                      key={inv.id}
-                      className="flex items-center justify-between py-2 border-b last:border-0"
-                    >
-                      <div className="flex items-center gap-3">
-                        <FileText className="w-4 h-4 text-muted-foreground" />
-                        <div>
-                          <p className="text-sm font-medium">{inv.number}</p>
-                          <p className="text-xs text-muted-foreground">{inv.customerName}</p>
-                        </div>
-                      </div>
-                      <div className="text-end">
-                        <p className="text-sm font-medium">{formatAed(inv.total)}</p>
-                        <Badge
-                          variant={inv.status === "paid" ? "outline" : "secondary"}
-                          className="text-xs"
-                        >
-                          {statusLabel(t, inv.status)}
-                        </Badge>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </CardContent>
-            </Card>
-          )}
         </TabsContent>
         <TabsContent value="documents" className="mt-6">
           {tab === "documents" && companyId ? <ClientDocumentsTab companyId={companyId} /> : null}

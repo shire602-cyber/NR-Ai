@@ -827,6 +827,8 @@ type SubmissionDispatch = {
   providerAttempted: boolean;
   /** The claim followed an attempt that may have reached the provider (set by the worker). */
   claimAmbiguous?: boolean;
+  /** The id came from a 409 body and was verified at dispatch; persist re-checks duplicates. */
+  adoptedFromConflict?: boolean;
 };
 
 function blockedSubmission(claim: SubmissionClaim, errorCode: string): SubmissionDispatch {
@@ -950,15 +952,18 @@ async function dispatchQueuedSubmission(
     ) {
       return { providerAttempted: false, result: needsLink() } satisfies SubmissionDispatch;
     }
+    const sent = await sendQueuedSubmission(
+      tx,
+      claim,
+      provider,
+      context,
+      now,
+      metadata.documentCurrencyLines
+    );
     return {
       providerAttempted: true,
-      result: await sendQueuedSubmission(
-        claim,
-        provider,
-        context,
-        now,
-        metadata.documentCurrencyLines
-      ),
+      result: sent.result,
+      adoptedFromConflict: sent.adoptedFromConflict,
     } satisfies SubmissionDispatch;
   });
 }
@@ -998,12 +1003,13 @@ async function stopQueuedSubmission(
 }
 
 async function sendQueuedSubmission(
+  tx: EInvoiceDb,
   claim: SubmissionClaim,
   provider: EInvoiceProvider,
   context: EInvoiceProviderContext | undefined,
   now: Date,
   documentCurrencyLines: EInvoiceSubmission["documentCurrencyLines"]
-): Promise<EInvoiceProviderResult> {
+): Promise<{ result: EInvoiceProviderResult; adoptedFromConflict: boolean }> {
   const { invoice, built } = claim;
   const submission: EInvoiceSubmission = {
     invoiceId: invoice.id,
@@ -1020,6 +1026,7 @@ async function sendQueuedSubmission(
   // handling as A-Cube; only the mock provider keeps its own simple retry.
   const tracksAmbiguity = providerRequiresLegalEntity(provider) || provider.name !== "mock";
   let result = await provider.submit(submission).catch(transportFailure);
+  let adoptedFromConflict = false;
   if (
     result.errorCode === "PROVIDER_CONFLICT" &&
     result.providerMessageId &&
@@ -1029,18 +1036,51 @@ async function sendQueuedSubmission(
     // The id in a 409 body is only the provider talking: adopt it only if one read-only lookup
     // proves it names a live document; otherwise hold the document for the operator.
     const proven = provider.verifyDocument
-      ? await provider.verifyDocument(result.providerMessageId).catch(() => null)
+      ? await provider
+          .verifyDocument(result.providerMessageId, {
+            invoiceNumber: claim.invoiceNumber,
+            uuid: built.uuid,
+          })
+          .catch(() => null)
       : null;
-    if (!proven || proven.providerMessageId !== result.providerMessageId) {
+    // T-790: the same duplicate check as an operator link (across companies for deployment-wide
+    // credentials); a document another invoice already holds falls back to needs_link.
+    if (
+      !proven ||
+      proven.providerMessageId !== result.providerMessageId ||
+      (await providerDocumentAlreadyAdopted(tx, provider, invoice, result.providerMessageId))
+    ) {
       result = { ...result, providerMessageId: "" };
+    } else {
+      adoptedFromConflict = true;
     }
   }
-  return interpretSubmitResult(result, {
-    claimAmbiguous: claim.ambiguous,
-    tracksAmbiguity,
-    attempt: claim.attempt,
-    now,
-  });
+  return {
+    result: interpretSubmitResult(result, {
+      claimAmbiguous: claim.ambiguous,
+      tracksAmbiguity,
+      attempt: claim.attempt,
+      now,
+    }),
+    adoptedFromConflict,
+  };
+}
+
+/** One lock key per provider document, shared by the operator link and the 409 auto-adopt. */
+async function lockProviderDocument(
+  tx: Pick<typeof db, "execute">,
+  provider: EInvoiceProvider,
+  companyId: string,
+  providerMessageId: string
+) {
+  // Deployment-wide credentials (no submission scope): the lock must not be per company.
+  const key = JSON.stringify([
+    provider.getSubmissionScope ? companyId : null,
+    provider.name,
+    provider.environment,
+    providerMessageId,
+  ]);
+  await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))`);
 }
 
 /**
@@ -1150,6 +1190,8 @@ async function persistSubmissionOutcome(args: {
         submission: {
           ...metadata,
           mayHaveLanded,
+          // T-790: a stored provider id ends any run of not-found polls.
+          notFoundPolls: r.providerMessageId ? 0 : metadata.notFoundPolls,
           providerAttempted:
             dispatch.providerAttempted || submissionTriedProvider(current) || result.handedOver,
           reportingRequired: required,
@@ -1221,17 +1263,27 @@ async function processQueuedSubmission(
   if (!dispatched) return null;
   const dispatch: SubmissionDispatch = { ...dispatched, claimAmbiguous: claim.ambiguous };
   const { companyId, id } = claim.invoice;
+  const adoptedId = dispatch.adoptedFromConflict ? dispatch.result.providerMessageId : "";
   return db.transaction(async (tx) => {
+    // Lock order matches adoptRecoveredEInvoice: the provider-document lock comes first.
+    if (adoptedId) await lockProviderDocument(tx, provider, companyId, adoptedId);
     const invoice = await lockEInvoiceInvoice(companyId, id, tx);
     const current = await getEInvoiceDocument(companyId, id, tx, "update");
     if (!invoice || invoice.einvoiceProviderMessageId || !holdsSubmissionClaim(current, claim))
       return null;
+    let outcome = dispatch;
+    if (adoptedId) {
+      // T-790: the id was proven at dispatch, but another invoice may have taken it since.
+      if (await providerDocumentAlreadyAdopted(tx, provider, invoice, adoptedId)) {
+        outcome = { ...dispatch, result: needsLink(), adoptedFromConflict: false };
+      }
+    }
     return persistSubmissionOutcome({
       invoice,
       current,
       built: claim.built,
       provider,
-      dispatch,
+      dispatch: outcome,
       source: "job",
       now,
       tx,
@@ -1281,6 +1333,37 @@ export function providerDocumentMissingId(
     : null;
 }
 
+/**
+ * T-790: has another invoice already adopted this provider document id? Providers with a
+ * submission scope (A-Cube) keep per-company credentials, so ids only collide inside a company.
+ * HTTP adapter credentials are deployment-wide: every company posts to the same ASP account, so
+ * an id may be held by ANY company and the check spans all of them. It only answers yes or no,
+ * never which company or invoice (tenant A must not learn about tenant B's document).
+ */
+async function providerDocumentAlreadyAdopted(
+  tx: Pick<typeof db, "select">,
+  provider: EInvoiceProvider,
+  invoice: Pick<Invoice, "id" | "companyId">,
+  providerMessageId: string
+): Promise<boolean> {
+  const [duplicate] = await tx
+    .select({ id: einvoiceDocuments.id })
+    .from(einvoiceDocuments)
+    .where(
+      and(
+        ...(provider.getSubmissionScope
+          ? [eq(einvoiceDocuments.companyId, invoice.companyId)]
+          : []),
+        ne(einvoiceDocuments.invoiceId, invoice.id),
+        eq(einvoiceDocuments.provider, provider.name),
+        eq(einvoiceDocuments.providerMessageId, providerMessageId),
+        sql`${einvoiceDocuments.validation}->'submission'->>'environment' = ${provider.environment}`
+      )
+    )
+    .limit(1);
+  return !!duplicate;
+}
+
 /** Adopt a provider reference after a successful, document-specific read-only proof. */
 export async function adoptRecoveredEInvoice(args: {
   invoice: Invoice;
@@ -1303,13 +1386,7 @@ export async function adoptRecoveredEInvoice(args: {
   )
     return null;
   return db.transaction(async (tx) => {
-    const key = JSON.stringify([
-      originalInvoice.companyId,
-      provider.name,
-      provider.environment,
-      result.providerMessageId,
-    ]);
-    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))`);
+    await lockProviderDocument(tx, provider, originalInvoice.companyId, result.providerMessageId);
     const invoice = await lockEInvoiceInvoice(originalInvoice.companyId, originalInvoice.id, tx);
     if (!invoice) return null;
     if (args.actorId)
@@ -1333,20 +1410,8 @@ export async function adoptRecoveredEInvoice(args: {
       return null;
     const built = frozenEInvoice(invoice, current);
     if (!built) return null;
-    const [duplicate] = await tx
-      .select({ id: einvoiceDocuments.id })
-      .from(einvoiceDocuments)
-      .where(
-        and(
-          eq(einvoiceDocuments.companyId, invoice.companyId),
-          ne(einvoiceDocuments.invoiceId, invoice.id),
-          eq(einvoiceDocuments.provider, provider.name),
-          eq(einvoiceDocuments.providerMessageId, result.providerMessageId),
-          sql`${einvoiceDocuments.validation}->'submission'->>'environment' = ${provider.environment}`
-        )
-      )
-      .limit(1);
-    if (duplicate) return null;
+    if (await providerDocumentAlreadyAdopted(tx, provider, invoice, result.providerMessageId))
+      return null;
     if (args.actorId)
       await tx.insert(auditLogs).values({
         userId: args.actorId,
@@ -1530,13 +1595,17 @@ function resetNotFoundPolls<V extends { submission?: unknown }>(
   validation: V,
   current: EInvoiceDocument | undefined
 ): V {
-  if (!documentSubmissionMetadata(current)?.notFoundPolls) return validation;
+  const held = documentSubmissionMetadata(current);
+  // T-790: a successful poll of a document that holds a provider id also settles "may have landed".
+  const settle = !!current?.providerMessageId && held?.mayHaveLanded === true;
+  if (!held?.notFoundPolls && !settle) return validation;
   const submission = validation.submission;
   return {
     ...validation,
     submission: {
       ...(submission && typeof submission === "object" ? submission : {}),
       notFoundPolls: 0,
+      ...(settle ? { mayHaveLanded: false } : {}),
     },
   };
 }
