@@ -536,5 +536,9 @@
   "journal.ledgerReversalFailed": "فشل عكس القيد",
   "journal.ledgerExportComplete": "تم التصدير",
   "journal.ledgerCsvDownloaded": "تم تحميل ملف CSV",
-  "journal.ledgerPdfDownloaded": "تم تحميل ملف PDF"
+  "journal.ledgerPdfDownloaded": "تم تحميل ملف PDF",
+  "journal.imbalanceDifference": "يختلف إجمالي المدين عن إجمالي الدائن بمقدار",
+  "journal.createdBy": "أنشئ بواسطة",
+  "journal.viewSourceDocument": "عرض المستند المصدر",
+  "journal.viewAuditTrail": "عرض سجل التدقيق"
 }

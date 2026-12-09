@@ -39,9 +39,10 @@ import { PageHeader } from "@/components/ui/page-header";
 import { LoadErrorState } from "@/components/ui/load-error-state";
 import { classifyLoadError } from "@/lib/loadError";
 import { SectionCard } from "@/components/ui/section-card";
-import { StatCard } from "@/components/ui/stat-card";
+import { Alert } from "@/components/ui/alert";
 import { Money, MoneyCell } from "@/components/ui/money";
 import { apiRequest, queryClient } from "@/lib/queryClient";
+import { evidenceSourceHref } from "@/lib/evidenceLinks";
 import { ArrowLeft, CheckCircle2, XCircle, Clock, FileText, RotateCcw, Ban } from "lucide-react";
 import { accountDisplayName } from "@/lib/account-name";
 
@@ -79,6 +80,8 @@ interface JournalEntry {
   entryKind: string;
   approvalStatus: string | null;
   createdBy?: string | null;
+  createdByName?: string | null;
+  createdByEmail?: string | null;
   reversedByEntryId: string | null;
   reversalOf: string | null;
   reversedByEntry: { id: string; entryNumber: string; date: string } | null;
@@ -335,6 +338,15 @@ export default function JournalEntryDetail() {
   const isBalanced = totalDebitFils === totalCreditFils;
   const canReverse = entry.lifecycleStatus === "posted" && entry.entryKind !== "reversal";
   const canApprove = entry.status === "draft" && entry.approvalStatus === "pending";
+  const createdByDisplay =
+    entry.createdByName ||
+    entry.createdByEmail ||
+    (entry.createdBy && !UUID_RE.test(entry.createdBy) ? entry.createdBy : null);
+  const hasSourceDocument = Boolean(entry.source && entry.source !== "manual" && entry.sourceId);
+  const sourceProofHref =
+    entry.source && entry.source !== "manual" && entry.sourceId
+      ? evidenceSourceHref(entry.source, entry.sourceId)
+      : evidenceSourceHref("journal_entry", entry.id, "evidence-audit-trail");
 
   return (
     <div className="space-y-6">
@@ -455,43 +467,16 @@ export default function JournalEntryDetail() {
         }
       />
 
-      <div className="mobile-keep-cols grid grid-cols-2 gap-4 sm:grid-cols-3">
-        <StatCard
-          label={t["pageLabels.totalDebits"]}
-          value={<Money amount={totalDebit} />}
-          testId="text-total-debits"
-        />
-        <StatCard
-          label={t["pageLabels.totalCredits"]}
-          value={<Money amount={totalCredit} />}
-          testId="text-total-credits"
-        />
-        <StatCard
-          label={t["portal.balance"]}
-          testId="text-balance"
-          value={
-            isBalanced ? (
-              <span className="inline-flex items-center gap-2 text-success">
-                <CheckCircle2 className="h-6 w-6" aria-hidden />
-                {t.balanced}
-              </span>
-            ) : (
-              <Money
-                amount={Math.abs(totalDebitFils - totalCreditFils) / 100}
-                className="text-danger"
-              />
-            )
-          }
-          hint={isBalanced ? t["screens.debitsEqualCredits"] : t["screens.notBalanced"]}
-        />
-      </div>
-
-      {entry.memo && (
-        <SectionCard title={t["screens.memo"]}>
-          <p dir="auto" className="text-sm text-muted-foreground" data-testid="text-memo">
-            {localizeJournalMemo(t, entry.memo, locale, entry)}
-          </p>
-        </SectionCard>
+      {!isBalanced && (
+        <Alert tone="danger" title={t["screens.notBalanced"]} data-testid="alert-unbalanced-entry">
+          <span className="inline-flex flex-wrap items-center gap-1.5">
+            <span>{t["journal.imbalanceDifference"]}</span>
+            <Money
+              amount={Math.abs(totalDebitFils - totalCreditFils) / 100}
+              className="font-semibold"
+            />
+          </span>
+        </Alert>
       )}
 
       <SectionCard
@@ -499,6 +484,18 @@ export default function JournalEntryDetail() {
         description={t["pageLabels.doubleEntryTransactionDetails"]}
         flush
       >
+        {entry.memo && (
+          <div className="border-b border-border px-card pb-4 text-sm">
+            <span className="me-1.5 font-medium text-foreground">{t["screens.memo"]}:</span>
+            <span
+              dir="auto"
+              className="text-muted-foreground [unicode-bidi:isolate]"
+              data-testid="text-memo"
+            >
+              {localizeJournalMemo(t, entry.memo, locale, entry)}
+            </span>
+          </div>
+        )}
         <Table className="mobile-fit">
           <TableHeader>
             <TableRow>
@@ -615,40 +612,52 @@ export default function JournalEntryDetail() {
         </Card>
       )}
 
-      <SectionCard title={t["pageLabels.entryDetails"]}>
-        <dl className="grid grid-cols-1 gap-x-6 gap-y-3 text-sm md:grid-cols-2">
-          <div className="min-w-0">
-            {/* Fable B11: the entry number is the identifier; the row UUID is never shown. */}
-            <dt className="text-caption text-muted-foreground">{t["accountLedger.entryNumber"]}</dt>
-            <dd
-              dir="ltr"
-              className="truncate tabular-nums [unicode-bidi:isolate]"
-              data-testid="text-entry-id"
-            >
-              {entry.entryNumber}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-caption text-muted-foreground">{t["screens.created"]}</dt>
-            <dd data-testid="text-created-at">{formatDate(entry.createdAt, locale)}</dd>
-          </div>
-          {entry.source && (
-            <div>
-              <dt className="text-caption text-muted-foreground">{t["journal.source"]}</dt>
-              <dd>{getSourceBadge(entry.source)}</dd>
-            </div>
-          )}
-          {/* G8: internal ids are not shown; the proof link opens the source document. */}
-          {entry.sourceId && !UUID_RE.test(entry.sourceId) && (
-            <div className="min-w-0">
-              <dt className="text-caption text-muted-foreground">{t["screens.sourceId"]}</dt>
-              <dd dir="ltr" className="truncate tabular-nums [unicode-bidi:isolate]">
+      <div
+        className="flex flex-wrap items-center gap-x-3 gap-y-1 text-caption text-muted-foreground"
+        data-testid="journal-entry-metadata"
+      >
+        <span>
+          {t["screens.created"]}:{" "}
+          <span className="text-foreground" data-testid="text-created-at">
+            {formatDate(entry.createdAt, locale)}
+          </span>
+        </span>
+        {createdByDisplay && (
+          <>
+            <span aria-hidden>·</span>
+            <span>
+              {t["journal.createdBy"]}:{" "}
+              <span
+                dir="auto"
+                className="text-foreground [unicode-bidi:isolate]"
+                data-testid="text-created-by"
+              >
+                {createdByDisplay}
+              </span>
+            </span>
+          </>
+        )}
+        {/* G8: internal ids are not shown; the proof link opens the source document. */}
+        {entry.sourceId && !UUID_RE.test(entry.sourceId) && (
+          <>
+            <span aria-hidden>·</span>
+            <span>
+              {t["screens.sourceId"]}:{" "}
+              <span dir="ltr" className="tabular-nums text-foreground [unicode-bidi:isolate]">
                 {entry.sourceId}
-              </dd>
-            </div>
-          )}
-        </dl>
-      </SectionCard>
+              </span>
+            </span>
+          </>
+        )}
+        <span aria-hidden>·</span>
+        <Link
+          href={sourceProofHref}
+          className="font-medium text-primary underline-offset-4 hover:underline max-md:inline-flex max-md:min-h-11 max-md:items-center"
+          data-testid="link-source-document"
+        >
+          {hasSourceDocument ? t["journal.viewSourceDocument"] : t["journal.viewAuditTrail"]}
+        </Link>
+      </div>
     </div>
   );
 }
