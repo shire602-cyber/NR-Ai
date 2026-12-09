@@ -200,4 +200,26 @@ describe("NeedsYouStrip e-invoicing readiness chip", () => {
     expect(tid("needs-you-clear")).toBeNull();
     expect(tid("needs-you-loading")).toBeNull();
   });
+
+  it("shows the partial-failure button when the e-invoicing chip is the only chip and bank fails", async () => {
+    const { NeedsYouStrip } = await import("../../client/src/pages/dashboard/NeedsYouStrip");
+    await mount(NeedsYouStrip as never, strip, (p) => {
+      if (p.includes("/einvoicing/readiness")) return ok(incompleteReadiness);
+      if (p.includes("bank-statements")) return "fail";
+      return otherRead(p);
+    });
+    expect(tid("needs-you-einvoice-readiness")).not.toBeNull();
+    expect(tid("needs-you-partial")).not.toBeNull();
+    expect(tid("needs-you-clear")).toBeNull();
+  });
+
+  it("renders nothing when invoices is undefined and readiness has nothing to say", async () => {
+    const { NeedsYouStrip } = await import("../../client/src/pages/dashboard/NeedsYouStrip");
+    await mount(
+      NeedsYouStrip as never,
+      { companyId: "c1", invoices: undefined, compliance: null },
+      (p) => (p.includes("/einvoicing/readiness") ? ok(completeReadiness) : otherRead(p))
+    );
+    expect(tid("dashboard-needs-you")).toBeNull();
+  });
 });

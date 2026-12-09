@@ -100,6 +100,7 @@ export function NeedsYouStrip({
   };
   if (!companyId) return null;
   if (invoices === undefined) {
+    if (readiness.attention === null && !readiness.failed) return null;
     return (
       <nav
         ref={stripRef}
@@ -220,7 +221,7 @@ export function NeedsYouStrip({
       {(attentionShown || readiness.failed) && (
         <EInvoiceAttentionChip companyId={companyId} className="shrink-0" />
       )}
-      {chips.length > 0 && failedRead && (
+      {total > 0 && failedRead && (
         <button
           type="button"
           onClick={retryFailed}
