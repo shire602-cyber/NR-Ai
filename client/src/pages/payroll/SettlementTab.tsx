@@ -50,7 +50,7 @@ import {
 } from "@/components/ui/dialog";
 import { StatusBadge } from "./StatusBadge";
 import { ReasonDialog } from "@/components/ReasonDialog";
-import { accountDisplayName } from "@/lib/account-name";
+import { AccountingEntryInfo, AccountOptionLabel } from "./AccountingEntryInfo";
 
 interface Preview {
   employeeName: string;
@@ -114,8 +114,9 @@ export function SettlementTab({ companyId }: { companyId: string }) {
   // E3 (J3-r3): a header account (1020 Bank Accounts, the parent of 1021) cannot be posted to.
   const parentIds = new Set(accounts.map((a) => a.parentId).filter(Boolean));
   const cashAccounts = accounts.filter((a) => isCashOrBankAccount(a) && !parentIds.has(a.id));
-  const accountLabel = (a: (typeof accounts)[number]) =>
-    `${a.code} · ${accountDisplayName(a, locale)}`;
+  const accountLabel = (a: (typeof accounts)[number]) => (
+    <AccountOptionLabel account={a} locale={locale} />
+  );
   const [createOpen, setCreateOpen] = useState(false);
   const [payNowAccount, setPayNowAccount] = useState("");
   const [paying, setPaying] = useState<SettlementRow | null>(null);
@@ -578,17 +579,29 @@ export function SettlementTab({ companyId }: { companyId: string }) {
       />
 
       <Dialog open={!!paying} onOpenChange={(o) => !o && setPaying(null)}>
-        <DialogContent size="sm">
+        <DialogContent
+          size="sm"
+          onOpenAutoFocus={(e) => {
+            e.preventDefault();
+            document.getElementById("settle-pay-account")?.focus();
+          }}
+        >
           <DialogHeader>
             <DialogTitle>{tx("hr.recordPayment")}</DialogTitle>
-            <DialogDescription>
-              {paying
-                ? tx("hr.settlementPayHint", {
-                    name: paying.employee_name,
-                    amount: fmt(paying.net_amount),
-                  })
-                : null}
-            </DialogDescription>
+            <div className="flex items-start gap-1.5">
+              <DialogDescription>
+                {paying
+                  ? tx("hr.settlementPayHint", {
+                      name: paying.employee_name,
+                      amount: fmt(paying.net_amount),
+                    })
+                  : null}
+              </DialogDescription>
+              <AccountingEntryInfo
+                label={tx("hr.accountingEntry")}
+                text={tx("hr.settlementPayEntry")}
+              />
+            </div>
           </DialogHeader>
           <div className="space-y-3">
             <div className="space-y-1">
