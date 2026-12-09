@@ -257,6 +257,11 @@ describe("T-471b FAF fixed-asset counterparty TRN snapshot", () => {
       n: "Other Co",
       t: null,
     });
+    expect(await run("Mix 4", { supplierName: "Other Co", supplierTrn: TYPED_TRN })).toEqual({
+      v: null,
+      n: "Other Co",
+      t: TYPED_TRN,
+    });
     expect(await run("Mix 3", { supplierName: "Supplier A", supplierTrn: TYPED_TRN })).toEqual({
       v: vendorA,
       n: "Supplier A",

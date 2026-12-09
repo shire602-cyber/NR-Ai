@@ -60,8 +60,8 @@ Each section is delimited by marker lines:
   reports the reversal with the same supplier and negative amounts. A contact or vendor from
   another tenant is a 404; an invalid TRN is a 400. `/capitalize` keeps one supplier per
   snapshot: a different `vendorId` replaces all three columns from that vendor (typed values still
-  win); a typed `supplierName` that differs from the stored one, with no vendor and no TRN, clears
-  the vendor id and TRN; otherwise each column falls back to what create captured. Credit disposals are
+  win); a typed `supplierName` that differs from the stored one, with no vendor, clears
+  the vendor id (the TRN is the typed one or none); otherwise each column falls back to what create captured. Credit disposals are
   reported from their invoice (its customer TRN), so a `buyerTrn` with `onCredit` is a 400
   (`BUYER_TRN_NOT_ALLOWED_ON_CREDIT`); `buyer_name` falls back to the contact's name; bill-opened assets have no acquisition row. There is no backfill:
   rows recorded before migration 0180 stay blank.

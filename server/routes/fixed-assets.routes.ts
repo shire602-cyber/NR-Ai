@@ -895,20 +895,14 @@ export function registerFixedAssetRoutes(app: Express) {
         // T-471b: snapshot the supplier (404 for another tenant's vendor) before capitalising.
         if (body.vendorId || body.supplierName || body.supplierTrn) {
           const supplier = await resolveSupplierSnapshot(tx, companyId, body);
-          const storedRes = await tx.execute(
+          const storedRows = await q<{ v: string | null; n: string | null; t: string | null }>(
+            tx,
             sql`SELECT supplier_vendor_id AS v, supplier_name AS n, supplier_trn AS t
                   FROM fixed_assets
                  WHERE id = ${req.params.id} AND company_id = ${companyId}
                    AND capitalization_entry_id IS NULL
                  FOR UPDATE`
           );
-          const storedRows = (
-            Array.isArray(storedRes) ? storedRes : (storedRes as { rows: unknown[] }).rows
-          ) as {
-            v: string | null;
-            n: string | null;
-            t: string | null;
-          }[];
           const stored = storedRows[0];
           // One supplier per snapshot: columns are never mixed across suppliers.
           const merged = mergeSupplierSnapshot(

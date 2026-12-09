@@ -77,8 +77,8 @@ const sameText = (a: string | null | undefined, b: string | null | undefined): b
  * T-471b: what `/capitalize` stores when the asset already holds a supplier snapshot from create.
  * A snapshot always describes one supplier, so name, id and TRN are never mixed across suppliers:
  * - a vendorId that differs from the stored one (or none stored) replaces all three columns;
- * - a typed name that differs from the stored one, with no vendorId and no typed TRN, is a
- *   different supplier: vendor id and TRN are cleared;
+ * - a typed name that differs from the stored one, with no vendorId, is a different
+ *   supplier: the vendor id is cleared and the TRN is the typed one (or none);
  * - otherwise (same vendor, same name, or only a TRN) each column falls back to the stored value.
  */
 export function mergeSupplierSnapshot(
@@ -90,10 +90,13 @@ export function mergeSupplierSnapshot(
   if (
     !input.vendorId &&
     blankToNull(input.supplierName) &&
-    !blankToNull(input.supplierTrn) &&
     !sameText(input.supplierName, stored.supplierName)
   ) {
-    return { supplierVendorId: null, supplierName: resolved.supplierName, supplierTrn: null };
+    return {
+      supplierVendorId: null,
+      supplierName: resolved.supplierName,
+      supplierTrn: resolved.supplierTrn,
+    };
   }
   return {
     supplierVendorId: resolved.supplierVendorId ?? stored.supplierVendorId,
