@@ -40,6 +40,7 @@ export function PlanPrice({
   inverse,
   cycle = "monthly",
   from,
+  compact,
 }: {
   amount: number;
   /** Managed: the figure is a starting price ("From"). */
@@ -48,6 +49,7 @@ export function PlanPrice({
   inverse?: boolean;
   /** "yearly" labels the figure "per year" (the plan's explicit yearly price). */
   cycle?: BillingCycle;
+  compact?: boolean;
 }) {
   const { t, locale } = useTranslation();
   const parts = formatMoneyParts(amount, "AED", locale, { fractionDigits: 0 });
@@ -75,7 +77,11 @@ export function PlanPrice({
       ) : null}
       {parts.currencyPosition === "start" && code}
       <strong
-        className="money text-[2.75rem] font-semibold leading-[3rem] tracking-[-0.03em]"
+        className={cn(
+          "money font-semibold tracking-[-0.03em]",
+          compact ? "text-[1.75rem] leading-[2.25rem]" : "text-[2.75rem] leading-[3rem]",
+          !inverse && "text-card-foreground"
+        )}
         dir="ltr"
       >
         {parts.amount}
@@ -100,7 +106,7 @@ export interface PlanCardProps {
   action?: ReactNode;
   /** Hide the bullets (the landing strip shows the header only). */
   compact?: boolean;
-  headingLevel?: "h2" | "h3";
+  headingLevel?: "h2" | "h3" | "h4";
   showFeaturedCaption?: boolean;
   className?: string;
 }
@@ -167,7 +173,8 @@ function PlanCardView({
   return (
     <article
       className={cn(
-        "plan-card flex h-full flex-col rounded-2xl p-6",
+        "plan-card flex h-full flex-col rounded-2xl",
+        compact ? "p-5" : "p-6",
         featured
           ? "bg-surface-inverse text-surface-inverse-foreground dark:bg-neutral-800 dark:ring-1 dark:ring-brand-500"
           : "border border-border bg-card text-card-foreground",
@@ -200,10 +207,15 @@ function PlanCardView({
       {price === null ? (
         // Practice: an assisted sale. No figure is published, so none is shown or invented.
         <p
-          className="mk-tier__price mt-4 text-[1.75rem] font-semibold leading-[3rem]"
+          className={cn(
+            "mk-tier__price font-semibold",
+            compact ? "mt-3 text-[1.25rem] leading-[2.25rem]" : "mt-4 text-[1.75rem] leading-[3rem]"
+          )}
           data-testid={`price-quote-${plan.id}`}
         >
-          {t["marketing.pricingCustomQuote"]}
+          <span className={cn(!featured && "text-card-foreground")}>
+            {t["marketing.pricingCustomQuote"]}
+          </span>
         </p>
       ) : (
         <PlanPrice
@@ -211,7 +223,8 @@ function PlanCardView({
           inverse={featured}
           cycle={displayCycle(plan, cycle)}
           from={plan.priceFrom}
-          className="mt-4"
+          compact={compact}
+          className={compact ? "mt-3" : "mt-4"}
         />
       )}
       <p
@@ -244,7 +257,7 @@ function PlanCardView({
             ? t["marketing.pricingManagedNote"]
             : t["marketing.pricingQuoteNote"]}
       </p>
-      <div className="mt-5">{action ?? defaultAction}</div>
+      <div className={compact ? "mt-auto pt-4" : "mt-5"}>{action ?? defaultAction}</div>
       {compact ? null : (
         <>
           <hr
@@ -303,42 +316,54 @@ function PlanCardView({
  */
 export function EInvoicePackageCard(props: EInvoicePackageCardProps) {
   const loaded = usePricesLoaded();
-  return loaded ? <EInvoicePackageCardView {...props} /> : <PricesUnavailable />;
+  return loaded ? (
+    <EInvoicePackageCardView {...props} />
+  ) : (
+    <PricesUnavailable className={props.className} />
+  );
 }
 
 interface EInvoicePackageCardProps {
   action?: ReactNode;
   className?: string;
-  headingLevel?: "h2" | "h3";
+  compact?: boolean;
+  headingLevel?: "h2" | "h3" | "h4";
 }
 
 function EInvoicePackageCardView({
   action,
   className,
+  compact,
   headingLevel = "h3",
-}: {
-  action?: ReactNode;
-  className?: string;
-  headingLevel?: "h2" | "h3";
-}) {
+}: EInvoicePackageCardProps) {
   const { t } = useTranslation();
   const Heading = headingLevel;
   const name = t["marketing.prPlan_einvoice"];
   return (
     <article
       className={cn(
-        "plan-card flex h-full flex-col rounded-2xl border border-border bg-card p-6 text-card-foreground",
+        "plan-card flex h-full flex-col rounded-2xl border border-border bg-card text-card-foreground",
+        compact ? "p-5" : "p-6",
         className
       )}
       data-testid="card-plan-einvoice"
     >
       <Heading className="text-[0.9375rem] font-semibold leading-[1.375rem]">{name}</Heading>
-      <p className="mt-1 text-small text-muted-foreground">{t["marketing.prAudience_einvoice"]}</p>
-      <PlanPrice amount={EINVOICE_PACKAGE.yearlyPrice} cycle="yearly" className="mt-4" />
+      <p
+        className={cn("mt-1 text-small text-muted-foreground", compact && "line-clamp-2 min-h-10")}
+      >
+        {t["marketing.prAudience_einvoice"]}
+      </p>
+      <PlanPrice
+        amount={EINVOICE_PACKAGE.yearlyPrice}
+        cycle="yearly"
+        compact={compact}
+        className={compact ? "mt-3" : "mt-4"}
+      />
       <p className="mt-1 text-caption text-muted-foreground" data-testid="billed-einvoice">
         {t["marketing.pricingEinvoiceNote"]}
       </p>
-      <div className="mt-5">
+      <div className={compact ? "mt-auto pt-4" : "mt-5"}>
         {action ?? (
           <Button asChild variant="outline" className="h-10 w-full">
             <a href={planContactHref(name)} data-testid="button-plan-einvoice">
@@ -347,17 +372,19 @@ function EInvoicePackageCardView({
           </Button>
         )}
       </div>
-      <ul className="mt-5 space-y-2.5 text-small">
-        {EINVOICE_PACKAGE.bulletKeys.map((key) => (
-          <li key={key} className="flex items-start gap-2.5">
-            <Check
-              aria-hidden="true"
-              className="mt-0.5 h-4 w-4 flex-none text-brand-600 dark:text-brand-400"
-            />
-            <span>{t[key]}</span>
-          </li>
-        ))}
-      </ul>
+      {compact ? null : (
+        <ul className="mt-5 space-y-2.5 text-small">
+          {EINVOICE_PACKAGE.bulletKeys.map((key) => (
+            <li key={key} className="flex items-start gap-2.5">
+              <Check
+                aria-hidden="true"
+                className="mt-0.5 h-4 w-4 flex-none text-brand-600 dark:text-brand-400"
+              />
+              <span>{t[key]}</span>
+            </li>
+          ))}
+        </ul>
+      )}
     </article>
   );
 }

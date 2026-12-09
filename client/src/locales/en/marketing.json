@@ -780,5 +780,7 @@
   "marketing.prEinvoiceB5": "Works alongside your existing accounting software",
   "marketing.pricingEinvoiceNote": "Billed yearly, per company.",
   "marketing.pricingEinvoiceCta": "Get e-invoicing",
-  "marketing.prBilledYearly": "Billed yearly: {amount} a year"
+  "marketing.prBilledYearly": "Billed yearly: {amount} a year",
+  "marketing.hxPriceSecondaryTitle": "For accounting firms and add-ons",
+  "marketing.hxPriceCompareAllFeatures": "Compare all features"
 }

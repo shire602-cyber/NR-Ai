@@ -668,6 +668,9 @@ describe("the public pricing and signup offer", () => {
           },
           { timeout: 5_000 }
         );
+        await act(async () =>
+          container.querySelector<HTMLButtonElement>('[data-testid="toggle-plan-matrix"]')!.click()
+        );
         for (const id of planIds) {
           const price = planPrice(id, "monthly");
           const card = container.querySelector(`[data-testid="card-plan-${id}"] .mk-tier__price`);
