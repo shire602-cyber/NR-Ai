@@ -89,10 +89,10 @@ describe("T-2009 per-item expense-claim VAT recoverability", () => {
 
     const { buildFaf } = await import("../../server/services/faf-export.service");
     const faf = await buildFaf({ companyId: t.company.id, ...Q1 });
-    const claimRows = faf.purchases.filter((p) => p.transactionId === rows[0].sourceId);
-    expect(claimRows).toHaveLength(1);
-    expect(claimRows[0].vatValueFils).toBe(1000);
-    expect(claimRows[0].purchaseValueFils).toBe(20000);
+    // The FAF carries expense-claim VAT in its recoverable adjustments (not a purchase listing).
+    expect(faf.reconciliation.vat201RecoverableVatFils).toBe(1000);
+    expect(faf.reconciliation.adjustmentsRecoverableVatFils).toBe(1000);
+    expect(faf.reconciliation.purchaseVatDifferenceFils).toBe(0);
 
     // Reversing the claim claws back only the recoverable item.
     const rej = await t.as.post(`/api/expense-claims/${id}/reject-approved`, { reason: "Dup" });
