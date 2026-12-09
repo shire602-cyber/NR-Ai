@@ -709,7 +709,9 @@ async function einvoicingMilestoneSpecsAnyYear(companyId: string): Promise<Oblig
  * likewise never reopened by a snapshot that saw it open: the update is skipped and the locked
  * path keeps the stored 'completed'.
  */
-const UPSERT_OBLIGATION_SQL = `INSERT INTO compliance_calendar
+const DERIVED_TYPES_SQL = DERIVED_STATUS_TYPES.map((t) => `'${t}'`).join(", ");
+
+export const UPSERT_OBLIGATION_SQL = `INSERT INTO compliance_calendar
          (company_id, event_type, description, event_date, reminder_days, status, completed_at,
           source, obligation_key, obligation_type, title_ar, period_start, period_end,
           related_entity_id, legal_source)
@@ -748,8 +750,7 @@ const UPSERT_OBLIGATION_SQL = `INSERT INTO compliance_calendar
            compliance_calendar.status = 'dismissed' AND EXCLUDED.status = 'completed'))
          AND NOT (
            compliance_calendar.status = 'completed' AND EXCLUDED.status <> 'completed'
-           AND compliance_calendar.obligation_type NOT IN
-             ('vat_return', 'corporate_tax_return', 'ct_registration'))
+           AND EXCLUDED.obligation_type NOT IN (${DERIVED_TYPES_SQL}))
        RETURNING id`;
 
 /** Generate (upsert) the obligations of `year`; idempotent. */

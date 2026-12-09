@@ -197,3 +197,11 @@ describe("T-2017 forward lost update on a non-derived completed row", () => {
     expect((await row(t, UBO_KEY)).status).toBe("completed");
   });
 });
+
+describe("T-2017 derived types in the upsert SQL", () => {
+  it("lists every DERIVED_STATUS_TYPES value", async () => {
+    const { UPSERT_OBLIGATION_SQL, DERIVED_STATUS_TYPES } =
+      await import("../../server/services/compliance-obligations.service");
+    for (const type of DERIVED_STATUS_TYPES) expect(UPSERT_OBLIGATION_SQL).toContain(`'${type}'`);
+  });
+});
