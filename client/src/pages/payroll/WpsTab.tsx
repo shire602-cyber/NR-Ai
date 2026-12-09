@@ -3,10 +3,7 @@ import { errorHeading } from "@/lib/error-heading";
 import { useContext, useState } from "react";
 import { TrialReadOnlyContext } from "@/lib/trial-access";
 import { FileDrop } from "@/components/ui/file-drop";
-import { EmptyState } from "@/components/ui/empty-state";
-import { formatDate } from "@/lib/format-date";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { LoadErrorState } from "@/components/ui/load-error-state";
 import { FileSearch, Save, ShieldAlert } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -243,29 +240,12 @@ interface ValidationResult {
   edrs: unknown[];
 }
 
-interface ExpiryRow {
-  employeeName: string;
-  document: string;
-  expiryDate: string;
-  daysLeft: number;
-}
-
 export function WpsTab({ companyId }: { companyId: string }) {
   const readOnly = useContext(TrialReadOnlyContext);
   const { tx, locale } = useHr();
   const { toast } = useToast();
   const runsKey = [`/api/companies/${companyId}/payroll-runs`];
   const { data: runs = [] } = useQuery<PayrollRun[]>({ queryKey: runsKey });
-  const {
-    data: expiries = [],
-    isPending: expiriesPending,
-    isLoadingError: expiriesLoadFailed,
-    isRefetchError: expiriesRefreshFailed,
-    error: expiriesError,
-    refetch: refetchExpiries,
-  } = useQuery<ExpiryRow[]>({
-    queryKey: [`/api/companies/${companyId}/payroll/expiries`],
-  });
   const [validatorOpen, setValidatorOpen] = useState(false);
   const [content, setContent] = useState("");
   const [sifName, setSifName] = useState<string | null>(null);
@@ -416,42 +396,6 @@ export function WpsTab({ companyId }: { companyId: string }) {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-
-      <Card>
-        <CardHeader>
-          <CardTitle>{tx("hr.expiriesTitle")}</CardTitle>
-          <CardDescription>{tx("hr.expiriesHint")}</CardDescription>
-        </CardHeader>
-        <CardContent>
-          {expiriesRefreshFailed && (
-            <p role="alert" className="mb-3 text-sm text-muted-foreground">
-              {tx("hr.refreshFailed")}
-            </p>
-          )}
-          {expiriesPending ? (
-            <p role="status" className="text-muted-foreground">
-              {tx("hr.loading")}
-            </p>
-          ) : expiriesLoadFailed ? (
-            <LoadErrorState
-              error={expiriesError}
-              onRetry={() => void refetchExpiries()}
-              testId="payroll-load-error"
-            />
-          ) : expiries.length === 0 ? (
-            <EmptyState size="sm" title={tx("hr.noExpiries")} />
-          ) : (
-            <ul className="space-y-1 text-sm">
-              {expiries.map((x, i) => (
-                <li key={i}>
-                  {x.employeeName} · {tx(`hr.doc.${x.document}`)} ·{" "}
-                  {formatDate(x.expiryDate, locale)} · {tx("hr.daysLeft", { days: x.daysLeft })}
-                </li>
-              ))}
-            </ul>
-          )}
-        </CardContent>
-      </Card>
 
       <LegalSettingsCard companyId={companyId} />
     </div>

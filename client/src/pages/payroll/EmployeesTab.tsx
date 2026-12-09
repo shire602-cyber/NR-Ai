@@ -1,6 +1,7 @@
 import { uaeToday } from "@shared/uae-date";
 import { COUNTRIES, resolveCountryCode } from "@shared/countries";
 import { errorHeading } from "@/lib/error-heading";
+import { formatDate } from "@/lib/format-date";
 import { translateNow } from "@/lib/i18n";
 import { useContext, useMemo, useState } from "react";
 import { TrialReadOnlyContext } from "@/lib/trial-access";
@@ -219,6 +220,55 @@ function toForm(emp: Employee | null): FormState {
   }
   if (!emp) out.salaryCurrency = "AED";
   return out;
+}
+
+interface ExpiryRow {
+  employeeName: string;
+  document: string;
+  expiryDate: string;
+  daysLeft: number;
+}
+
+/**
+ * Expiring-documents banner (T-879): replaces the Payroll > WPS "Document expiries" card.
+ * Same endpoint, same permissions (the server gates it); renders nothing while loading, on a
+ * failed load, or when no document is expiring.
+ */
+export function ExpiringDocumentsBanner({ companyId }: { companyId: string }) {
+  const { tx, locale } = useHr();
+  const [expanded, setExpanded] = useState(false);
+  const { data: expiries = [] } = useQuery<ExpiryRow[]>({
+    queryKey: [`/api/companies/${companyId}/payroll/expiries`],
+  });
+  if (expiries.length === 0) return null;
+  return (
+    <div
+      role="status"
+      data-testid="expiring-documents-banner"
+      className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-100"
+    >
+      <button
+        type="button"
+        className="font-medium underline-offset-2 hover:underline"
+        aria-expanded={expanded}
+        onClick={() => setExpanded((v) => !v)}
+        data-testid="button-expiring-documents"
+      >
+        {tx("hr.expiringDocuments", { count: expiries.length })}
+      </button>
+      <span className="ms-2 text-xs opacity-80">{tx("hr.expiriesHint")}</span>
+      {expanded && (
+        <ul className="mt-2 space-y-1">
+          {expiries.map((x, i) => (
+            <li key={i}>
+              {x.employeeName} · {tx(`hr.doc.${x.document}`)} · {formatDate(x.expiryDate, locale)} ·{" "}
+              {tx("hr.daysLeft", { days: x.daysLeft })}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
 }
 
 export function EmployeesTab({ companyId }: { companyId: string }) {
@@ -614,6 +664,7 @@ export function EmployeesTab({ companyId }: { companyId: string }) {
         </Button>
       </CardHeader>
       <CardContent className="space-y-4">
+        <ExpiringDocumentsBanner companyId={companyId} />
         <Input
           placeholder={tx("hr.searchEmployees")}
           value={search}
