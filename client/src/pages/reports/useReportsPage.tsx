@@ -246,8 +246,6 @@ export function useReportsPage() {
   const {
     visibleReportPackAutomation,
     visibleAutomationCoverage,
-    visibleReportRoadmap,
-    visiblePlannedReportCount,
     visibleReportProductDepthAreas,
     visibleReportProductDepthSubgoalCount,
     visibleReportPackReadiness,
@@ -259,7 +257,6 @@ export function useReportsPage() {
     reportAutomationOperationsNeedingReview,
     reportHomeQuickReports,
     reportHomeSuites,
-    reportHomeSavedViews,
     reportHomeAutomationOperation,
     reportAccountantHandoffSummaries,
     reportDeliveryHandoffPreviewByPersona,
@@ -307,7 +304,6 @@ export function useReportsPage() {
     reportDeliverySubscriptionSummaries,
     reportHomeAutomationOperation,
     reportHomeQuickReports,
-    reportHomeSavedViews,
     reportHomeSuites,
     visibleAutomationCoverage,
     visibleAutomationQueue,
@@ -324,7 +320,6 @@ export function useReportsPage() {
     visibleReportPackReadiness,
     visibleReportPackTemplates,
     visibleReportProductDepthAreas,
-    visibleReportRoadmap,
     visibleReportSuiteSummaries,
     visibleWorkspaceSummaries,
   });
@@ -482,7 +477,6 @@ export function useReportsPage() {
     updateReportWorkflowSearch,
     vatLoading,
     vatSummary,
-    visiblePlannedReportCount,
     visibleReportProductDepthSubgoalCount,
     ...localizedCatalogModels,
   };
