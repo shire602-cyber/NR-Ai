@@ -1,4 +1,5 @@
 import { T } from "@/components/layout/T";
+import { RedirectTo } from "@/components/layout/RedirectTo";
 import type { CopyDescriptor } from "@shared/server-copy";
 import { LoadErrorState } from "@/components/ui/load-error-state";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -126,13 +127,18 @@ function normalizeSeverity(severity: RawAnomalySeverity | null | undefined): Ano
   return severity ? (severityAliases[severity] ?? "warning") : "warning";
 }
 
+/**
+ * `/anomaly-detection` consolidates into Assistant → Review (Checks). The route stays registered
+ * so bookmarks and deep links keep working and forward here.
+ */
 export default function AnomalyDetection() {
-  return <AnomalyChecks />;
+  return <RedirectTo to="/assistant?tab=review&filter=checks" />;
 }
 
 /**
- * The checks list as a component (spec 3.11): the /anomaly-detection page renders it with its
- * header; WP-E mounts it inside Assistant > Review with `embedded` (no page header).
+ * The checks list as a component (spec 3.11): WP-E mounts it inside Assistant > Review with
+ * `embedded` (no page header or summary cards); standalone callers render the header and
+ * clickable severity summary cards.
  */
 export function AnomalyChecks({ embedded = false }: { embedded?: boolean }) {
   const { t, locale } = useTranslation();
@@ -225,6 +231,10 @@ export function AnomalyChecks({ embedded = false }: { embedded?: boolean }) {
       (a) => severityFilter === "all" || normalizeSeverity(a.severity) === severityFilter
     ) || [];
   const hasAlerts = (result?.summary.total ?? 0) > 0;
+  const showSeverityCards = Boolean(result && hasAlerts && !embedded);
+  const showFilterDropdown = hasAlerts && !showSeverityCards;
+  const showClearFilter = hasAlerts && severityFilter !== "all";
+  const showToolbar = showFilterDropdown || showClearFilter || embedded;
 
   const formatAnomalyDate = (dateStr?: string | null) => {
     if (!dateStr) return "—";
@@ -275,7 +285,7 @@ export function AnomalyChecks({ embedded = false }: { embedded?: boolean }) {
       {/* Summary: only when there is something to count (no row of zeros). */}
       {isLoading ? (
         <Skeleton className="h-24" />
-      ) : result && hasAlerts && !embedded ? (
+      ) : showSeverityCards && result ? (
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
           {(
             [
@@ -298,35 +308,43 @@ export function AnomalyChecks({ embedded = false }: { embedded?: boolean }) {
         </div>
       ) : null}
 
-      {/* Filters and, embedded, the scan action */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        {hasAlerts ? (
-          <div className="flex items-center gap-3">
-            <span className="text-sm text-muted-foreground">{t["anomalyDetection.filter"]}</span>
-            <Select value={severityFilter} onValueChange={setSeverityFilter}>
-              <SelectTrigger className="w-[160px]">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">
-                  <T k="pages.allSeverities" />
-                </SelectItem>
-                <SelectItem value="critical">{severityLabel("critical")}</SelectItem>
-                <SelectItem value="warning">{severityLabel("warning")}</SelectItem>
-                <SelectItem value="info">{severityLabel("info")}</SelectItem>
-              </SelectContent>
-            </Select>
-            {severityFilter !== "all" && (
-              <Button variant="ghost" size="sm" onClick={() => setSeverityFilter("all")}>
-                <T k="pages.clearFilter" />
-              </Button>
-            )}
-          </div>
-        ) : (
-          <span />
-        )}
-        {embedded ? scanButton : null}
-      </div>
+      {/* Filters (dropdown only where severity cards are not shown) and, embedded, the scan action */}
+      {showToolbar ? (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          {showFilterDropdown || showClearFilter ? (
+            <div className="flex items-center gap-3">
+              {showFilterDropdown ? (
+                <>
+                  <span className="text-sm text-muted-foreground">
+                    {t["anomalyDetection.filter"]}
+                  </span>
+                  <Select value={severityFilter} onValueChange={setSeverityFilter}>
+                    <SelectTrigger className="w-[160px]">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="all">
+                        <T k="pages.allSeverities" />
+                      </SelectItem>
+                      <SelectItem value="critical">{severityLabel("critical")}</SelectItem>
+                      <SelectItem value="warning">{severityLabel("warning")}</SelectItem>
+                      <SelectItem value="info">{severityLabel("info")}</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </>
+              ) : null}
+              {showClearFilter && (
+                <Button variant="ghost" size="sm" onClick={() => setSeverityFilter("all")}>
+                  <T k="pages.clearFilter" />
+                </Button>
+              )}
+            </div>
+          ) : (
+            <span />
+          )}
+          {embedded ? scanButton : null}
+        </div>
+      ) : null}
 
       {/* Anomaly List */}
       {isLoading ? (

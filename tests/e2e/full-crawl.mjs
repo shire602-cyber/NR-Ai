@@ -55,7 +55,8 @@ const ROUTES = [
   // WP-D: /analytics (all views) redirects to the Reports Insights workspace.
   "/reports?workspace=insights",
   "/cashflow-forecast",
-  "/anomaly-detection",
+  // T-923: /anomaly-detection redirects to Assistant → Review (Checks).
+  "/assistant?tab=review&filter=checks",
   // WP-C: /auto-reconcile and /reconciliation-rules redirect to the reconciliation tabs.
   "/bank-reconciliation?tab=suggestions",
   "/bank-reconciliation?tab=rules",
