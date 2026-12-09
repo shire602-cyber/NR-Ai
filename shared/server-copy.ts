@@ -796,7 +796,7 @@ export const CASH_FORECAST_TEMPLATES: readonly CopyTemplate[] = [
   ),
   T(
     "cashForecast.assumeRecurringNoRate",
-    "Recurring invoices in {currencies} have no exchange rate to AED, so they are not included."
+    "Recurring invoices in {currencies} have no exchange rate to {base}, so they are not included."
   ),
   T("cashForecast.assumeCtUnavailable", "Corporate tax estimate unavailable, not included."),
 ];

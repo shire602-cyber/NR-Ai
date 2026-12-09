@@ -38,7 +38,7 @@ import {
   type IsoDate,
   type Queryable,
 } from "../reporting";
-import { baseCurrencyOf } from "../ledger/currency";
+import { baseCurrencyOf, documentCurrency } from "../ledger/currency";
 import { convert as fxConvert } from "./fx/rates";
 import { ctLedgerPreview } from "./corporate-tax/ledger-preview";
 import { isCtFunctionalCurrencyAed } from "./corporate-tax/repository";
@@ -209,9 +209,10 @@ export function recurringInvoiceGross(lines: unknown, templateId?: string): numb
 }
 
 /**
- * T-751: the forecast is in AED, so a recurring template in another currency is converted at
- * the tenant rate for today (fx.convert). A template with no rate is left out and its currency
- * is returned so the forecast can say so; it is never treated as AED or as zero silently.
+ * T-751: the forecast is in the company's base currency, so a recurring template in another
+ * currency is converted at the tenant rate for today (fx.convert). A template with no rate is
+ * left out and its currency is returned so the forecast can say so; it is never treated as the
+ * base currency or as zero silently.
  */
 async function loadRecurringInvoices(companyId: string, today: IsoDate, to: IsoDate) {
   const { rows } = await db.query(
@@ -220,6 +221,7 @@ async function loadRecurringInvoices(companyId: string, today: IsoDate, to: IsoD
        FROM recurring_invoices WHERE company_id = $1 AND is_active = true`,
     [companyId]
   );
+  const base = baseCurrencyOf(await loadCompany(companyId));
   const out: ForecastItem[] = [];
   const unconverted = new Set<string>();
   for (const r of rows) {
@@ -231,10 +233,10 @@ async function loadRecurringInvoices(companyId: string, today: IsoDate, to: IsoD
     }
     let gross = recurringInvoiceGross(lines, String(r.id));
     if (gross <= 0) continue;
-    const currency = String(r.currency || "AED").toUpperCase();
-    if (currency !== "AED") {
+    const currency = documentCurrency(r.currency, base);
+    if (currency !== base) {
       try {
-        const c = await fxConvert(companyId, fils(gross), currency, "AED", today);
+        const c = await fxConvert(companyId, fils(gross), currency, base, today);
         gross = aed(c.convertedFils);
       } catch (err) {
         log.warn(
@@ -265,7 +267,7 @@ async function loadRecurringInvoices(companyId: string, today: IsoDate, to: IsoD
       run = stepDate(run, String(r.frequency));
     }
   }
-  return { items: out, unconverted: [...unconverted].sort() };
+  return { items: out, unconverted: [...unconverted].sort(), base };
 }
 
 async function loadPayroll(companyId: string, today: IsoDate, to: IsoDate) {
@@ -595,6 +597,7 @@ export async function generateCashFlowForecast(
     assumptionCopy.push(
       cashForecastCopy("cashForecast.assumeRecurringNoRate", {
         currencies: recurringLoaded.unconverted.join(", "),
+        base: recurringLoaded.base,
       })
     );
   }
