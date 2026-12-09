@@ -17,13 +17,11 @@ import {
 } from "@/components/ui/table";
 import { invoiceStatusLabel, invoiceStatusVariant, reportCodeLabel } from "../shared";
 import { formatMessage } from "@/lib/i18n";
-import { format } from "date-fns";
 import { Money } from "@/components/ui/money";
 import { useReportsPageContext } from "../context";
 import { useReportBaseCurrency } from "../useReportBaseCurrency";
 import { ReportBasisCaption } from "../ReportBasisCaption";
 import { SecondaryQueryError } from "../ReportQueryNotice";
-import { StatementDownloads } from "../StatementParts";
 import { AgingTiesToGl } from "@/components/reports/TiesToGlBadge";
 
 export default function SalesTab() {
@@ -31,7 +29,6 @@ export default function SalesTab() {
   const {
     agingReportLoading,
     customerRevenue,
-    dateRange,
     invoiceStatusReport,
     locale,
     productServiceSalesRows,
@@ -150,19 +147,11 @@ export default function SalesTab() {
                 <AgingTiesToGl companyId={selectedCompanyId ?? undefined} kind="receivables" />
               </div>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <StatementDownloads
-                companyId={selectedCompanyId}
-                kind="ar-aging"
-                from={dateRange.from ? format(dateRange.from, "yyyy-MM-dd") : undefined}
-                to={dateRange.to ? format(dateRange.to, "yyyy-MM-dd") : undefined}
-              />
-              <Button asChild size="sm" variant="outline">
-                <Link href="/payment-chasing">
-                  <T k="reportCenter.openCollections" />
-                </Link>
-              </Button>
-            </div>
+            <Button asChild size="sm" variant="outline">
+              <Link href="/payment-chasing">
+                <T k="reportCenter.openCollections" />
+              </Link>
+            </Button>
           </div>
         </CardHeader>
         <CardContent>
