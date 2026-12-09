@@ -221,22 +221,27 @@ export function registerComplianceCalendarRoutes(app: Express) {
       }
       // T-2019: guard on the status this request validated against. A regeneration or another
       // user changing the row in between must not be overwritten by a stale transition.
-      // row.status is the display status (a stored 'upcoming' shows as 'overdue' once past due),
-      // so the guard uses the raw stored value.
-      const stored = await pool.query(
-        `SELECT status FROM compliance_calendar WHERE company_id = $1 AND id = $2`,
-        [companyId, eventId]
-      );
-      if (stored.rows.length === 0) throw new DomainError("NOT_FOUND", 404);
+      // row.status is the display status: toRow swaps a stored 'upcoming' to 'overdue' once past
+      // due (and back), so guard on every stored value consistent with the status validated above.
+      const guardStatuses =
+        row.status === "upcoming" || row.status === "overdue"
+          ? ["upcoming", "overdue"]
+          : [row.status];
       const updated = await pool.query(
         `UPDATE compliance_calendar
             SET status = $3, completed_at = CASE WHEN $3 = 'completed' THEN now() END,
                 updated_at = now()
-          WHERE company_id = $1 AND id = $2 AND status = $4
+          WHERE company_id = $1 AND id = $2 AND status = ANY($4::text[])
           RETURNING id`,
-        [companyId, eventId, status, stored.rows[0].status]
+        [companyId, eventId, status, guardStatuses]
       );
       if (updated.rowCount === 0) {
+        // Vanished (404) or changed underneath us (409).
+        const still = await pool.query(
+          `SELECT 1 FROM compliance_calendar WHERE company_id = $1 AND id = $2`,
+          [companyId, eventId]
+        );
+        if (still.rows.length === 0) throw new DomainError("NOT_FOUND", 404);
         throw new DomainError(
           "COMPLIANCE_STATUS_CHANGED",
           409,

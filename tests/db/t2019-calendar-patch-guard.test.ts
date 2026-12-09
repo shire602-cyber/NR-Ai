@@ -92,6 +92,27 @@ describe("T-2019 calendar PATCH status guard", () => {
     expect(await auditRows(t, id)).toHaveLength(0);
   });
 
+  it("a row deleted between the read and the write is a 404, not a 409", async () => {
+    const t = await h.createTenant();
+    const id = await manualEvent(t);
+    const { pool } = await import("../../server/db");
+    const realQuery = pool.query.bind(pool) as (...a: any[]) => Promise<any>;
+    let deleted = false;
+    vi.spyOn(pool, "query").mockImplementation((async (...args: any[]) => {
+      const text = typeof args[0] === "string" ? args[0] : "";
+      if (!deleted && text.includes("UPDATE compliance_calendar") && text.includes("RETURNING")) {
+        deleted = true;
+        await h.sql(`DELETE FROM compliance_calendar WHERE id = $1`, [id]);
+      }
+      return realQuery(...args);
+    }) as any);
+    const res = await t.as.patch(`${cal(t)}/${id}`, { status: "completed" });
+    vi.restoreAllMocks();
+    expect(deleted).toBe(true);
+    expect(res.status, res.text).toBe(404);
+    expect(await auditRows(t, id)).toHaveLength(0);
+  });
+
   it("another tenant's row is still a 404", async () => {
     const t = await h.createTenant();
     const other = await h.createSecondTenant({ name: "T2019 other" });
