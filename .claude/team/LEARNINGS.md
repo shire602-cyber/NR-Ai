@@ -119,6 +119,7 @@ practical, non-obvious things that rules don't say.
 - (12-05) Gating tickets: Outbox/migration worktree flow: stacked PRs diff with three dots and merge the parent head into the child when the parent gains a commit; a merged PR number does not prove its last commits are on the base (`git merge-base --is-ancestor`); a builder reusing a merged PR's branch leaves commits in no open PR; owner commits can land mid-ticket (fetch and grep the base before starting).
 
 ## Briefing (how to write tickets that come back right the first time)
+- (12-10) A server warning or field can have more than one client surface. Grep every caller of the endpoint (firm VatWorkspace and VatWorkpaperPanel both read workpaper detail) before calling a UI ticket done.
 - (12-09) The books pull emits Box 7 as a generated manual_adjustment on box7ImportsAdjVat, never as import_adjustment. Read rowsFromContribution before designing workpaper pairing rules.
 - (12-09) When a pure totals function filters by status itself, callers must pass every row. A pre-filtered query silently disables rules that need to see non-approved rows.
 - (12-09) Test any allocation heuristic with a zero amount and a pro-rata amount. An explicit nil row is a statement, not an absence. Over-claiming input VAT is penalty territory; under-claiming only defers.
