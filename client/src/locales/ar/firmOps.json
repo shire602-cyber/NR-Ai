@@ -315,5 +315,8 @@
   "firmOps.chaseClientPlaceholder": "اختر عميلًا",
   "firmOps.chaseSwitchFailed": "تعذّر التبديل إلى هذا العميل",
   "firmOps.chaseEffectivenessSummary": "إجمالي المتابعات: {chased} · إجمالي المستلم: {received}",
-  "firmOps.chaseOpenComplianceCalendar": "فتح تقويم الامتثال"
+  "firmOps.chaseOpenComplianceCalendar": "فتح تقويم الامتثال",
+  "firmOps.leadScore": "التقييم {score}",
+  "firmOps.leadScoreTooltip": "تقييم العميل المحتمل.",
+  "firmOps.leadEditAria": "تعديل العميل المحتمل {name}"
 }

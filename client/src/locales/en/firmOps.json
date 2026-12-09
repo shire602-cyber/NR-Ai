@@ -315,5 +315,8 @@
   "firmOps.chaseClientPlaceholder": "Select a client",
   "firmOps.chaseSwitchFailed": "Could not switch client",
   "firmOps.chaseEffectivenessSummary": "Total chased: {chased} · Total received: {received}",
-  "firmOps.chaseOpenComplianceCalendar": "Open compliance calendar"
+  "firmOps.chaseOpenComplianceCalendar": "Open compliance calendar",
+  "firmOps.leadScore": "Score {score}",
+  "firmOps.leadScoreTooltip": "Lead score.",
+  "firmOps.leadEditAria": "Edit lead {name}"
 }
