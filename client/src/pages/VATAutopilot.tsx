@@ -564,12 +564,14 @@ export function VatPeriodsPanel() {
                             {t["compliance.periodsCovered"]}
                           </span>
                         ) : p.dismissedAsFiledElsewhere ? (
-                          <span
-                            className="text-xs text-muted-foreground"
+                          <Link
+                            href="/compliance-calendar"
+                            className="text-xs text-muted-foreground underline-offset-2 hover:underline"
+                            title={t["compliance.periodsFiledElsewhereUndo"]}
                             data-testid={`text-vat-period-filed-elsewhere-${p.periodStart.slice(0, 10)}`}
                           >
                             {t["compliance.periodsFiledElsewhere"]}
-                          </span>
+                          </Link>
                         ) : (
                           <Button
                             type="button"

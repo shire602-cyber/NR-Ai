@@ -116,3 +116,99 @@ it("T-1001: listPeriodsForCompany marks dismissed periods and nothing else", asy
   await setCalendar(t, "2026-01-01", "2026-01-31", "upcoming");
   expect((await flag())["2026-01-31"]).toBe(false);
 });
+
+async function bareTenant(frequency: "Monthly" | "Quarterly") {
+  const t = await h.createTenant({
+    companyColumns: {
+      trn_vat_number: "100000000000003",
+      emirate: "dubai",
+      vat_filing_frequency: frequency,
+      vat_period_start_month: 1,
+    },
+  });
+  await h.sql(
+    `UPDATE companies SET created_at = '2026-01-01T00:00:00Z', tax_registration_date = NULL
+     WHERE id = $1`,
+    [t.company.id]
+  );
+  return t;
+}
+
+const day = (d: Date | undefined) => d?.toISOString().slice(0, 10);
+
+it("T-1001: a quarterly filer's Q1 is still due and not marked when March was dismissed monthly", async () => {
+  const t = await bareTenant("Monthly");
+  const { ensureGenerated } = await import("../../server/services/compliance-obligations.service");
+  const { listPeriodsForCompany } = await import("../../server/services/vat-autopilot.service");
+  await ensureGenerated(t.company.id, NOW);
+  // Dismiss March through the real route (the preview row is stored first, as in the app).
+  const res = await t.as.patch(
+    `/api/companies/${t.company.id}/compliance-calendar/${encodeURIComponent("preview:vat:2026-03-31")}`,
+    { status: "dismissed", note: "Filed with the previous accountant" }
+  );
+  expect(res.status, res.text).toBe(200);
+  const march = await h.sql<{ status: string; period_start: string }>(
+    `SELECT status, period_start::text AS period_start FROM compliance_calendar
+      WHERE company_id = $1 AND obligation_key = 'vat:2026-03-31'`,
+    [t.company.id]
+  );
+  expect(march[0]).toMatchObject({ status: "dismissed", period_start: "2026-03-01" });
+
+  await h.sql(`UPDATE companies SET vat_filing_frequency = 'Quarterly' WHERE id = $1`, [
+    t.company.id,
+  ]);
+  await ensureGenerated(t.company.id, NOW);
+  const q1 = await h.sql<{ status: string; period_start: string }>(
+    `SELECT status, period_start::text AS period_start FROM compliance_calendar
+      WHERE company_id = $1 AND obligation_key = 'vat:2026-03-31'`,
+    [t.company.id]
+  );
+  expect(q1[0].period_start).toBe("2026-01-01");
+  expect(q1[0].status).not.toBe("dismissed");
+  expect(day((await due(t))?.periodEnd)).toBe("2026-03-31");
+  const periods = await listPeriodsForCompany(t.company.id, NOW);
+  const q1Period = periods.find((p) => p.periodEnd.startsWith("2026-03-31"));
+  expect(q1Period?.dismissedAsFiledElsewhere).toBe(false);
+});
+
+it("T-1001: the live calendar read never widens a dismissal to a changed period", async () => {
+  const t = await bareTenant("Monthly");
+  const { ensureGenerated, listCalendar } =
+    await import("../../server/services/compliance-obligations.service");
+  await ensureGenerated(t.company.id, NOW);
+  await setCalendar(t, "2026-03-01", "2026-03-31", "dismissed");
+  await h.sql(`UPDATE companies SET vat_filing_frequency = 'Quarterly' WHERE id = $1`, [
+    t.company.id,
+  ]);
+  // No regeneration: the overlay alone must not show Q1 as dismissed.
+  const rows = await listCalendar(t.company.id, { now: NOW });
+  const q1 = rows.find((r) => r.obligationKey === "vat:2026-03-31");
+  expect(q1?.status).not.toBe("dismissed");
+});
+
+it("T-1001: a dismissed period with its own draft return is not treated as dismissed", async () => {
+  const t = await tenant();
+  await h.sql(
+    `INSERT INTO vat_returns
+       (company_id, period_start, period_end, due_date, status, created_by, vat_stagger)
+     VALUES ($1, '2026-01-01T00:00:00.000Z', '2026-01-31T23:59:59.999Z', '2026-02-28',
+             'draft', $2, 'monthly')`,
+    [t.company.id, t.user.id]
+  );
+  await setCalendar(t, "2026-01-01", "2026-01-31", "dismissed");
+  expect(day((await due(t))?.periodEnd)).toBe("2026-01-31");
+  const { listPeriodsForCompany } = await import("../../server/services/vat-autopilot.service");
+  const periods = await listPeriodsForCompany(t.company.id, NOW);
+  const jan = periods.find((p) => p.periodEnd.startsWith("2026-01-31"));
+  expect(jan?.dismissedAsFiledElsewhere).toBe(false);
+  expect(jan?.lifecycle).toBeTruthy();
+});
+
+it("T-1001: quarterly filer, Q1 dismissed -> the due row moves to Q2; undo brings Q1 back", async () => {
+  const t = await bareTenant("Quarterly");
+  expect(day((await due(t))?.periodEnd)).toBe("2026-03-31");
+  await setCalendar(t, "2026-01-01", "2026-03-31", "dismissed");
+  expect(day((await due(t))?.periodEnd)).toBe("2026-06-30");
+  await setCalendar(t, "2026-01-01", "2026-03-31", "upcoming");
+  expect(day((await due(t))?.periodEnd)).toBe("2026-03-31");
+});

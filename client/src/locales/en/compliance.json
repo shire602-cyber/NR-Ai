@@ -180,6 +180,7 @@
   "compliance.periodsReview": "Review",
   "compliance.periodsCovered": "Included in a filed return",
   "compliance.periodsFiledElsewhere": "Filed outside Ticked",
+  "compliance.periodsFiledElsewhereUndo": "Marked as filed outside Ticked. Open the compliance calendar to undo this.",
   "compliance.filedReturnsTitle": "Filed returns",
   "compliance.filedReturnsEmptyHint": "Returns you file with the FTA are kept here with their files.",
   "compliance.tasksDueThisWeek": "Due this week",

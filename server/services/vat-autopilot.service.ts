@@ -895,7 +895,8 @@ export async function listPeriodsForCompany(
   // inside a contiguous run of filed returns (e.g. three filed months for a quarter). A filed
   // March return does not cover an unfiled January or February.
   const coveringReturnId = makeCoveringReturnId(returns);
-  // T-1001: periods the user marked "filed elsewhere" on the compliance calendar.
+  // T-1001: periods the user marked "filed elsewhere" on the compliance calendar (a period with
+  // its own return at any stage is not one: the return wins).
   const dismissed =
     (await loadDismissedVatPeriods([companyId])).get(companyId) ?? new Set<string>();
   const isDismissed = (start: string | Date, end: string | Date) =>
@@ -912,7 +913,7 @@ export async function listPeriodsForCompany(
     if (row) storedByKey.delete(key);
     const lifecycle = returns.get(lifecycleKey(p.start, p.end)) ?? null;
     const coveredByReturnId = coveringReturnId(p.start, p.end, lifecycle);
-    const dismissedAsFiledElsewhere = !lifecycle?.filed && isDismissed(p.start, p.end);
+    const dismissedAsFiledElsewhere = !lifecycle && isDismissed(p.start, p.end);
     const covered = !!coveredByReturnId || dismissedAsFiledElsewhere;
     return {
       id: row ? String(row.id) : null,
@@ -945,7 +946,7 @@ export async function listPeriodsForCompany(
     const due = new Date(row.due_date);
     const lifecycle = returns.get(lifecycleKey(row.period_start, periodEnd)) ?? null;
     const coveredByReturnId = coveringReturnId(row.period_start, periodEnd, lifecycle);
-    const dismissedAsFiledElsewhere = !lifecycle?.filed && isDismissed(row.period_start, periodEnd);
+    const dismissedAsFiledElsewhere = !lifecycle && isDismissed(row.period_start, periodEnd);
     const covered = !!coveredByReturnId || dismissedAsFiledElsewhere;
     summaries.push({
       id: String(row.id),
@@ -1169,8 +1170,9 @@ export async function listDueDates(
     const coveringReturnId = makeCoveringReturnId(returns);
     // T-1001: a period the user dismissed as "filed elsewhere" is not still to file, so it is no gap.
     const dismissed = dismissedByCompany.get(cid) ?? new Set<string>();
+    // The period's own in-app return, at any stage, wins over the dismissal.
     const stillToFile = (start: Date, end: Date) =>
-      !dismissed.has(lifecycleKey(start, end)) &&
+      !(dismissed.has(lifecycleKey(start, end)) && !returns.has(lifecycleKey(start, end))) &&
       !returns.get(lifecycleKey(start, end))?.filed &&
       !coveringReturnId(start, end, returns.get(lifecycleKey(start, end)) ?? null);
     const anyFiled = [...returns.values()].some((r) => r.filed);

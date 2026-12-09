@@ -180,6 +180,7 @@
   "compliance.periodsReview": "مراجعة",
   "compliance.periodsCovered": "مشمولة في إقرار مقدَّم",
   "compliance.periodsFiledElsewhere": "قُدّمت خارج [[brand]]",
+  "compliance.periodsFiledElsewhereUndo": "عُلّمت كمقدَّمة خارج [[brand]]. افتح تقويم الامتثال للتراجع عن ذلك.",
   "compliance.filedReturnsTitle": "الإقرارات المقدمة",
   "compliance.filedReturnsEmptyHint": "تُحفظ هنا الإقرارات التي تقدمها إلى الهيئة مع ملفاتها.",
   "compliance.tasksDueThisWeek": "مستحقة هذا الأسبوع",
