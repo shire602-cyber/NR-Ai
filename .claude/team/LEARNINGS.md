@@ -204,3 +204,5 @@ practical, non-obvious things that rules don't say.
 - 2026-12-09: A small chunk named after a locale namespace (e.g. analytics.js) growing usually means locale JSON grew, not a dependency; check client/src/locales/*/<name>.json first.
 - 2026-12-09: When a ticket changes a hook's API that tests mock (useSubscription), list those mock files in the brief. Run the i18n ratchet and duplicate-key checks from the worktree, not the owner checkout.
 - 2026-12-09: PC1 must push BOARD.md right after marking tickets building AND have builders open a draft PR first thing; twice now PC2 picked PC1 tickets the board showed as ready.
+- 2026-12-09: There is no check-locale-duplicate-keys script on the integration branch; name the real check (or a JSON duplicate scan) in briefs. Run tsc alone, never in parallel with vitest.
+- 2026-12-09: jsdom clicks hidden buttons; disclosure tests must assert hidden/aria-expanded. A Disclosure holding the active mode's panel needs forceOpen for that mode.
