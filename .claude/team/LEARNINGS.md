@@ -119,6 +119,7 @@ practical, non-obvious things that rules don't say.
 - (12-05) Gating tickets: Outbox/migration worktree flow: stacked PRs diff with three dots and merge the parent head into the child when the parent gains a commit; a merged PR number does not prove its last commits are on the base (`git merge-base --is-ancestor`); a builder reusing a merged PR's branch leaves commits in no open PR; owner commits can land mid-ticket (fetch and grep the base before starting).
 
 ## Briefing (how to write tickets that come back right the first time)
+- (12-09) When a pure totals function filters by status itself, callers must pass every row. A pre-filtered query silently disables rules that need to see non-approved rows.
 - (12-09) Test any allocation heuristic with a zero amount and a pro-rata amount. An explicit nil row is a statement, not an absence. Over-claiming input VAT is penalty territory; under-claiming only defers.
 - (12-09) With 2+ builders running, tsc can take 30+ minutes; push first and let CI do the typecheck. A background command piped through tail writes nothing until it exits.
 - (12-09) Guarding a write on a display-derived status: use the set of stored values that map to it. A second read only narrows the race.
@@ -195,3 +196,4 @@ practical, non-obvious things that rules don't say.
 - 2026-12-09: New nav consumers must copy MobileNav's isCustomerOnlyRoute filter (useNavGroups doesn't filter by userType); admin nav parity includes NRA_GROUP. The i18n ratchet counts ?? "English" fallbacks in JSX.
 - 2026-12-09: Arabic catalog strings must write tanween as fathatan before alif (أولًا, not أولاً); step4-plan-states rejects alif+fathatan.
 - 2026-12-09: With two computers, check open PRs (gh pr list --search T-<id>) before starting any ticket; PC1 duplicated two PC2 tickets because the board lagged behind PC2's claims.
+- 2026-12-09: Bare tool names in agy --settings allow lists are silently ignored ("invalid grant string" in --log-file); use read_file(<dir>), write_file(<dir>), command(regex:...). A soft-denied tool cancels the whole turn yet agy reports SUCCESS; run-gemini now exits 1 with no-changes or missing-new-files, so judge runs by its status, not agy's.
