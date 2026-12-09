@@ -94,11 +94,27 @@ describe("T-764 postDraft approval applies to manual journals only", () => {
     expect((await stateOf(id)).status).toBe("posted");
   });
 
-  it("the opts-less system call posts a system draft its creator made (no APPROVAL_REQUIRED)", async () => {
+  it("a maker cannot edit a system draft's lines to push a large amount past the threshold", async () => {
     const { maker, owner, draft } = await setup();
-    const id = await draft(500, "ai_autopilot");
-    const { postDraft } = await import("../../server/ledger");
-    await postDraft(id, { actorId: maker.user.id, companyId: owner.company.id });
-    expect((await stateOf(id)).status).toBe("posted");
+    const id = await draft(50, "bank_reconciliation");
+    const debit = await accountId(owner.company.id, "1060");
+    const credit = await accountId(owner.company.id, "1020");
+    const res = await maker.as.put(`/api/journal/${id}`, {
+      date: "2026-01-15",
+      description: "T764 tampered",
+      status: "posted",
+      lines: [
+        { accountId: debit, debit: 1_000_000, credit: 0 },
+        { accountId: credit, debit: 0, credit: 1_000_000 },
+      ],
+    });
+    expect(res.status, res.text).toBe(409);
+    expect(res.body.code).toBe("SYSTEM_DRAFT_NOT_EDITABLE");
+    expect((await stateOf(id)).status).toBe("draft");
+    const lines = await h.sql<{ debit: string }>(
+      `SELECT debit::text FROM journal_lines WHERE entry_id=$1 AND debit > 0`,
+      [id]
+    );
+    expect(Number(lines[0].debit)).toBe(50);
   });
 });

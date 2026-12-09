@@ -570,6 +570,16 @@ export function registerJournalRoutes(app: Express) {
           "Posted journal entries cannot be edited. Reverse them instead."
         );
       }
+      // T-764: the approval threshold does not apply to system drafts, so their lines must not be
+      // user-editable: an edit would move an arbitrary amount past the maker-checker gate.
+      if (!MANUAL_SOURCES.has(String(entry.source))) {
+        throw new DomainError(
+          "SYSTEM_DRAFT_NOT_EDITABLE",
+          409,
+          { source: entry.source },
+          "A system-generated draft cannot be edited. Post it as it is, or discard it."
+        );
+      }
       const prior = await manualEntryControlState(entry.id);
       const role = await companyRole(userId, entry.companyId);
       const control = MANUAL_SOURCES.has(String(entry.source))
