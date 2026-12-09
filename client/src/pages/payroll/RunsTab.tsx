@@ -4,7 +4,6 @@ import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { useSubscription } from "@/hooks/useSubscription";
 import { EmptyState } from "@/components/ui/empty-state";
 import { DatePicker } from "@/components/ui/date-picker";
-import { accountDisplayName } from "@/lib/account-name";
 import { useState } from "react";
 import {
   ErrorSummary,
@@ -22,7 +21,6 @@ import {
   ChevronLeft,
   Download,
   Eye,
-  Info,
   Plus,
   Undo2,
   Wallet,
@@ -39,7 +37,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
+import { AccountingEntryInfo, AccountOptionLabel } from "./AccountingEntryInfo";
 import {
   Select,
   SelectContent,
@@ -534,25 +532,21 @@ export function RunsTab({ companyId }: { companyId: string }) {
       </Dialog>
 
       <Dialog open={!!payRun} onOpenChange={(o) => !o && setPayRun(null)}>
-        <DialogContent size="sm">
+        <DialogContent
+          size="sm"
+          onOpenAutoFocus={(e) => {
+            e.preventDefault();
+            document.getElementById("pay-account")?.focus();
+          }}
+        >
           <DialogHeader>
             <DialogTitle>{tx("hr.recordPayment")}</DialogTitle>
             <div className="flex items-start gap-1.5">
               <DialogDescription>{tx("hr.recordPaymentHint")}</DialogDescription>
-              <TooltipProvider>
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <button
-                      type="button"
-                      aria-label={tx("hr.accountingEntry")}
-                      className="mt-0.5 inline-flex shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                    >
-                      <Info className="h-3.5 w-3.5" aria-hidden />
-                    </button>
-                  </TooltipTrigger>
-                  <TooltipContent>{tx("hr.recordPaymentEntry")}</TooltipContent>
-                </Tooltip>
-              </TooltipProvider>
+              <AccountingEntryInfo
+                label={tx("hr.accountingEntry")}
+                text={tx("hr.recordPaymentEntry")}
+              />
             </div>
           </DialogHeader>
           <form
@@ -576,7 +570,7 @@ export function RunsTab({ companyId }: { companyId: string }) {
                   <SelectContent>
                     {bankAccounts.map((a) => (
                       <SelectItem key={a.id} value={a.id}>
-                        {accountDisplayName(a, locale)}
+                        <AccountOptionLabel account={a} locale={locale} />
                       </SelectItem>
                     ))}
                   </SelectContent>
@@ -602,27 +596,20 @@ export function RunsTab({ companyId }: { companyId: string }) {
       </Dialog>
 
       <Dialog open={!!reverseRun} onOpenChange={(o) => !o && setReverseRun(null)}>
-        <DialogContent size="sm">
+        <DialogContent
+          size="sm"
+          onOpenAutoFocus={(e) => {
+            e.preventDefault();
+            document.getElementById("rev-reason")?.focus();
+          }}
+        >
           <DialogHeader>
             <DialogTitle>
               {tx(reverseRun?.action === "unpay" ? "hr.unpay" : "hr.unapprove")}
             </DialogTitle>
             <div className="flex items-start gap-1.5">
               <DialogDescription>{tx("hr.reverseHint")}</DialogDescription>
-              <TooltipProvider>
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <button
-                      type="button"
-                      aria-label={tx("hr.accountingEntry")}
-                      className="mt-0.5 inline-flex shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                    >
-                      <Info className="h-3.5 w-3.5" aria-hidden />
-                    </button>
-                  </TooltipTrigger>
-                  <TooltipContent>{tx("hr.reverseEntry")}</TooltipContent>
-                </Tooltip>
-              </TooltipProvider>
+              <AccountingEntryInfo label={tx("hr.accountingEntry")} text={tx("hr.reverseEntry")} />
             </div>
           </DialogHeader>
           <form
@@ -709,20 +696,10 @@ export function RunsTab({ companyId }: { companyId: string }) {
             </div>
             <div className="flex items-start gap-1.5">
               <p className="text-xs text-muted-foreground">{tx("hr.openingGratuity.bookNote")}</p>
-              <TooltipProvider>
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <button
-                      type="button"
-                      aria-label={tx("hr.accountingEntry")}
-                      className="mt-0.5 inline-flex shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                    >
-                      <Info className="h-3.5 w-3.5" aria-hidden />
-                    </button>
-                  </TooltipTrigger>
-                  <TooltipContent>{tx("hr.openingGratuity.bookEntry")}</TooltipContent>
-                </Tooltip>
-              </TooltipProvider>
+              <AccountingEntryInfo
+                label={tx("hr.accountingEntry")}
+                text={tx("hr.openingGratuity.bookEntry")}
+              />
             </div>
             <FormActions>
               <Button type="button" variant="outline" onClick={() => setGratuityGap(null)}>

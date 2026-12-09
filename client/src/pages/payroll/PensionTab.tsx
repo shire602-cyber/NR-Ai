@@ -1,10 +1,10 @@
 import { errorHeading } from "@/lib/error-heading";
-import { useContext, useState } from "react";
+import { useContext, useRef, useState } from "react";
 import { TrialReadOnlyContext } from "@/lib/trial-access";
 import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { LoadErrorState } from "@/components/ui/load-error-state";
-import { Info, Wallet } from "lucide-react";
+import { Wallet } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -19,7 +19,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { Field, FormActions, FormGrid } from "@/components/ui/form-layout";
 import {
   Select,
@@ -39,7 +38,7 @@ import {
 import { Money, MoneyCell } from "@/components/ui/money";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
-import { accountDisplayName } from "@/lib/account-name";
+import { AccountingEntryInfo, AccountOptionLabel } from "./AccountingEntryInfo";
 import { postablePaymentAccounts } from "@/lib/payment-accounts";
 import { errorMessage, useHr } from "./shared";
 import { StatusBadge } from "./StatusBadge";
@@ -106,6 +105,7 @@ export function PensionTab({ companyId }: { companyId: string }) {
   const [date, setDate] = useState(() => uaeToday());
   const [reference, setReference] = useState("");
   const [reversing, setReversing] = useState<PensionPayment | null>(null);
+  const reverseCancelRef = useRef<HTMLButtonElement>(null);
 
   const refresh = () => {
     queryClient.invalidateQueries({ queryKey: liabilityKey });
@@ -347,25 +347,18 @@ export function PensionTab({ companyId }: { companyId: string }) {
       </CardContent>
 
       <Dialog open={!!reversing} onOpenChange={(o) => !o && setReversing(null)}>
-        <DialogContent size="sm">
+        <DialogContent
+          size="sm"
+          onOpenAutoFocus={(e) => {
+            e.preventDefault();
+            reverseCancelRef.current?.focus();
+          }}
+        >
           <DialogHeader>
             <DialogTitle>{tx("hr.pension.reverse")}</DialogTitle>
             <div className="flex items-start gap-1.5">
               <DialogDescription>{tx("hr.reverseHint")}</DialogDescription>
-              <TooltipProvider>
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <button
-                      type="button"
-                      aria-label={tx("hr.accountingEntry")}
-                      className="mt-0.5 inline-flex shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                    >
-                      <Info className="h-3.5 w-3.5" aria-hidden />
-                    </button>
-                  </TooltipTrigger>
-                  <TooltipContent>{tx("hr.reverseEntry")}</TooltipContent>
-                </Tooltip>
-              </TooltipProvider>
+              <AccountingEntryInfo label={tx("hr.accountingEntry")} text={tx("hr.reverseEntry")} />
             </div>
           </DialogHeader>
           {reversing && (
@@ -391,7 +384,12 @@ export function PensionTab({ companyId }: { companyId: string }) {
             </dl>
           )}
           <FormActions>
-            <Button type="button" variant="outline" onClick={() => setReversing(null)}>
+            <Button
+              ref={reverseCancelRef}
+              type="button"
+              variant="outline"
+              onClick={() => setReversing(null)}
+            >
               {tx("hr.cancel")}
             </Button>
             <Button
@@ -408,7 +406,13 @@ export function PensionTab({ companyId }: { companyId: string }) {
       </Dialog>
 
       <Dialog open={!!paying} onOpenChange={(o) => !o && setPaying(null)}>
-        <DialogContent size="sm">
+        <DialogContent
+          size="sm"
+          onOpenAutoFocus={(e) => {
+            e.preventDefault();
+            document.getElementById("pension-amount")?.focus();
+          }}
+        >
           <DialogHeader>
             <DialogTitle>
               {paying
@@ -417,20 +421,10 @@ export function PensionTab({ companyId }: { companyId: string }) {
             </DialogTitle>
             <div className="flex items-start gap-1.5">
               <DialogDescription>{tx("hr.pension.payHint")}</DialogDescription>
-              <TooltipProvider>
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <button
-                      type="button"
-                      aria-label={tx("hr.accountingEntry")}
-                      className="mt-0.5 inline-flex shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                    >
-                      <Info className="h-3.5 w-3.5" aria-hidden />
-                    </button>
-                  </TooltipTrigger>
-                  <TooltipContent>{tx("hr.pension.payEntry")}</TooltipContent>
-                </Tooltip>
-              </TooltipProvider>
+              <AccountingEntryInfo
+                label={tx("hr.accountingEntry")}
+                text={tx("hr.pension.payEntry")}
+              />
             </div>
           </DialogHeader>
           <form
@@ -458,7 +452,7 @@ export function PensionTab({ companyId }: { companyId: string }) {
                   <SelectContent>
                     {bankAccounts.map((a) => (
                       <SelectItem key={a.id} value={a.id}>
-                        {accountDisplayName(a, locale)}
+                        <AccountOptionLabel account={a} locale={locale} />
                       </SelectItem>
                     ))}
                   </SelectContent>

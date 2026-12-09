@@ -75,7 +75,7 @@ describe("pension payment date", () => {
     await renderPage(PensionTab, { companyId: COMPANY_ID });
     await click(byTestId("button-pay-pension-gpssa"));
     await flush();
-    await pickOption(document.getElementById("pension-account"), /^Bank$/);
+    await pickOption(document.getElementById("pension-account"), /Bank.*1020/);
     await submit(document.querySelector('[role="dialog"] button[type="submit"]'));
     await flush();
     const post = apiCalls("POST").find((c) => c.url.endsWith("/payroll/pension-payments"));

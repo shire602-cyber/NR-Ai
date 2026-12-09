@@ -7,7 +7,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { DatePicker } from "@/components/ui/date-picker";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { LoadErrorState } from "@/components/ui/load-error-state";
-import { Calculator, FileCheck, Info, Plus, Undo2, Wallet } from "lucide-react";
+import { Calculator, FileCheck, Plus, Undo2, Wallet } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Disclosure } from "@/components/ui/disclosure";
@@ -48,10 +48,9 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { StatusBadge } from "./StatusBadge";
 import { ReasonDialog } from "@/components/ReasonDialog";
-import { accountDisplayName } from "@/lib/account-name";
+import { AccountingEntryInfo, AccountOptionLabel } from "./AccountingEntryInfo";
 
 interface Preview {
   employeeName: string;
@@ -115,7 +114,9 @@ export function SettlementTab({ companyId }: { companyId: string }) {
   // E3 (J3-r3): a header account (1020 Bank Accounts, the parent of 1021) cannot be posted to.
   const parentIds = new Set(accounts.map((a) => a.parentId).filter(Boolean));
   const cashAccounts = accounts.filter((a) => isCashOrBankAccount(a) && !parentIds.has(a.id));
-  const accountLabel = (a: (typeof accounts)[number]) => accountDisplayName(a, locale);
+  const accountLabel = (a: (typeof accounts)[number]) => (
+    <AccountOptionLabel account={a} locale={locale} />
+  );
   const [createOpen, setCreateOpen] = useState(false);
   const [payNowAccount, setPayNowAccount] = useState("");
   const [paying, setPaying] = useState<SettlementRow | null>(null);
@@ -578,7 +579,13 @@ export function SettlementTab({ companyId }: { companyId: string }) {
       />
 
       <Dialog open={!!paying} onOpenChange={(o) => !o && setPaying(null)}>
-        <DialogContent size="sm">
+        <DialogContent
+          size="sm"
+          onOpenAutoFocus={(e) => {
+            e.preventDefault();
+            document.getElementById("settle-pay-account")?.focus();
+          }}
+        >
           <DialogHeader>
             <DialogTitle>{tx("hr.recordPayment")}</DialogTitle>
             <div className="flex items-start gap-1.5">
@@ -590,20 +597,10 @@ export function SettlementTab({ companyId }: { companyId: string }) {
                     })
                   : null}
               </DialogDescription>
-              <TooltipProvider>
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <button
-                      type="button"
-                      aria-label={tx("hr.accountingEntry")}
-                      className="mt-0.5 inline-flex shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                    >
-                      <Info className="h-3.5 w-3.5" aria-hidden />
-                    </button>
-                  </TooltipTrigger>
-                  <TooltipContent>{tx("hr.settlementPayEntry")}</TooltipContent>
-                </Tooltip>
-              </TooltipProvider>
+              <AccountingEntryInfo
+                label={tx("hr.accountingEntry")}
+                text={tx("hr.settlementPayEntry")}
+              />
             </div>
           </DialogHeader>
           <div className="space-y-3">
