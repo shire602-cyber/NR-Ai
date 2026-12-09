@@ -267,6 +267,7 @@
   "activityLog.action.delete": "Deleted",
   "activityLog.action.void": "Voided",
   "activityLog.action.view": "Viewed",
+  "activityLog.action.verify": "Verified",
   "activityLog.action.login": "Signed in",
   "activityLog.action.logout": "Signed out",
   "activityLog.entity.user": "User",
@@ -372,6 +373,7 @@
   "activityLog.action.customer_credit.refund": "Customer credit refunded",
   "activityLog.action.debit_note.create": "Debit note created",
   "activityLog.action.debit_note.void": "Debit note voided",
+  "activityLog.action.debit_note.zero_recoverable_vat": "Debit note recoverable VAT zeroed",
   "activityLog.action.deny": "Denied",
   "activityLog.action.email_intake.chase_gaps": "Email intake gaps chased",
   "activityLog.action.email_intake.task_create": "Email intake task created",
@@ -901,5 +903,9 @@
   "activityLog.action.firm_time_entry_rate": "Time entry billing rate changed",
   "activityLog.action.firm_time_entry_write_off": "Time entry written off",
   "activityLog.entity.firm_time_entry": "Time entry",
-  "activityLog.action.payment_link.review_resolved": "Gateway payment marked reviewed"
+  "activityLog.action.payment_link.review_resolved": "Gateway payment marked reviewed",
+  "admin.auditMovedDescription": "The platform audit log now lives under Activity logs.",
+  "admin.openAuditLog": "Open audit log",
+  "activityLogs.exportAuditLog": "Export audit log",
+  "activityLogs.auditLoadFailedTitle": "Audit logs could not be loaded"
 }

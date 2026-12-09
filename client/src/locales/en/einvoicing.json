@@ -362,6 +362,7 @@
   "einvoicing.taxId.cardTitle": "E-invoicing identity",
   "einvoicing.taxId.cardDescription": "The seller details every UAE e-invoice carries: your TIN, an official ID and a full address.",
   "einvoicing.taxId.statusMissing": "Details missing",
+  "einvoicing.taxId.missingInCompanyForm": "Some details are missing. Complete them in the company details form above.",
   "einvoicing.taxId.statusReady": "Ready for e-invoices",
   "einvoicing.taxId.save": "Save identity",
   "einvoicing.taxId.saved": "E-invoicing identity saved",

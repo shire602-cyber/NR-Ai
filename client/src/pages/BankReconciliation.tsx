@@ -1551,214 +1551,200 @@ function CompanyBankReconciliation({ company }: { company: ReturnType<typeof use
             </DialogTitle>
             <DialogDescription>
               {selectedTransaction && (
-                <span>
-                  {selectedTransaction.description} &mdash;{" "}
-                  {formatCurrency(selectedTransaction.amount)} ·{" "}
-                  {formatDate(selectedTransaction.transactionDate)}
+                <span
+                  className="inline-flex flex-wrap items-baseline gap-x-2 gap-y-1"
+                  data-testid="match-dialog-summary"
+                >
+                  <span className="tabular-nums">
+                    {formatDate(selectedTransaction.transactionDate)}
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  <span dir="auto" className="font-medium text-foreground">
+                    {selectedTransaction.description}
+                  </span>
+                  {selectedTransaction.reference && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span data-testid="match-dialog-reference">
+                        {t["banking.common.reference"]}:{" "}
+                        <span dir="ltr" className="[unicode-bidi:isolate]">
+                          {selectedTransaction.reference}
+                        </span>
+                      </span>
+                    </>
+                  )}
+                  <span aria-hidden="true">·</span>
+                  <span className="inline-flex items-baseline gap-1.5">
+                    <Money
+                      amount={selectedTransaction.amount}
+                      currency={
+                        bankAccounts?.find(
+                          (a) => a.id === selectedTransaction.bankStatementAccountId
+                        )?.currency || undefined
+                      }
+                      tone="auto"
+                      positive
+                      signDisplay="always"
+                      className="font-semibold"
+                    />
+                    <span>
+                      {selectedTransaction.amount >= 0
+                        ? t["banking.line.direction.credit"]
+                        : t["banking.line.direction.debit"]}
+                    </span>
+                  </span>
                 </span>
               )}
             </DialogDescription>
           </DialogHeader>
 
-          {/* Side-by-side layout */}
-          <div className="grid grid-cols-2 gap-4 mt-2">
-            {/* Left: Bank transaction */}
-            <div className="rounded-lg border bg-muted/30 p-4 space-y-3">
-              <p className="text-xs font-semibold text-muted-foreground">
-                <T k="pageLabels.bankTransaction" />
-              </p>
-              {selectedTransaction && (
-                <div className="space-y-2">
-                  <div>
-                    <p className="text-xs text-muted-foreground">{t.date}</p>
-                    <p className="font-medium">{formatDate(selectedTransaction.transactionDate)}</p>
-                  </div>
-                  <div>
-                    <p className="text-xs text-muted-foreground">
-                      <T k="banking.common.description" />
-                    </p>
-                    <p className="font-medium text-sm">{selectedTransaction.description}</p>
-                  </div>
-                  {selectedTransaction.reference && (
-                    <div>
-                      <p className="text-xs text-muted-foreground">
-                        <T k="banking.common.reference" />
-                      </p>
-                      <p className="text-sm">{selectedTransaction.reference}</p>
-                    </div>
-                  )}
-                  <div>
-                    <p className="text-xs text-muted-foreground">
-                      <T k="banking.common.amount" />
-                    </p>
-                    <p
-                      className={`text-xl font-bold ${selectedTransaction.amount >= 0 ? "text-success" : "text-destructive"}`}
-                    >
-                      {formatCurrency(selectedTransaction.amount)}
-                    </p>
-                  </div>
-                  <div>
-                    <p className="text-xs text-muted-foreground">
-                      <T k="pageLabels.direction" />
-                    </p>
-                    <Badge variant="outline" className="text-xs">
-                      {selectedTransaction.amount >= 0
-                        ? t["banking.line.direction.credit"]
-                        : t["banking.line.direction.debit"]}
-                    </Badge>
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {/* Right: Match suggestions */}
-            <div className="space-y-3">
-              <p className="text-xs font-semibold text-muted-foreground">
-                <T k="pageLabels.suggestedMatches" />
-              </p>
-              {matchesPaused ? (
-                <>
+          {/* Match suggestions */}
+          <div className="mt-2 space-y-3">
+            <p className="text-xs font-semibold text-muted-foreground">
+              <T k="pageLabels.suggestedMatches" />
+            </p>
+            {matchesPaused ? (
+              <>
+                <p
+                  role="status"
+                  className="text-center text-small text-muted-foreground"
+                  data-testid="status-matches-paused"
+                >
+                  {hasMatches ? t["banking.query.pausedCached"] : t["banking.query.paused"]}
+                </p>
+                {knownOffline && (
                   <p
                     role="status"
                     className="text-center text-small text-muted-foreground"
-                    data-testid="status-matches-paused"
+                    data-testid="match-suggestions-offline"
                   >
-                    {hasMatches ? t["banking.query.pausedCached"] : t["banking.query.paused"]}
+                    {t["common.errorHeading.offline"]}
                   </p>
-                  {knownOffline && (
-                    <p
-                      role="status"
-                      className="text-center text-small text-muted-foreground"
-                      data-testid="match-suggestions-offline"
+                )}
+              </>
+            ) : matchesError && !isLoadingMatches ? (
+              <div data-testid="match-suggestions-error">
+                <ErrorState
+                  compact
+                  testId="error-matches"
+                  onRetry={() => void refetchMatches()}
+                />
+              </div>
+            ) : null}
+            {isLoadingMatches ? (
+              <div className="space-y-2">
+                {[1, 2, 3].map((i) => (
+                  <Skeleton key={i} className="h-20" />
+                ))}
+              </div>
+            ) : hasMatches ? (
+              <div className="space-y-2 max-h-[360px] overflow-y-auto pe-1">
+                {matchSuggestions.map((s) => {
+                  const typeCfg = matchTypeConfig[s.matchedType];
+                  const TypeIcon = typeCfg.icon;
+                  const confMeta = confidenceLabel(s.confidence);
+                  return (
+                    <div
+                      key={`${s.matchedType}-${s.matchedId}`}
+                      className="relative rounded-lg focus-within:ring-2 focus-within:ring-inset focus-within:ring-ring border bg-card p-3 cursor-pointer hover:border-primary/50 hover:bg-primary/5 transition-colors"
                     >
-                      {t["common.errorHeading.offline"]}
-                    </p>
-                  )}
-                </>
-              ) : matchesError && !isLoadingMatches ? (
-                <div data-testid="match-suggestions-error">
-                  <ErrorState
-                    compact
-                    testId="error-matches"
-                    onRetry={() => void refetchMatches()}
-                  />
-                </div>
-              ) : null}
-              {isLoadingMatches ? (
-                <div className="space-y-2">
-                  {[1, 2, 3].map((i) => (
-                    <Skeleton key={i} className="h-20" />
-                  ))}
-                </div>
-              ) : hasMatches ? (
-                <div className="space-y-2 max-h-[360px] overflow-y-auto pe-1">
-                  {matchSuggestions.map((s) => {
-                    const typeCfg = matchTypeConfig[s.matchedType];
-                    const TypeIcon = typeCfg.icon;
-                    const confMeta = confidenceLabel(s.confidence);
-                    return (
-                      <div
-                        key={`${s.matchedType}-${s.matchedId}`}
-                        className="relative rounded-lg focus-within:ring-2 focus-within:ring-inset focus-within:ring-ring border bg-card p-3 cursor-pointer hover:border-primary/50 hover:bg-primary/5 transition-colors"
-                      >
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="flex items-center gap-2 min-w-0">
-                            <div className={`p-1.5 rounded shrink-0 ${typeCfg.bg}`}>
-                              <TypeIcon className={`w-3.5 h-3.5 ${typeCfg.color}`} />
-                            </div>
-                            <div className="min-w-0">
-                              <p className="text-xs font-medium text-muted-foreground">
-                                {t[`banking.suggest.type.${s.matchedType}`]}
-                              </p>
-                              <p className="text-sm font-medium truncate">
-                                {s.matchedDescription || s.matchedId.slice(0, 8)}
-                              </p>
-                            </div>
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <div className={`p-1.5 rounded shrink-0 ${typeCfg.bg}`}>
+                            <TypeIcon className={`w-3.5 h-3.5 ${typeCfg.color}`} />
                           </div>
-                          <div className="text-end shrink-0">
-                            <p className="font-semibold text-sm">
-                              {s.matchedAmount != null ? formatCurrency(s.matchedAmount) : "—"}
+                          <div className="min-w-0">
+                            <p className="text-xs font-medium text-muted-foreground">
+                              {t[`banking.suggest.type.${s.matchedType}`]}
                             </p>
-                            <span className={`text-xs font-medium ${confMeta.color}`}>
-                              {s.confidence}% {t[confMeta.labelKey]}
-                            </span>
+                            <p className="text-sm font-medium truncate">
+                              {s.matchedDescription || s.matchedId.slice(0, 8)}
+                            </p>
                           </div>
                         </div>
-                        <div className="mt-2">
-                          <Progress
-                            value={s.confidence}
-                            aria-label={`${s.confidence}% ${t[confMeta.labelKey]}`}
-                            className="h-1"
-                          />
-                        </div>
-                        {s.matchedDate && (
-                          <p className="text-xs text-muted-foreground mt-1">
-                            {formatDate(s.matchedDate)}
+                        <div className="text-end shrink-0">
+                          <p className="font-semibold text-sm">
+                            {s.matchedAmount != null ? formatCurrency(s.matchedAmount) : "—"}
                           </p>
-                        )}
-                        {s.foreignDocument && (
-                          <p className="text-xs text-muted-foreground mt-1">
-                            {formatMessage(t["banking.suggest.foreignDoc"], {
-                              currency: s.documentCurrency ?? "",
-                              amount: (s.documentOpenAmount ?? 0).toFixed(2),
-                            })}
-                          </p>
-                        )}
-                        {translateMatchReasons(s.matchReason, t) && (
-                          <p className="text-xs text-muted-foreground mt-1 italic">
-                            {translateMatchReasons(s.matchReason, t)}
-                          </p>
-                        )}
-                        <div className="mt-2 flex justify-end">
-                          {canMatchWithRate(s) ? (
-                            <MatchWithRateButton
-                              testId={`button-match-rate-${s.matchedId}`}
-                              disabled={!selectedTransaction || isRowBusy(selectedTransaction.id)}
-                              onClick={() => setRateSuggestion(s)}
-                            />
-                          ) : (
-                            <button
-                              type="button"
-                              aria-label={`${t["pageLabels.clickToMatch"]} · ${s.matchedDescription || s.matchedId} · ${s.matchedAmount != null ? formatCurrency(s.matchedAmount) : "—"}`}
-                              disabled={!selectedTransaction || isRowBusy(selectedTransaction.id)}
-                              className="rounded-md border px-2 py-1 text-xs after:absolute after:inset-0 after:rounded-lg"
-                              onClick={() => {
-                                const id = selectedTransaction?.id;
-                                if (!id) return;
-                                startMatch({
-                                  transactionId: id,
-                                  matchedId: s.matchedId,
-                                  matchedType: s.matchedType,
-                                });
-                              }}
-                            >
-                              <T k="pageLabels.clickToMatch" />
-                            </button>
-                          )}
+                          <span className={`text-xs font-medium ${confMeta.color}`}>
+                            {s.confidence}% {t[confMeta.labelKey]}
+                          </span>
                         </div>
                       </div>
-                    );
-                  })}
+                      <div className="mt-2">
+                        <Progress
+                          value={s.confidence}
+                          aria-label={`${s.confidence}% ${t[confMeta.labelKey]}`}
+                          className="h-1"
+                        />
+                      </div>
+                      {s.matchedDate && (
+                        <p className="text-xs text-muted-foreground mt-1">
+                          {formatDate(s.matchedDate)}
+                        </p>
+                      )}
+                      {s.foreignDocument && (
+                        <p className="text-xs text-muted-foreground mt-1">
+                          {formatMessage(t["banking.suggest.foreignDoc"], {
+                            currency: s.documentCurrency ?? "",
+                            amount: (s.documentOpenAmount ?? 0).toFixed(2),
+                          })}
+                        </p>
+                      )}
+                      {translateMatchReasons(s.matchReason, t) && (
+                        <p className="text-xs text-muted-foreground mt-1 italic">
+                          {translateMatchReasons(s.matchReason, t)}
+                        </p>
+                      )}
+                      <div className="mt-2 flex justify-end">
+                        {canMatchWithRate(s) ? (
+                          <MatchWithRateButton
+                            testId={`button-match-rate-${s.matchedId}`}
+                            disabled={!selectedTransaction || isRowBusy(selectedTransaction.id)}
+                            onClick={() => setRateSuggestion(s)}
+                          />
+                        ) : (
+                          <button
+                            type="button"
+                            aria-label={`${t["pageLabels.clickToMatch"]} · ${s.matchedDescription || s.matchedId} · ${s.matchedAmount != null ? formatCurrency(s.matchedAmount) : "—"}`}
+                            disabled={!selectedTransaction || isRowBusy(selectedTransaction.id)}
+                            className="rounded-md border px-2 py-1 text-xs after:absolute after:inset-0 after:rounded-lg"
+                            onClick={() => {
+                              const id = selectedTransaction?.id;
+                              if (!id) return;
+                              startMatch({
+                                transactionId: id,
+                                matchedId: s.matchedId,
+                                matchedType: s.matchedType,
+                              });
+                            }}
+                          >
+                            <T k="pageLabels.clickToMatch" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : matchesPaused || matchesError ? null : !matchesSuccess ? (
+              <Skeleton className="h-20" />
+            ) : (
+              <div
+                className="text-center py-8 text-muted-foreground"
+                data-testid="match-suggestions-empty"
+              >
+                <div data-testid="empty-state-match-suggestions">
+                  <ArrowRightLeft className="w-10 h-10 mx-auto mb-3 opacity-40" />
+                  <p className="text-sm">
+                    <T k="pageLabels.noMatchesFound2" />
+                  </p>
+                  <p className="text-xs mt-1">
+                    <T k="pageLabels.tryReconcilingManuallyViaJournalEntries" />
+                  </p>
                 </div>
-              ) : matchesPaused || matchesError ? null : !matchesSuccess ? (
-                <Skeleton className="h-20" />
-              ) : (
-                <div
-                  className="text-center py-8 text-muted-foreground"
-                  data-testid="match-suggestions-empty"
-                >
-                  <div data-testid="empty-state-match-suggestions">
-                    <ArrowRightLeft className="w-10 h-10 mx-auto mb-3 opacity-40" />
-                    <p className="text-sm">
-                      <T k="pageLabels.noMatchesFound2" />
-                    </p>
-                    <p className="text-xs mt-1">
-                      <T k="pageLabels.tryReconcilingManuallyViaJournalEntries" />
-                    </p>
-                  </div>
-                </div>
-              )}
-            </div>
+              </div>
+            )}
           </div>
 
           {rateSuggestion && dialogLine && companyId && (

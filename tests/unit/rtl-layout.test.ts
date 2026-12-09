@@ -75,7 +75,7 @@ describe("RTL shell layout", () => {
   it("R18-01: the portal layout border and sign-out icon spacing are logical", () => {
     const portal = read("client/src/components/layout/PortalLayout.tsx");
     expect(portal).toContain("border-e");
-    expect(portal).toContain("me-2");
+    expect(portal).toContain("rtl:-scale-x-100"); // the sign-out icon mirrors in RTL
     expect(portal).not.toMatch(/border-r\b/);
   });
 

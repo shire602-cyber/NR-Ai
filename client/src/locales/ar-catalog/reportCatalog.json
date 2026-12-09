@@ -569,7 +569,7 @@
   "reportCatalog.brief.accountant-advisory-management-brief.dimensionBreakdowns.accountant-entity.label": "تجميع الكيانات",
   "reportCatalog.brief.accountant-advisory-management-brief.dimensionBreakdowns.accountant-entity.question": "أي الكيانات تقود حركة المجموعة؟",
   "reportCatalog.brief.accountant-advisory-management-brief.batchAction.label": "تجهيز دفعة العملاء",
-  "reportCatalog.brief.accountant-advisory-management-brief.batchAction.detail": "استخدم تسليم الحزمة الاستشارية وضوابط التسليم كمسار جاهز للدفعات إلى أن يُضاف اختيار طابور متعدد العملاء.",
+  "reportCatalog.brief.accountant-advisory-management-brief.batchAction.detail": "استخدم تسليم الحزمة الاستشارية وضوابط التسليم كمسار جاهز للدفعات.",
   "reportCatalog.starter.owner-cash-control-autopilot.audience": "المالك أو رائد الأعمال المنفرد أو المسؤول المالي",
   "reportCatalog.starter.owner-cash-control-autopilot.setupTime": "إعداد في 10 دقائق",
   "reportCatalog.starter.owner-cash-control-autopilot.trigger": "شغّل الحزمة بعد مطابقة كشف الحساب البنكي بصيغة CSV وتحديث الفواتير والمدفوعات وبنود المبيعات.",

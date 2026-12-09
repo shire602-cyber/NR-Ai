@@ -24,6 +24,7 @@ import {
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { Money } from "@/components/ui/money";
+import { formatDate } from "@/lib/format-date";
 import { downloadFile, errorMessage, monthName, useHr, type PayrollRun } from "./shared";
 
 interface PayslipRow {
@@ -138,7 +139,9 @@ export function PayslipsTab({ companyId }: { companyId: string }) {
                     <TableCell data-numeric>
                       <Money amount={Number(r.net_salary)} currency={"AED"} />
                     </TableCell>
-                    <TableCell>{r.payslip_emailed_at ?? "—"}</TableCell>
+                    <TableCell>
+                      {r.payslip_emailed_at ? formatDate(r.payslip_emailed_at, locale) : "—"}
+                    </TableCell>
                     <TableCell className="text-end space-x-1 rtl:space-x-reverse">
                       <Button
                         size="sm"

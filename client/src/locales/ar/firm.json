@@ -208,5 +208,6 @@
   "firm.invoiceSent": "تم تحديد الفاتورة كمرسلة",
   "firm.invoicePaid": "تم تحديد الفاتورة كمدفوعة",
   "firm.invoiceVoided": "تم إلغاء الفاتورة",
-  "firm.invoicesCreatedNotice": "تم الإنشاء: {numbers}"
+  "firm.invoicesCreatedNotice": "تم الإنشاء: {numbers}",
+  "firm.newBulkInvoice": "فاتورة جماعية جديدة"
 }

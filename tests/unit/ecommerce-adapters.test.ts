@@ -57,12 +57,21 @@ afterEach(() => {
   pqCalls.length = 0;
 });
 
-/** Mock Stripe: /balance answers livemode, every other request goes to `handler`. */
+/**
+ * Mock Stripe: /balance answers livemode, /account answers 403 (a key that cannot read the
+ * connected account, so the T-784 identity lookup is a no-op here), every other request goes
+ * to `handler`, so cursor and page-cap assertions only see balance_transactions calls.
+ */
 function mockStripe(handler: (url: string) => unknown) {
-  setEcommerceHttpClient((async (url: string) =>
-    url.endsWith("/balance")
-      ? { status: 200, headers: {}, body: { object: "balance", livemode: false } }
-      : handler(url)) as never);
+  setEcommerceHttpClient((async (url: string) => {
+    if (url.endsWith("/balance")) {
+      return { status: 200, headers: {}, body: { object: "balance", livemode: false } };
+    }
+    if (url.endsWith("/account")) {
+      return { status: 403, headers: {}, body: { error: { message: "no access" } } };
+    }
+    return handler(url);
+  }) as never);
 }
 
 const savedSettings = () => JSON.parse(settingsStore.value ?? "{}") as Record<string, any>;
@@ -338,9 +347,15 @@ describe("W5-B e-commerce adapters", () => {
         stripeHeadCursor: { after: null, gteUnix: 1, startedAt: 1, watermark: 1 },
         keep: 1,
       });
-      expect(JSON.parse(withoutStripeCursors(both)!)).toEqual({ keep: 1 });
-      expect(withoutStripeCursors('{"stripeSyncCursor":{"after":"a","startedAt":1}}')).toBeNull();
-      expect(withoutStripeCursors(null)).toBeNull();
+      // T-784: new credentials also mark the integration so mode-only bank accounts of
+      // the old key are never adopted; both cursors are gone and `keep` survives.
+      expect(JSON.parse(withoutStripeCursors(both)!)).toEqual({
+        keep: 1,
+        stripeNoModeKeyAdoption: true,
+      });
+      expect(
+        JSON.parse(withoutStripeCursors('{"stripeSyncCursor":{"after":"a","startedAt":1}}')!)
+      ).toEqual({ stripeNoModeKeyAdoption: true });
     });
   });
 });

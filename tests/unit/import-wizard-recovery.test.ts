@@ -227,10 +227,10 @@ describe("stale preview responses", () => {
 });
 
 describe("import history states", () => {
-  it("passes an AbortSignal to fetch and shows empty only after a successful load", async () => {
+  it("passes an AbortSignal to fetch and hides the history card after a successful empty load", async () => {
     await mount();
     expect(historySignals[0]).toBeInstanceOf(AbortSignal);
-    expect(q("text-import-history-empty")).not.toBeNull();
+    expect(q("text-import-history-empty")).toBeNull();
   });
 
   it("waits for an unresolved company list, then shows the active company's history", async () => {
@@ -326,7 +326,7 @@ describe("import history states", () => {
     await act(async () => (q("button-import-history-retry") as HTMLButtonElement).click());
     await settle();
     expect(q("text-import-history-error")).toBeNull();
-    expect(q("text-import-history-empty")).not.toBeNull();
+    expect(q("text-import-history-empty")).toBeNull();
     expect(q("button-import-validate")).not.toBeNull();
     expect(q("text-import-choose-file")).toBeNull();
   });

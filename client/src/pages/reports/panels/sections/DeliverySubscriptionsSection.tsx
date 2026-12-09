@@ -1,17 +1,6 @@
 // Reports > delivery: subscriptions, delivery settings, previews and run history.
 // Split out of DeliveryPanel.tsx (R20-09); state comes from useReportsPage via context.
-import {
-  AlertTriangle,
-  BarChart3,
-  ClipboardCheck,
-  ListFilter,
-  Pencil,
-  Pin,
-  RotateCcw,
-  Save,
-  Send,
-  X,
-} from "lucide-react";
+import { ListFilter, Pencil, RotateCcw, Save, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -19,7 +8,6 @@ import { DeliveryRunFiles } from "../../DeliveryRunFiles";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Link } from "wouter";
-import { ReportLaunchPicker } from "@/components/reports/ReportLaunchPicker";
 import { Skeleton } from "@/components/ui/skeleton";
 import { T } from "@/components/layout/T";
 import { Textarea } from "@/components/ui/textarea";
@@ -28,8 +16,6 @@ import {
   deliveryRunStatusVariant,
   formatDeliveryRunTimestamp,
   normalizeDeliverySetting,
-  reportDeliveryAutomationCommandCardClass,
-  reportDeliveryAutomationCommandLabels,
   reportDeliveryRunStatusFilters,
   triggerSeverityMeta,
 } from "../../shared";
@@ -49,22 +35,14 @@ export function DeliverySubscriptionsSection() {
   const subscriptionStatusLabel = (status: string) =>
     t[`reportCenter.subStatus${status.charAt(0).toUpperCase()}${status.slice(1)}`] ?? status;
   const {
-    activeReportWorkspaceTab,
     automationLoading,
-    commandQueueSubscriptionRequiresHandoffAcknowledgement,
     editingReportDeliverySubscriptionId,
     isReportDeliveryHandoffAcknowledged,
     personaFilterLabel,
     personaScopeDescription,
-    pinReportDeliveryAutomationCommand,
-    pinnedReportDeliveryAutomationCommand,
     queueReportDeliverySubscription,
     queueReportDeliverySubscriptionWithHandoffGuard,
-    reportDeliveryAutomationCommandTargets,
     reportDeliveryHandoffPreviewByPersona,
-    reportDeliveryLauncherPersona,
-    reportDeliveryLauncherPreviewById,
-    reportDeliveryRecoverySummary,
     reportDeliveryRunStatusCounts,
     reportDeliveryRunStatusFilter,
     reportDeliveryRunTimelineRows,
@@ -108,364 +86,6 @@ export function DeliverySubscriptionsSection() {
               n: visibleReportDeliverySubscriptions.length,
             })}
           </Badge>
-        </div>
-
-        <ReportLaunchPicker
-          persona={reportDeliveryLauncherPersona}
-          mode="delivery"
-          onQueueDeliverySubscription={(subscriptionId) =>
-            queueReportDeliverySubscriptionWithHandoffGuard(subscriptionId)
-          }
-          onRetryDeliveryRun={(runId) => retryReportDeliveryRun.mutate(runId)}
-          queueingDeliverySubscriptionId={
-            queueReportDeliverySubscription.isPending
-              ? (queueReportDeliverySubscription.variables?.subscriptionId ?? null)
-              : null
-          }
-          retryingDeliveryRunId={
-            retryReportDeliveryRun.isPending ? (retryReportDeliveryRun.variables ?? null) : null
-          }
-          deliveryQueueDisabled={!selectedCompanyId || queueReportDeliverySubscription.isPending}
-          deliveryRetryDisabled={!selectedCompanyId || retryReportDeliveryRun.isPending}
-          deliverySubscriptionPreviewById={reportDeliveryLauncherPreviewById}
-          preferredDeliveryAutomationCommand={pinnedReportDeliveryAutomationCommand}
-          loadDeliveryAutomationPreferences={activeReportWorkspaceTab === "delivery"}
-          companyId={selectedCompanyId}
-          className="shadow-none"
-        />
-
-        <div
-          className="rounded-md border border-border/70 p-3"
-          data-testid="report-delivery-recovery-summary"
-        >
-          <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
-            <div>
-              <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
-                <AlertTriangle className="h-4 w-4 text-muted-foreground" />
-                <T k="reportCenter.automationRecovery" />
-              </div>
-              <p className="mt-1 text-xs text-muted-foreground">
-                {formatMessage(t["reportCenter.dsRecoveryIntro"], {
-                  persona: personaFilterLabel.toLowerCase(),
-                })}
-              </p>
-            </div>
-            <Badge variant={reportDeliveryRecoverySummary.nextAction.badgeVariant} dot>
-              {reportDeliveryRecoverySummary.nextAction.badge}
-            </Badge>
-          </div>
-
-          <div className="mt-3 grid grid-cols-1 gap-2 text-xs md:grid-cols-3">
-            <div
-              className="rounded-md bg-secondary/40 p-2"
-              data-testid="report-delivery-recovery-failed-runs"
-            >
-              <div className="text-muted-foreground">
-                <T k="reportCenter.failedRuns" />
-              </div>
-              <div className="mt-1 font-mono text-base font-semibold text-foreground">
-                {reportDeliveryRecoverySummary.failedRunCount}
-              </div>
-            </div>
-            <div
-              className="rounded-md bg-secondary/40 p-2"
-              data-testid="report-delivery-recovery-retryable-subscriptions"
-            >
-              <div className="text-muted-foreground">
-                <T k="reportCenter.retryableSubscriptions" />
-              </div>
-              <div className="mt-1 font-mono text-base font-semibold text-foreground">
-                {reportDeliveryRecoverySummary.retryableSubscriptionCount}
-              </div>
-            </div>
-            <div
-              className="rounded-md bg-secondary/40 p-2"
-              data-testid="report-delivery-recovery-review-subscriptions"
-            >
-              <div className="text-muted-foreground">
-                <T k="reportCenter.needsReview" />
-              </div>
-              <div className="mt-1 font-mono text-base font-semibold text-foreground">
-                {reportDeliveryRecoverySummary.reviewSubscriptionCount}
-              </div>
-            </div>
-          </div>
-
-          <div
-            className="mt-3 flex flex-col gap-2 rounded-md bg-secondary/40 p-2 text-xs sm:flex-row sm:items-center sm:justify-between"
-            data-testid="report-delivery-recovery-next-action"
-          >
-            <div>
-              <div className="font-medium text-foreground">
-                {reportDeliveryRecoverySummary.nextAction.label}
-              </div>
-              <div className="mt-1 text-muted-foreground">
-                {reportDeliveryRecoverySummary.nextAction.detail}
-              </div>
-            </div>
-            {reportDeliveryRecoverySummary.nextAction.kind === "retry" ? (
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                disabled={!selectedCompanyId || retryReportDeliveryRun.isPending}
-                onClick={() => {
-                  const runId = reportDeliveryRecoverySummary.nextAction.runId;
-                  if (!runId) return;
-                  retryReportDeliveryRun.mutate(runId);
-                }}
-                data-testid="report-delivery-recovery-retry-latest"
-              >
-                <RotateCcw className="h-3.5 w-3.5" />
-                <T k="reportCenter.retryLatest" />
-              </Button>
-            ) : reportDeliveryRecoverySummary.nextAction.kind === "open" ? (
-              <Button asChild size="sm" variant="outline">
-                <Link
-                  href={reportDeliveryRecoverySummary.nextAction.href}
-                  data-testid="report-delivery-recovery-open-review"
-                >
-                  <T k="reportCenter.openReview" />
-                </Link>
-              </Button>
-            ) : null}
-          </div>
-        </div>
-
-        <div
-          className="rounded-md border border-border/70 p-3"
-          data-testid="report-delivery-command-strip"
-        >
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-            <div>
-              <div className="text-sm font-semibold text-foreground">
-                <T k="reportCenter.automationCommandStrip" />
-              </div>
-              <p className="mt-1 text-xs text-muted-foreground">
-                {formatMessage(t["reportCenter.dsCommandIntro"], {
-                  persona: personaFilterLabel.toLowerCase(),
-                })}
-              </p>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              <Badge
-                variant={pinnedReportDeliveryAutomationCommand ? "success" : "neutral"}
-                dot
-                data-testid="report-delivery-command-pinned"
-              >
-                {pinnedReportDeliveryAutomationCommand
-                  ? formatMessage(t["reportCenter.dsPinned"], {
-                      label:
-                        reportDeliveryAutomationCommandLabels[
-                          pinnedReportDeliveryAutomationCommand
-                        ],
-                    })
-                  : t["deliverySubscriptionsSection.noPinnedCommand"]}
-              </Badge>
-              <Badge variant="info" dot>
-                {personaFilterLabel}
-              </Badge>
-            </div>
-          </div>
-
-          <div className="mt-3 grid grid-cols-1 gap-2 text-xs md:grid-cols-2 xl:grid-cols-4">
-            <div
-              className={reportDeliveryAutomationCommandCardClass(
-                "retry",
-                pinnedReportDeliveryAutomationCommand
-              )}
-            >
-              <div className="flex items-start justify-between gap-2">
-                <div className="flex items-center gap-2 font-medium text-foreground">
-                  <RotateCcw className="h-3.5 w-3.5 text-muted-foreground" />
-                  <T k="reportCenter.retryRecovery" />
-                </div>
-                <Button
-                  type="button"
-                  size="icon-sm"
-                  variant={pinnedReportDeliveryAutomationCommand === "retry" ? "default" : "ghost"}
-                  aria-pressed={pinnedReportDeliveryAutomationCommand === "retry"}
-                  onClick={() => pinReportDeliveryAutomationCommand("retry")}
-                  aria-label={t["reportCenter.pinCommandAria"]}
-                  data-testid="report-delivery-command-pin-retry"
-                >
-                  <Pin className="h-3.5 w-3.5" />
-                </Button>
-              </div>
-              <div className="mt-1 text-muted-foreground">
-                <T k="reportCenter.requeueTheLatestFailedScheduledReportPack" />
-              </div>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                className="mt-2"
-                disabled={
-                  !selectedCompanyId ||
-                  retryReportDeliveryRun.isPending ||
-                  !reportDeliveryAutomationCommandTargets.retryRunId
-                }
-                onClick={() => {
-                  const runId = reportDeliveryAutomationCommandTargets.retryRunId;
-                  if (!runId) return;
-                  retryReportDeliveryRun.mutate(runId);
-                }}
-                data-testid="report-delivery-command-retry"
-              >
-                <T k="reportCenter.retryNow" />
-              </Button>
-            </div>
-
-            <div
-              className={reportDeliveryAutomationCommandCardClass(
-                "review",
-                pinnedReportDeliveryAutomationCommand
-              )}
-            >
-              <div className="flex items-start justify-between gap-2">
-                <div className="flex items-center gap-2 font-medium text-foreground">
-                  <ClipboardCheck className="h-3.5 w-3.5 text-muted-foreground" />
-                  <T k="reportCenter.reviewGuardrails" />
-                </div>
-                <Button
-                  type="button"
-                  size="icon-sm"
-                  variant={pinnedReportDeliveryAutomationCommand === "review" ? "default" : "ghost"}
-                  aria-pressed={pinnedReportDeliveryAutomationCommand === "review"}
-                  onClick={() => pinReportDeliveryAutomationCommand("review")}
-                  aria-label={t["reportCenter.pinCommandAria"]}
-                  data-testid="report-delivery-command-pin-review"
-                >
-                  <Pin className="h-3.5 w-3.5" />
-                </Button>
-              </div>
-              <div className="mt-1 text-muted-foreground">
-                <T k="reportCenter.openTheFirstDeliveryNeedingSetupEnablement" />
-              </div>
-              {reportDeliveryAutomationCommandTargets.reviewSubscription ? (
-                <Button asChild size="sm" variant="outline" className="mt-2">
-                  <Link
-                    href={reportDeliveryAutomationCommandTargets.reviewSubscription.href}
-                    data-testid="report-delivery-command-review"
-                  >
-                    <T k="reportCenter.openReview" />
-                  </Link>
-                </Button>
-              ) : (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  className="mt-2"
-                  disabled
-                  data-testid="report-delivery-command-review"
-                >
-                  <T k="reportCenter.noReview" />
-                </Button>
-              )}
-            </div>
-
-            <div
-              className={reportDeliveryAutomationCommandCardClass(
-                "queue",
-                pinnedReportDeliveryAutomationCommand
-              )}
-            >
-              <div className="flex items-start justify-between gap-2">
-                <div className="flex items-center gap-2 font-medium text-foreground">
-                  <Send className="h-3.5 w-3.5 text-muted-foreground" />
-                  <T k="reportCenter.queueNextPack" />
-                </div>
-                <Button
-                  type="button"
-                  size="icon-sm"
-                  variant={pinnedReportDeliveryAutomationCommand === "queue" ? "default" : "ghost"}
-                  aria-pressed={pinnedReportDeliveryAutomationCommand === "queue"}
-                  onClick={() => pinReportDeliveryAutomationCommand("queue")}
-                  aria-label={t["reportCenter.pinCommandAria"]}
-                  data-testid="report-delivery-command-pin-queue"
-                >
-                  <Pin className="h-3.5 w-3.5" />
-                </Button>
-              </div>
-              <div className="mt-1 text-muted-foreground">
-                <T k="reportCenter.queueTheNextEnabledDeliverySubscriptionFor" />
-              </div>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                className="mt-2"
-                disabled={
-                  !selectedCompanyId ||
-                  queueReportDeliverySubscription.isPending ||
-                  !reportDeliveryAutomationCommandTargets.queueSubscription
-                }
-                onClick={() => {
-                  const subscriptionId =
-                    reportDeliveryAutomationCommandTargets.queueSubscription?.id;
-                  if (!subscriptionId) return;
-                  queueReportDeliverySubscriptionWithHandoffGuard(subscriptionId);
-                }}
-                data-testid="report-delivery-command-queue"
-              >
-                {commandQueueSubscriptionRequiresHandoffAcknowledgement
-                  ? t["components.launchAcknowledgeHandoff"]
-                  : t["deliverySubscriptionsSection.queuePack"]}
-              </Button>
-            </div>
-
-            <div
-              className={reportDeliveryAutomationCommandCardClass(
-                "comparison",
-                pinnedReportDeliveryAutomationCommand
-              )}
-            >
-              <div className="flex items-start justify-between gap-2">
-                <div className="flex items-center gap-2 font-medium text-foreground">
-                  <BarChart3 className="h-3.5 w-3.5 text-muted-foreground" />
-                  <T k="reportCenter.openComparison" />
-                </div>
-                <Button
-                  type="button"
-                  size="icon-sm"
-                  variant={
-                    pinnedReportDeliveryAutomationCommand === "comparison" ? "default" : "ghost"
-                  }
-                  aria-pressed={pinnedReportDeliveryAutomationCommand === "comparison"}
-                  onClick={() => pinReportDeliveryAutomationCommand("comparison")}
-                  aria-label={t["reportCenter.pinCommandAria"]}
-                  data-testid="report-delivery-command-pin-comparison"
-                >
-                  <Pin className="h-3.5 w-3.5" />
-                </Button>
-              </div>
-              <div className="mt-1 text-muted-foreground">
-                <T k="reportCenter.reviewTheHighestPriorityComparisonPackFor" />
-              </div>
-              {reportDeliveryAutomationCommandTargets.comparisonPreset ? (
-                <Button asChild size="sm" variant="outline" className="mt-2">
-                  <Link
-                    href={reportDeliveryAutomationCommandTargets.comparisonPreset.href}
-                    data-testid="report-delivery-command-comparison"
-                  >
-                    <T k="reportCenter.openComparison" />
-                  </Link>
-                </Button>
-              ) : (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  className="mt-2"
-                  disabled
-                  data-testid="report-delivery-command-comparison"
-                >
-                  <T k="reportCenter.noComparison" />
-                </Button>
-              )}
-            </div>
-          </div>
         </div>
 
         <div

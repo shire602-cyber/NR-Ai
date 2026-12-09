@@ -106,6 +106,8 @@ export interface ReportCatalogItem {
   };
   commandIcon: ReportCommandIcon;
   commandKeywords: string;
+  /** Everyday report shown by default; the rest sit behind "More reports" (audit reports-03). */
+  core?: boolean;
   tab?: ReportTab;
   href?: string;
 }
@@ -1585,6 +1587,7 @@ export const reportSuiteProfiles: ReportSuiteProfile[] = [
 export const reportCatalog: ReportCatalogItem[] = [
   {
     id: "profit-loss",
+    core: true,
     name: "Profit & Loss",
     category: "Financial Statements",
     status: "live",
@@ -1599,6 +1602,7 @@ export const reportCatalog: ReportCatalogItem[] = [
   },
   {
     id: "balance-sheet",
+    core: true,
     name: "Balance Sheet",
     category: "Financial Statements",
     status: "live",
@@ -1613,6 +1617,7 @@ export const reportCatalog: ReportCatalogItem[] = [
   },
   {
     id: "vat-summary",
+    core: true,
     name: "VAT Summary",
     category: "Tax",
     status: "live",
@@ -1627,6 +1632,7 @@ export const reportCatalog: ReportCatalogItem[] = [
   },
   {
     id: "cash-flow",
+    core: true,
     name: "Cash Flow Statement",
     category: "Financial Statements",
     status: "live",
@@ -1641,6 +1647,7 @@ export const reportCatalog: ReportCatalogItem[] = [
   },
   {
     id: "ar-aging",
+    core: true,
     name: "A/R Aging",
     category: "Sales",
     status: "live",
@@ -1655,6 +1662,7 @@ export const reportCatalog: ReportCatalogItem[] = [
   },
   {
     id: "ap-aging",
+    core: true,
     name: "A/P Aging",
     category: "Purchases",
     status: "live",
@@ -1669,6 +1677,7 @@ export const reportCatalog: ReportCatalogItem[] = [
   },
   {
     id: "trial-balance",
+    core: true,
     name: "Trial Balance",
     category: "Accountant Tools",
     status: "live",
@@ -1683,6 +1692,7 @@ export const reportCatalog: ReportCatalogItem[] = [
   },
   {
     id: "vat-return",
+    core: true,
     name: "VAT Return",
     category: "Tax",
     status: "live",
@@ -1719,7 +1729,7 @@ export const reportCatalog: ReportCatalogItem[] = [
     comparison: "As of date",
     automation: "Exposure flags",
     decisionQuestion: "How much currency exposure moved profit or balances?",
-    href: "/exchange-rates",
+    href: "/exchange-rates?tab=revaluation",
     commandIcon: "wallet",
     commandKeywords: "reports foreign currency exchange gains losses",
   },
@@ -1778,6 +1788,7 @@ export const reportCatalog: ReportCatalogItem[] = [
   },
   {
     id: "customer-balances",
+    core: true,
     name: "Customer Balance Summary",
     category: "Sales",
     status: "live",
@@ -1792,6 +1803,7 @@ export const reportCatalog: ReportCatalogItem[] = [
   },
   {
     id: "vendor-balances",
+    core: true,
     name: "Vendor Balance Summary",
     category: "Purchases",
     status: "live",
@@ -2627,7 +2639,7 @@ export const reportManagementBriefProfiles: ReportManagementBriefProfile[] = [
     batchAction: {
       label: "Prepare client batch",
       detail:
-        "Use the advisory pack delivery and handoff guardrails as the batch-ready path until multi-client queue selection is added.",
+        "Use the advisory pack delivery and handoff guardrails as the batch-ready path.",
     },
     commandKeywords:
       "accountant advisory management brief client kpi dimensional cost center payroll entity batch",
@@ -5853,6 +5865,21 @@ export const reportProductDepthAreas: ReportProductDepthArea[] = [
     ],
   },
 ];
+
+/** True for the everyday reports shown by default (the `core` flag on the catalog entry). */
+export function isCoreReport(report: Pick<ReportCatalogItem, "core">): boolean {
+  return report.core === true;
+}
+
+/** Splits catalog items into everyday (core) and specialist ("More reports"), keeping order. */
+export function splitCoreReports<T extends Pick<ReportCatalogItem, "core">>(
+  reports: readonly T[]
+): { core: T[]; more: T[] } {
+  return {
+    core: reports.filter((r) => isCoreReport(r)),
+    more: reports.filter((r) => !isCoreReport(r)),
+  };
+}
 
 export const liveReportCatalog = reportCatalog.filter((report) => report.status === "live");
 export const readyReportCatalog = reportCatalog.filter((report) => report.status !== "planned");

@@ -38,6 +38,7 @@ import {
   canAccessFirmClient,
   isUuid,
   lockFirmClientAccess,
+  lockClientCompany,
   lockFirmTimerUser,
   resolveFirmContext,
   writeOffRunningFirmTimers,
@@ -295,6 +296,11 @@ export async function respondToLetter(
     throw new DomainError("TYPED_NAME_REQUIRED", 400);
   }
   return db.transaction(async (tx: typeof db) => {
+    // T-793: an accept writes the engagement, so take the company row lock FIRST (company, then
+    // letter, then engagement rows: the same order as the service-scope upsert and
+    // ensureEngagement). That serializes the select-then-insert below with every other engagement
+    // writer for this company, so two active rows for one firm cannot appear.
+    if (input.decision === "accept") await lockClientCompany(companyId, tx);
     const [sent] = await tx
       .select()
       .from(firmEngagementLetters)
@@ -683,6 +689,8 @@ async function nextServiceInvoiceNumber(tx: typeof db, firmId: string): Promise<
 }
 
 async function ensureEngagement(tx: typeof db, firmId: string, companyId: string): Promise<string> {
+  // T-793: callers have already taken lockClientCompany (company row first), so this read sees
+  // any engagement a concurrent accept-letter / service-scope upsert just committed.
   const [eng] = await tx
     .select({ id: engagements.id })
     .from(engagements)
@@ -852,6 +860,8 @@ export async function billWip(
   invoiceDate: Date = new Date(`${uaeToday()}T00:00:00.000Z`)
 ) {
   return db.transaction(async (tx: typeof db) => {
+    // T-793: company row lock before the time-entry and engagement rows (see respondToLetter).
+    await lockClientCompany(companyId, tx);
     const entries = await tx
       .select()
       .from(firmTimeEntries)

@@ -187,6 +187,7 @@ Detail: [docs/testing-runtime.md](docs/testing-runtime.md).
 
 ## Docs index
 
+- [docs/release/BUILD-SERVER.md](docs/release/BUILD-SERVER.md): self-hosted GitHub Actions runners and the `CI_RUNNER` variable that switches CI onto them.
 - [docs/reporting-metrics.md](docs/reporting-metrics.md): report catalog rules, comparison metric
   definitions, statements kernel, VAT/CT/inventory/e-invoicing/communications/delivery engines.
 - [docs/platform-rules.md](docs/platform-rules.md): ledger, reporting, tenancy, RBAC, payroll,

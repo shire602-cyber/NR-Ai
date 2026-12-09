@@ -267,6 +267,7 @@
   "activityLog.action.delete": "حذف",
   "activityLog.action.void": "تم الإلغاء",
   "activityLog.action.view": "عرض",
+  "activityLog.action.verify": "تم التحقق",
   "activityLog.action.login": "تسجيل دخول",
   "activityLog.action.logout": "تسجيل خروج",
   "activityLog.entity.user": "مستخدم",
@@ -372,6 +373,7 @@
   "activityLog.action.customer_credit.refund": "رد رصيد عميل",
   "activityLog.action.debit_note.create": "إنشاء إشعار مدين",
   "activityLog.action.debit_note.void": "إبطال إشعار مدين",
+  "activityLog.action.debit_note.zero_recoverable_vat": "تصفير ضريبة المدخلات القابلة للاسترداد في إشعار مدين",
   "activityLog.action.deny": "تم الرفض",
   "activityLog.action.email_intake.chase_gaps": "متابعة فجوات استلام البريد",
   "activityLog.action.email_intake.task_create": "إنشاء مهمة من استلام البريد",
@@ -901,5 +903,9 @@
   "activityLog.action.firm_time_entry_rate": "تغيير سعر الفوترة لسجل الوقت",
   "activityLog.action.firm_time_entry_write_off": "شطب سجل الوقت",
   "activityLog.entity.firm_time_entry": "سجل الوقت",
-  "activityLog.action.payment_link.review_resolved": "تمت مراجعة دفعة من بوابة الدفع"
+  "activityLog.action.payment_link.review_resolved": "تمت مراجعة دفعة من بوابة الدفع",
+  "admin.auditMovedDescription": "أصبح سجل تدقيق المنصة الآن ضمن سجلات النشاط.",
+  "admin.openAuditLog": "فتح سجل التدقيق",
+  "activityLogs.exportAuditLog": "تصدير سجل التدقيق",
+  "activityLogs.auditLoadFailedTitle": "تعذّر تحميل سجلات التدقيق"
 }

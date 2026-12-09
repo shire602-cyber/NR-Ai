@@ -53,7 +53,7 @@
   "bulkOperations.vatReturnPrepared": "تم تحضير إقرار ضريبة القيمة المضافة",
   "bulkOperations.vatNotApplicable": "إقرار ضريبة القيمة المضافة غير مطلوب",
   "bulkOperations.bulkOperations": "العمليات المجمّعة",
-  "bulkOperations.batchActionsAcrossAllManaged": "إجراءات مجمّعة عبر جميع العملاء المُدارين — قراءة الإيصالات ضوئيًا وتحضير قوائم ضريبة القيمة المضافة وإنشاء الفواتير وتشغيل قوائم فحص إقفال الفترة.",
+  "bulkOperations.batchActionsAcrossAllManaged": "إجراءات مجمّعة عبر جميع العملاء المُدارين — قراءة الإيصالات ضوئيًا وتحضير قوائم ضريبة القيمة المضافة وتشغيل قوائم فحص إقفال الفترة.",
   "clientPortfolio.createANewClientCompany": "أنشئ شركة عميل جديدة. سيتم إنشاء دليل حسابات إماراتي تلقائيًا.",
   "clientPortfolio.chooseOnlyTheServicesNra": "اختر فقط الخدمات التي تتعاقد NRA على تقديمها لهذا العميل.",
   "clientPortfolio.clientCreatedSuccessfully": "تم إنشاء العميل بنجاح",

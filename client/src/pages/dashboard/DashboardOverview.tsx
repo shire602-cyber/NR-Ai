@@ -24,17 +24,9 @@ export function DashboardOverview({ m }: { m: DashboardModel }) {
   );
   const vsPrior = tt["dashboard.vsPriorPeriod"];
   const margin = stats?.margin ?? null;
-  // Net margin moves in percentage points against the prior period; its sparkline is the
-  // monthly margin from the same trend the other three tiles draw (months without revenue = 0).
+  // Net margin moves in percentage points against the prior period.
   const priorMargin = stats?.prior.margin ?? null;
   const marginDelta = margin !== null && priorMargin !== null ? margin - priorMargin : undefined;
-  const marginSeries = useMemo(
-    () =>
-      sparks.revenue.series.map((revenue, i) =>
-        revenue ? (sparks.profit.series[i] / Math.abs(revenue)) * 100 : 0
-      ),
-    [sparks.revenue.series, sparks.profit.series]
-  );
 
   return (
     <>
@@ -80,7 +72,6 @@ export function DashboardOverview({ m }: { m: DashboardModel }) {
                   : "down"
             }
             deltaContext={vsPrior}
-            spark={sparks.revenue.series}
             hint={
               stats?.otherIncome ? (
                 <span data-testid="text-other-income">
@@ -89,7 +80,6 @@ export function DashboardOverview({ m }: { m: DashboardModel }) {
                 </span>
               ) : undefined
             }
-            accent="brand"
             href={stats?.links.revenue}
             isLoading={statsLoading}
           />
@@ -105,8 +95,6 @@ export function DashboardOverview({ m }: { m: DashboardModel }) {
                   : "up"
             }
             deltaContext={vsPrior}
-            spark={sparks.expenses.series}
-            accent="neutral"
             href={stats?.links.expenses}
             isLoading={statsLoading}
           />
@@ -122,8 +110,6 @@ export function DashboardOverview({ m }: { m: DashboardModel }) {
                   : "down"
             }
             deltaContext={vsPrior}
-            spark={sparks.profit.series}
-            accent="brand"
             href={stats?.links.netProfit}
             isLoading={statsLoading}
           />
@@ -148,8 +134,6 @@ export function DashboardOverview({ m }: { m: DashboardModel }) {
             }
             trend={marginDelta === undefined ? undefined : marginDelta >= 0 ? "up" : "down"}
             deltaContext={vsPrior}
-            spark={marginSeries}
-            accent="brand"
             isLoading={statsLoading}
           />
         </div>

@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Badge } from "@/components/ui/badge";
+import { Alert } from "@/components/ui/alert";
 import {
   Select,
   SelectContent,
@@ -61,10 +62,12 @@ function RuleForm({
   docType,
   companyId,
   disabled,
+  onClose,
 }: {
   docType: RuleDocType;
   companyId: string;
   disabled: boolean;
+  onClose: () => void;
 }) {
   const { t } = useTranslation();
   const { toast } = useToast();
@@ -92,6 +95,7 @@ function RuleForm({
       setMin("");
       setMax("");
       setError(null);
+      onClose();
       toast({ title: translateNow("settingsPages.approvalsRuleAdded") });
       void queryClient.invalidateQueries({
         queryKey: ["/api/companies", companyId, "approval-rules"],
@@ -113,7 +117,7 @@ function RuleForm({
   return (
     <form
       onSubmit={submit}
-      className="grid gap-3 rounded-lg border border-dashed border-border p-4 sm:grid-cols-[1fr_1fr_1.2fr_0.7fr_auto] sm:items-end"
+      className="grid gap-3 rounded-lg border border-dashed border-border p-4 sm:grid-cols-[1fr_1fr_1.2fr_0.7fr_auto_auto] sm:items-end"
       data-testid={`approval-rule-form-${docType}`}
     >
       <div className="space-y-1.5">
@@ -185,12 +189,58 @@ function RuleForm({
         )}
         {t["settingsPages.approvalsAddRule"]}
       </Button>
+      <Button
+        type="button"
+        variant="ghost"
+        onClick={onClose}
+        data-testid={`approval-rule-cancel-${docType}`}
+      >
+        {t["settingsPages.approvalsCancel"]}
+      </Button>
       {error ? (
-        <p role="alert" className="text-small text-danger sm:col-span-5">
+        <p role="alert" className="text-small text-danger sm:col-span-6">
           {error}
         </p>
       ) : null}
     </form>
+  );
+}
+
+/** One document type's rule form: collapsed behind "+ Add rule" until opened. */
+export function RuleFormToggle({
+  docType,
+  companyId,
+  disabled,
+}: {
+  docType: RuleDocType;
+  companyId: string;
+  disabled: boolean;
+}) {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  if (open) {
+    return (
+      <RuleForm
+        docType={docType}
+        companyId={companyId}
+        disabled={disabled}
+        onClose={() => setOpen(false)}
+      />
+    );
+  }
+  return (
+    <div>
+      <Button
+        type="button"
+        variant="outline"
+        disabled={disabled}
+        onClick={() => setOpen(true)}
+        data-testid={`approval-rule-open-${docType}`}
+      >
+        <Plus className="me-2 h-4 w-4" aria-hidden />
+        {t["settingsPages.approvalsAddRule"]}
+      </Button>
+    </div>
   );
 }
 
@@ -342,6 +392,12 @@ export default function ApprovalsSettings() {
           </p>
         ) : null}
 
+        {rules.data?.allowSingleMemberSelfApproval ? (
+          <Alert tone="info" data-testid="approvals-single-member-notice">
+            {t["settingsPages.approvalsSingleMemberNotice"]}
+          </Alert>
+        ) : null}
+
         {companyId ? <JournalThreshold companyId={companyId} disabled={!canManage} /> : null}
 
         {RULE_DOC_TYPES.map((docType) => {
@@ -417,7 +473,7 @@ export default function ApprovalsSettings() {
                   </p>
                 )}
                 {companyId && canManage ? (
-                  <RuleForm docType={docType} companyId={companyId} disabled={!canManage} />
+                  <RuleFormToggle docType={docType} companyId={companyId} disabled={!canManage} />
                 ) : null}
               </CardContent>
             </Card>

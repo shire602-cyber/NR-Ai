@@ -86,9 +86,9 @@ const PAY_TONE: Record<NonNullable<PublicInvoiceData["invoice"]["paymentStatus"]
 
 /**
  * Public invoice view (/view/invoice/:token): the HTML twin of the "Ledger" invoice PDF
- * (WP-F). White document card, accent rule, company block, stacked title, meta row, parties,
- * line table (stacked rows under 480 px), totals with the amount-due row; Download PDF is the
- * primary action and Pay appears only when a payment gateway is configured.
+ * (WP-F). White document card, accent rule, company block, stacked title, Bill to beside the
+ * metadata, line table (stacked rows under 480 px), totals with the amount-due row; Download PDF
+ * is the primary action and Pay appears only when a payment gateway is configured.
  */
 /** An answer from the invoice API: the HTTP status alone decides what the page says. */
 class InvoiceHttpError extends Error {
@@ -329,44 +329,7 @@ export default function PublicInvoiceView() {
           }
         />
 
-        <LedgerMeta
-          items={[
-            {
-              label: isCreditNote ? t["portal.doc.creditNoteNo"] : t["portal.doc.invoiceNo"],
-              value: <bdi>{invoice.number}</bdi>,
-            },
-            {
-              label: t["portal.doc.issueDate"],
-              value: <DateText value={invoice.date} locale={locale} />,
-            },
-            !!invoice.supplyDate && {
-              label: t["customerLink.invoiceSupplyDate"],
-              value: <DateText value={invoice.supplyDate} locale={locale} />,
-            },
-            !!invoice.dueDate && {
-              label: t["portal.doc.dueDate"],
-              value: <DateText value={invoice.dueDate} locale={locale} />,
-              testId: "public-invoice-due-date",
-            },
-            {
-              label: t["portal.doc.currency"],
-              value: <bdi>{currencyLabel(invoice.currency, locale === "ar" ? "ar" : "en")}</bdi>,
-            },
-          ]}
-        />
-
-        <div className="grid gap-6 sm:grid-cols-2">
-          <LedgerParty
-            label={<T k="portal.doc.from" />}
-            name={company.name}
-            lines={[
-              company.trnVatNumber && (
-                <>
-                  {t["customerLink.trn"]} <bdi>{company.trnVatNumber}</bdi>
-                </>
-              ),
-            ]}
-          />
+        <div className="grid gap-6 sm:grid-cols-2 sm:items-start">
           <LedgerParty
             label={<T k="portal.doc.billTo" />}
             name={invoice.customerName}
@@ -376,6 +339,31 @@ export default function PublicInvoiceView() {
                   {t["customerLink.trn"]} <bdi>{invoice.customerTrn}</bdi>
                 </>
               ),
+            ]}
+          />
+          <LedgerMeta
+            items={[
+              {
+                label: isCreditNote ? t["portal.doc.creditNoteNo"] : t["portal.doc.invoiceNo"],
+                value: <bdi>{invoice.number}</bdi>,
+              },
+              {
+                label: t["portal.doc.issueDate"],
+                value: <DateText value={invoice.date} locale={locale} />,
+              },
+              !!invoice.supplyDate && {
+                label: t["customerLink.invoiceSupplyDate"],
+                value: <DateText value={invoice.supplyDate} locale={locale} />,
+              },
+              !!invoice.dueDate && {
+                label: t["portal.doc.dueDate"],
+                value: <DateText value={invoice.dueDate} locale={locale} />,
+                testId: "public-invoice-due-date",
+              },
+              {
+                label: t["portal.doc.currency"],
+                value: <bdi>{currencyLabel(invoice.currency, locale === "ar" ? "ar" : "en")}</bdi>,
+              },
             ]}
           />
         </div>
