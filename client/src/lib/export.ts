@@ -350,7 +350,61 @@ function amountHeader(report: any): string {
   return code ? `Amount (${code.toUpperCase()})` : "Amount";
 }
 
+/**
+ * T-993: the sectioned P&L, row for row as the screen shows it: revenue, cost of sales, gross
+ * profit, other income, operating expenses, other expenses, income tax, net profit. Every figure is
+ * the server's (section totals, `grossProfit`, `netProfit`); nothing is summed here. A figure the
+ * payload lacks is left blank, never computed.
+ */
+function sectionedProfitLossRows(profitLoss: any): any[] {
+  const rows: any[] = [];
+  const sections = profitLoss.sections;
+  const text = (value: unknown) => (typeof value === "number" ? value.toFixed(2) : "");
+  const blank = () => rows.push({ account: "", code: "", amount: "" });
+  const section = (title: string, totalLabel: string, data: any, alwaysShow: boolean) => {
+    const lines: any[] = Array.isArray(data?.lines) ? data.lines : [];
+    if (!alwaysShow && lines.length === 0 && !data?.total) return;
+    if (rows.length > 0) blank();
+    rows.push({ account: title, code: "", amount: "" });
+    lines.forEach((item) =>
+      rows.push({
+        account: exportAccountName(item),
+        code: item.accountCode || "",
+        amount: text(item.amount) || "0.00",
+      })
+    );
+    rows.push({ account: totalLabel, code: "", amount: text(data?.total) });
+  };
+  const result = (label: string, value: unknown) => {
+    rows.push({ account: label, code: "", amount: text(value) });
+  };
+
+  section("REVENUE", "Total Revenue", sections.revenue, true);
+  section("COST OF SALES", "Total Cost of Sales", sections.costOfSales, false);
+  blank();
+  result("GROSS PROFIT", profitLoss.grossProfit);
+  section("OTHER INCOME", "Total Other Income", sections.otherIncome, false);
+  section("OPERATING EXPENSES", "Total Operating Expenses", sections.operatingExpenses, true);
+  section("OTHER EXPENSES", "Total Other Expenses", sections.otherExpenses, false);
+  section("INCOME TAX", "Total Income Tax", sections.incomeTax, false);
+  blank();
+  result("NET PROFIT", profitLoss.netProfit);
+  return rows;
+}
+
 export function prepareProfitLossForExport(profitLoss: any): ExportData {
+  if (profitLoss?.sections && typeof profitLoss.sections === "object") {
+    return {
+      sheetName: "Profit & Loss",
+      columns: [
+        { header: "Account", key: "account", width: 30 },
+        { header: "Code", key: "code", width: 10 },
+        { header: amountHeader(profitLoss), key: "amount", width: 15 },
+      ],
+      rows: sectionedProfitLossRows(profitLoss),
+    };
+  }
+  // Legacy payload without sections: revenue includes other income, expenses include cost of sales.
   const rows: any[] = [];
 
   rows.push({ account: "REVENUE", code: "", amount: "" });
@@ -522,6 +576,19 @@ export function prepareBalanceSheetForExport(
     balanceSheet?.totalEquity,
     comparison?.totalEquity
   );
+  // T-993: the server's own totals, as on the screen; blank when the payload has none.
+  const optional = (value: unknown) => (typeof value === "number" ? value.toFixed(2) : "");
+  if (typeof balanceSheet?.totalLiabilitiesAndEquity === "number") {
+    row(
+      "Total Liabilities and Equity",
+      "",
+      optional(balanceSheet.totalLiabilitiesAndEquity),
+      optional(comparison?.totalLiabilitiesAndEquity)
+    );
+  }
+  if (typeof balanceSheet?.difference === "number") {
+    row("Difference", "", optional(balanceSheet.difference));
+  }
 
   const currencyCode =
     typeof balanceSheet?.reportCurrency === "string" ? balanceSheet.reportCurrency.trim() : "";

@@ -363,6 +363,8 @@ function ProfitLossTab({
       await exportToExcel(
         [
           prepareProfitLossForExport({
+            // T-993: the kernel statement (sections, gross profit, net profit) the screen shows.
+            ...(data.statement ?? {}),
             revenue: data.breakdown.revenue,
             expenses: data.breakdown.expenses,
             totalRevenue: data.revenue,
@@ -652,6 +654,8 @@ function BalanceSheetTab({
               totalLiabilities: data.liabilities.total,
               equity: data.equity.breakdown,
               totalEquity: data.equity.total,
+              totalLiabilitiesAndEquity: data.totalLiabilitiesAndEquity,
+              difference: data.difference,
               reportCurrency: currency,
             },
             { asOf: data.asOfDate }

@@ -60,6 +60,7 @@ export interface BalanceSheetReport {
   totalAssets: number;
   totalLiabilities: number;
   totalEquity: number;
+  totalLiabilitiesAndEquity?: number;
   /** Kernel balance check (W2-B): assets = liabilities + equity. */
   isBalanced?: boolean;
   difference?: number;
