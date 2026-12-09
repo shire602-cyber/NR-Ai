@@ -23,7 +23,7 @@ so it is not part of company backups.
 Slots: Starter, Professional, Enterprise (monthly and yearly), E-invoicing (yearly), Managed
 (monthly, a display "from" price with no Stripe price). Practice is a quote and has no number.
 
-Defaults (no row yet): Starter 55 / 680, Professional 95 / 950, Enterprise 165 / 1,950,
+Defaults (no row yet): Starter 55 / 660 (owner, 2026-12-09), Professional 95 / 950, Enterprise 165 / 1,950,
 E-invoicing 990 a year, Managed from 499 a month, all AED excluding VAT. The Stripe price id of a
 slot with no row comes from `STRIPE_PRICE_<PLAN>_<CYCLE>`.
 
