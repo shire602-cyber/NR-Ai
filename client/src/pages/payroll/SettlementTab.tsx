@@ -335,11 +335,16 @@ export function SettlementTab({ companyId }: { companyId: string }) {
                       <p className="min-w-0 truncate text-sm font-medium text-foreground">
                         {s.employee_name}
                       </p>
-                      <Money
-                        amount={Number(s.net_amount)}
-                        currency="AED"
-                        className="shrink-0 text-sm font-semibold text-foreground"
-                      />
+                      <div className="shrink-0 text-end">
+                        <span className="me-1.5 text-caption text-muted-foreground">
+                          {tx("hr.net")}:
+                        </span>
+                        <Money
+                          amount={Number(s.net_amount)}
+                          currency="AED"
+                          className="text-sm font-semibold text-foreground"
+                        />
+                      </div>
                     </div>
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-caption text-muted-foreground">
                       <span dir="ltr" className="tabular-nums">
