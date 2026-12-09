@@ -141,6 +141,26 @@ describe("Error Handler Middleware", () => {
       expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ code: "DUPLICATE_VALUE" }));
     });
 
+    it.each(["23503", "23001"])(
+      "maps pg %s foreign-key/restrict violation to the same 409",
+      (code) => {
+        const req = createMockReq();
+        const res = createMockRes();
+        const next = vi.fn() as NextFunction;
+        const pgError = Object.assign(new Error("update or delete violates foreign key"), { code });
+
+        globalErrorHandler(pgError, req, res, next);
+
+        expect(res.status).toHaveBeenCalledWith(409);
+        expect(res.json).toHaveBeenCalledWith(
+          expect.objectContaining({
+            code: "REFERENCE_CONFLICT",
+            message: "The record references, or is referenced by, another record",
+          })
+        );
+      }
+    );
+
     it("logs PostgreSQL metadata with a sanitized route and redacts sensitive values", () => {
       const invitationToken = "a1".repeat(32);
       const querySecret = "private-query-secret";

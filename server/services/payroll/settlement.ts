@@ -330,7 +330,7 @@ export async function postSettlement(
     }
     await q(
       `UPDATE employees SET status = 'terminated', termination_date = $3::date, termination_reason = $4,
-              terminated_at = clock_timestamp()
+              terminated_at = clock_timestamp(), status_changed_at = clock_timestamp()
         WHERE id = $1 AND company_id = $2`,
       [p.employee.id, companyId, body.terminationDate, body.reason],
       tx
@@ -548,7 +548,7 @@ export async function reverseSettlement(
     const prior = bd.priorEmployee;
     await q(
       `UPDATE employees SET status = $3, termination_date = $4::date, termination_reason = $5,
-              terminated_at = NULL
+              terminated_at = NULL, status_changed_at = clock_timestamp()
         WHERE id = $1 AND company_id = $2`,
       [
         s.employee_id,

@@ -340,8 +340,9 @@ describe("employee history (R09-05, R09-21)", () => {
     const del = await t.as.delete(`/api/employees/${emp.id}`);
     expect(del.status).toBe(409);
     expect(del.body.code).toBe("EMPLOYEE_HAS_PAYROLL_HISTORY");
+    // RESTRICT violations are 23503 on PG16 and 23001 on PG18/PGlite.
     await expect(h.sql(`DELETE FROM employees WHERE id = $1`, [emp.id])).rejects.toMatchObject({
-      code: "23503",
+      code: expect.stringMatching(/^(23503|23001)$/),
     });
     const arch = await t.as.post(`/api/employees/${emp.id}/archive`, {});
     expect(arch.status).toBe(200);
