@@ -58,6 +58,7 @@ export const VAT_WORKPAPER_CATEGORIES = [
   "import_adjustment",
   "standard_expense",
   "reverse_charge_input",
+  "import_recovery",
   "manual_adjustment",
 ] as const;
 
@@ -281,6 +282,7 @@ export function mapVatWorkpaperRowToBox(input: {
     case "standard_expense":
       return "box9ExpensesAmount";
     case "reverse_charge_input":
+    case "import_recovery":
       return "box10ReverseChargeAmount";
     default:
       throw new ValidationError("Unsupported VAT workpaper row category");
@@ -289,6 +291,32 @@ export function mapVatWorkpaperRowToBox(input: {
 
 /** T-695: display reason on the Box 10 row that carries the recoverable share of a pulled import. */
 export const IMPORT_RECOVERY_REASON = "Recoverable share of import VAT";
+
+/**
+ * T-2010: the only manual rows that may differ from the 5% / 0% rate by an override reason, bound
+ * to their category. An import's VAT is the customs-declared amount (not 5% of net), and a domestic
+ * reverse-charge supply is standard_sale with VAT 0. Everything else has no reason bypass; input-side
+ * rows may under-recover (see validateVatWorkpaperRow). Engine rows skip the check by sourceMethod.
+ */
+export const BOUND_VAT_OVERRIDE_REASONS: Readonly<Record<string, readonly string[]>> = {
+  import: ["Customs import VAT"],
+  standard_sale: ["Domestic reverse-charge supply: no VAT charged"],
+};
+const INPUT_SIDE_CATEGORIES = new Set(["standard_expense", "reverse_charge_input"]);
+
+/** A Box 10 row that carries the recoverable share of an import: the category, or the legacy reason. */
+export function isImportRecoveryRow(row: {
+  rowCategory: string;
+  sourceMethod?: string | null;
+  vatOverrideReason?: string | null;
+}): boolean {
+  if (row.sourceMethod === "generated") return false;
+  if (row.rowCategory === "import_recovery") return true;
+  return (
+    row.rowCategory === "reverse_charge_input" &&
+    row.vatOverrideReason?.trim() === IMPORT_RECOVERY_REASON
+  );
+}
 
 export function calculateVatWorkpaperTotals(
   rows: Array<
@@ -322,7 +350,8 @@ export function calculateVatWorkpaperTotals(
   for (const row of rows) {
     const key = generatedKey(row);
     if (!key) continue;
-    if (row.rowCategory === "reverse_charge_input") recoveryDocs.add(key);
+    if (row.rowCategory === "reverse_charge_input" || row.rowCategory === "import_recovery")
+      recoveryDocs.add(key);
   }
   let pairedImportVatFils = 0;
   let explicitBox10Rows = 0;
@@ -334,17 +363,12 @@ export function calculateVatWorkpaperTotals(
     const key = generatedKey(row);
     if (category === "import" && key && recoveryDocs.has(key))
       pairedImportVatFils += toWorkpaperFils(row.vatAmount);
-    if (
-      category === "reverse_charge_input" &&
-      !key &&
-      row.sourceMethod !== "generated" &&
-      row.vatOverrideReason?.trim() === IMPORT_RECOVERY_REASON
-    )
-      explicitBox10Rows += 1;
+    if (isImportRecoveryRow(row)) explicitBox10Rows += 1;
     // T-749: the fallback offset uses only rows the preparer entered; generated reverse-charge
     // rows (a pulled RC bill, partly recovered) must not absorb the preparer's Box 10 row.
     if (row.sourceMethod !== "generated") {
-      if (category === "reverse_charge_input") manualBox10Fils += toWorkpaperFils(row.vatAmount);
+      if (category === "reverse_charge_input" || category === "import_recovery")
+        manualBox10Fils += toWorkpaperFils(row.vatAmount);
       if (category === "reverse_charge_output") manualBox3Fils += toWorkpaperFils(row.vatAmount);
     }
     const taxableFils = toWorkpaperFils(row.taxableAmount);
@@ -540,7 +564,7 @@ function isoDay(d: Date): string {
 export function validateVatWorkpaperRow(
   workpaper: Pick<VatWorkpaper, "periodStart" | "periodEnd">,
   row: VatWorkpaperRowInput & { vatOverrideReason?: string | null },
-  opts: { engineGenerated?: boolean } = {}
+  opts: { engineGenerated?: boolean; storedGenerated?: boolean } = {}
 ): void {
   if (row.documentDate) {
     const d = parseDate(row.documentDate);
@@ -584,24 +608,52 @@ export function validateVatWorkpaperRow(
       `Unknown emirate "${row.emirate}"`
     );
   }
-  const override = row.vatOverrideReason?.trim();
-  if (override) return;
   // T-632: the manual 5% / 0% rate check is for typed rows. Engine rows (pull-from-books) carry
   // figures computed from posted ledger lines (rounding gaps, zero-rated, partial exemptions)
-  // and must not abort the whole pull. Callers set engineGenerated only on the pull path; a
-  // client-supplied sourceMethod is never trusted for this.
-  if (opts.engineGenerated) return;
+  // and must not abort the whole pull. Only the pull path (engineGenerated) or a stored row whose
+  // sourceMethod is "generated" skips it; a client-supplied sourceMethod is rejected on write.
+  if (opts.engineGenerated || opts.storedGenerated) return;
+  const override = row.vatOverrideReason?.trim();
   const taxableFils = toFils(String(toMoney(row.taxableAmount)), { rounding: "halfUp" });
   const vatFils = toFils(String(toMoney(row.vatAmount)), { rounding: "halfUp" });
-  if (RATE_CHECKED_5.has(row.rowCategory)) {
-    const expected = taxableFils === 0 ? 0 : mulRate(Math.abs(taxableFils), "0.05");
-    if (Math.abs(Math.abs(vatFils) - expected) > 1) {
+  const expected5 = taxableFils === 0 ? 0 : mulRate(Math.abs(taxableFils), "0.05");
+  if (row.rowCategory === "import_recovery") {
+    // A recovered share of import VAT: never negative, never above 5% of its taxable value.
+    if (taxableFils < 0 || vatFils < 0 || vatFils > expected5 + 1) {
       throw new DomainError(
         "VAT_RATE_MISMATCH",
         422,
-        { expectedVat: expected / 100, vatAmount: vatFils / 100 },
+        { expectedVat: expected5 / 100, vatAmount: vatFils / 100 },
+        `Import recovery VAT ${(vatFils / 100).toFixed(2)} must be between 0 and 5% of ` +
+          `${(taxableFils / 100).toFixed(2)} (${(expected5 / 100).toFixed(2)}).`
+      );
+    }
+    return;
+  }
+  const bound = override ? BOUND_VAT_OVERRIDE_REASONS[row.rowCategory] : undefined;
+  if (override && bound?.includes(override)) {
+    // standard_sale carries a reason only for a VAT-free domestic reverse-charge supply.
+    if (row.rowCategory !== "standard_sale" || vatFils === 0) return;
+  }
+  if (RATE_CHECKED_5.has(row.rowCategory)) {
+    // Input-side rows may under-recover (partial exemption) with a reason, never above 5%.
+    if (
+      override &&
+      INPUT_SIDE_CATEGORIES.has(row.rowCategory) &&
+      Math.abs(vatFils) <= expected5 + 1
+    )
+      return;
+    if (Math.abs(Math.abs(vatFils) - expected5) > 1) {
+      const hint =
+        row.rowCategory === "reverse_charge_input" || row.rowCategory === "import"
+          ? " For a partial import recovery use the import recovery category."
+          : "";
+      throw new DomainError(
+        "VAT_RATE_MISMATCH",
+        422,
+        { expectedVat: expected5 / 100, vatAmount: vatFils / 100 },
         `VAT ${(vatFils / 100).toFixed(2)} is not 5% of ${(taxableFils / 100).toFixed(2)} ` +
-          `(expected ${(expected / 100).toFixed(2)}). Give vatOverrideReason if this is intended.`
+          `(expected ${(expected5 / 100).toFixed(2)}).${hint}`
       );
     }
   } else if (RATE_CHECKED_0.has(row.rowCategory) && vatFils !== 0) {
@@ -609,7 +661,7 @@ export function validateVatWorkpaperRow(
       "VAT_RATE_MISMATCH",
       422,
       { expectedVat: 0, vatAmount: vatFils / 100 },
-      "Zero-rated and exempt rows carry no VAT. Give vatOverrideReason if this is intended."
+      "Zero-rated and exempt rows carry no VAT."
     );
   }
 }
@@ -844,6 +896,8 @@ async function insertVatWorkpaperRow(
   input: VatWorkpaperRowInput
 ) {
   const workpaperId = workpaper.id;
+  if (input.sourceMethod === "generated")
+    throw new ValidationError("sourceMethod generated is server-owned");
   const row = normalizeRowInput(input);
   validateVatWorkpaperRow(workpaper, row);
   // R15-02: rows are never auto-approved; approval is a separate, recorded action.
@@ -915,17 +969,36 @@ export async function updateVatWorkpaperRow(
       existing as unknown as VatWorkpaperRowInput
     );
 
-    validateVatWorkpaperRow(workpaper, {
-      ...(existing as unknown as VatWorkpaperRowInput),
-      ...input,
-      rowCategory: merged.rowCategory,
-      documentDate:
-        "documentDate" in input ? input.documentDate : (existing.documentDate as Date | null),
-      vatOverrideReason:
-        "vatOverrideReason" in input
-          ? (input as { vatOverrideReason?: string | null }).vatOverrideReason
-          : existing.vatOverrideReason,
-    });
+    // T-2010: a client may never mark a row as engine-generated.
+    if (input.sourceMethod === "generated" && existing.sourceMethod !== "generated")
+      throw new ValidationError("sourceMethod generated is server-owned");
+    const patchedVat =
+      "vatAmount" in input ? toMoney(input.vatAmount) : toMoney(existing.vatAmount);
+    const patchedTaxable =
+      "taxableAmount" in input ? toMoney(input.taxableAmount) : toMoney(existing.taxableAmount);
+    const patchedReason =
+      "vatOverrideReason" in input
+        ? ((input as { vatOverrideReason?: string | null }).vatOverrideReason ?? null)
+        : existing.vatOverrideReason;
+    // Edits that leave the rate-relevant fields alone (status, notes, approve/exclude) must not
+    // re-run the rate check on a stored row.
+    const rateFieldsUnchanged =
+      merged.rowCategory === existing.rowCategory &&
+      patchedVat === toMoney(existing.vatAmount) &&
+      patchedTaxable === toMoney(existing.taxableAmount) &&
+      (patchedReason ?? null) === (existing.vatOverrideReason ?? null);
+    validateVatWorkpaperRow(
+      workpaper,
+      {
+        ...(existing as unknown as VatWorkpaperRowInput),
+        ...input,
+        rowCategory: merged.rowCategory,
+        documentDate:
+          "documentDate" in input ? input.documentDate : (existing.documentDate as Date | null),
+        vatOverrideReason: patchedReason,
+      },
+      { storedGenerated: rateFieldsUnchanged }
+    );
     // T-750: generated rows pair by (category, source document); changing those fields through
     // PATCH would bypass the delete guard, so they are frozen on generated rows.
     if (existing.sourceMethod === "generated") {
@@ -1046,7 +1119,9 @@ export async function deleteVatWorkpaperRow(
       if (
         existing.sourceMethod === "generated" &&
         existing.sourceDocumentId &&
-        (existing.rowCategory === "reverse_charge_input" || existing.rowCategory === "import")
+        (existing.rowCategory === "reverse_charge_input" ||
+          existing.rowCategory === "import_recovery" ||
+          existing.rowCategory === "import")
       ) {
         const [partner] = await tx
           .select({ id: vatWorkpaperRows.id })
@@ -1054,10 +1129,9 @@ export async function deleteVatWorkpaperRow(
           .where(
             and(
               eq(vatWorkpaperRows.workpaperId, workpaperId),
-              eq(
-                vatWorkpaperRows.rowCategory,
-                existing.rowCategory === "import" ? "reverse_charge_input" : "import"
-              ),
+              existing.rowCategory === "import"
+                ? inArray(vatWorkpaperRows.rowCategory, ["reverse_charge_input", "import_recovery"])
+                : eq(vatWorkpaperRows.rowCategory, "import"),
               eq(vatWorkpaperRows.sourceMethod, "generated"),
               eq(vatWorkpaperRows.sourceDocumentId, existing.sourceDocumentId)
             )
@@ -1348,11 +1422,72 @@ export async function recalculateVatWorkpaper(workpaperId: string) {
   return withLockedWorkpaper(workpaperId, (tx) => refreshWorkpaperTotals(tx, workpaperId));
 }
 
+/**
+ * T-2010: approved import_recovery VAT cannot exceed the approved import (Box 6) + import adjustment
+ * (Box 7) VAT in the same workpaper. Throws 422, which rolls the write back.
+ */
+export function assertImportRecoveryWithinImportVat(
+  rows: Array<
+    Pick<VatWorkpaperRow, "rowCategory" | "status" | "vatAmount"> & {
+      vat201Box?: string | null;
+      adjustmentAmount?: string | number | null;
+      taxableAmount?: string | number | null;
+      sourceMethod?: string | null;
+      sourceDocumentId?: string | null;
+      vatOverrideReason?: string | null;
+    }
+  >
+): void {
+  // A pulled import whose generated recovery partner (same source document) exists is already
+  // recovered by that row, so its VAT is not headroom for a manual recovery.
+  const pairedDocs = new Set<string>();
+  for (const row of rows) {
+    if (
+      row.sourceMethod === "generated" &&
+      row.sourceDocumentId &&
+      (row.rowCategory === "reverse_charge_input" || row.rowCategory === "import_recovery")
+    )
+      pairedDocs.add(row.sourceDocumentId);
+  }
+  let recovery = 0;
+  let importVat = 0;
+  for (const row of rows) {
+    if (row.status !== "approved") continue;
+    if (isImportRecoveryRow(row)) recovery += toWorkpaperFils(row.vatAmount);
+    else if (row.rowCategory === "manual_adjustment") {
+      // Same amount precedence as calculateVatWorkpaperTotals.
+      if (row.vat201Box === "box6ImportsVat" || row.vat201Box === "box7ImportsAdjVat")
+        importVat +=
+          toWorkpaperFils(row.adjustmentAmount) ||
+          toWorkpaperFils(row.vatAmount) ||
+          toWorkpaperFils(row.taxableAmount);
+    } else if (row.rowCategory === "import" || row.rowCategory === "import_adjustment") {
+      if (
+        row.sourceMethod === "generated" &&
+        row.sourceDocumentId &&
+        pairedDocs.has(row.sourceDocumentId)
+      )
+        continue;
+      importVat += toWorkpaperFils(row.vatAmount);
+    }
+  }
+  if (recovery > 0 && recovery > importVat) {
+    throw new DomainError(
+      "IMPORT_RECOVERY_EXCEEDS_IMPORT_VAT",
+      422,
+      { recoveryVat: recovery / 100, importVat: importVat / 100 },
+      `Approved import recovery VAT (${(recovery / 100).toFixed(2)}) exceeds the approved import ` +
+        `VAT in Box 6 and Box 7 not already recovered (${(importVat / 100).toFixed(2)}).`
+    );
+  }
+}
+
 async function refreshWorkpaperTotals(tx: LedgerTx, workpaperId: string) {
   const rows = await tx
     .select()
     .from(vatWorkpaperRows)
     .where(eq(vatWorkpaperRows.workpaperId, workpaperId));
+  assertImportRecoveryWithinImportVat(rows);
   const totals = calculateVatWorkpaperTotals(rows);
   const [updated] = await tx
     .update(vatWorkpapers)
@@ -1387,6 +1522,8 @@ async function insertVatWorkpaperRows(
   if (inputs.length === 0) return [];
 
   const values = inputs.map((input, index) => {
+    if (!opts.engineGenerated && input.sourceMethod === "generated")
+      throw new ValidationError("sourceMethod generated is server-owned");
     const row = normalizeRowInput(input);
     try {
       validateVatWorkpaperRow(workpaper, row, { engineGenerated: opts.engineGenerated });

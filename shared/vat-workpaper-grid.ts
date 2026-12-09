@@ -10,6 +10,7 @@ export type VatRowCategory =
   | "import_adjustment"
   | "standard_expense"
   | "reverse_charge_input"
+  | "import_recovery"
   | "manual_adjustment";
 
 export const vatRowCategories: Array<{ value: VatRowCategory; label: string }> = [
@@ -22,6 +23,7 @@ export const vatRowCategories: Array<{ value: VatRowCategory; label: string }> =
   { value: "import_adjustment", label: "Import adjustments" },
   { value: "standard_expense", label: "Standard expenses" },
   { value: "reverse_charge_input", label: "Reverse charge input" },
+  { value: "import_recovery", label: "Import recovery" },
   { value: "manual_adjustment", label: "Manual adjustment" },
 ];
 
@@ -392,6 +394,8 @@ function classifyVatCategorySlug(normalized: string): VatRowCategory | null {
     "purchase",
     "input",
     "import",
+    "recovery",
+    "recoverie",
     "adjust",
     "adjustment",
     "reverse",
@@ -424,6 +428,7 @@ function classifyVatCategorySlug(normalized: string): VatRowCategory | null {
   if (saleSide && purchaseSide) return null;
   if (words.has("zero")) return "zero_rated_sale";
   if (words.has("exempt")) return "exempt_sale";
+  if (words.has("import") && has("recovery", "recoverie")) return "import_recovery";
   if (words.has("import") && has("adjust", "adjustment")) return "import_adjustment";
   if (words.has("import")) return "import";
   if (has("sale", "output")) return "standard_sale";

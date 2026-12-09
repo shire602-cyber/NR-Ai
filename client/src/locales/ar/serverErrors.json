@@ -380,6 +380,7 @@
   "serverErrors.IMPAIRMENT_EXCEEDS_CARRYING": "قيمة الانخفاض أكبر من القيمة الدفترية للأصل.",
   "serverErrors.IMPORT_ALREADY_UNDONE": "تم التراجع عن هذا الاستيراد بالفعل.",
   "serverErrors.IMPORT_EMPTY": "لا يحتوي ملف CSV على صفوف بيانات.",
+  "serverErrors.IMPORT_RECOVERY_EXCEEDS_IMPORT_VAT": "لا يمكن أن تتجاوز ضريبة الاستيراد المستردة ضريبة الاستيراد في الخانتين 6 و7. صحّح مبلغ الاسترداد، أو اعتمد صف الاستيراد أولًا.",
   "serverErrors.IMPORT_INVALID": "ملف الاستيراد غير صالح. استخدم القالب وحاول مرة أخرى.",
   "serverErrors.IMPORT_TOO_LARGE": "يحتوي هذا الملف على عدد كبير جدًا من الصفوف. استورد 1,000 أصل كحد أقصى في كل مرة.",
   "serverErrors.IMPORT_UNKNOWN_COLUMNS": "يحتوي الملف على أعمدة غير معروفة. استخدم أعمدة القالب.",

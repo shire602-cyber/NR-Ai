@@ -111,6 +111,136 @@ describe("T-749 Box 13 import mirror", () => {
     expect(detail.body.totals.box13RecoverableTax).toBe(340);
   });
 
+  it("T-2010: an import_recovery row counts in Box 10 and Box 13 with no import mirror on top", async () => {
+    const { t, wpId, base } = await setup();
+    await insertRow(t, wpId, {
+      category: "import",
+      box: "box6ImportsAmount",
+      taxable: 10000,
+      vat: 500,
+      method: "manual",
+    });
+    await insertRow(t, wpId, {
+      category: "import_recovery",
+      box: "box10ReverseChargeAmount",
+      taxable: 6000,
+      vat: 300,
+      method: "manual",
+    });
+    const detail = await t.as.get(base);
+    expect(detail.status, detail.text).toBe(200);
+    expect(detail.body.totals.box10ReverseChargeVat).toBe(300);
+    expect(detail.body.totals.box13RecoverableTax).toBe(300);
+  });
+
+  it("T-2010: approved import_recovery VAT cannot exceed approved import VAT; status edits skip the rate check", async () => {
+    const { t, wpId, base } = await setup();
+    await insertRow(t, wpId, {
+      category: "import",
+      box: "box6ImportsAmount",
+      taxable: 10000,
+      vat: 100,
+      method: "manual",
+    });
+    const rec = await insertRow(t, wpId, {
+      category: "import_recovery",
+      box: "box10ReverseChargeAmount",
+      taxable: 6000,
+      vat: 300,
+      method: "manual",
+      status: "draft",
+    });
+    const approve = await t.as.patch(`${base}/rows/${rec}`, { status: "approved" });
+    expect(approve.status, approve.text).toBe(422);
+    expect(approve.body.code).toBe("IMPORT_RECOVERY_EXCEEDS_IMPORT_VAT");
+    // A stored off-rate row (e.g. legacy free-text override) can still change status / notes.
+    const legacyRow = await insertRow(t, wpId, {
+      category: "standard_expense",
+      box: "box9ExpensesAmount",
+      taxable: 100,
+      vat: 90,
+      method: "manual",
+      status: "draft",
+      reason: "legacy free text",
+    });
+    const notes = await t.as.patch(`${base}/rows/${legacyRow}`, { notes: "checked" });
+    expect(notes.status, notes.text).toBe(200);
+    const reRate = await t.as.patch(`${base}/rows/${legacyRow}`, { vatAmount: 80 });
+    expect(reRate.status, reRate.text).toBe(422);
+  });
+
+  it("T-2010: PATCH of a generated row's amounts is rate checked; echoing sourceMethod is fine", async () => {
+    const { t, wpId, base } = await setup();
+    const id = await insertRow(t, wpId, {
+      category: "standard_expense",
+      box: "box9ExpensesAmount",
+      taxable: 100,
+      vat: 5,
+      method: "generated",
+      docId: randomUUID(),
+      status: "draft",
+    });
+    const echo = await t.as.patch(`${base}/rows/${id}`, {
+      sourceMethod: "generated",
+      notes: "reviewed",
+      vatAmount: 5,
+    });
+    expect(echo.status, echo.text).toBe(200);
+    const bad = await t.as.patch(`${base}/rows/${id}`, { vatAmount: 5000 });
+    expect(bad.status, bad.text).toBe(422);
+  });
+
+  it("T-2010: import_recovery is accepted by the row API as a partial share, not 5% checked", async () => {
+    const { t, base } = await setup();
+    const created = await t.as.post(`${base}/rows`, {
+      rowCategory: "import_recovery",
+      documentDate: "2026-08-10",
+      taxableAmount: 10000,
+      vatAmount: 300,
+    });
+    expect(created.status, created.text).toBe(201);
+    // A free-text reason does not skip the 5% check on a reverse-charge input row.
+    const bad = await t.as.post(`${base}/rows`, {
+      rowCategory: "reverse_charge_input",
+      documentDate: "2026-08-10",
+      taxableAmount: 1000,
+      vatAmount: 300,
+      vatOverrideReason: "because I said so",
+    });
+    expect(bad.status, bad.text).toBe(422);
+    expect(bad.body.code).toBe("VAT_RATE_MISMATCH");
+    // The legacy reason still works on a reverse_charge_input row.
+    const legacy = await t.as.post(`${base}/rows`, {
+      rowCategory: "reverse_charge_input",
+      documentDate: "2026-08-10",
+      taxableAmount: 1000,
+      vatAmount: 30,
+      vatOverrideReason: IMPORT_RECOVERY_REASON,
+    });
+    expect(legacy.status, legacy.text).toBe(201);
+    // Over-claim: import_recovery VAT above 5% of its taxable value is refused.
+    const overclaim = await t.as.post(`${base}/rows`, {
+      rowCategory: "import_recovery",
+      documentDate: "2026-08-10",
+      taxableAmount: 0,
+      vatAmount: 50000,
+    });
+    expect(overclaim.status, overclaim.text).toBe(422);
+    // A client cannot mark a row as engine-generated, on create or PATCH.
+    const gen = await t.as.post(`${base}/rows`, {
+      rowCategory: "standard_expense",
+      documentDate: "2026-08-10",
+      taxableAmount: 100,
+      vatAmount: 900,
+      sourceMethod: "generated",
+    });
+    expect(gen.status, gen.text).toBe(400);
+    const genPatch = await t.as.patch(`${base}/rows/${created.body.id}`, {
+      sourceMethod: "generated",
+    });
+    expect(genPatch.status, genPatch.text).toBe(400);
+  });
+
   it("untagged ticket scenario: generated reverse charge no longer absorbs the preparer Box 10 row (Box 13 = 540)", async () => {
     const { t, wpId, base } = await setup();
     const rcBill = randomUUID();
