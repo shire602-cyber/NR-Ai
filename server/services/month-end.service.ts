@@ -61,6 +61,12 @@ export interface ChecklistItem {
     description: CopyDescriptor | null;
     details: CopyDescriptor | null;
   };
+  /**
+   * Extra sentences shown under `details` (T-2008 stale FX revaluation, T-771 VAT drift), each
+   * with its own descriptor so `details` stays one parseable template and the client localises
+   * every sentence.
+   */
+  notes?: Array<{ text: string; copy: CopyDescriptor | null }>;
   /** Judgment steps a preparer may sign off when the system check cannot prove them. */
   requiresSignOff?: boolean;
   /** Where the user fixes the step (client route) and, for FX, the API to run. */
@@ -466,10 +472,19 @@ export async function getCloseChecklist(
   //     counted from the exposure engine (the FX page's own figure), so settled foreign documents
   //     no longer keep the step open just because their accounts once carried a foreign tag.
   const fx = await q.query(
+    // T-2008: count active (not undone) runs; an undone run's posted journal entries stay in the
+    // ledger, so they must not read as done. Journal entries with no fx_revaluations row (older
+    // revaluations) still count, except the undo entries and entries of any run row.
     `SELECT
-       (SELECT COUNT(*) FROM journal_entries je
+       (SELECT COUNT(*) FROM fx_revaluations r
+         WHERE r.company_id = $1 AND r.status = 'posted'
+           AND r.as_of BETWEEN $2::date AND $3::date)
+       + (SELECT COUNT(*) FROM journal_entries je
          WHERE je.company_id = $1 AND je.status = 'posted'
            AND (je.entry_kind = 'revaluation' OR je.source IN ('fx_revaluation', 'revaluation'))
+           AND je.source IS DISTINCT FROM 'fx_revaluation_undo'
+           AND NOT EXISTS (SELECT 1 FROM fx_revaluations r2
+                            WHERE r2.company_id = je.company_id AND r2.id::text = je.source_id::text)
            AND ((je.date + interval '4 hours')::date) BETWEEN $2::date AND $3::date) AS revaluations`,
     [companyId, periodStart, periodEnd]
   );
@@ -496,7 +511,7 @@ export async function getCloseChecklist(
   // 11. A4 (M12): control accounts tie to their sub-ledgers at period end (AR 1040, AP 2010,
   //     inventory 1070 (B1: NM5), VAT, pension 2032, gratuity 2036, salaries 2030). A difference
   //     keeps the step open.
-  const ties = await controlAccountTies(companyId, periodStart, periodEnd, tx);
+  const ties = await controlAccountTies(companyId, periodStart, periodEnd, tx, { exposure });
   const applicable = ties.filter((t) => t.applicable);
   const broken = applicable.filter((t) => !t.reconciled);
   const list = broken
@@ -506,25 +521,49 @@ export async function getCloseChecklist(
   const driftNotes = (ties.find((t) => t.key === "vat")?.sourceDrift ?? []).map(
     (d) => d.reference ?? d.sourceId
   );
-  const driftNote = driftNotes.length
-    ? `. VAT engine vs GL differ on debit note(s): ${driftNotes.slice(0, 10).join(", ")}${
-        driftNotes.length > 10 ? ` and ${driftNotes.length - 10} more` : ""
-      }`
-    : "";
+  const notes: Array<{ text: string; copy: CopyDescriptor | null }> = [];
+  // T-2008: a revaluation made stale by a back-dated payment or void keeps the step open.
+  const fxStale = ties.some((t) => t.fxRevaluationStale);
+  if (fxStale) {
+    notes.push({
+      text: "FX revaluation is out of date: undo it and run it again",
+      copy: { key: "monthEnd.controls.fxStale", params: {} },
+    });
+  }
+  if (driftNotes.length) {
+    const shown = driftNotes.slice(0, 10).join(", ");
+    const more = driftNotes.length - 10;
+    notes.push(
+      more > 0
+        ? {
+            text: `VAT engine vs GL differ on debit note(s): ${shown} and ${more} more`,
+            copy: {
+              key: "monthEnd.controls.vatDriftMore",
+              params: { list: shown, n: String(more) },
+            },
+          }
+        : {
+            text: `VAT engine vs GL differ on debit note(s): ${shown}`,
+            copy: { key: "monthEnd.controls.vatDrift", params: { list: shown } },
+          }
+    );
+  }
   checklist.push({
     id: 11,
     key: "control_accounts",
     title: "Control accounts reconciled",
     description:
       "Receivables, payables, inventory, VAT and payroll control accounts equal their sub-ledgers",
-    status: broken.length === 0 ? "complete" : "incomplete",
+    status: broken.length === 0 && !fxStale ? "complete" : "incomplete",
     details:
       applicable.length === 0
-        ? `No control-account activity in this period${driftNote}`
+        ? "No control-account activity in this period"
         : broken.length === 0
-          ? `${applicable.length} control account(s) tie to their sub-ledgers${driftNote}`
-          : `${broken.length} control account(s) differ from their sub-ledger: ${list}${driftNote}`,
-    actionHref: "/reports",
+          ? `${applicable.length} control account(s) tie to their sub-ledgers`
+          : `${broken.length} control account(s) differ from their sub-ledger: ${list}`,
+    notes: notes.length ? notes : undefined,
+    // Only a stale revaluation to fix: send the user to the revaluation screen (step 10's route).
+    actionHref: fxStale && broken.length === 0 ? "/exchange-rates?tab=revaluation" : "/reports",
     ties,
   });
 

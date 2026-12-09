@@ -80,6 +80,7 @@ interface ChecklistItem {
   description: string;
   status: "complete" | "incomplete";
   details?: string;
+  notes?: Array<{ text: string; copy: CopyDescriptor | null }>;
   /** Stable keys + params for title/description/details (shared/server-copy.ts). */
   copy?: {
     title: CopyDescriptor | null;
@@ -769,6 +770,15 @@ export default function MonthEndClose() {
                               locale
                             )}
                           </p>
+                          {item.notes?.map((n) => (
+                            <p
+                              key={n.copy?.key ?? n.text}
+                              className="text-xs text-muted-foreground"
+                              data-testid={`note-${n.copy?.key ?? "note"}`}
+                            >
+                              {localizeServerText(n.text, t, n.copy)}
+                            </p>
+                          ))}
                           {item.signOff && (
                             <p className="text-xs text-success" data-testid={`signoff-${item.key}`}>
                               {formatMessage(t["compliance.closeSignedOffBy"], {

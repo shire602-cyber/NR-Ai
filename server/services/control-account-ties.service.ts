@@ -38,6 +38,8 @@ import {
 import { computeVat201, type VatComputation } from "../tax/vat-engine";
 import { inputEffect } from "../tax/vat-boxes";
 import { assetRegister } from "./fixed-assets";
+import { computeFxExposure, type FxExposure } from "./fx/exposure";
+import { getEffectiveLock } from "./period-lock.service";
 
 export type ControlTieKey =
   | "receivables"
@@ -65,6 +67,15 @@ export interface ControlTie {
    * does not change `reconciled`, and no VAT 201 figure reads it.
    */
   sourceDrift?: VatSourceDrift[];
+  /**
+   * T-2008: set on the `receivables` and `payables` ties only. True when the unrealised FX
+   * revaluation stored in the GL (the aging report's fxRevaluation) differs by more than one
+   * fil from the revaluation the FX exposure engine computes today for the period end, for
+   * example after a payment or void back-dated on or before the revaluation date. The tie
+   * itself can still pass because it compares the GL with an aging total that includes the
+   * stored (stale) revaluation. Reporting only: nothing is posted.
+   */
+  fxRevaluationStale?: boolean;
 }
 
 export interface VatSourceDrift {
@@ -310,7 +321,9 @@ export async function controlAccountTies(
   companyId: string,
   periodStart: string,
   periodEnd: string,
-  tx?: LedgerTx
+  tx?: LedgerTx,
+  /** T-2008: the period-end FX exposure when the caller already computed it (month-end step 10). */
+  opts: { exposure?: FxExposure } = {}
 ): Promise<ControlTie[]> {
   const q = tx ? ledgerQueryable(tx) : pool;
   const out: ControlTie[] = [];
@@ -319,6 +332,25 @@ export async function controlAccountTies(
     () => agedReceivables({ companyId, asOf: periodEnd }, q),
     () => agedPayables({ companyId, asOf: periodEnd }, q)
   );
+  // T-2008: the stored revaluation (aging fxRevaluation) against what the exposure engine
+  // computes now. Receivable gains add to the receivable balance; the aging payable figure is
+  // the liability increase, i.e. the negative of the engine's payable gain. Only checked when an
+  // active (not undone) revaluation exists at the period end, and not in a hard-locked period,
+  // where "undo it and run it again" cannot be done (a soft lock still allows it with a reason).
+  const FX_TOLERANCE_FILS = 1;
+  let arStale = false;
+  let apStale = false;
+  const active = await q.query(
+    `SELECT 1 FROM fx_revaluations
+      WHERE company_id = $1 AND as_of = $2::date AND status <> 'undone' LIMIT 1`,
+    [companyId, periodEnd]
+  );
+  const lock = active.rows.length > 0 ? await getEffectiveLock(companyId, periodEnd, tx) : null;
+  if (active.rows.length > 0 && lock?.lockType !== "hard") {
+    const exposure = opts.exposure ?? (await computeFxExposure(companyId, periodEnd, {}, tx));
+    arStale = Math.abs(fils(ar.fxRevaluation) - exposure.totals.receivableFils) > FX_TOLERANCE_FILS;
+    apStale = Math.abs(fils(ap.fxRevaluation) + exposure.totals.payableFils) > FX_TOLERANCE_FILS;
+  }
   out.push(
     tie(
       "receivables",
@@ -335,6 +367,9 @@ export async function controlAccountTies(
       fils(ap.reconciliation.adjustedAgingTotal)
     )
   );
+
+  out[0].fxRevaluationStale = arStale;
+  out[1].fxRevaluationStale = apStale;
 
   out.push(await inventoryTie(companyId, periodEnd, q));
   const grni = await grniTie(companyId, periodEnd, q);

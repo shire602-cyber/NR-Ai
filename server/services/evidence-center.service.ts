@@ -32,6 +32,7 @@ import type {
 import {
   EVIDENCE_AUDIT_TEMPLATES,
   describeEvidenceText,
+  describeMonthEndText,
   evidenceCopy,
   parseServerCopy,
 } from "../../shared/server-copy";
@@ -1275,17 +1276,37 @@ export async function buildEvidenceCenter(companyId: string): Promise<EvidenceCe
   }
 
   for (const item of incompleteCloseItems) {
-    filingRiskScan.push(
-      makeIssue({
-        id: `month-end:${item.id}`,
-        severity: "warning",
-        workflowId: "month_end_cockpit",
-        title: adopt(item.title),
-        detail: adopt(item.details || item.description),
-        href: "/month-end",
-        actionLabel: ec("evidence.action.openClose"),
-      })
-    );
+    // Notes (T-2008 stale FX revaluation, T-771 VAT drift) are the actionable sentences; the plain
+    // "N control account(s) tie" details sentence alone would hide them.
+    const notes = item.notes ?? [];
+    const detailKey = describeMonthEndText(item.details)?.key;
+    const keepDetails =
+      notes.length === 0 ||
+      (detailKey !== "monthEnd.controls.tied" && detailKey !== "monthEnd.controls.none");
+    // Stable ids (waivers match on the issue id): the details sentence keeps `month-end:<id>`, each
+    // note is keyed by its copy key (vatDriftMore shares the vatDrift id), never by position.
+    const entries = [
+      ...(keepDetails
+        ? [{ id: `month-end:${item.id}`, text: item.details || item.description }]
+        : []),
+      ...notes.map((n, i) => ({
+        id: `month-end:${item.id}:${(n.copy?.key ?? `note-${i}`).replace(/^monthEnd\.controls\./, "").replace(/DriftMore$/, "Drift")}`,
+        text: n.text,
+      })),
+    ];
+    entries.forEach(({ id, text }) => {
+      filingRiskScan.push(
+        makeIssue({
+          id,
+          severity: "warning",
+          workflowId: "month_end_cockpit",
+          title: adopt(item.title),
+          detail: adopt(text),
+          href: "/month-end",
+          actionLabel: ec("evidence.action.openClose"),
+        })
+      );
+    });
   }
 
   for (const task of overdueComplianceTasks.slice(0, 10) as AnyRecord[]) {

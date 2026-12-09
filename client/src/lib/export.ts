@@ -1518,7 +1518,14 @@ export function prepareMonthEndCloseStatusForExport(report: any): ExportData[] {
           title: exportServerText(item.title, item.copy?.title),
           status: item.status === "complete" ? "Complete" : "Needs review",
           description: exportServerText(item.description, item.copy?.description),
-          details: exportServerText(item.details ?? "", item.copy?.details),
+          details: [
+            exportServerText(item.details ?? "", item.copy?.details),
+            ...(item.notes ?? []).map((n: { text: string; copy: any }) =>
+              exportServerText(n.text, n.copy)
+            ),
+          ]
+            .filter(Boolean)
+            .join(". "),
         })) ?? [],
     },
   ];
