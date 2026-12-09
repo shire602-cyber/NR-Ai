@@ -50,6 +50,17 @@ Each section is delimited by marker lines:
   `vendor_debit_note`: value = Box 9 (or Box 3/6 for reverse charge/imports), VAT = the
   recoverable input VAT (Box 9 + Box 10), tax code `SR`, `RC`, `IM` or `ZR`. Purchases with no
   recoverable VAT do not enter the return and are not listed.
+- **Fixed-asset counterparty TRN (T-471b)** - a fixed-asset row carries the counterparty as it
+  was recorded when the transaction happened, never a live lookup. A cash disposal stores
+  `fixed_assets.buyer_contact_id` and `buyer_trn` (a typed `buyerTrn` wins, else the contact's
+  trimmed TRN); a paid acquisition (create with a payment account, or `/capitalize`) stores
+  `supplier_vendor_id`, `supplier_name` and `supplier_trn` (typed `supplierName` / `supplierTrn`
+  win over the vendor's). The engine reads only these columns, so renaming, editing, duplicating
+  or deleting the contact or vendor later cannot change a filed FAF. A reversed capitalisation
+  reports the reversal with the same supplier and negative amounts. A contact or vendor from
+  another tenant is a 404; an invalid TRN is a 400. Credit disposals are reported from their
+  invoice (its customer TRN); bill-opened assets have no acquisition row. There is no backfill:
+  rows recorded before migration 0180 stay blank.
 - **General ledger** — every posted journal line in the period from
   `generalLedger` in `server/reporting/statements.ts` (closing entries excluded), ordered by date then entry
   number; Balance is the running account balance.

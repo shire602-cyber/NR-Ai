@@ -1,0 +1,260 @@
+/**
+ * T-471b: FAF fixed-asset rows carry the counterparty TRN recorded when the transaction happened
+ * (buyer on a cash disposal, supplier on a paid acquisition). Everything goes through the routes;
+ * asset state is never edited with SQL (SQL here only reads).
+ */
+import { describe, expect, it } from "vitest";
+import { accountByCode, useHarness, type Tenant } from "./harness";
+
+const h = useHarness();
+
+const COMPANY = {
+  trn_vat_number: "100000000000003",
+  emirate: "dubai",
+  vat_filing_frequency: "Quarterly",
+  vat_period_start_month: 1,
+};
+const Q1 = { from: "2026-01-01", to: "2026-03-31" };
+const Q2 = { from: "2026-04-01", to: "2026-06-30" };
+const BUYER_TRN = "100444555500003";
+const SUPPLIER_TRN = "100777888800003";
+const TYPED_TRN = "100999000100003";
+
+const base = (t: Tenant) => `/api/companies/${t.company.id}`;
+const tenant = () => h.createTenant({ companyColumns: COMPANY });
+
+async function faf(t: Tenant, range = Q1) {
+  const r = await t.as.get(`${base(t)}/reports/faf?from=${range.from}&to=${range.to}&format=json`);
+  expect(r.status, r.text).toBe(200);
+  return r.body as {
+    supplies: { customerName: string; customerTrn: string; invoiceNo: string }[];
+    purchases: {
+      supplierName: string;
+      supplierTrn: string;
+      invoiceNo: string;
+      purchaseValueFils: number;
+      vatValueFils: number;
+    }[];
+  };
+}
+
+async function contact(t: Tenant, name: string, trnNumber?: string) {
+  const r = await t.as.post(`${base(t)}/customer-contacts`, { name, trnNumber });
+  expect(r.status, r.text).toBeLessThan(300);
+  return r.body.id as string;
+}
+
+async function vendor(t: Tenant, name: string, trn?: string) {
+  const r = await t.as.post(`${base(t)}/vendors`, { name, trn });
+  expect(r.status, r.text).toBeLessThan(300);
+  return r.body.id as string;
+}
+
+async function paidAsset(t: Tenant, extra: Record<string, unknown> = {}, name = "Server") {
+  const bank = await accountByCode(t, "1020");
+  const a = await t.as.post(`${base(t)}/fixed-assets`, {
+    assetName: name,
+    category: "Computer Equipment",
+    purchaseDate: "2026-02-10",
+    purchaseCost: 20000,
+    usefulLifeYears: 4,
+    paymentAccountId: bank.id,
+    inputVat: 1000,
+    ...extra,
+  });
+  return a;
+}
+
+async function dispose(t: Tenant, assetId: string, extra: Record<string, unknown> = {}) {
+  return t.as.post(`/api/fixed-assets/${assetId}/dispose`, {
+    disposalDate: "2026-03-20",
+    disposalAmount: 5000,
+    buyerName: "Buyer LLC",
+    vatTreatment: "standard",
+    ...extra,
+  });
+}
+
+describe("T-471b FAF fixed-asset counterparty TRN snapshot", () => {
+  it("captures the buyer TRN from the contact on a cash disposal and keeps it after the contact changes", async () => {
+    const t = await tenant();
+    const contactId = await contact(t, "Buyer LLC", BUYER_TRN);
+    const a = await paidAsset(t);
+    expect(a.status, a.text).toBe(201);
+    const d = await dispose(t, a.body.id, { buyerContactId: contactId });
+    expect(d.status, d.text).toBe(200);
+
+    const before = await faf(t);
+    const row = before.supplies.find((s) => s.customerName === "Buyer LLC");
+    expect(row?.customerTrn).toBe(BUYER_TRN);
+
+    // Edit, rename, duplicate and delete the contact: the filed FAF does not move.
+    const up = await t.as.patch(`${base(t)}/customer-contacts/${contactId}`, {
+      name: "Renamed Buyer",
+      trnNumber: "100111222200003",
+    });
+    expect(up.status, up.text).toBeLessThan(300);
+    await contact(t, "Buyer LLC", "100333444400003");
+    const del = await t.as.delete(`${base(t)}/customer-contacts/${contactId}`);
+    expect(del.status, del.text).toBeLessThan(500);
+
+    const after = await faf(t);
+    expect(after.supplies).toEqual(before.supplies);
+    expect(after.supplies.find((s) => s.customerName === "Buyer LLC")?.customerTrn).toBe(BUYER_TRN);
+  });
+
+  it("a typed buyerTrn wins over the contact's, and an invalid one is a 400", async () => {
+    const t = await tenant();
+    const contactId = await contact(t, "Buyer LLC", BUYER_TRN);
+    const a = await paidAsset(t);
+    expect(a.status, a.text).toBe(201);
+    const bad = await dispose(t, a.body.id, { buyerContactId: contactId, buyerTrn: "12345" });
+    expect(bad.status, bad.text).toBe(400);
+    const ok = await dispose(t, a.body.id, { buyerContactId: contactId, buyerTrn: TYPED_TRN });
+    expect(ok.status, ok.text).toBe(200);
+    const f = await faf(t);
+    expect(f.supplies.find((s) => s.customerName === "Buyer LLC")?.customerTrn).toBe(TYPED_TRN);
+  });
+
+  it("captures the supplier TRN and name on a paid acquisition and keeps them after the vendor changes", async () => {
+    const t = await tenant();
+    const vendorId = await vendor(t, "Supplier LLC", SUPPLIER_TRN);
+    const a = await paidAsset(t, { vendorId });
+    expect(a.status, a.text).toBe(201);
+
+    const before = await faf(t);
+    const row = before.purchases.find((p) => p.invoiceNo === "Server");
+    expect(row).toMatchObject({ supplierTrn: SUPPLIER_TRN, supplierName: "Supplier LLC" });
+
+    const up = await t.as.patch(`${base(t)}/vendors/${vendorId}`, {
+      name: "Renamed Supplier",
+      trn: "100111222200003",
+    });
+    expect(up.status, up.text).toBeLessThan(300);
+    await vendor(t, "Supplier LLC", "100333444400003");
+
+    const after = await faf(t);
+    expect(after.purchases).toEqual(before.purchases);
+  });
+
+  it("captures a typed supplier TRN and name on the capitalize route", async () => {
+    const t = await tenant();
+    const bank = await accountByCode(t, "1020");
+    const a = await t.as.post(`${base(t)}/fixed-assets`, {
+      assetName: "Press",
+      category: "Machinery",
+      purchaseDate: "2026-02-10",
+      purchaseCost: 20000,
+      usefulLifeYears: 4,
+    });
+    expect(a.status, a.text).toBe(201);
+    const bad = await t.as.post(`/api/fixed-assets/${a.body.id}/capitalize`, {
+      paymentAccountId: bank.id,
+      inputVat: 1000,
+      date: "2026-02-10",
+      supplierTrn: "abc",
+    });
+    expect(bad.status, bad.text).toBe(400);
+    const ok = await t.as.post(`/api/fixed-assets/${a.body.id}/capitalize`, {
+      paymentAccountId: bank.id,
+      inputVat: 1000,
+      date: "2026-02-10",
+      supplierName: "Typed Supplier",
+      supplierTrn: TYPED_TRN,
+    });
+    expect(ok.status, ok.text).toBe(200);
+    const f = await faf(t);
+    expect(f.purchases.find((p) => p.invoiceNo === "Press")).toMatchObject({
+      supplierTrn: TYPED_TRN,
+      supplierName: "Typed Supplier",
+    });
+  });
+
+  it("another tenant's contact or vendor id is a 404", async () => {
+    const t = await tenant();
+    const other = await tenant();
+    const foreignContact = await contact(other, "Foreign Buyer", BUYER_TRN);
+    const foreignVendor = await vendor(other, "Foreign Supplier", SUPPLIER_TRN);
+
+    const a = await paidAsset(t);
+    expect(a.status, a.text).toBe(201);
+    const d = await dispose(t, a.body.id, { buyerContactId: foreignContact });
+    expect(d.status, d.text).toBe(404);
+
+    const c = await paidAsset(t, { vendorId: foreignVendor }, "Other");
+    expect(c.status, c.text).toBe(404);
+
+    const bare = await t.as.post(`${base(t)}/fixed-assets`, {
+      assetName: "Press",
+      category: "Machinery",
+      purchaseDate: "2026-02-10",
+      purchaseCost: 20000,
+      usefulLifeYears: 4,
+    });
+    expect(bare.status, bare.text).toBe(201);
+    const bank = await accountByCode(t, "1020");
+    const cap = await t.as.post(`/api/fixed-assets/${bare.body.id}/capitalize`, {
+      paymentAccountId: bank.id,
+      vendorId: foreignVendor,
+    });
+    expect(cap.status, cap.text).toBe(404);
+  });
+
+  it("a reversed capitalisation carries the same supplier TRN with negative amounts", async () => {
+    const t = await tenant();
+    const vendorId = await vendor(t, "Supplier LLC", SUPPLIER_TRN);
+    const a = await paidAsset(t, { vendorId });
+    expect(a.status, a.text).toBe(201);
+    const [{ capitalization_entry_id: entryId }] = await h.sql<{ capitalization_entry_id: string }>(
+      `SELECT capitalization_entry_id FROM fixed_assets WHERE company_id = $1`,
+      [t.company.id]
+    );
+    // No route reverses a fixed-asset capitalisation (the journal route answers 409 and sends the
+    // user to the register), so use the ledger kernel as t608-fa-reversal-clawback does.
+    const { reverseEntry } = await import("../../server/ledger");
+    await reverseEntry(
+      entryId,
+      { date: "2026-04-10", reason: "Asset returned" },
+      { actorId: t.user.id, companyId: t.company.id }
+    );
+
+    const q1 = await faf(t, Q1);
+    const q2 = await faf(t, Q2);
+    const original = q1.purchases.find((p) => p.invoiceNo === "Server");
+    const reversal = q2.purchases.find((p) => p.invoiceNo === "Server");
+    expect(original).toMatchObject({ supplierTrn: SUPPLIER_TRN, supplierName: "Supplier LLC" });
+    expect(reversal).toMatchObject({ supplierTrn: SUPPLIER_TRN, supplierName: "Supplier LLC" });
+    expect(reversal!.purchaseValueFils).toBe(-original!.purchaseValueFils);
+    expect(reversal!.vatValueFils).toBe(-original!.vatValueFils);
+  });
+
+  it("is blank when nothing was captured, and VAT 201 boxes do not depend on the TRN", async () => {
+    const withTrn = await tenant();
+    const without = await tenant();
+    const contactId = await contact(withTrn, "Buyer LLC", BUYER_TRN);
+    const vendorId = await vendor(withTrn, "Supplier LLC", SUPPLIER_TRN);
+    for (const [t, extraAcq, extraDisp] of [
+      [withTrn, { vendorId }, { buyerContactId: contactId }],
+      [without, {}, {}],
+    ] as const) {
+      const a = await paidAsset(t, extraAcq);
+      expect(a.status, a.text).toBe(201);
+      const d = await dispose(t, a.body.id, extraDisp);
+      expect(d.status, d.text).toBe(200);
+    }
+
+    const blank = await faf(without);
+    expect(blank.supplies.find((s) => s.customerName === "Buyer LLC")?.customerTrn).toBe("");
+    expect(blank.purchases.find((p) => p.invoiceNo === "Server")?.supplierTrn).toBe("");
+    const filled = await faf(withTrn);
+    expect(filled.supplies.find((s) => s.customerName === "Buyer LLC")?.customerTrn).toBe(
+      BUYER_TRN
+    );
+
+    const { computeVat201 } = await import("../../server/tax/vat-engine");
+    const a = await computeVat201({ companyId: withTrn.company.id, ...Q1, allowIncomplete: true });
+    const b = await computeVat201({ companyId: without.company.id, ...Q1, allowIncomplete: true });
+    expect(a.boxesFils).toEqual(b.boxesFils);
+    expect(a.boxesFils.box9ExpensesVat).toBeGreaterThan(0);
+  });
+});

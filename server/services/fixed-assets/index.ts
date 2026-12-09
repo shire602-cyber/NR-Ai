@@ -52,6 +52,7 @@ import { assertChosenAccountsNotControl } from "../../ledger/control-accounts";
 import { defaultPaymentAccountId, isHeaderAccount } from "../payment-accounts.service";
 import { normaliseEmirate } from "../../tax/vat-boxes";
 import { createDraftInvoice } from "../connectors/draft-documents";
+import { resolveBuyerSnapshot } from "./counterparty";
 import { issueInvoice, resolveSalesAccounts, voidInvoice } from "../invoice-posting.service";
 import {
   depreciationFor,
@@ -1149,6 +1150,8 @@ export interface DisposeInput {
   buyerName?: string | null;
   /** Sold on credit: the customer contact billed (optional; buyerName alone also works). */
   buyerContactId?: string | null;
+  /** T-471b: typed buyer TRN for a cash sale (wins over the contact's TRN). */
+  buyerTrn?: string | null;
   vatTreatment?: "standard" | "zero_rated" | "exempt" | "out_of_scope";
   notes?: string | null;
   actorId: string;
@@ -1566,6 +1569,11 @@ async function disposeInTx(
       });
     }
     const treatment = input.proceedsFils > 0 ? (input.vatTreatment ?? "standard") : null;
+    // T-471b: snapshot the buyer now; the FAF never looks the contact up again. A credit sale is
+    // reported from its invoice (which carries the customer TRN), so nothing is captured then.
+    const buyer = invoice
+      ? { buyerContactId: null, buyerTrn: null }
+      : await resolveBuyerSnapshot(tx, a.company_id, input);
     const entryId = await post(tx, a, {
       date: input.disposalDate,
       ...(input.buyerName
@@ -1582,6 +1590,7 @@ async function disposeInTx(
       sql`UPDATE fixed_assets SET status = 'disposed', disposal_date = ${input.disposalDate},
                  disposal_amount = ${fromFils(input.proceedsFils)}, net_book_value = 0,
                  disposal_entry_id = ${entryId}, buyer_name = ${input.buyerName ?? null},
+                 buyer_contact_id = ${buyer.buyerContactId}, buyer_trn = ${buyer.buyerTrn},
                  disposal_invoice_id = ${invoice?.id ?? null},
                  disposal_vat = ${fromFils(split.vatFils)},
                  disposal_vat_treatment = ${input.proceedsFils > 0 ? (input.vatTreatment ?? "standard") : null},

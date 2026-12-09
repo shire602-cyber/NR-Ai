@@ -71,6 +71,7 @@ import {
 import { assertAccount, q } from "../services/inventory/store";
 import { registerFixedAssetJobs } from "../services/fixed-assets/monthly-job";
 import { companyIsVatRegistered } from "../tax/vat-registration";
+import { resolveSupplierSnapshot } from "../services/fixed-assets/counterparty";
 
 const log = createLogger("fixed-assets");
 const todayIso = () => todayDubai();
@@ -181,13 +182,16 @@ async function createAssetRecord(
     if (!vatRegistered) body = { ...body, purchaseCost: body.purchaseCost + paidVatFils };
     const acquisitionVatFils = vatRegistered ? paidVatFils : 0;
     const cost = fromFils(body.purchaseCost);
+    // T-471b: snapshot the supplier now (404 for another tenant's vendor); the FAF reads only this.
+    const supplier = await resolveSupplierSnapshot(tx, companyId, body);
     const [row] = await q<{ id: string }>(
       tx,
       sql`INSERT INTO fixed_assets (company_id, asset_name, asset_name_ar, asset_number, category, asset_class_id,
             purchase_date, purchase_cost, salvage_value, useful_life_years, depreciation_method,
             accumulated_depreciation, net_book_value, location, serial_number, notes, needs_capitalization_je,
             is_depreciable, cost_account_id, accumulated_account_id, expense_account_id, cost_center_id,
-            tax_useful_life_years, tax_depreciation_method, acquisition_vat)
+            tax_useful_life_years, tax_depreciation_method, acquisition_vat,
+            supplier_vendor_id, supplier_name, supplier_trn)
           VALUES (${companyId}, ${body.assetName}, ${body.assetNameAr ?? null}, ${body.assetNumber ?? null},
             ${body.category}, ${body.assetClassId ?? null}, ${body.purchaseDate}, ${cost},
             ${fromFils(body.salvageValue ?? 0)}, ${life},
@@ -197,7 +201,8 @@ async function createAssetRecord(
             ${body.accumulatedAccountId ?? cls?.accumulated_account_id ?? null},
             ${body.expenseAccountId ?? cls?.expense_account_id ?? null}, ${body.costCenterId ?? null},
             ${body.taxUsefulLifeYears ?? cls?.tax_useful_life_years ?? null}, ${body.taxDepreciationMethod ?? null},
-            ${fromFils(acquisitionVatFils)})
+            ${fromFils(acquisitionVatFils)},
+            ${supplier.supplierVendorId}, ${supplier.supplierName}, ${supplier.supplierTrn})
           RETURNING id`
     );
     const asset = await loadAsset(tx, row.id, { lock: true });
@@ -884,6 +889,16 @@ export function registerFixedAssetRoutes(app: Express) {
       // company, else part of the asset's cost (same rule as creating a paid asset).
       const paidVatFils = body.paymentAccountId && body.inputVat ? body.inputVat : 0;
       const entryId = await withLedgerTx(async (tx) => {
+        // T-471b: snapshot the supplier (404 for another tenant's vendor) before capitalising.
+        if (body.vendorId || body.supplierName || body.supplierTrn) {
+          const supplier = await resolveSupplierSnapshot(tx, companyId, body);
+          await tx.execute(
+            sql`UPDATE fixed_assets SET supplier_vendor_id = ${supplier.supplierVendorId},
+                       supplier_name = ${supplier.supplierName}, supplier_trn = ${supplier.supplierTrn}
+                 WHERE id = ${req.params.id} AND company_id = ${companyId}
+                   AND capitalization_entry_id IS NULL`
+          );
+        }
         const vatRegistered = paidVatFils > 0 ? await companyIsVatRegistered(companyId, tx) : true;
         if (paidVatFils > 0) {
           const vat = fromFils(paidVatFils);
@@ -1052,6 +1067,7 @@ export function registerFixedAssetRoutes(app: Express) {
         onCredit: b.onCredit === true,
         buyerName: b.buyerName ?? null,
         buyerContactId: b.buyerContactId ?? null,
+        buyerTrn: b.buyerTrn ?? null,
         vatTreatment: b.vatTreatment,
         notes: b.notes ?? null,
         actorId: req.user!.id,
