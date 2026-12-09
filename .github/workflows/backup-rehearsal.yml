@@ -57,7 +57,9 @@ jobs:
 
     env:
       NODE_ENV: development
-      PG_BIN: /usr/lib/postgresql/16/bin
+      # One setting for the client major version: repository variable PG_CLIENT_MAJOR (default 16).
+      PG_CLIENT_MAJOR: ${{ vars.PG_CLIENT_MAJOR || '16' }}
+      PG_BIN: /usr/lib/postgresql/${{ vars.PG_CLIENT_MAJOR || '16' }}/bin
       ADMIN_URL: postgres://muhasib@127.0.0.1:5432/postgres
       SOURCE_URL: postgres://muhasib@127.0.0.1:5432/rehearsal_source
       SCRATCH_URL: postgres://muhasib@127.0.0.1:5432/rehearsal_scratch
@@ -80,7 +82,7 @@ jobs:
           echo "SESSION_SECRET=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
           echo "JWT_SECRET=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
 
-      - name: Install PostgreSQL 16 client (PGDG) and age
+      - name: Install PostgreSQL client from PG_CLIENT_MAJOR (PGDG) and age
         run: |
           sudo apt-get update
           sudo apt-get install -y curl ca-certificates age
@@ -89,7 +91,7 @@ jobs:
           . /etc/os-release
           echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt ${VERSION_CODENAME}-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list >/dev/null
           sudo apt-get update
-          sudo apt-get install -y postgresql-client-16
+          sudo apt-get install -y "postgresql-client-$PG_CLIENT_MAJOR"
           echo "$PG_BIN" >> "$GITHUB_PATH"
           "$PG_BIN/pg_dump" --version
           age --version
@@ -185,6 +187,65 @@ jobs:
           # ciphertext, not a plaintext custom-format dump
           if head -c 5 "$BUCKET/$KEY" | grep -q PGDMP; then echo "dump is not encrypted"; exit 1; fi
           echo "BUCKET_KEY=$KEY" >> "$GITHUB_ENV"
+
+      - name: Negative paths, scrubbed source error, version pre-flight and prune warning
+        run: |
+          set -euo pipefail
+          export BACKUP_REGION=uae BACKUP_AGE_RECIPIENT="$(age-keygen -y "$RUNNER_TEMP/rehearsal-age.key")"
+          NEG="$RUNNER_TEMP/negative"
+          mkdir -p "$NEG/bin"
+
+          # 1. Scrubbed error path: an unreachable source with a recognisable role, password and host. The
+          #    failure message must not carry any of them.
+          set +e
+          SOURCE_DATABASE_URL='postgres://scrubrole:scrubpass123@scrub-host.invalid:5432/scrubdb' \
+            bash scripts/ops/railway-backup.sh --local-dir "$NEG/bucket" > "$NEG/scrub.out" 2>&1
+          code=$?
+          set -e
+          [ "$code" -ne 0 ] || { echo "backup of an unreachable source succeeded"; exit 1; }
+          grep -q 'railway-backup:' "$NEG/scrub.out"
+          for secret in scrubrole scrubpass123 scrub-host.invalid; do
+            if grep -q "$secret" "$NEG/scrub.out"; then echo "log leaks a connection detail"; exit 1; fi
+          done
+          [ -z "$(find "$NEG/bucket" -name '*.dump.age' 2>/dev/null)" ] || { echo "failed backup left a dump"; exit 1; }
+
+          # 2. Version pre-flight: a client major below the server major fails and names the variable.
+          cat > "$NEG/bin/pg_dump" <<'SH'
+          #!/usr/bin/env bash
+          echo "pg_dump (PostgreSQL) 15.0"
+          SH
+          chmod +x "$NEG/bin/pg_dump"
+          ln -s "$(command -v psql)" "$NEG/bin/psql"
+          set +e
+          PG_BIN="$NEG/bin" SOURCE_DATABASE_URL="$SOURCE_URL" bash scripts/ops/railway-backup.sh --local-dir "$NEG/bucket" > "$NEG/ver.out" 2>&1
+          code=$?
+          set -e
+          [ "$code" -ne 0 ] || { echo "older client was accepted"; exit 1; }
+          grep -q 'PG_CLIENT_MAJOR' "$NEG/ver.out"
+          rm "$NEG/bin/pg_dump" "$NEG/bin/psql"
+
+          # 3. Prune warning path: a stand-in aws whose uploads work but whose listing fails. The backup must
+          #    still succeed and print the warning.
+          cat > "$NEG/bin/aws" <<'SH'
+          #!/usr/bin/env bash
+          store="${FAKE_AWS_STORE:?}"
+          if [ "$1" = "s3" ] && [ "$2" = "cp" ]; then
+            src="${@: -2:1}"; cp "$src" "$store/$(basename "$src")"; exit 0
+          fi
+          if [ "$1" = "s3api" ] && [ "$2" = "head-object" ]; then
+            key=""; while [ $# -gt 0 ]; do [ "$1" = "--key" ] && key="$2"; shift; done
+            wc -c < "$store/$(basename "$key")" | tr -d ' '; exit 0
+          fi
+          if [ "$1" = "s3api" ] && [ "$2" = "list-objects-v2" ]; then exit 255; fi
+          exit 1
+          SH
+          chmod +x "$NEG/bin/aws"
+          mkdir -p "$NEG/store"
+          PATH="$NEG/bin:$PATH" FAKE_AWS_STORE="$NEG/store" SOURCE_DATABASE_URL="$SOURCE_URL" \
+            BACKUP_S3_BUCKET=fake BACKUP_S3_ENDPOINT=https://fake.invalid \
+            bash scripts/ops/railway-backup.sh > "$NEG/prune.out" 2>&1
+          grep -q '::warning::railway-backup: could not list old backups to prune' "$NEG/prune.out"
+          grep -q 'railway-backup: ok' "$NEG/prune.out"
 
       - name: Restore from the encrypted dump (checksum, decrypt, pg_restore, compare)
         run: |

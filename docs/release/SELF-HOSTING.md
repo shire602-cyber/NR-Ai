@@ -160,6 +160,12 @@ to the UAE target and pings an optional dead-man URL (`HEALTHCHECK_URL`) so a si
 daily + 12 monthly copies off-site using the storage provider's lifecycle rules. The off-site copy is mandatory:
 a fire, theft or flood in the office takes the server and the local backup disk together.
 
+PostgreSQL client version: the dump tools must be at least the server's major version. The Railway
+off-site dump (`scripts/ops/railway-backup.sh`, nightly workflow) reads the client major from
+`PG_CLIENT_MAJOR` (repository variable in Actions, environment variable for the script; default 16) and
+fails before dumping, naming that variable, if the server is newer. Raise it when the database is
+upgraded.
+
 Include the private VAT evidence store in the backup and restore drill. The local uploads archive covers
 the bind mount. Back up object-store evidence separately and verify that restored references resolve.
 

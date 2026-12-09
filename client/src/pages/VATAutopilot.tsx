@@ -533,12 +533,14 @@ export function VatPeriodsPanel() {
                         </div>
                       </TableCell>
                       <TableCell>
-                        <Badge
-                          variant={STATUS_VARIANT[p.status]}
-                          data-testid={`status-vat-period-${p.periodStart.slice(0, 10)}`}
-                        >
-                          {t[statusKeyFor(p.status, p.lifecycle)]}
-                        </Badge>
+                        {p.coveredByReturnId ? null : (
+                          <Badge
+                            variant={STATUS_VARIANT[p.status]}
+                            data-testid={`status-vat-period-${p.periodStart.slice(0, 10)}`}
+                          >
+                            {t[statusKeyFor(p.status, p.lifecycle)]}
+                          </Badge>
+                        )}
                       </TableCell>
                       <TableCell data-numeric>
                         <Money amount={p.outputVat} />
