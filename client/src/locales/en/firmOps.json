@@ -318,5 +318,8 @@
   "firmOps.chaseOpenComplianceCalendar": "Open compliance calendar",
   "firmOps.commsAllClients": "All clients",
   "firmOps.commsAllChannels": "All channels",
-  "firmOps.intakeAdvanced": "Advanced"
+  "firmOps.intakeAdvanced": "Advanced",
+  "firmOps.leadScore": "Score {score}",
+  "firmOps.leadScoreTooltip": "Lead score.",
+  "firmOps.leadEditAria": "Edit lead {name}"
 }
