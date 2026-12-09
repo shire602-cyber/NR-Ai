@@ -338,7 +338,7 @@ export default function IntegrationsHub() {
     <SettingsLayout>
       <div className="space-y-6">
         <PageHeader
-          eyebrow="Settings"
+          eyebrow={t["shell.nav.settings"]}
           testId="text-integrations-title"
           title={<T k="integrations.title" />}
           description={<T k="integrations.description" />}

@@ -361,7 +361,7 @@ export default function SecuritySettings() {
     <SettingsLayout>
       <div className="max-w-narrow space-y-6" data-testid="page-security-settings">
         <PageHeader
-          eyebrow="Settings"
+          eyebrow={t["shell.nav.settings"]}
           title={t["security.pageTitle"]}
           description={t["security.pageSubtitle"]}
         />
