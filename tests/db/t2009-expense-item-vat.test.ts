@@ -64,6 +64,20 @@ async function lines(t: Tenant) {
   };
 }
 
+/** Net (debit - credit, in fils) per account code over every entry of the company. */
+async function netByCode(t: Tenant) {
+  const rows = await h.sql<{ code: string; net: string }>(
+    `SELECT a.code, SUM(ROUND(l.debit * 100) - ROUND(l.credit * 100))::text AS net
+       FROM journal_entries je
+       JOIN journal_lines l ON l.entry_id = je.id
+       JOIN accounts a ON a.id = l.account_id
+      WHERE je.company_id = $1 AND je.status = 'posted'
+      GROUP BY a.code`,
+    [t.company.id]
+  );
+  return Object.fromEntries(rows.map((r) => [r.code, Number(r.net)]));
+}
+
 async function vat(t: Tenant) {
   const { computeVat201 } = await import("../../server/tax/vat-engine");
   return computeVat201({ companyId: t.company.id, ...Q1, allowIncomplete: true });
@@ -100,6 +114,54 @@ describe("T-2009 per-item expense-claim VAT recoverability", () => {
     const after = await vat(t);
     expect(after.boxes.box9ExpensesAmount).toBe(0);
     expect(after.boxes.box9ExpensesVat).toBe(0);
+    // The approval and reversal entries net 1050, the expense account(s) and 2045 to 0 fils.
+    const net = await netByCode(t);
+    expect(Object.keys(net).length).toBeGreaterThan(0);
+    for (const code of Object.keys(net)) expect(net[code], code).toBe(0);
+  });
+
+  it("an item dated exactly on the registration day is recoverable and in Box 9", async () => {
+    const t = await tenant();
+    await approve(t, [item(REG, 100, 5), item(BEFORE, 50, 2.5)]);
+    const l = await lines(t);
+    expect(l.input).toBeCloseTo(5, 2);
+    const v = await vat(t);
+    expect(v.boxes.box9ExpensesAmount).toBe(100);
+    expect(v.boxes.box9ExpensesVat).toBe(5);
+  });
+
+  it("a company with no tax_registration_date recovers all items", async () => {
+    const t = await tenant();
+    await h.sql(`UPDATE companies SET tax_registration_date = NULL WHERE id = $1`, [t.company.id]);
+    await approve(t, [item(BEFORE, 100, 5), item(AFTER, 200, 10)]);
+    const l = await lines(t);
+    expect(l.input).toBeCloseTo(15, 2);
+    const v = await vat(t);
+    expect(v.boxes.box9ExpensesAmount).toBe(300);
+    expect(v.boxes.box9ExpensesVat).toBe(15);
+  });
+
+  it("legacy claim (all items' VAT on 1050, date set afterwards) reports all items and reverses to zero", async () => {
+    const t = await tenant();
+    await h.sql(`UPDATE companies SET tax_registration_date = NULL WHERE id = $1`, [t.company.id]);
+    const id = await approve(t, [item(BEFORE, 100, 5), item(AFTER, 200, 10)]);
+    // The registration date is set after the claim was approved.
+    await h.sql(`UPDATE companies SET tax_registration_date = $2 WHERE id = $1`, [
+      t.company.id,
+      REG,
+    ]);
+    const v = await vat(t);
+    expect(v.boxes.box9ExpensesAmount).toBe(300);
+    expect(v.boxes.box9ExpensesVat).toBe(15);
+    expect(v.issues.some((i) => i.code === "EXPENSE_CLAIM_VAT_UNRECONCILED")).toBe(false);
+
+    const rej = await t.as.post(`/api/expense-claims/${id}/reject-approved`, { reason: "Dup" });
+    expect(rej.status, rej.text).toBe(200);
+    const after = await vat(t);
+    expect(after.boxes.box9ExpensesAmount).toBe(0);
+    expect(after.boxes.box9ExpensesVat).toBe(0);
+    const net = await netByCode(t);
+    for (const code of Object.keys(net)) expect(net[code], code).toBe(0);
   });
 
   it("claim entirely before the registration date: no 1050, nothing in Box 9", async () => {

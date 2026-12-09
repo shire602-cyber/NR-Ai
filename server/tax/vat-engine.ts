@@ -155,6 +155,7 @@ export interface VatIssue {
     | "NO_TRN"
     | "INPUT_VAT_NO_SUPPLIER_TRN"
     | "VAT_PRE_REGISTRATION_EXCLUDED"
+    | "EXPENSE_CLAIM_VAT_UNRECONCILED"
     | "VAT_FX_RATE_STALE"
     | "VAT_FX_RATE_UNOFFICIAL";
   message: string;
@@ -512,7 +513,7 @@ async function computeSingle(
   await collectBills(companyId, from, to, eliminateTrns, push, excluded, counts, tx);
   await collectVendorDebitNotes(companyId, from, to, eliminateTrns, push, excluded, counts, tx);
   await collectReceipts(companyId, from, to, eliminateTrns, push, counts, tx);
-  await collectExpenseClaims(companyId, from, to, push, counts, tx);
+  await collectExpenseClaims(companyId, from, to, push, issues, counts, tx);
   await collectFixedAssetDisposals(companyId, from, to, company, push, issues, counts, tx);
   await collectFixedAssetAcquisitions(companyId, from, to, push, counts, tx);
   await collectBadDebtRelief(companyId, from, to, push, counts, tx);
@@ -1545,6 +1546,7 @@ async function collectExpenseClaims(
   from: string,
   to: string,
   push: (c: VatContribution) => void,
+  issues: VatIssue[],
   counts: Record<string, number>,
   tx?: LedgerTx
 ) {
@@ -1556,14 +1558,33 @@ async function collectExpenseClaims(
             (SELECT COALESCE(SUM(ROUND(jl.debit * 100) - ROUND(jl.credit * 100)), 0)
                FROM journal_lines jl
               WHERE jl.entry_id = je.id AND jl.account_id = ANY($4::uuid[])) AS vat_fils,
+            -- T-2009: the net is chosen in code against the posted 1050 fils (a claim approved
+            -- under T-748, or before the registration date was set or corrected, posted all items'
+            -- VAT to 1050): net and VAT of the items eligible by date, and of all items with VAT.
             (SELECT COALESCE(SUM(ROUND(i.amount * 100)), 0)
                FROM expense_claim_items i
               WHERE i.claim_id = c.id AND i.vat_recoverable = true
                 AND COALESCE(i.vat_amount, 0) > 0
-                -- T-2009: an item dated before the registration date posts its VAT to expense
                 AND (co.tax_registration_date IS NULL
                      OR i.expense_date::date >= ((co.tax_registration_date + interval '4 hours')::date))
-            ) AS net_fils
+            ) AS elig_net_fils,
+            (SELECT COALESCE(SUM(ROUND(i.vat_amount * 100)), 0)
+               FROM expense_claim_items i
+              WHERE i.claim_id = c.id AND i.vat_recoverable = true
+                AND COALESCE(i.vat_amount, 0) > 0
+                AND (co.tax_registration_date IS NULL
+                     OR i.expense_date::date >= ((co.tax_registration_date + interval '4 hours')::date))
+            ) AS elig_vat_fils,
+            (SELECT COALESCE(SUM(ROUND(i.amount * 100)), 0)
+               FROM expense_claim_items i
+              WHERE i.claim_id = c.id AND i.vat_recoverable = true
+                AND COALESCE(i.vat_amount, 0) > 0
+            ) AS all_net_fils,
+            (SELECT COALESCE(SUM(ROUND(i.vat_amount * 100)), 0)
+               FROM expense_claim_items i
+              WHERE i.claim_id = c.id AND i.vat_recoverable = true
+                AND COALESCE(i.vat_amount, 0) > 0
+            ) AS all_vat_fils
        FROM journal_entries je
        LEFT JOIN journal_entries orig
          ON orig.id = je.reversed_entry_id AND orig.company_id = je.company_id
@@ -1577,10 +1598,27 @@ async function collectExpenseClaims(
           OR (je.entry_kind = 'reversal' AND orig.source = 'expense_claim'))`,
     [companyId, from, to, vatAccounts.map((a) => a.id)]
   );
+  const warned = new Set<string>();
   for (const r of rows) {
     const vatFils = Number(r.vat_fils);
     if (vatFils === 0) continue;
-    const netFils = r.is_reversal ? -Number(r.net_fils) : Number(r.net_fils);
+    // The posted 1050 fils (negated on a reversal row, so the pair picks the same net) decide
+    // which item set was recovered.
+    const posted = Math.abs(vatFils);
+    let net = Number(r.all_net_fils);
+    if (Number(r.elig_vat_fils) === posted) net = Number(r.elig_net_fils);
+    else if (Number(r.all_vat_fils) !== posted && !warned.has(r.id)) {
+      warned.add(r.id);
+      issues.push({
+        code: "EXPENSE_CLAIM_VAT_UNRECONCILED",
+        severity: "warning",
+        message: `Expense claim ${r.claim_number ?? r.id}: the input VAT posted to Input VAT 1050 does not match the claim's items, so its Box 9 amount uses the net of all items with VAT. Review the claim.`,
+        documentType: "expense_claim",
+        documentId: r.id,
+        reference: r.claim_number ?? null,
+      });
+    }
+    const netFils = r.is_reversal ? -net : net;
     counts.expenseClaims += r.is_reversal ? 0 : 1;
     push({
       sourceType: "expense_claim",

@@ -11,10 +11,10 @@ import { pool } from "../db";
 import { isVatRegistered } from "../../shared/vat-registration";
 
 export async function companyIsVatRegistered(companyId: string, tx?: LedgerTx): Promise<boolean> {
-  return (await loadRegistration(companyId, tx)).registered;
+  return (await loadVatRegistration(companyId, tx)).registered;
 }
 
-async function loadRegistration(
+export async function loadVatRegistration(
   companyId: string,
   tx?: LedgerTx
 ): Promise<{ registered: boolean; registrationDate: string | null }> {
@@ -52,6 +52,16 @@ async function loadRegistration(
   };
 }
 
+/** Pure form of the per-document rule, for callers that load the registration once (T-2009). */
+export function isVatRecoverableOn(
+  reg: { registered: boolean; registrationDate: string | null },
+  documentDate: string | Date | null | undefined
+): boolean {
+  if (!reg.registered) return false;
+  if (!reg.registrationDate || !documentDate) return true;
+  return isoDay(documentDate) >= reg.registrationDate;
+}
+
 /** ISO calendar day (YYYY-MM-DD) of a document date given as a string or Date. */
 function isoDay(value: string | Date): string {
   return typeof value === "string" ? value.slice(0, 10) : value.toISOString().slice(0, 10);
@@ -69,7 +79,7 @@ export async function companyIsVatRegisteredOn(
   documentDate: string | Date | null | undefined,
   tx?: LedgerTx
 ): Promise<boolean> {
-  const { registered, registrationDate } = await loadRegistration(companyId, tx);
+  const { registered, registrationDate } = await loadVatRegistration(companyId, tx);
   if (!registered) return false;
   if (!registrationDate || !documentDate) return true;
   return isoDay(documentDate) >= registrationDate;

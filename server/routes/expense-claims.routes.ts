@@ -83,7 +83,7 @@ import {
 import { assertClaimNotOnPayroll, setClaimPayrollReimbursement } from "../services/payroll/claims";
 import { zUuid } from "../../shared/validators/primitives";
 import { fromFils, mulRate, sumFils, toFils } from "../../shared/money";
-import { companyIsVatRegisteredOn } from "../tax/vat-registration";
+import { isVatRecoverableOn, loadVatRegistration } from "../tax/vat-registration";
 import {
   signReceiptRef,
   storePurchaseFile,
@@ -767,28 +767,25 @@ export function registerExpenseClaimRoutes(app: Express) {
       // in its expense line. The journal is dated `latest` (the date the VAT engine clamps on).
       const itemIso = (r: { expense_date: string }) =>
         new Date(r.expense_date).toISOString().slice(0, 10);
-      const recoverableOn = new Map<string, boolean>();
-      for (const r of items) {
-        const d = itemIso(r);
-        if (!recoverableOn.has(d))
-          recoverableOn.set(d, await companyIsVatRegisteredOn(claim.company_id, d));
-      }
       const accounts = await storage.getAccountsByCompanyId(claim.company_id);
       const codeToId = new Map(
         accounts.filter((a) => a.isActive !== false).map((a) => [a.code, a.id])
       );
-      const built = buildExpenseClaimApprovalLines({
-        items: items.map((r) => ({
-          category: r.category,
-          amountFils: toFils(String(r.amount), { rounding: "halfUp" }),
-          vatFils: toFils(String(r.vat_amount ?? 0), { rounding: "halfUp" }),
-          vatRecoverable: recoverableOn.get(itemIso(r)) === true && r.vat_recoverable === true,
-        })),
-        resolveByCode: (code) => codeToId.get(code) ?? null,
-      });
-      if (!built.ok) throw new DomainError(built.code, built.status, undefined, built.message);
       const notes = (req.body as { review_notes?: string | null }).review_notes ?? null;
       const out = await withLedgerTx(async (tx) => {
+        // T-2009: load the registration once inside the transaction; compare each item day in memory.
+        const registration = await loadVatRegistration(claim.company_id, tx);
+        const built = buildExpenseClaimApprovalLines({
+          items: items.map((r) => ({
+            category: r.category,
+            amountFils: toFils(String(r.amount), { rounding: "halfUp" }),
+            vatFils: toFils(String(r.vat_amount ?? 0), { rounding: "halfUp" }),
+            vatRecoverable:
+              isVatRecoverableOn(registration, itemIso(r)) && r.vat_recoverable === true,
+          })),
+          resolveByCode: (code) => codeToId.get(code) ?? null,
+        });
+        if (!built.ok) throw new DomainError(built.code, built.status, undefined, built.message);
         const gate = await evaluateApproval(tx, {
           companyId: claim.company_id,
           documentType: "expense_claim",
@@ -798,7 +795,7 @@ export function registerExpenseClaimRoutes(app: Express) {
           actor,
           comment: notes,
         });
-        if (!gate.final) return { gate, entryId: null as string | null };
+        if (!gate.final) return { gate, entryId: null as string | null, built };
         const { entry } = await postJournal(
           {
             companyId: claim.company_id,
@@ -824,7 +821,7 @@ export function registerExpenseClaimRoutes(app: Express) {
           { machine: claimMachine, where: eq(expenseClaimsTable.companyId, claim.company_id) }
         );
         if (!row) throw new DomainError("CLAIM_STATE_CHANGED", 409);
-        return { gate, entryId: entry.id };
+        return { gate, entryId: entry.id, built };
       });
       await recordAudit({
         userId: actor.id,
@@ -834,7 +831,7 @@ export function registerExpenseClaimRoutes(app: Express) {
         entityId: claim.id,
         after: {
           journalEntryId: out.entryId,
-          totalFils: built.grossFils,
+          totalFils: out.built.grossFils,
           step: out.gate.stepOrder,
         },
         req,
