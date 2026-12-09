@@ -155,6 +155,26 @@ async function mount(role: CompanyRole, tab: string, locale: "en" | "ar" = "en")
 }
 
 const isDisabled = (el: Element | null) => (el as HTMLButtonElement | null)?.disabled === true;
+/** Radix menu items disable through aria-disabled, not the disabled property. */
+const itemDisabled = (el: Element | null) => el?.getAttribute("aria-disabled") === "true";
+
+/** Opens each visible row's More menu (keydown Enter in jsdom) and returns the item by test id prefix. */
+async function menuItems(kind: "end" | "archive" | "delete") {
+  const triggers = [...document.querySelectorAll<HTMLElement>('[data-testid^="employee-more-"]')];
+  expect(triggers.length).toBeGreaterThan(0);
+  const items: Element[] = [];
+  for (const t of triggers) {
+    t.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await flush(3);
+    const item = document.querySelector(`[data-testid^="employee-${kind}-"]`);
+    expect(item, kind).not.toBeNull();
+    items.push(item!);
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await flush(2);
+  }
+  return items;
+}
+
 const byLabel = (label: string) =>
   [...document.querySelectorAll<HTMLButtonElement>("button")].filter(
     (b) => b.getAttribute("aria-label") === label
@@ -246,10 +266,14 @@ describe("T-342 payroll tab gating", () => {
     async () => {
       await mount("accountant", "EmployeesTab");
       expectAllowed(byTestId("button-add-employee"));
-      for (const label of ["Edit", "Terminate", "Archive", "Delete"]) {
-        const buttons = byLabel(label);
-        expect(buttons.length, label).toBeGreaterThan(0);
-        buttons.forEach(expectAllowed);
+      const edits = [...document.querySelectorAll('[data-testid^="employee-edit-"]')];
+      expect(edits.length).toBeGreaterThan(0);
+      edits.forEach(expectAllowed);
+      for (const kind of ["end", "archive", "delete"] as const) {
+        for (const item of await menuItems(kind)) {
+          expect(itemDisabled(item), kind).toBe(false);
+          expect(item.hasAttribute("data-permission-denied"), kind).toBe(false);
+        }
       }
     },
     T
@@ -260,10 +284,15 @@ describe("T-342 payroll tab gating", () => {
     async () => {
       await mount("approver", "EmployeesTab");
       expectDenied(byTestId("button-add-employee"), en["common.noPermission"]);
-      for (const label of ["Edit", "Terminate", "Archive", "Delete"]) {
-        const buttons = byLabel(label);
-        expect(buttons.length, label).toBeGreaterThan(0);
-        buttons.forEach((b) => expectDenied(b, en["common.noPermission"]));
+      const edits = [...document.querySelectorAll('[data-testid^="employee-edit-"]')];
+      expect(edits.length).toBeGreaterThan(0);
+      edits.forEach((b) => expectDenied(b, en["common.noPermission"]));
+      for (const kind of ["end", "archive", "delete"] as const) {
+        for (const item of await menuItems(kind)) {
+          expect(itemDisabled(item), kind).toBe(true);
+          expect(item.getAttribute("data-permission-denied"), kind).toBe("true");
+          expect(item.getAttribute("title"), kind).toBe(en["common.noPermission"]);
+        }
       }
     },
     T

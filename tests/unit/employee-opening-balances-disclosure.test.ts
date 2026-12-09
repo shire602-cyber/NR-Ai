@@ -91,7 +91,7 @@ async function openEdit(emp: Record<string, unknown>) {
   await renderPage(EmployeesTab, { companyId: COMPANY_ID });
   await flush(5);
   const edit = [...document.querySelectorAll<HTMLButtonElement>("button")].find(
-    (b) => b.getAttribute("aria-label") === "Edit"
+    (b) => b.getAttribute("data-testid")?.startsWith("employee-edit-") === true
   );
   await click(edit ?? null);
   await flush(3);

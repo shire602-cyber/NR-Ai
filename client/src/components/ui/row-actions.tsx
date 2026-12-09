@@ -53,6 +53,7 @@ export function RowActions({
   menuTestId,
   collapseOnMobile = false,
   maxInline,
+  menuModal,
 }: {
   /** Up to two RowActionButton elements. */
   children?: React.ReactNode;
@@ -68,6 +69,11 @@ export function RowActions({
   collapseOnMobile?: boolean;
   /** Spec 2.4: how many RowActionButtons stay visible (use 1); the rest move into the menu. */
   maxInline?: number;
+  /**
+   * Radix DropdownMenu modality. Pass false when an AlertDialog/Dialog opened from a menu item
+   * lives outside the menu, so the menu's modal layer cannot leave the page unclickable.
+   */
+  menuModal?: boolean;
 }) {
   const { t } = useTranslation();
   const buttons = rowActionButtons(children);
@@ -87,7 +93,7 @@ export function RowActions({
         visibleChildren
       )}
       {hasMenu ? (
-        <DropdownMenu>
+        <DropdownMenu modal={menuModal}>
           <DropdownMenuTrigger asChild>
             <Button
               variant="ghost"
