@@ -116,98 +116,102 @@ export default function ReportsHeader() {
         }
         // Spec 3.11: one primary (Export); audit evidence sits in the overflow menu.
         primaryAction={
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button disabled={isExporting} data-testid="button-export">
-                <Download className="w-4 h-4 me-2" />
-                {isExporting ? t["reportCenter.exportingEllipsis"] : t.export}
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              {/* X5 (J1): server-rendered PDF (en/ar) for the focused statement, aging or GL. */}
-              {pdfKind &&
-                selectedCompanyId &&
-                pdfLanguageOptions(locale).map((option, index) => (
-                  <DropdownMenuItem
-                    key={option.lang}
-                    asChild
-                    data-testid={index === 0 ? "menu-export-pdf" : `menu-export-pdf-${option.lang}`}
-                  >
-                    <a
-                      href={apiUrl(
-                        statementDownloadPath(
-                          `/api/companies/${selectedCompanyId}/reports/statements/${pdfKind}`,
-                          "pdf",
-                          option.lang,
-                          pdfRange
-                        )
-                      )}
-                      download
-                    >
-                      <FileText className="w-4 h-4 me-2" />
-                      {t[option.labelKey]}
-                    </a>
-                  </DropdownMenuItem>
-                ))}
-              <DropdownMenuItem onClick={handleExportExcel} data-testid="menu-export-excel">
-                <FileSpreadsheet className="w-4 h-4 me-2" />
-                <T k="reportCenter.exportToExcel" />
-              </DropdownMenuItem>
-              {sheetsConnected ? (
-                <DropdownMenuItem
-                  onClick={handleExportGoogleSheets}
-                  {...sheetsGate("settings.company")}
-                  data-testid="menu-export-sheets"
-                >
-                  <SiGooglesheets className="w-4 h-4 me-2" aria-hidden />
-                  <T k="reportCenter.exportToGoogleSheets" />
-                </DropdownMenuItem>
-              ) : null}
-              {focusedReportId === "balance-sheet" && selectedCompanyId ? (
-                <>
-                  <DropdownMenuSeparator />
-                  {pdfLanguageOptions(locale).map((option) => (
+          activeReportWorkspaceTab === "reports" && hasFocusedReportSelection ? (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button disabled={isExporting} data-testid="button-export">
+                  <Download className="w-4 h-4 me-2" />
+                  {isExporting ? t["reportCenter.exportingEllipsis"] : t.export}
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                {/* X5 (J1): server-rendered PDF (en/ar) for the focused statement, aging or GL. */}
+                {pdfKind &&
+                  selectedCompanyId &&
+                  pdfLanguageOptions(locale).map((option, index) => (
                     <DropdownMenuItem
-                      key={`changes-in-equity-${option.lang}`}
+                      key={option.lang}
                       asChild
-                      data-testid={`menu-export-changes-in-equity-pdf-${option.lang}`}
+                      data-testid={
+                        index === 0 ? "menu-export-pdf" : `menu-export-pdf-${option.lang}`
+                      }
                     >
                       <a
                         href={apiUrl(
                           statementDownloadPath(
-                            `/api/companies/${selectedCompanyId}/reports/statements/changes-in-equity`,
+                            `/api/companies/${selectedCompanyId}/reports/statements/${pdfKind}`,
                             "pdf",
                             option.lang,
-                            equityRange
+                            pdfRange
                           )
                         )}
                         download
                       >
                         <FileText className="w-4 h-4 me-2" />
-                        {`${t["reportCenter.changesInEquity"]} — ${t[option.labelKey]}`}
+                        {t[option.labelKey]}
                       </a>
                     </DropdownMenuItem>
                   ))}
-                  <DropdownMenuItem asChild data-testid="menu-export-changes-in-equity-excel">
-                    <a
-                      href={apiUrl(
-                        statementDownloadPath(
-                          `/api/companies/${selectedCompanyId}/reports/statements/changes-in-equity`,
-                          "xlsx",
-                          statementLang(locale),
-                          equityRange
-                        )
-                      )}
-                      download
-                    >
-                      <FileSpreadsheet className="w-4 h-4 me-2" />
-                      {`${t["reportCenter.changesInEquity"]} — ${t["reportCenter.downloadExcel"]}`}
-                    </a>
+                <DropdownMenuItem onClick={handleExportExcel} data-testid="menu-export-excel">
+                  <FileSpreadsheet className="w-4 h-4 me-2" />
+                  <T k="reportCenter.exportToExcel" />
+                </DropdownMenuItem>
+                {sheetsConnected ? (
+                  <DropdownMenuItem
+                    onClick={handleExportGoogleSheets}
+                    {...sheetsGate("settings.company")}
+                    data-testid="menu-export-sheets"
+                  >
+                    <SiGooglesheets className="w-4 h-4 me-2" aria-hidden />
+                    <T k="reportCenter.exportToGoogleSheets" />
                   </DropdownMenuItem>
-                </>
-              ) : null}
-            </DropdownMenuContent>
-          </DropdownMenu>
+                ) : null}
+                {focusedReportId === "balance-sheet" && selectedCompanyId ? (
+                  <>
+                    <DropdownMenuSeparator />
+                    {pdfLanguageOptions(locale).map((option) => (
+                      <DropdownMenuItem
+                        key={`changes-in-equity-${option.lang}`}
+                        asChild
+                        data-testid={`menu-export-changes-in-equity-pdf-${option.lang}`}
+                      >
+                        <a
+                          href={apiUrl(
+                            statementDownloadPath(
+                              `/api/companies/${selectedCompanyId}/reports/statements/changes-in-equity`,
+                              "pdf",
+                              option.lang,
+                              equityRange
+                            )
+                          )}
+                          download
+                        >
+                          <FileText className="w-4 h-4 me-2" />
+                          {`${t["reportCenter.changesInEquity"]} — ${t[option.labelKey]}`}
+                        </a>
+                      </DropdownMenuItem>
+                    ))}
+                    <DropdownMenuItem asChild data-testid="menu-export-changes-in-equity-excel">
+                      <a
+                        href={apiUrl(
+                          statementDownloadPath(
+                            `/api/companies/${selectedCompanyId}/reports/statements/changes-in-equity`,
+                            "xlsx",
+                            statementLang(locale),
+                            equityRange
+                          )
+                        )}
+                        download
+                      >
+                        <FileSpreadsheet className="w-4 h-4 me-2" />
+                        {`${t["reportCenter.changesInEquity"]} — ${t["reportCenter.downloadExcel"]}`}
+                      </a>
+                    </DropdownMenuItem>
+                  </>
+                ) : null}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          ) : undefined
         }
         overflowLabel={t["reportCenter.moreActions"]}
         overflowTestId="button-reports-more"
