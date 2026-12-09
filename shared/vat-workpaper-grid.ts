@@ -470,10 +470,18 @@ const headerAliases: Record<string, string[]> = {
     "customer trn",
   ],
   emirate: ["emirate", "place of supply", "place", "pos"],
-  taxableAmount: ["taxable", "taxable amount", "net amount", "net", "amount before vat", "amount"],
-  vatAmount: ["vat", "vat amount", "tax amount", "output vat", "input vat"],
-  grossAmount: ["gross", "gross amount", "total", "invoice total", "bill total"],
-  adjustmentAmount: ["adjustment", "adjustment amount", "adj"],
+  taxableAmount: [
+    "taxable",
+    "taxable amount",
+    "taxable aed",
+    "net amount",
+    "net",
+    "amount before vat",
+    "amount",
+  ],
+  vatAmount: ["vat", "vat amount", "vat aed", "tax amount", "output vat", "input vat"],
+  grossAmount: ["gross", "gross amount", "gross aed", "total", "invoice total", "bill total"],
+  adjustmentAmount: ["adjustment", "adjustment amount", "adjustment aed", "adj"],
   notes: ["notes", "description", "memo", "remarks"],
 };
 
@@ -482,10 +490,22 @@ function headerIndex(headerCells: string[], field: keyof typeof headerAliases) {
   return headerCells.findIndex((cell) => aliases.has(compactKey(cell)));
 }
 
-function hasRecognisedVatHeader(cells: string[]) {
+function recognisedVatHeaderCount(cells: string[]) {
   const keys = Object.keys(headerAliases) as Array<keyof typeof headerAliases>;
-  return keys.some((key) => headerIndex(cells, key) >= 0);
+  return keys.filter((key) => headerIndex(cells, key) >= 0).length;
 }
+
+function hasRecognisedVatHeader(cells: string[]) {
+  return recognisedVatHeaderCount(cells) > 0;
+}
+
+/**
+ * T-735: how many leading lines are searched for the header row. The workpaper export starts
+ * with a title block (title, client/TRN, period, status) before its header.
+ */
+const HEADER_SCAN_LINES = 15;
+/** A header found below line 1 must name this many columns, so a "Client / TRN" line is not one. */
+const MIN_BLOCK_HEADER_COLUMNS = 3;
 
 function pickCell(
   cells: string[],
@@ -515,9 +535,29 @@ export function parseVatPasteRows(
   const lines = text.split(/\r?\n/).filter((line) => line.trim() !== "");
   if (lines.length === 0) return [];
 
+  // Line 1 is a header as soon as it names one known column (plain files, unchanged). Failing
+  // that, a header within the first lines that names several columns ends a title block (the
+  // export's own layout), so an exported workpaper reads back in. The block above it is
+  // dropped, and so are the single-value section rows between the data (merged cells) and the totals line.
   const firstCells = parseDelimitedVatLine(lines[0]);
-  const headerCells = hasRecognisedVatHeader(firstCells) ? firstCells : null;
-  const rows = headerCells ? lines.slice(1) : lines;
+  let headerLine = hasRecognisedVatHeader(firstCells) ? 0 : -1;
+  if (headerLine < 0) {
+    const limit = Math.min(lines.length, HEADER_SCAN_LINES);
+    for (let i = 1; i < limit; i += 1) {
+      if (recognisedVatHeaderCount(parseDelimitedVatLine(lines[i])) >= MIN_BLOCK_HEADER_COLUMNS) {
+        headerLine = i;
+        break;
+      }
+    }
+  }
+  const headerCells = headerLine >= 0 ? parseDelimitedVatLine(lines[headerLine]) : null;
+  const rows = (headerLine >= 0 ? lines.slice(headerLine + 1) : lines).filter((line) => {
+    if (headerLine <= 0) return true;
+    const filled = parseDelimitedVatLine(line).filter((cell) => cell !== "");
+    // The export ends with a "Totals (approved rows)" line, which is not a data row.
+    if (filled.some((cell) => cell.toLowerCase().startsWith("totals ("))) return false;
+    return new Set(filled).size > 1;
+  });
 
   return rows
     .map((line, index) => {

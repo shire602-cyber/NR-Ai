@@ -6,6 +6,7 @@ import { calculateVatWorkpaperTotals } from "../../server/services/firm-vat-work
 import {
   buildVatWorkpaperTemplateWorkbook,
   buildVatWorkpaperWorkbook,
+  parseVatWorkbookRows,
   vatWorkpaperExportFilename,
 } from "../../server/services/vat-workpaper-export.service";
 
@@ -199,5 +200,40 @@ describe("VAT workpaper Excel export", () => {
 
     // Category reference sheet exists for the accountant.
     expect(workbook.getWorksheet("Categories")).toBeDefined();
+  });
+
+  it("T-735: an exported workpaper reads back in through the workbook and paste parsers", async () => {
+    const buffer = await buildVatWorkpaperWorkbook(fakeDetail());
+
+    const rows = await parseVatWorkbookRows(buffer, "dubai");
+    // Title block and section rows are skipped; the four exported rows come back.
+    expect(rows).toHaveLength(4);
+    expect(rows.every((row) => row.issues.length === 0)).toBe(true);
+    const byInvoice = new Map(rows.map((row) => [row.invoiceNumber, row]));
+    expect(byInvoice.get("INV-1001")).toMatchObject({
+      rowCategory: "standard_sale",
+      taxableAmount: 1000,
+      vatAmount: 50,
+      counterpartyName: "Acme LLC",
+    });
+    expect(byInvoice.get("INV-1002")?.rowCategory).toBe("zero_rated_sale");
+    expect(byInvoice.get("BILL-77")).toMatchObject({
+      rowCategory: "standard_expense",
+      taxableAmount: 400,
+      vatAmount: 20,
+    });
+
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(buffer as any);
+    const text = sheetText(workbook.worksheets[0])
+      .map((cells) => cells.join("\t"))
+      .join("\n");
+    expect(parseVatPasteRows(text, "dubai")).toHaveLength(4);
+  });
+
+  it("T-735: a plain file whose first line is not a header keeps its positional reading", () => {
+    const rows = parseVatPasteRows("standard sale	INV-9	2026-05-01	Acme		dubai	100	5", "dubai");
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ rowCategory: "standard_sale", invoiceNumber: "INV-9" });
   });
 });
