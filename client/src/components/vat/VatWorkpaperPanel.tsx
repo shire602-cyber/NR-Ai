@@ -47,11 +47,8 @@ import { T } from "@/components/layout/T";
 import { useToast } from "@/hooks/use-toast";
 import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { apiUrl } from "@/lib/api";
-import {
-  SERVER_ERROR_NAMESPACES,
-  failedDownloadMessage,
-  localizeServerWarning,
-} from "@/lib/validation-messages";
+import { failedDownloadMessage } from "@/lib/validation-messages";
+import { WorkpaperWarnings } from "@/components/vat/WorkpaperWarnings";
 import { Money } from "@/components/ui/money";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { vatWorkpaperTiles } from "@/lib/vat-workpaper-tiles";
@@ -189,8 +186,6 @@ export default function VatWorkpaperPanel({
   onVatReturnGenerated,
 }: VatWorkpaperPanelProps) {
   const { t, locale } = useTranslation();
-  // Loads the serverErrors catalog so localizeServerWarning has the Arabic copy in Arabic mode.
-  useTranslation(SERVER_ERROR_NAMESPACES);
   const { confirm, confirmDialog } = useConfirm();
   const { toast } = useToast();
   // T-176: generating a return from a workpaper is tax.submit work on the server (T-134).
@@ -679,20 +674,7 @@ export default function VatWorkpaperPanel({
         </div>
       </CardHeader>
       <CardContent className="space-y-5">
-        {(detail?.warnings ?? []).length > 0 && (
-          <ul className="space-y-2" data-testid="list-vat-workpaper-warnings">
-            {(detail?.warnings ?? []).map((w) => (
-              <li
-                key={w.code}
-                className="flex items-start gap-2 rounded-lg border border-warning/40 bg-warning-subtle p-3 text-sm"
-                data-testid={`vat-workpaper-warning-${w.code}`}
-              >
-                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
-                <span role="alert">{localizeServerWarning(w)}</span>
-              </li>
-            ))}
-          </ul>
-        )}
+        <WorkpaperWarnings warnings={detail?.warnings} />
         <div className="grid gap-3 lg:grid-cols-[1fr_auto]">
           <div className="grid gap-3 sm:grid-cols-3">
             <div className="space-y-1">
