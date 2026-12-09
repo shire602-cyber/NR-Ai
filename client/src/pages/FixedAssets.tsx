@@ -1368,7 +1368,13 @@ export default function FixedAssets() {
                 <Button
                   type="submit"
                   className="sm:min-w-32"
-                  disabled={createAssetMutation.isPending || updateAssetMutation.isPending}
+                  disabled={
+                    createAssetMutation.isPending ||
+                    updateAssetMutation.isPending ||
+                    (!editingAsset &&
+                      !!assetForm.watch("paymentAccountId") &&
+                      !supplierIsValid(createSupplier))
+                  }
                 >
                   {createAssetMutation.isPending || updateAssetMutation.isPending
                     ? t["forms.saving"]
@@ -1548,7 +1554,14 @@ export default function FixedAssets() {
                 <Button type="button" variant="outline" onClick={() => setDisposeDialogOpen(false)}>
                   {t.cancel}
                 </Button>
-                <Button type="submit" variant="destructive" disabled={disposeMutation.isPending}>
+                <Button
+                  type="submit"
+                  variant="destructive"
+                  disabled={
+                    disposeMutation.isPending ||
+                    (!disposeOnCredit && !!counterpartyTrnError(buyerTrn))
+                  }
+                >
                   {disposeMutation.isPending ? t.loading : t["pageLabels.disposeAsset"]}
                 </Button>
               </div>

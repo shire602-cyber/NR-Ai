@@ -6,7 +6,8 @@
 import { createElement, act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { SupplierPicker } from "../../client/src/components/bills/SupplierPicker";
 import {
   BuyerTrnField,
   SupplierSection,
@@ -114,6 +115,58 @@ describe("fixed-asset counterparty inputs", () => {
     expect(input("input-dispose-buyer-trn")).toBeTruthy();
     await render(true);
     expect(document.querySelector('[data-testid="input-dispose-buyer-trn"]')).toBeNull();
+  });
+
+  it("does not submit the parent form when the nested New supplier dialog is submitted", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({ id: "v-9", name: "New Co" }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          })
+      )
+    );
+    const parentSubmit = vi.fn((e: Event) => e.preventDefault());
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+    });
+    qc.setQueryData(suppliersQueryKey("c-1"), [VENDOR]);
+    await act(async () => {
+      root.render(
+        createElement(
+          QueryClientProvider,
+          { client: qc },
+          createElement(
+            "form",
+            { onSubmit: parentSubmit as never, "data-testid": "parent-form" },
+            createElement(SupplierPicker, {
+              companyId: "c-1",
+              vendorId: null,
+              vendorName: "",
+              onPick: () => {},
+              onFreeText: () => {},
+            })
+          )
+        )
+      );
+    });
+    await act(async () => {
+      input("supplier-picker").focus();
+      input("supplier-picker").dispatchEvent(new FocusEvent("focus", { bubbles: true }));
+    });
+    await act(async () => {
+      document.querySelector<HTMLElement>('[data-testid="supplier-picker-new"]')!.click();
+    });
+    const nested = document.querySelector<HTMLFormElement>("#new-supplier-form")!;
+    expect(nested).toBeTruthy();
+    await type(document.querySelector<HTMLInputElement>("#new-supplier-name")!, "New Co");
+    await act(async () => {
+      nested.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    expect(parentSubmit).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
   });
 
   it("builds the request fields", () => {
