@@ -7,9 +7,9 @@
  * exception), default revenue / expense account (control accounts left out, C1), VAT
  * treatment and cost centre, and the Arabic name used on Arabic and bilingual documents.
  */
-import { useState } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Plus, Trash2 } from "lucide-react";
+import { ChevronDown, Plus, Trash2 } from "lucide-react";
 import { T } from "@/components/layout/T";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -46,12 +46,50 @@ import {
   initialRegistrations,
   type ContactFormState,
   type ContactRow,
+  type Registration,
 } from "./contact-form-model";
 
 export type { ContactRow };
 
 /** Select sentinel for "use the company emirate" / "none" (Radix items cannot carry ""). */
 const NONE = "default";
+const DEFAULT_PAYMENT_TERMS = 30;
+
+/** Keeps slot 0 as the primary VAT TRN row and slots 1..n as additional registrations. */
+function normalizeInitialRegistrations(contact?: ContactRow | null): Registration[] {
+  const rows = initialRegistrations(contact);
+  const vatIdx = rows.findIndex((r) => r.type === "vat");
+  if (vatIdx === 0) return rows;
+  if (vatIdx > 0) {
+    return [rows[vatIdx], ...rows.slice(0, vatIdx), ...rows.slice(vatIdx + 1)];
+  }
+  return [{ type: "vat", number: "" }, ...rows];
+}
+
+function hasMoreDetailsValues(state: ContactFormState): boolean {
+  return Boolean(
+    state.nameAr.trim() ||
+    state.registrations.slice(1).some((r) => r.number.trim() !== "") ||
+    state.legalIdType ||
+    state.legalId.trim() ||
+    state.legalIdCountry.trim() ||
+    state.freeZone ||
+    state.addressBuilding.trim() ||
+    state.addressDistrict.trim() ||
+    state.postalCode.trim()
+  );
+}
+
+function hasAccountingDefaultValues(state: ContactFormState): boolean {
+  return Boolean(
+    state.paymentTerms !== DEFAULT_PAYMENT_TERMS ||
+    state.preferredLanguage ||
+    state.defaultVatTreatment ||
+    (state.isCustomer && state.defaultRevenueAccountId) ||
+    (state.isSupplier && state.defaultExpenseAccountId) ||
+    state.defaultCostCenterId
+  );
+}
 
 const CONTACT_EMIRATES = [
   "abu_dhabi",
@@ -106,7 +144,7 @@ export function ContactForm({
     country: contact?.country || t["pageLabels.countryUaeName"],
     // R03-10: invoices to this contact default their place of supply and due date from here.
     emirate: contact?.emirate || "",
-    paymentTerms: contact?.paymentTerms ?? 30,
+    paymentTerms: contact?.paymentTerms ?? DEFAULT_PAYMENT_TERMS,
     preferredLanguage:
       contact?.preferredLanguage === "en" || contact?.preferredLanguage === "ar"
         ? contact.preferredLanguage
@@ -118,13 +156,15 @@ export function ContactForm({
     legalIdType: contact?.legalIdType ?? "",
     legalId: contact?.legalId ?? "",
     legalIdCountry: contact?.legalIdCountry ?? "",
-    registrations: initialRegistrations(contact),
+    registrations: normalizeInitialRegistrations(contact),
     defaultRevenueAccountId: contact?.defaultRevenueAccountId ?? "",
     defaultExpenseAccountId: contact?.defaultExpenseAccountId ?? "",
     defaultVatTreatment: contact?.defaultVatTreatment ?? "",
     defaultCostCenterId: contact?.defaultCostCenterId ?? "",
   });
   const set = (patch: Partial<ContactFormState>) => setF((prev) => ({ ...prev, ...patch }));
+  const [moreDetailsOpen, setMoreDetailsOpen] = useState(() => hasMoreDetailsValues(f));
+  const [defaultsOpen, setDefaultsOpen] = useState(() => hasAccountingDefaultValues(f));
 
   const { data: accounts = [] } = useQuery<AccountOption[]>({
     queryKey: ["/api/companies", companyId, "accounts"],
@@ -145,7 +185,7 @@ export function ContactForm({
 
   const idp = contact ? `contact-${contact.id}` : "contact-new";
   const emailRequired = f.isCustomer;
-  const gate = useFormGate([
+  const checks = [
     { id: `${idp}-name`, label: t["forms.contact.name"], invalid: !f.name },
     {
       id: `${idp}-email`,
@@ -157,7 +197,29 @@ export function ContactForm({
       label: t["forms.contact.role"],
       invalid: !f.isCustomer && !f.isSupplier,
     },
-  ]);
+  ];
+  const gate = useFormGate(checks);
+
+  const moreDetailsErrorIds = [
+    `${idp}-name-ar`,
+    `${idp}-id-type`,
+    `${idp}-id-number`,
+    `${idp}-id-country`,
+    `${idp}-free-zone`,
+    `${idp}-building`,
+    `${idp}-district`,
+    `${idp}-postal`,
+  ];
+  const defaultsErrorIds = [
+    `${idp}-terms`,
+    `${idp}-language`,
+    `${idp}-vat-treatment`,
+    `${idp}-revenue`,
+    `${idp}-expense`,
+    `${idp}-cost-centre`,
+  ];
+  const hasMoreDetailsError = moreDetailsErrorIds.some((id) => Boolean(gate.errorFor(id)));
+  const hasDefaultsError = defaultsErrorIds.some((id) => Boolean(gate.errorFor(id)));
 
   const regLabel = (type: TaxRegistrationType) => t[`forms.contact.reg_${type}`];
 
@@ -168,7 +230,15 @@ export function ContactForm({
       onSubmit={(e) => {
         e.preventDefault();
         if (pending) return;
-        if (!gate.attempt()) return;
+        if (!gate.attempt()) {
+          if (checks.some((c) => c.invalid && moreDetailsErrorIds.includes(c.id))) {
+            setMoreDetailsOpen(true);
+          }
+          if (checks.some((c) => c.invalid && defaultsErrorIds.includes(c.id))) {
+            setDefaultsOpen(true);
+          }
+          return;
+        }
         onSubmit(contactBodyFromForm(f));
       }}
     >
@@ -180,7 +250,6 @@ export function ContactForm({
             label={t["forms.contact.role"]}
             help={t["forms.contact.roleHelp"]}
             error={gate.errorFor(`${idp}-role`)}
-            className={formSpanFull}
           >
             <div className="flex flex-wrap gap-4" role="group">
               <label className="flex items-center gap-2 text-small">
@@ -201,7 +270,7 @@ export function ContactForm({
               </label>
             </div>
           </Field>
-          <Field id={`${idp}-party`} label={t["forms.contact.partyType"]} className={formSpanFull}>
+          <Field id={`${idp}-party`} label={t["forms.contact.partyType"]}>
             <div className="inline-flex rounded-lg border border-border p-0.5" role="group">
               {(["business", "individual"] as const).map((p) => (
                 <button
@@ -227,6 +296,7 @@ export function ContactForm({
             label={t["forms.contact.name"]}
             required
             error={gate.errorFor(`${idp}-name`)}
+            className={formSpanFull}
           >
             <Input
               dir="auto"
@@ -234,19 +304,6 @@ export function ContactForm({
               onChange={(e) => set({ name: e.target.value })}
               placeholder={t["forms.contact.namePlaceholder"]}
               data-testid="input-contact-name"
-            />
-          </Field>
-          <Field
-            id={`${idp}-name-ar`}
-            label={t["forms.contact.nameAr"]}
-            help={t["forms.contact.nameArHelp"]}
-          >
-            <Input
-              dir="rtl"
-              lang="ar"
-              value={f.nameAr}
-              onChange={(e) => set({ nameAr: e.target.value })}
-              data-testid="input-contact-name-ar"
             />
           </Field>
           <Field
@@ -278,61 +335,168 @@ export function ContactForm({
       </FormSection>
 
       <FormSection title={t["forms.section.tax"]} description={t["forms.section.taxDesc"]}>
+        <FormGrid>
+          <Field
+            id={`${idp}-trn`}
+            label={t["forms.contact.reg_vat"]}
+            help={t["forms.contact.trnHelp"]}
+          >
+            <Input
+              ltr
+              inputMode="numeric"
+              value={f.registrations[0]?.number ?? ""}
+              onChange={(e) => {
+                const value = e.target.value;
+                set({
+                  registrations: f.registrations.length
+                    ? f.registrations.map((x, j) => (j === 0 ? { ...x, number: value } : x))
+                    : [{ type: "vat", number: value }],
+                });
+              }}
+              placeholder="100XXXXXXXXX003"
+              data-testid="input-contact-trn"
+            />
+          </Field>
+          <Field
+            id={`${idp}-emirate`}
+            label={t["invoices.placeOfSupply"]}
+            help={t["forms.contact.emirateHelp"]}
+          >
+            <Select
+              value={f.emirate || NONE}
+              onValueChange={(value) => set({ emirate: value === NONE ? "" : value })}
+            >
+              <SelectTrigger id={`${idp}-emirate`} data-testid="select-contact-emirate">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={NONE}>{t["invoices.placeOfSupplyDefault"]}</SelectItem>
+                {CONTACT_EMIRATES.map((e) => (
+                  <SelectItem key={e} value={e}>
+                    {t[`invoices.emirate.${e}`]}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </Field>
+        </FormGrid>
+      </FormSection>
+
+      <FormSection title={t["forms.section.address"]}>
+        <FormGrid>
+          <Field id={`${idp}-street`} label={t["forms.contact.street"]} className={formSpanFull}>
+            <Input
+              dir="auto"
+              autoComplete="address-line1"
+              value={f.addressStreet}
+              onChange={(e) => set({ addressStreet: e.target.value })}
+              placeholder={t["forms.contact.streetPlaceholder"]}
+              data-testid="input-contact-address"
+            />
+          </Field>
+          <Field id={`${idp}-city`} label={t["forms.contact.city"]}>
+            <Input
+              dir="auto"
+              value={f.city}
+              onChange={(e) => set({ city: e.target.value })}
+              placeholder={t["forms.contact.cityPlaceholder"]}
+              data-testid="input-contact-city"
+            />
+          </Field>
+          <Field id={`${idp}-country`} label={<T k="pageLabels.country" />}>
+            <Input
+              dir="auto"
+              value={f.country}
+              onChange={(e) => set({ country: e.target.value })}
+              placeholder={t["pageLabels.countryUaeName"]}
+              data-testid="input-contact-country"
+            />
+          </Field>
+        </FormGrid>
+      </FormSection>
+
+      <ContactDisclosure
+        title={t["forms.contact.moreDetails"]}
+        open={moreDetailsOpen || hasMoreDetailsError}
+        onOpenChange={setMoreDetailsOpen}
+        testId="contact-more-details"
+      >
+        <FormGrid>
+          <Field
+            id={`${idp}-name-ar`}
+            label={t["forms.contact.nameAr"]}
+            help={t["forms.contact.nameArHelp"]}
+            className={formSpanFull}
+          >
+            <Input
+              dir="rtl"
+              lang="ar"
+              value={f.nameAr}
+              onChange={(e) => set({ nameAr: e.target.value })}
+              data-testid="input-contact-name-ar"
+            />
+          </Field>
+        </FormGrid>
+
         <div className="space-y-3" data-testid="contact-registrations">
-          {f.registrations.map((r, i) => (
-            <div key={i} className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)_auto] gap-2">
-              <Select
-                value={r.type}
-                onValueChange={(v) =>
-                  set({
-                    registrations: f.registrations.map((x, j) =>
-                      j === i ? { ...x, type: v as TaxRegistrationType } : x
-                    ),
-                  })
-                }
-              >
-                <SelectTrigger
-                  aria-label={t["forms.contact.regType"]}
-                  data-testid={`contact-reg-type-${i}`}
+          <p className="text-small font-medium text-foreground">
+            {t["forms.contact.additionalRegistrations"]}
+          </p>
+          {f.registrations.slice(1).map((r, offset) => {
+            const i = offset + 1;
+            return (
+              <div key={i} className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)_auto] gap-2">
+                <Select
+                  value={r.type}
+                  onValueChange={(v) =>
+                    set({
+                      registrations: f.registrations.map((x, j) =>
+                        j === i ? { ...x, type: v as TaxRegistrationType } : x
+                      ),
+                    })
+                  }
                 >
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {TAX_REGISTRATION_TYPES.map((type) => (
-                    <SelectItem key={type} value={type}>
-                      {regLabel(type)}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <Input
-                ltr
-                inputMode={r.type === "vat_exception" ? "text" : "numeric"}
-                aria-label={formatRegNumberLabel(t, regLabel(r.type))}
-                value={r.number}
-                onChange={(e) =>
-                  set({
-                    registrations: f.registrations.map((x, j) =>
-                      j === i ? { ...x, number: e.target.value } : x
-                    ),
-                  })
-                }
-                placeholder={r.type === "vat_exception" ? "" : "100XXXXXXXXX003"}
-                data-testid={
-                  i === 0 && r.type === "vat" ? "input-contact-trn" : `contact-reg-number-${i}`
-                }
-              />
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                aria-label={t["forms.contact.regRemove"]}
-                onClick={() => set({ registrations: f.registrations.filter((_, j) => j !== i) })}
-              >
-                <Trash2 className="h-4 w-4" aria-hidden />
-              </Button>
-            </div>
-          ))}
+                  <SelectTrigger
+                    aria-label={t["forms.contact.regType"]}
+                    data-testid={`contact-reg-type-${i}`}
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {TAX_REGISTRATION_TYPES.map((type) => (
+                      <SelectItem key={type} value={type}>
+                        {regLabel(type)}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <Input
+                  ltr
+                  inputMode={r.type === "vat_exception" ? "text" : "numeric"}
+                  aria-label={formatRegNumberLabel(t, regLabel(r.type))}
+                  value={r.number}
+                  onChange={(e) =>
+                    set({
+                      registrations: f.registrations.map((x, j) =>
+                        j === i ? { ...x, number: e.target.value } : x
+                      ),
+                    })
+                  }
+                  placeholder={r.type === "vat_exception" ? "" : "100XXXXXXXXX003"}
+                  data-testid={`contact-reg-number-${i}`}
+                />
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  aria-label={t["forms.contact.regRemove"]}
+                  onClick={() => set({ registrations: f.registrations.filter((_, j) => j !== i) })}
+                >
+                  <Trash2 className="h-4 w-4" aria-hidden />
+                </Button>
+              </div>
+            );
+          })}
           <Button
             type="button"
             variant="outline"
@@ -342,7 +506,7 @@ export function ContactForm({
                 registrations: [
                   ...f.registrations,
                   {
-                    type: f.registrations.some((r) => r.type === "vat") ? "ct" : "vat",
+                    type: "ct",
                     number: "",
                   },
                 ],
@@ -353,8 +517,8 @@ export function ContactForm({
             <Plus className="h-4 w-4" aria-hidden />
             {t["forms.contact.regAdd"]}
           </Button>
-          <p className="text-caption text-muted-foreground">{t["forms.contact.trnHelp"]}</p>
         </div>
+
         <FormGrid>
           <Field
             id={`${idp}-id-type`}
@@ -404,28 +568,6 @@ export function ContactForm({
             </Field>
           )}
           <Field
-            id={`${idp}-emirate`}
-            label={t["invoices.placeOfSupply"]}
-            help={t["forms.contact.emirateHelp"]}
-          >
-            <Select
-              value={f.emirate || NONE}
-              onValueChange={(value) => set({ emirate: value === NONE ? "" : value })}
-            >
-              <SelectTrigger id={`${idp}-emirate`} data-testid="select-contact-emirate">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={NONE}>{t["invoices.placeOfSupplyDefault"]}</SelectItem>
-                {CONTACT_EMIRATES.map((e) => (
-                  <SelectItem key={e} value={e}>
-                    {t[`invoices.emirate.${e}`]}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </Field>
-          <Field
             id={`${idp}-free-zone`}
             label={t["forms.contact.freeZone"]}
             help={t["forms.contact.freeZoneHelp"]}
@@ -435,21 +577,6 @@ export function ContactForm({
               checked={f.freeZone}
               onCheckedChange={(v) => set({ freeZone: v === true })}
               data-testid="contact-free-zone"
-            />
-          </Field>
-        </FormGrid>
-      </FormSection>
-
-      <FormSection title={t["forms.section.address"]}>
-        <FormGrid>
-          <Field id={`${idp}-street`} label={t["forms.contact.street"]} className={formSpanFull}>
-            <Input
-              dir="auto"
-              autoComplete="address-line1"
-              value={f.addressStreet}
-              onChange={(e) => set({ addressStreet: e.target.value })}
-              placeholder={t["forms.contact.streetPlaceholder"]}
-              data-testid="input-contact-address"
             />
           </Field>
           <Field id={`${idp}-building`} label={t["forms.contact.building"]}>
@@ -469,15 +596,6 @@ export function ContactForm({
               data-testid="input-contact-district"
             />
           </Field>
-          <Field id={`${idp}-city`} label={t["forms.contact.city"]}>
-            <Input
-              dir="auto"
-              value={f.city}
-              onChange={(e) => set({ city: e.target.value })}
-              placeholder={t["forms.contact.cityPlaceholder"]}
-              data-testid="input-contact-city"
-            />
-          </Field>
           <Field id={`${idp}-postal`} label={t["forms.contact.postalCode"]}>
             <Input
               ltr
@@ -486,21 +604,15 @@ export function ContactForm({
               data-testid="input-contact-postal"
             />
           </Field>
-          <Field id={`${idp}-country`} label={<T k="pageLabels.country" />}>
-            <Input
-              dir="auto"
-              value={f.country}
-              onChange={(e) => set({ country: e.target.value })}
-              placeholder={t["pageLabels.countryUaeName"]}
-              data-testid="input-contact-country"
-            />
-          </Field>
         </FormGrid>
-      </FormSection>
+      </ContactDisclosure>
 
-      <FormSection
-        title={t["forms.contact.defaultsTitle"]}
+      <ContactDisclosure
+        title={t["forms.contact.accountingDefaults"]}
         description={t["forms.contact.defaultsDesc"]}
+        open={defaultsOpen || hasDefaultsError}
+        onOpenChange={setDefaultsOpen}
+        testId="contact-accounting-defaults"
       >
         <FormGrid>
           <Field
@@ -620,7 +732,7 @@ export function ContactForm({
             </Field>
           )}
         </FormGrid>
-      </FormSection>
+      </ContactDisclosure>
 
       <FormActions sticky>
         <Button
@@ -645,6 +757,59 @@ export function ContactForm({
         </Button>
       </FormActions>
     </form>
+  );
+}
+
+function ContactDisclosure({
+  title,
+  description,
+  open,
+  onOpenChange,
+  testId,
+  children,
+}: {
+  title: ReactNode;
+  description?: ReactNode;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  testId: string;
+  children: ReactNode;
+}) {
+  const panelId = useId();
+  return (
+    <section
+      data-form-section=""
+      data-testid={testId}
+      className="min-w-0 border-t border-border pt-5"
+    >
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={panelId}
+        onClick={() => onOpenChange(!open)}
+        data-testid={`${testId}-toggle`}
+        className="flex min-h-11 w-full items-center justify-between gap-3 rounded-md py-1 text-start transition-colors duration-fast hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-0"
+      >
+        <span className="min-w-0 flex-1">
+          <span className="block text-h3 font-semibold text-foreground">{title}</span>
+          {description && (
+            <span className="mt-1 block text-small font-normal text-muted-foreground">
+              {description}
+            </span>
+          )}
+        </span>
+        <ChevronDown
+          className={cn(
+            "h-4 w-4 shrink-0 text-muted-foreground transition-transform duration-fast motion-reduce:transition-none",
+            open && "rotate-180"
+          )}
+          aria-hidden
+        />
+      </button>
+      <div id={panelId} hidden={!open} className={cn(open && "mt-4 space-y-stack")}>
+        {open ? children : null}
+      </div>
+    </section>
   );
 }
 
