@@ -221,6 +221,8 @@ export default function SecuritySettings() {
   const stepUp = useStepUp();
   const companyPolicy = useCompanyPolicy(companyId);
   const [tab, setTab] = useState("account");
+  // Without a policy there is no tab bar (non-admin, or the company is still loading): show the account panel.
+  const activeTab = companyPolicy.data ? tab : "account";
   const [showAllHistory, setShowAllHistory] = useState(false);
   const [regenOpen, setRegenOpen] = useState(false);
   const [disableOpen, setDisableOpen] = useState(false);
@@ -292,14 +294,21 @@ export default function SecuritySettings() {
         password: disablePassword,
         code: disableCode.trim(),
       });
-      setDisablePassword("");
-      setDisableCode("");
-      setDisableOpen(false);
+      closeDisable();
       setRecoveryCodes(null);
       refresh();
     } catch (err) {
       fail(err);
     }
+  };
+  const closeDisable = () => {
+    setDisableOpen(false);
+    setDisablePassword("");
+    setDisableCode("");
+  };
+  const closeRegen = () => {
+    setRegenOpen(false);
+    setRegenCode("");
   };
   const regenerate = async () => {
     try {
@@ -309,8 +318,7 @@ export default function SecuritySettings() {
         { code: regenCode.trim() }
       );
       setRecoveryCodes(r.recoveryCodes);
-      setRegenCode("");
-      setRegenOpen(false);
+      closeRegen();
       refresh();
     } catch (err) {
       fail(err);
@@ -367,7 +375,7 @@ export default function SecuritySettings() {
           </p>
         )}
 
-        <Tabs value={tab} onValueChange={setTab} className="space-y-6">
+        <Tabs value={activeTab} onValueChange={setTab} className="space-y-6">
           {companyPolicy.data && (
             <TabsList data-testid="tabs-security">
               <TabsTrigger value="account" data-testid="tab-security-account">
@@ -670,8 +678,8 @@ export default function SecuritySettings() {
         <Dialog
           open={regenOpen}
           onOpenChange={(open) => {
-            setRegenOpen(open);
-            if (!open) setRegenCode("");
+            if (open) setRegenOpen(true);
+            else closeRegen();
           }}
         >
           <DialogContent data-testid="dialog-mfa-regenerate">
@@ -689,7 +697,7 @@ export default function SecuritySettings() {
               />
             </div>
             <DialogFooter>
-              <Button variant="ghost" onClick={() => setRegenOpen(false)}>
+              <Button variant="ghost" onClick={closeRegen}>
                 {t["security.cancel"]}
               </Button>
               <Button
@@ -707,11 +715,8 @@ export default function SecuritySettings() {
         <Dialog
           open={disableOpen}
           onOpenChange={(open) => {
-            setDisableOpen(open);
-            if (!open) {
-              setDisablePassword("");
-              setDisableCode("");
-            }
+            if (open) setDisableOpen(true);
+            else closeDisable();
           }}
         >
           <DialogContent data-testid="dialog-mfa-disable">
@@ -740,7 +745,7 @@ export default function SecuritySettings() {
               </div>
             </div>
             <DialogFooter>
-              <Button variant="ghost" onClick={() => setDisableOpen(false)}>
+              <Button variant="ghost" onClick={closeDisable}>
                 {t["security.cancel"]}
               </Button>
               <Button
