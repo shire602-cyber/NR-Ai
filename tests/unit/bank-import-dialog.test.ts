@@ -742,4 +742,23 @@ describe("bank reconciliation query states", () => {
     expect(dialog()?.textContent).toContain("Cached invoice");
     expect(matchesEmpty()).toBeNull();
   });
+
+  it("keeps the column settings visible and locked open while the statement needs a choice", async () => {
+    const { previews } = recordStatementRequests();
+    await mountPage("en");
+    await selectImportAccount();
+    await chooseStatement("ambiguous CSV");
+    await vi.waitFor(() => expect(previews).toHaveLength(1));
+    await act(async () => previews[0].respond(previewResponse("ambiguous sample", true)));
+    expect(
+      dialog()!.querySelector('[data-testid="checkbox-acknowledge-ambiguity"]')
+    ).not.toBeNull();
+    expect(dialog()!.querySelector("#statement-column-settings")).not.toBeNull();
+    const toggle = dialog()!.querySelector<HTMLButtonElement>(
+      '[data-testid="button-toggle-adjust-columns"]'
+    )!;
+    expect(toggle.disabled).toBe(true);
+    await click(toggle);
+    expect(dialog()!.querySelector("#statement-column-settings")).not.toBeNull();
+  });
 });

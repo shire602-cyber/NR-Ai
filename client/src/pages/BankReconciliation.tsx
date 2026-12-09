@@ -435,6 +435,8 @@ function CompanyBankReconciliation({ company }: { company: ReturnType<typeof use
     statementPreview.validRows > 0 &&
     statementPreview.firstInvalidDateRow == null
   );
+  // An ambiguous statement needs the settings the acknowledgement refers to, so they cannot be collapsed.
+  const columnSettingsVisible = adjustColumnsOpen || Boolean(statementPreview?.requiresChoice);
   const canConfirmImport = Boolean(
     statementPreview &&
     bankAccounts?.some((account) => account.id === selectedBankAccount) &&
@@ -1947,8 +1949,9 @@ function CompanyBankReconciliation({ company }: { company: ReturnType<typeof use
                     type="button"
                     variant="outline"
                     size="sm"
-                    aria-expanded={adjustColumnsOpen}
-                    aria-controls={adjustColumnsOpen ? "statement-column-settings" : undefined}
+                    aria-expanded={columnSettingsVisible}
+                    aria-controls={columnSettingsVisible ? "statement-column-settings" : undefined}
+                    disabled={statementPreview.requiresChoice}
                     onClick={() => setAdjustColumnsOpen((open) => !open)}
                     data-testid="button-toggle-adjust-columns"
                   >
@@ -1957,12 +1960,12 @@ function CompanyBankReconciliation({ company }: { company: ReturnType<typeof use
                       aria-hidden
                       className={cn(
                         "transition-transform motion-reduce:transition-none",
-                        adjustColumnsOpen && "rotate-180"
+                        columnSettingsVisible && "rotate-180"
                       )}
                     />
                   </Button>
 
-                  {adjustColumnsOpen && (
+                  {columnSettingsVisible && (
                     <div id="statement-column-settings" className="space-y-3">
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         {statementPreview.dateOrder && statementPreview.dateOrder !== "YMD" && (
