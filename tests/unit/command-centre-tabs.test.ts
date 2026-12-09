@@ -9,7 +9,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
-import { loadFirmNamespaces } from "../../client/src/lib/i18n";
+import { formatMessage, loadFirmNamespaces, translateNow } from "../../client/src/lib/i18n";
 import { queryClient } from "../../client/src/lib/queryClient";
 import { PracticeNav } from "../../client/src/components/firm/PracticeNav";
 import {
@@ -98,7 +98,9 @@ async function mountWithRouter(element: ReturnType<typeof createElement>, path: 
   await flush();
 }
 
-function stubAnalyticsQueries(comparison: ComparisonFixture | "error") {
+function stubAnalyticsQueries(
+  comparison: ComparisonFixture | "error" | (() => ComparisonFixture | "error")
+) {
   queryClient.setDefaultOptions({
     ...defaults,
     queries: {
@@ -138,13 +140,14 @@ function stubAnalyticsQueries(comparison: ComparisonFixture | "error") {
     vi.fn(async (input: RequestInfo | URL) => {
       const url = typeof input === "string" ? input : String(input);
       if (url.includes("/api/firm/command-center/metrics/comparison?granularity=month")) {
-        if (comparison === "error") {
+        const next = typeof comparison === "function" ? comparison() : comparison;
+        if (next === "error") {
           return new Response(JSON.stringify({ message: "Server error" }), {
             status: 500,
             headers: { "content-type": "application/json" },
           });
         }
-        return new Response(JSON.stringify(comparison), {
+        return new Response(JSON.stringify(next), {
           status: 200,
           headers: { "content-type": "application/json" },
         });
@@ -239,20 +242,21 @@ describe("FirmAnalytics period-over-period delta cards", () => {
     const receiptsCard = document.querySelector('[data-testid="analytics-period-receipts"]');
     const invoicesCard = document.querySelector('[data-testid="analytics-period-invoices"]');
 
-    expect(revenueCard?.textContent).toContain("Revenue (AED)");
+    expect(document.body.textContent).toContain("This month to date");
+    expect(revenueCard?.textContent).toContain("Revenue (ex-VAT)");
     expect(revenueCard?.textContent).toContain("12,000.00");
     expect(revenueCard?.textContent).toContain("+20%");
-    expect(revenueCard?.textContent).toContain("vs the previous period");
+    expect(revenueCard?.textContent).toContain("vs the whole of last month");
 
     expect(receiptsCard?.textContent).toContain("Receipts");
     expect(receiptsCard?.textContent).toContain("30");
     expect(receiptsCard?.textContent).toContain("-25%");
-    expect(receiptsCard?.textContent).toContain("vs the previous period");
+    expect(receiptsCard?.textContent).toContain("vs the whole of last month");
 
     expect(invoicesCard?.textContent).toContain("Invoices");
     expect(invoicesCard?.textContent).toContain("18");
     expect(invoicesCard?.textContent).toContain("+20%");
-    expect(invoicesCard?.textContent).toContain("vs the previous period");
+    expect(invoicesCard?.textContent).toContain("vs the whole of last month");
   });
 
   it("hides percentages and shows no-prior hint when prior period figures are zero", async () => {
@@ -328,7 +332,7 @@ describe("FirmAnalytics period-over-period delta cards", () => {
     const invoicesCard = document.querySelector('[data-testid="analytics-period-invoices"]');
 
     expect(revenueCard?.textContent).toContain("8,500.00");
-    expect(revenueCard?.textContent).toContain("No earlier period to compare yet");
+    expect(revenueCard?.textContent).not.toContain("No earlier period to compare yet");
     expect(revenueCard?.textContent).not.toContain("%");
 
     expect(receiptsCard?.textContent).toContain("+50%");
@@ -342,5 +346,120 @@ describe("FirmAnalytics period-over-period delta cards", () => {
 
     expect(document.querySelector('[data-testid="analytics-comparison-error"]')).not.toBeNull();
     expect(document.body.textContent).toContain("Monthly recurring revenue");
+  });
+
+  it("revenue card is labelled ex-VAT and shows the basis and the partial-count note", async () => {
+    stubAnalyticsQueries({
+      granularity: "month",
+      current: {
+        start: "2026-11-01",
+        end: "2026-11-30",
+        revenue: 12000,
+        revenueUnknownCount: 2,
+        receipts: 30,
+        invoices: 18,
+      },
+      previous: {
+        start: "2026-10-01",
+        end: "2026-10-31",
+        revenue: 10000,
+        revenueUnknownCount: 0,
+        receipts: 40,
+        invoices: 15,
+      },
+      deltas: {
+        revenuePct: 20,
+        receiptsPct: -25,
+        invoicesPct: 20,
+      },
+    });
+
+    await mountWithRouter(createElement(FirmAnalytics), "/firm/analytics");
+
+    expect(document.body.textContent).toContain(translateNow("firmCommandCenter.revenueExVat"));
+    const basis = document.querySelector('[data-testid="revenue-basis"]');
+    expect(basis).not.toBeNull();
+    expect(basis?.textContent).toContain(translateNow("firmCommandCenter.revenueBasis"));
+    expect(basis?.textContent).toContain(
+      formatMessage(translateNow("firmAr.partialNote"), { count: 2 })
+    );
+  });
+
+  it("unknown revenue shows a dash and no no-prior hint", async () => {
+    stubAnalyticsQueries({
+      granularity: "month",
+      current: {
+        start: "2026-11-01",
+        end: "2026-11-30",
+        revenue: null,
+        revenueUnknownCount: 1,
+        receipts: 15,
+        invoices: 10,
+      },
+      previous: {
+        start: "2026-10-01",
+        end: "2026-10-31",
+        revenue: 100,
+        revenueUnknownCount: 0,
+        receipts: 10,
+        invoices: 10,
+      },
+      deltas: {
+        revenuePct: null,
+        receiptsPct: 50,
+        invoicesPct: 0,
+      },
+    });
+
+    await mountWithRouter(createElement(FirmAnalytics), "/firm/analytics");
+
+    const revenueCard = document.querySelector('[data-testid="analytics-period-revenue"]');
+    expect(revenueCard?.textContent).toContain("—");
+    expect(revenueCard?.textContent).not.toContain(translateNow("firmOps.analyticsPeriodNoPrior"));
+    expect(revenueCard?.textContent).not.toContain("%");
+  });
+
+  it("a failed refresh keeps the cards and shows the stale notice", async () => {
+    let failNext = false;
+    const fixture: ComparisonFixture = {
+      granularity: "month",
+      current: {
+        start: "2026-11-01",
+        end: "2026-11-30",
+        revenue: 12000,
+        revenueUnknownCount: 0,
+        receipts: 30,
+        invoices: 18,
+      },
+      previous: {
+        start: "2026-10-01",
+        end: "2026-10-31",
+        revenue: 10000,
+        revenueUnknownCount: 0,
+        receipts: 40,
+        invoices: 15,
+      },
+      deltas: {
+        revenuePct: 20,
+        receiptsPct: -25,
+        invoicesPct: 20,
+      },
+    };
+    stubAnalyticsQueries(() => (failNext ? "error" : fixture));
+
+    await mountWithRouter(createElement(FirmAnalytics), "/firm/analytics");
+    expect(document.querySelector('[data-testid="analytics-period-revenue"]')).not.toBeNull();
+
+    failNext = true;
+    await act(async () => {
+      await queryClient.invalidateQueries({
+        queryKey: ["/api/firm/command-center/metrics/comparison", "month"],
+      });
+    });
+    await flush();
+
+    expect(document.querySelector('[data-testid="analytics-period-revenue"]')).not.toBeNull();
+    expect(document.querySelector('[data-testid="analytics-comparison-error"]')).toBeNull();
+    expect(document.querySelector('[data-testid="analytics-comparison-stale"]')).not.toBeNull();
   });
 });
