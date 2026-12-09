@@ -517,12 +517,12 @@ export function registerPayrollRoutes(app: Express) {
       );
       // The fund the pension export would list each item under (same rule as the CSV).
       res.json(
-        rows.map((r) => ({
-          ...r,
+        rows.map(({ nationality, pension_scheme, ...item }) => ({
+          ...item,
           pension_fund_resolved: itemPensionFund({
-            pension_fund: r.pension_fund as string | null,
-            nationality: r.nationality as string | null,
-            pension_scheme: r.pension_scheme as string | null,
+            pension_fund: item.pension_fund as string | null,
+            nationality: nationality as string | null,
+            pension_scheme: pension_scheme as string | null,
           }),
         }))
       );
