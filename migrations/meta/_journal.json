@@ -1254,6 +1254,13 @@
    "when": 1795713760688,
    "tag": "0179_employees_status_changed_at",
    "breakpoints": false
+  },
+  {
+   "idx": 179,
+   "version": "7",
+   "when": 1795713770688,
+   "tag": "0180_fixed_assets_counterparty_trn",
+   "breakpoints": false
   }
  ]
 }

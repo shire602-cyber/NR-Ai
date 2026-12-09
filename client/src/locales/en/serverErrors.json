@@ -354,6 +354,7 @@
   "serverErrors.FISCAL_YEAR_HARD_CLOSED": "This fiscal year is hard-closed. Only your firm or an administrator can reopen it.",
   "serverErrors.FISCAL_YEAR_NOT_CLOSED": "This fiscal year has not been closed.",
   "serverErrors.FIXED_ASSET_NOT_FOUND": "The fixed asset could not be found.",
+  "serverErrors.BUYER_TRN_NOT_ALLOWED_ON_CREDIT": "A sale on credit is reported from its invoice, which takes the customer's TRN. Remove the buyer TRN, or record the sale as a cash disposal.",
   "serverErrors.FORBIDDEN_ROLE": "Your role does not allow this action. Ask an owner or admin.",
   "serverErrors.FORECAST_ACCOUNT_NOT_FOUND": "None of the selected accounts is a cash or bank account of this company.",
   "serverErrors.FOREIGN_SIDE_MISMATCH": "The foreign-currency amounts on this entry do not match its sides. Check the exchange rate.",

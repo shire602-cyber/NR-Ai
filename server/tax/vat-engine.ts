@@ -1615,7 +1615,7 @@ async function collectFixedAssetDisposals(
   tx?: LedgerTx
 ) {
   const { rows } = await ledgerQueryable(tx).query(
-    `SELECT fa.id, fa.asset_name, fa.asset_number, fa.buyer_name,
+    `SELECT fa.id, fa.asset_name, fa.asset_number, fa.buyer_name, fa.buyer_trn,
             to_char(fa.disposal_date, 'YYYY-MM-DD') AS d, fa.disposal_amount, fa.disposal_vat,
             fa.disposal_vat_treatment, fa.disposal_entry_id
        FROM fixed_assets fa
@@ -1659,7 +1659,8 @@ async function collectFixedAssetDisposals(
       reference: r.asset_number ?? r.asset_name ?? null,
       date: r.d,
       counterparty: r.buyer_name ?? null,
-      counterpartyTrn: null,
+      // T-471b: the buyer TRN recorded when the asset was disposed of (never a live contact lookup).
+      counterpartyTrn: r.buyer_trn ?? null,
       emirate: familyNeedsEmirate(family) ? company.emirate : null,
       family,
       boxes: salesDelta(family, company.emirate, netFils, family === "standard" ? vatFils : 0),
@@ -1687,7 +1688,8 @@ async function collectFixedAssetAcquisitions(
 ) {
   const { rows } = await ledgerQueryable(tx).query(
     `SELECT fa.id, je.id AS entry_id, fa.asset_name, fa.asset_number, fa.purchase_cost,
-            fa.acquisition_vat, (je.entry_kind = 'reversal') AS is_reversal,
+            fa.acquisition_vat, fa.supplier_name, fa.supplier_trn,
+            (je.entry_kind = 'reversal') AS is_reversal,
             to_char(je.date, 'YYYY-MM-DD') AS d
        FROM journal_entries je
        JOIN fixed_assets fa ON fa.company_id = je.company_id
@@ -1710,8 +1712,9 @@ async function collectFixedAssetAcquisitions(
       sourceId: r.is_reversal ? r.entry_id : r.id,
       reference: r.asset_number ?? r.asset_name ?? null,
       date: r.d,
-      counterparty: null,
-      counterpartyTrn: null,
+      // T-471b: the supplier recorded when the asset was capitalised; a reversal carries the same.
+      counterparty: r.supplier_name ?? null,
+      counterpartyTrn: r.supplier_trn ?? null,
       emirate: null,
       family: "purchase",
       boxes: {

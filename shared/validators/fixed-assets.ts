@@ -3,7 +3,7 @@
  * journal ids are server-owned. Money is parsed to integer fils.
  */
 import { z } from "zod";
-import { zDate, zMoneyFils, zPeriodMonth, zPeriodYear, zText, zUuid } from "./primitives";
+import { zDate, zMoneyFils, zPeriodMonth, zPeriodYear, zText, zTrn, zUuid } from "./primitives";
 
 export const DEPRECIATION_METHODS = ["straight_line", "declining_balance"] as const;
 export type DepreciationMethod = (typeof DEPRECIATION_METHODS)[number];
@@ -18,6 +18,23 @@ const optText = (max: number) =>
     .union([zText(max), z.null()])
     .optional()
     .transform((v) => (v === "" ? null : v));
+
+/**
+ * T-471b: an optional counterparty TRN typed on a fixed-asset flow. Shape rule is the shared TRN
+ * rule (shared/uae-trn via zTrn: spaces/hyphens/Arabic-Indic digits folded, 15 digits); an empty
+ * string or null means "none given". An invalid value is a 400.
+ */
+const optTrn = z.union([zTrn, z.literal("").transform(() => null), z.null()]).optional();
+
+/** Supplier recorded when a paid asset is acquired (snapshotted, never looked up later). */
+const supplierFields = {
+  /** Vendor the asset was bought from (must belong to the company). */
+  vendorId: zUuid.optional().nullable(),
+  /** Typed supplier name; wins over the vendor's name. */
+  supplierName: optText(255),
+  /** Typed supplier TRN; wins over the vendor's TRN. */
+  supplierTrn: optTrn,
+};
 
 const lifeYears = z
   .union([z.number(), z.string(), z.null()])
@@ -69,6 +86,7 @@ export const createFixedAssetBody = z
     paymentAccountId: zUuid.optional().nullable(),
     /** X4: recoverable input VAT paid with the asset (fils); needs a payment account. */
     inputVat: zMoneyFils.optional().nullable(),
+    ...supplierFields,
   })
   .refine((v) => !v.inputVat || !!v.paymentAccountId, {
     message: "Input VAT needs the account the asset was paid from",
@@ -118,6 +136,7 @@ export const capitalizeBody = z
     date: zDate.optional(),
     /** E3 (J3-r3): input VAT paid with the asset (fils); needs a payment account. */
     inputVat: zMoneyFils.optional().nullable(),
+    ...supplierFields,
   })
   .refine((v) => !!v.paymentAccountId !== (v.openingBalance === true), {
     message: "Give either paymentAccountId or openingBalance: true",
@@ -150,6 +169,8 @@ export const disposeBody = z
     buyerName: optText(255),
     /** Sold on credit: the customer contact to invoice (optional; buyerName is enough). */
     buyerContactId: zUuid.optional().nullable(),
+    /** T-471b: typed buyer TRN for a cash sale; wins over the contact's TRN. */
+    buyerTrn: optTrn,
     /** Sale of a business asset is a taxable supply (5% VAT) unless stated otherwise. */
     vatTreatment: z.enum(DISPOSAL_VAT_TREATMENTS).optional(),
     notes: optText(2000),
