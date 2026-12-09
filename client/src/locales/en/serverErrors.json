@@ -327,6 +327,7 @@
   "serverErrors.ENTRY_HAS_NO_LINES": "An entry with no lines cannot be reversed.",
   "serverErrors.ENTRY_IS_REVERSAL": "This entry is itself a reversal and cannot be reversed again.",
   "serverErrors.ENTRY_NOT_DRAFT": "Only draft entries can be posted.",
+  "serverErrors.SYSTEM_DRAFT_NOT_EDITABLE": "System drafts can be posted or discarded, not edited.",
   "serverErrors.ENTRY_NOT_FOUND": "The journal entry could not be found.",
   "serverErrors.ENTRY_NOT_POSTED": "Only posted entries can be reversed or voided.",
   "serverErrors.ENTRY_NUMBER_CONFLICT": "Another entry just took this number. Try again.",
