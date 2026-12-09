@@ -172,6 +172,8 @@
   "forms.journal.selectAccount": "Select account",
   "forms.bank.ibanHelp": "23 characters, starting with AE.",
   "forms.employee.documents": "ID, visa and labour card",
+  "forms.employee.moreDetails": "More details",
+  "forms.employee.openingBalances": "Opening balances",
   "forms.budget.newTitle": "Create budget plan",
   "forms.budget.editTitle": "Edit budget plan",
   "forms.budget.newDesc": "A plan covers up to 12 months. Add lines after you create it.",
