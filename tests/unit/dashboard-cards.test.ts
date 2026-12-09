@@ -202,7 +202,7 @@ describe("T-838 BudgetVsActualWidget", () => {
     expect(tid("dashboard-budget-vs-actual")).toBeNull();
   });
 
-  it("filters nonzero budgets, shows currency in header, and omits it in cells", async () => {
+  it("keeps zero-budget rows in top 5, shows currency in header, omits it in cells", async () => {
     const rows = [
       budgetRow({ lineId: "z1", accountName: "Z1", budgeted: 0, actual: 9000, variance: -9000 }),
       budgetRow({ lineId: "z2", accountName: "Z2", budgeted: 0, actual: 8000, variance: -8000 }),
@@ -227,10 +227,40 @@ describe("T-838 BudgetVsActualWidget", () => {
     expect(currencySpan?.textContent).toBe("AED");
 
     const tbody = card!.querySelector("tbody")!;
-    expect(tbody.querySelectorAll("tr")).toHaveLength(1);
-    expect(tbody.textContent).toContain("Office Rent");
+    expect(tbody.querySelectorAll("tr")).toHaveLength(5);
+    expect(tbody.textContent).toContain("Z1");
+    expect(tbody.textContent).toContain("Z5");
+    expect(tbody.textContent).not.toContain("Office Rent");
     expect(tbody.querySelectorAll(".money-currency")).toHaveLength(0);
     expect(tbody.textContent).not.toContain("AED");
+  });
+
+  it("shows both budgeted and unbudgeted rows in the table when a budget exists", async () => {
+    const rows = [
+      budgetRow({
+        lineId: "b-rent",
+        accountName: "Rent",
+        budgeted: 100,
+        actual: 50,
+        variance: 50,
+      }),
+      budgetRow({
+        lineId: "u-travel",
+        accountName: "Unbudgeted travel",
+        budgeted: 0,
+        actual: 5000,
+        variance: -5000,
+        favourable: false,
+      }),
+    ];
+    await mount(BudgetVsActualWidget, baseProps, { responder: () => ok(rows) });
+
+    const card = tid("dashboard-budget-vs-actual");
+    expect(card).not.toBeNull();
+    const tbody = card!.querySelector("tbody")!;
+    expect(tbody.querySelectorAll("tr")).toHaveLength(2);
+    expect(tbody.textContent).toContain("Rent");
+    expect(tbody.textContent).toContain("Unbudgeted travel");
   });
 
   it("shows budget-load-error when the request fails", async () => {

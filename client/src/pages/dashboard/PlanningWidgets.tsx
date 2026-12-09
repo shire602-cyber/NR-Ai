@@ -488,11 +488,12 @@ export function BudgetVsActualWidget({
     enabled: Boolean(companyId && year && month),
   });
   if (isLoading) return <Skeleton className="h-40 w-full" />;
-  const rows = (data ?? [])
-    .filter((r) => r.budgeted !== 0)
+  const all = data ?? [];
+  if (!isLoadingError && !isRefetchError && !all.some((r) => r.budgeted !== 0)) return null;
+  const rows = all
+    .slice()
     .sort((a, b) => Math.abs(b.variance) - Math.abs(a.variance))
     .slice(0, 5);
-  if (!isLoadingError && !isRefetchError && rows.length === 0) return null;
   const currencyCode = currency?.trim();
   return (
     <Card className="flex h-full flex-col" data-testid="dashboard-budget-vs-actual">

@@ -15,7 +15,7 @@ export function DashboardRecent({ m }: { m: DashboardModel }) {
   const { t, locale, recentInvoices, invoicesLoading } = m;
   return (
     <>
-      {/* ── Recent activity ─────────────────────────────────────────────── */}
+      {/* ── Recent sales and filing pulse ──────────────────────────────── */}
       {/* Filing pulse beside recent sales: one row of two. */}
       <section aria-label={t["dashboard.recentTitle"]}>
         <div className="grid grid-cols-1 gap-stack lg:grid-cols-2">
