@@ -4,20 +4,14 @@ import type { BadgeProps } from "@/components/ui/badge";
 import { translateNow } from "@/lib/i18n";
 import type { ReportCatalogDiscovery } from "@/lib/reportCatalogApi";
 import {
-  type ReportCatalogItem,
   type ReportPersona,
   type ReportTab,
   type ReportWorkflowGapFilter,
   buildReportAutomationHealthTrend,
   buildReportAutomationRunbookSteps,
   calculateReportAutomationHealth,
-  calculateReportAutomationImpact,
   recordReportAutomationHealthSnapshots,
-  reportAutomationImpactProfiles,
   reportAutomationPlaybookHref,
-  reportAutomationStarterHref,
-  reportAutomationStarters,
-  reportAutomationTriggerRules,
   reportCatalog,
   reportHref,
   reportPersonaHref,
@@ -739,76 +733,6 @@ export function useReportsAutomationOverview({
   const reportHomeSuites = visibleReportSuiteSummaries.slice(0, personaFilter === "all" ? 3 : 2);
   const reportHomeSavedViews = visibleReportSavedViewSummaries.slice(0, 3);
   const reportHomeAutomationOperation = visibleReportAutomationOperations[0] ?? null;
-  const reportAutomationImpactSummaries = useMemo(() => {
-    return reportAutomationImpactProfiles.flatMap((profile) => {
-      const workspace = workspaceSummaries.find((item) => item.persona === profile.persona);
-      if (!workspace) return [];
-
-      const operation = reportAutomationOperationSummaries.find(
-        (item) => item.workspace.persona === profile.persona
-      );
-      const profileReports = profile.reportIds
-        .map((reportId) => reportCatalog.find((report) => report.id === reportId))
-        .filter((report): report is ReportCatalogItem => Boolean(report));
-      const starters = profile.automationStarterIds
-        .map((starterId) => reportAutomationStarters.find((starter) => starter.id === starterId))
-        .filter((starter): starter is (typeof reportAutomationStarters)[number] =>
-          Boolean(starter)
-        );
-      const triggerRules = profile.triggerRuleIds
-        .map((ruleId) => reportAutomationTriggerRules.find((rule) => rule.id === ruleId))
-        .filter((rule): rule is (typeof reportAutomationTriggerRules)[number] => Boolean(rule));
-      const estimate = calculateReportAutomationImpact(profile, {
-        readyRuleCount: operation?.readyRuleCount ?? 0,
-        readyDeliveryCount: operation?.readyDeliveryCount ?? 0,
-        readyReportCount:
-          operation?.readyReportCount ??
-          profileReports.filter((report) => report.status !== "planned").length,
-        openWorkItemCount: operation?.openWorkItemCount ?? 0,
-        recommendationCount: operation?.recommendationCount ?? 0,
-        amountAtRisk: operation?.amountAtRisk ?? 0,
-      });
-
-      return [
-        {
-          profile,
-          workspace,
-          estimate,
-          reports: profileReports,
-          starters,
-          triggerRules,
-          href: reportSectionHref(workspace, "automation-impact"),
-          commandCenterHref: reportSectionHref(workspace, "automation-command-center"),
-          starterHref: starters[0]
-            ? reportAutomationStarterHref(starters[0])
-            : reportWorkspaceHref(workspace),
-        },
-      ];
-    });
-  }, [reportAutomationOperationSummaries, workspaceSummaries]);
-  const visibleReportAutomationImpactSummaries = useMemo(() => {
-    return reportAutomationImpactSummaries.filter((item) =>
-      matchesReportPersona([item.workspace.persona], personaFilter)
-    );
-  }, [personaFilter, reportAutomationImpactSummaries]);
-  const reportAutomationImpactTotals = useMemo(() => {
-    return visibleReportAutomationImpactSummaries.reduce(
-      (totals, item) => ({
-        estimatedMonthlyHoursSaved:
-          totals.estimatedMonthlyHoursSaved + item.estimate.estimatedMonthlyHoursSaved,
-        estimatedAutomatedItemCount:
-          totals.estimatedAutomatedItemCount + item.estimate.estimatedAutomatedItemCount,
-        reviewItemCount: totals.reviewItemCount + item.estimate.reviewItemCount,
-        amountAtRisk: totals.amountAtRisk + item.estimate.amountAtRisk,
-      }),
-      {
-        estimatedMonthlyHoursSaved: 0,
-        estimatedAutomatedItemCount: 0,
-        reviewItemCount: 0,
-        amountAtRisk: 0,
-      }
-    );
-  }, [visibleReportAutomationImpactSummaries]);
   const reportAccountantHandoffSummaries = useMemo(() => {
     return visibleReportAutomationOperations.map((item) => {
       const workspace = item.workspace;
@@ -978,8 +902,6 @@ export function useReportsAutomationOverview({
     reportHomeSuites,
     reportHomeSavedViews,
     reportHomeAutomationOperation,
-    visibleReportAutomationImpactSummaries,
-    reportAutomationImpactTotals,
     reportAccountantHandoffSummaries,
     reportDeliveryHandoffPreviewByPersona,
     reportDeliverySubscriptionHasReviewHandoff,
