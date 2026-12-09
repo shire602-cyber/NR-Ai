@@ -1283,7 +1283,6 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
       group: "Create",
       icon: Plus,
       href: "/invoices?new=1",
-      shortcut: "n",
       keywords: "create add invoice",
     },
     {
@@ -1462,7 +1461,6 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
       group: "Create",
       icon: Plus,
       href: "/invoices?new=1",
-      shortcut: "n",
     },
     {
       id: "action-scan-receipt",
