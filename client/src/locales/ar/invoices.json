@@ -624,5 +624,16 @@
   "invoices.paymentsNeedingReview.reviewFailed": "تعذّر تعليم هذه الدفعة كمراجَعة.",
   "invoices.paymentsNeedingReview.amountLink": "مبلغ رابط الدفع:",
   "invoices.paymentsNeedingReview.showing": "عرض {shown} من {total}",
-  "invoices.paymentsNeedingReview.loadMore": "عرض المزيد"
+  "invoices.paymentsNeedingReview.loadMore": "عرض المزيد",
+  "invoices.receiptPost.title": "تسجيل مصروف",
+  "invoices.receiptPost.description": "اختر حساب المصروف والحساب الذي تم الدفع منه.",
+  "invoices.receiptPost.expenseAccountLabel": "حساب المصروف",
+  "invoices.receiptPost.expenseAccountHint": "الفئة التي يُسجَّل تحتها هذا المصروف.",
+  "invoices.receiptPost.paidFromLabel": "دُفع من",
+  "invoices.receiptPost.paidFromHint": "الحساب النقدي أو البنكي المستخدم لسداد هذا المصروف.",
+  "invoices.receiptPost.showAccountingEntry": "إظهار القيد المحاسبي",
+  "invoices.receiptPost.hideAccountingEntry": "إخفاء القيد المحاسبي",
+  "invoices.receiptPost.debitShort": "مدين",
+  "invoices.receiptPost.creditShort": "دائن",
+  "invoices.receiptPost.paymentAccountFallback": "حساب الدفع"
 }
