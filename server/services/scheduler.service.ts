@@ -22,6 +22,7 @@ import { salesLinesSchema, type SalesLineInput } from "../../shared/validators/i
 import { dueDateFromTerms, prepareSalesLines, termsFromDays } from "./invoice-lifecycle";
 import { issueInvoice, resolveCustomerHeader } from "./invoice-posting.service";
 import { getRate } from "./fx/rates";
+import { documentCurrency, loadBaseCurrency } from "../ledger/currency";
 import { fromFils, mulRate } from "../../shared/money";
 import { uaeToday } from "../../shared/uae-date";
 import { isCapabilityLive } from "../../shared/capabilities";
@@ -883,15 +884,18 @@ export async function generateDueRecurringInvoices(): Promise<number> {
           );
         }
 
-        const currency = (template.currency || "AED").toUpperCase();
+        // T-2011: convert to the company base currency (tenant rates), not a literal AED.
+        const baseCurrency = await loadBaseCurrency(template.companyId, tx);
+        const currency = documentCurrency(template.currency, baseCurrency);
         let rate = 1;
-        if (currency !== "AED") {
+        if (currency !== baseCurrency) {
           try {
-            rate = (await getRate(template.companyId, currency, "AED", dateIso, { tx })).rate;
+            rate = (await getRate(template.companyId, currency, baseCurrency, dateIso, { tx }))
+              .rate;
           } catch (err) {
             return note(
               "no_exchange_rate",
-              `No ${currency}→AED rate for ${dateIso}: ${(err as Error)?.message ?? "missing"}; will retry`
+              `No ${currency}→${baseCurrency} rate for ${dateIso}: ${(err as Error)?.message ?? "missing"}; will retry`
             );
           }
         }
@@ -926,7 +930,7 @@ export async function generateDueRecurringInvoices(): Promise<number> {
         const baseFils =
           totals.totalFils === 0
             ? 0
-            : currency === "AED"
+            : currency === baseCurrency
               ? totals.totalFils
               : mulRate(totals.totalFils, rate);
         const [insertedInvoice] = await tx
