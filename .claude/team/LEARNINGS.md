@@ -119,6 +119,7 @@ practical, non-obvious things that rules don't say.
 - (12-05) Gating tickets: Outbox/migration worktree flow: stacked PRs diff with three dots and merge the parent head into the child when the parent gains a commit; a merged PR number does not prove its last commits are on the base (`git merge-base --is-ancestor`); a builder reusing a merged PR's branch leaves commits in no open PR; owner commits can land mid-ticket (fetch and grep the base before starting).
 
 ## Briefing (how to write tickets that come back right the first time)
+- (12-09) Guarding a write on a display-derived status: use the set of stored values that map to it. A second read only narrows the race.
 - (12-09) getCalendarRow/toRow returns a DISPLAY status (stored upcoming shows overdue once past due). Never compare it with the stored column in SQL; read the raw status. Optimistic guards must use stored values.
 - (12-09) A SQL literal that mirrors a TS constant (e.g. derived obligation types) must be generated from the constant or pinned by a test; drift fails silently.
 - (12-09) A new DomainError code reachable by customers needs en+ar copy, or tests/unit/server-error-copy.test.ts fails. Run it whenever you add an error code (as with audit action labels).
