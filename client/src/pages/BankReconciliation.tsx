@@ -2736,22 +2736,21 @@ function BankLineActions({
       <Disclosure
         title={tr("banking.line.actions")}
         defaultOpen={false}
+        forceOpen={mode === "split" || mode === "transfer" || mode === "exclude"}
         contentClassName="space-y-3"
       >
-        <Disclosure title={tr("banking.line.moreOptions")} defaultOpen={false}>
-          <div className="flex flex-wrap gap-2">
-            {moreModes.map(([m, key]) => (
-              <Button
-                key={m}
-                size="sm"
-                variant={mode === m ? "default" : "outline"}
-                onClick={() => setMode(m)}
-              >
-                {tr(key)}
-              </Button>
-            ))}
-          </div>
-        </Disclosure>
+        <div className="flex flex-wrap gap-2">
+          {moreModes.map(([m, key]) => (
+            <Button
+              key={m}
+              size="sm"
+              variant={mode === m ? "default" : "outline"}
+              onClick={() => setMode(m)}
+            >
+              {tr(key)}
+            </Button>
+          ))}
+        </div>
 
         {mode === "split" && (
           <div className="space-y-2">

@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 /**
  * T-810: BankLineActions keeps Create entry and Match to one invoice or bill visible in the
- * primary row, collapses Other ways to reconcile and its nested More options disclosure (Split,
- * Transfer, Exclude) by default, and leaves mode switching and transfer submission unchanged.
+ * primary row, collapses Other ways to reconcile (Split on inflows, Transfer, Exclude) into a
+ * single disclosure by default with forceOpen while an inner mode is active, and leaves mode
+ * switching and transfer submission unchanged.
  */
 import { createElement, act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -120,7 +121,7 @@ async function setInput(id: string, value: string) {
   });
 }
 
-async function mountPage(locale: "en" | "ar" = "en") {
+async function mountPage(locale: "en" | "ar" = "en", transactionId = "t-1") {
   const i18n = await import("../../client/src/lib/i18n");
   await act(async () => i18n.useI18n.getState().setLocale(locale));
   const { queryClient } = await import("../../client/src/lib/queryClient");
@@ -144,14 +145,20 @@ async function mountPage(locale: "en" | "ar" = "en") {
     );
   });
   await flush();
-  await act(async () => byTestId("button-match-t-1")!.click());
+  const matchButton = byTestId(`button-match-${transactionId}`);
+  expect(matchButton).not.toBeNull();
+  await act(async () => matchButton!.click());
   await flush();
 }
 
-function actionButton(label: string): HTMLButtonElement {
-  const button = Array.from(
+function findActionButton(label: string): HTMLButtonElement | undefined {
+  return Array.from(
     byTestId("bank-line-actions")!.querySelectorAll<HTMLButtonElement>("button")
   ).find((b) => b.textContent?.trim() === label);
+}
+
+function actionButton(label: string): HTMLButtonElement {
+  const button = findActionButton(label);
   expect(button).toBeDefined();
   return button!;
 }
@@ -165,27 +172,22 @@ function controlledRegion(trigger: HTMLButtonElement): HTMLElement {
 }
 
 describe("bank reconciliation dialog more options disclosure (T-810)", () => {
-  it("keeps Create entry and Match to one invoice or bill visible by default", async () => {
+  it("keeps primary modes visible and collapses Other ways into a single disclosure", async () => {
     await mountPage("en");
     for (const label of ["Create entry", "Match to one invoice or bill"]) {
       const button = actionButton(label);
       expect(button.closest('[role="region"][hidden]')).toBeNull();
       expect(button.closest('[role="region"]')).toBeNull();
     }
-  });
 
-  it("collapses Other ways and More options by default, revealing them on click", async () => {
-    await mountPage("en");
+    expect(byTestId("bank-line-actions")!.querySelectorAll('[role="region"]')).toHaveLength(1);
+    expect(findActionButton("More options")).toBeUndefined();
+
     const otherTrigger = actionButton("Other ways to reconcile");
     const otherRegion = controlledRegion(otherTrigger);
     expect(otherTrigger.getAttribute("aria-expanded")).toBe("false");
     expect(otherRegion.getAttribute("role")).toBe("region");
     expect(otherRegion.hasAttribute("hidden")).toBe(true);
-
-    const moreTrigger = actionButton("More options");
-    const moreRegion = controlledRegion(moreTrigger);
-    expect(moreTrigger.getAttribute("aria-expanded")).toBe("false");
-    expect(moreRegion.hasAttribute("hidden")).toBe(true);
 
     const secondaryLabels = [
       "Split across invoices / bills",
@@ -194,35 +196,62 @@ describe("bank reconciliation dialog more options disclosure (T-810)", () => {
     ];
     for (const label of secondaryLabels) {
       const nearestRegion = actionButton(label).closest<HTMLElement>('[role="region"]');
-      expect(nearestRegion).toBe(moreRegion);
+      expect(nearestRegion).toBe(otherRegion);
       expect(nearestRegion!.hasAttribute("hidden")).toBe(true);
     }
 
     await act(async () => otherTrigger.click());
     expect(otherTrigger.getAttribute("aria-expanded")).toBe("true");
     expect(otherRegion.hasAttribute("hidden")).toBe(false);
-    // Expanding the outer disclosure still keeps More options collapsed until clicked.
-    expect(moreRegion.hasAttribute("hidden")).toBe(true);
-
-    await act(async () => moreTrigger.click());
-    expect(moreTrigger.getAttribute("aria-expanded")).toBe("true");
-    expect(moreRegion.hasAttribute("hidden")).toBe(false);
     for (const label of secondaryLabels) {
       const button = actionButton(label);
-      expect(button.closest('[role="region"]')?.hasAttribute("hidden")).toBe(false);
+      const nearestRegion = button.closest<HTMLElement>('[role="region"]');
+      expect(nearestRegion).toBe(otherRegion);
+      expect(nearestRegion!.hasAttribute("hidden")).toBe(false);
       expect(button.closest('[role="region"][hidden]')).toBeNull();
     }
   });
 
-  it("switches to Transfer after expanding and posts the unchanged payload", async () => {
+  it("omits Split on outflow lines while keeping Transfer and Exclude", async () => {
+    await mountPage("en", "t-2");
+    const otherTrigger = actionButton("Other ways to reconcile");
+    const otherRegion = controlledRegion(otherTrigger);
+    expect(otherTrigger.getAttribute("aria-expanded")).toBe("false");
+    expect(otherRegion.hasAttribute("hidden")).toBe(true);
+
+    await act(async () => otherTrigger.click());
+    expect(otherTrigger.getAttribute("aria-expanded")).toBe("true");
+    expect(otherRegion.hasAttribute("hidden")).toBe(false);
+
+    expect(findActionButton("Split across invoices / bills")).toBeUndefined();
+    for (const label of ["Transfer between accounts", "Exclude"]) {
+      const button = actionButton(label);
+      const nearestRegion = button.closest<HTMLElement>('[role="region"]');
+      expect(nearestRegion).toBe(otherRegion);
+      expect(nearestRegion!.hasAttribute("hidden")).toBe(false);
+      expect(button.closest('[role="region"][hidden]')).toBeNull();
+    }
+  });
+
+  it("keeps Other ways forced open on Transfer and posts the unchanged payload", async () => {
     await mountPage("en");
-    await act(async () => actionButton("Other ways to reconcile").click());
-    await act(async () => actionButton("More options").click());
+    const otherTrigger = actionButton("Other ways to reconcile");
+    const otherRegion = controlledRegion(otherTrigger);
+    await act(async () => otherTrigger.click());
+    expect(otherTrigger.getAttribute("aria-expanded")).toBe("true");
+    expect(otherRegion.hasAttribute("hidden")).toBe(false);
+
     await act(async () => actionButton("Transfer between accounts").click());
     await flush(4);
 
+    // Selecting an inner mode activates forceOpen so clicking the trigger cannot hide it.
+    await act(async () => otherTrigger.click());
+    expect(otherTrigger.getAttribute("aria-expanded")).toBe("true");
+    expect(otherRegion.hasAttribute("hidden")).toBe(false);
+
     const applyButton = byTestId("button-apply-transfer");
     expect(applyButton).not.toBeNull();
+    expect(applyButton!.closest('[role="region"]')).toBe(otherRegion);
     expect(applyButton!.closest('[role="region"][hidden]')).toBeNull();
 
     const combo =
