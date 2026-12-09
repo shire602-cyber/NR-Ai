@@ -1359,14 +1359,17 @@ function JournalRow({
                 </DropdownMenuItem>
                 {isDraft && (
                   <>
-                    <DropdownMenuItem
-                      onSelect={() => onEdit(entry)}
-                      data-testid={`button-edit-journal-${entry.id}`}
-                      {...gate("ledger.post")}
-                    >
-                      <Edit aria-hidden />
-                      {t.edit}
-                    </DropdownMenuItem>
+                    {/* T-764: a system-generated draft can be posted or discarded, not edited. */}
+                    {(entry.source === "manual" || entry.source === "journal_template") && (
+                      <DropdownMenuItem
+                        onSelect={() => onEdit(entry)}
+                        data-testid={`button-edit-journal-${entry.id}`}
+                        {...gate("ledger.post")}
+                      >
+                        <Edit aria-hidden />
+                        {t.edit}
+                      </DropdownMenuItem>
+                    )}
                     <DropdownMenuItem
                       onSelect={() => onAction("delete", entry.id)}
                       className="text-destructive focus:text-destructive"

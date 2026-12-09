@@ -1359,8 +1359,9 @@ async function postQueueDraft(
       return;
     }
   }
-  // T-570: no approvalThresholdFils on purpose: the maker-checker threshold applies to manual
-  // journals only, and this posts a system-generated entry (so actorMayApprove is not needed).
+  // T-570/T-764: no approvalThresholdFils on purpose. This posts a system-generated entry, and
+  // journal.routes never makes a non-manual draft pending approval, so it cannot meet the
+  // maker-checker path (which would also need actorMayApprove).
   await postDraft(journalEntryId, { actorId: userId, companyId });
 }
 
