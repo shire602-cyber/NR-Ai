@@ -1,6 +1,7 @@
 import { DatePicker } from "@/components/ui/date-picker";
 import { uaeTodayAsLocalDate } from "@/lib/uae-calendar";
-import { localizeJournalLine, localizeJournalMemo } from "@/lib/journal-memo";
+import { localizeJournalLineParts, localizeJournalMemoParts } from "@/lib/journal-memo";
+import { JournalText } from "@/components/JournalText";
 import { T } from "@/components/layout/T";
 import {
   FormErrorSummary,
@@ -697,7 +698,9 @@ export default function Journal() {
                                     <span className="me-2 inline-block tabular-nums text-muted-foreground">
                                       {acc.code}
                                     </span>
-                                    {accountDisplayName(acc, locale)}
+                                    <span translate={accountNameTranslate(acc)}>
+                                      {accountDisplayName(acc, locale)}
+                                    </span>
                                   </SelectItem>
                                 ))}
                               </SelectContent>
@@ -1267,8 +1270,8 @@ function JournalRow({
             <span className="whitespace-nowrap sm:hidden">{formatDate(entry.date, locale)}</span>
           </div>
           {entry.memo && (
-            <div dir="auto" translate="no" className="truncate text-sm font-medium text-foreground">
-              {localizeJournalMemo(t, entry.memo, locale, entry)}
+            <div dir="auto" className="truncate text-sm font-medium text-foreground">
+              <JournalText parts={localizeJournalMemoParts(t, entry.memo, locale, entry)} />
             </div>
           )}
           {entry.reversedByEntry && (
@@ -1483,10 +1486,9 @@ function JournalLinesTable({
                 {line.description ? (
                   <span
                     dir="auto"
-                    translate="no"
                     className="block truncate text-caption text-muted-foreground [unicode-bidi:isolate]"
                   >
-                    {localizeJournalLine(t, locale, line, entry)}
+                    <JournalText parts={localizeJournalLineParts(t, locale, line, entry)} />
                   </span>
                 ) : null}
               </TableCell>

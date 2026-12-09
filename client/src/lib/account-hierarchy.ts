@@ -14,6 +14,7 @@ export interface HierarchyAccount {
   type: string;
   parentId?: string | null;
   isArchived?: boolean | null;
+  isSystemAccount?: boolean | null;
 }
 
 /**
