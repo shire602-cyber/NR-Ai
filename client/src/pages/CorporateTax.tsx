@@ -26,7 +26,7 @@ import { DatePicker } from "@/components/ui/date-picker";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { uaeToday } from "@shared/uae-date";
-import { Badge } from "@/components/ui/badge";
+import { Badge, badgeVariants } from "@/components/ui/badge";
 import { Disclosure } from "@/components/ui/disclosure";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -1408,9 +1408,12 @@ export default function CorporateTax() {
               <span className="flex flex-wrap items-center gap-2">
                 <span>{t["corporateTax.workpaperTitle"]}</span>
                 {hasManualWorkpaper ? (
-                  <Badge variant="outline" data-testid="badge-ct-manual-workpaper">
+                  <span
+                    className={badgeVariants({ variant: "outline" })}
+                    data-testid="badge-ct-manual-workpaper"
+                  >
                     {t["corporateTax.workpaperInUse"]}
-                  </Badge>
+                  </span>
                 ) : null}
               </span>
             }

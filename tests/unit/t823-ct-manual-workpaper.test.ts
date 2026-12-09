@@ -70,6 +70,16 @@ function typeRevenue(value: string) {
   input.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
+/** Notes sit after each row's label and amount, so the first row's note is the second text input. */
+function typeNote(value: string) {
+  const input = container.querySelectorAll<HTMLInputElement>(
+    '[data-testid="mobile-workpaper-list"] input:not([type="number"])'
+  )[1]!;
+  const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+  setValue.call(input, value);
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
 const workpaperSection = () =>
   container.querySelector<HTMLElement>('[data-testid="ct-manual-workpaper"]');
 const workpaperToggle = () =>
@@ -140,6 +150,12 @@ describe("T-823: corporate tax manual workpaper disclosure", () => {
     expect(workpaperBadge()).toBeNull();
 
     await act(async () => {
+      workpaperToggle()!.click();
+    });
+    expect(workpaperToggle()!.getAttribute("aria-expanded")).toBe("true");
+    expect(workpaperRegion()!.hasAttribute("hidden")).toBe(false);
+
+    await act(async () => {
       typeRevenue("500000");
     });
 
@@ -158,5 +174,24 @@ describe("T-823: corporate tax manual workpaper disclosure", () => {
 
     expect(workpaperToggle()!.getAttribute("aria-expanded")).toBe("true");
     expect(workpaperRegion()!.hasAttribute("hidden")).toBe(false);
+  });
+
+  it("forces the section open with the badge when only a note is entered", async () => {
+    await renderPage();
+
+    expect(workpaperBadge()).toBeNull();
+
+    await act(async () => {
+      typeNote("Owner drawings reconciled");
+    });
+
+    await waitForUi(() => {
+      expect(workpaperBadge()).not.toBeNull();
+      expect(workpaperBadge()!.textContent?.trim()).toBe(
+        translateNow("corporateTax.workpaperInUse")
+      );
+      expect(workpaperToggle()!.getAttribute("aria-expanded")).toBe("true");
+      expect(workpaperRegion()!.hasAttribute("hidden")).toBe(false);
+    });
   });
 });

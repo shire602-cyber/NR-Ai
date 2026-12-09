@@ -8,7 +8,7 @@
   "corporateTaxScreen.emptyPeriod": "لم يتم العثور على قيود يومية مرحّلة لهذه الفترة، لذا فإن الأرقام أدناه صفر لعدم وجود ما يُحتسب، وليس لأن الضريبة المستحقة صفر. تحقق من تواريخ الفترة أو أدخل بنود ورقة العمل يدويًا.",
   "corporateTaxScreen.taxableAmountAboveThreshold": "المبلغ الخاضع للضريبة (فوق الحد)",
   "corporateTaxScreen.basedOnEntries": "بناءً على {count} قيد يومية مرحّل في الفترة المحددة.",
-  "corporateTaxScreen.basedOnManual": "بناءً على بنود ورقة عمل ضريبة الشركات اليدوية أعلاه.",
+  "corporateTaxScreen.basedOnManual": "بناءً على بنود ورقة عمل ضريبة الشركات اليدوية أدناه.",
   "corporateTaxScreen.notesOptional": "ملاحظات (اختياري)",
   "corporateTaxScreen.figuresOutOfDate": "هذه الأرقام قديمة وجارٍ تحديثها. الحفظ متوقف حتى يتم التحديث.",
   "corporateTaxScreen.saveAsDraft": "حفظ كمسودة"
