@@ -211,3 +211,5 @@ practical, non-obvious things that rules don't say.
 - 2026-12-09: 'Delete dead page' tickets must grep all of tests/ for the page path (file lists and source-read guards too), not only importers; Pricing.tsx had 4 more.
 - 2026-12-09: When Gemini retargets tests it may delete cases instead; review removed assertions against the live page. Run prettier --write only on files that were clean on base.
 - 2026-12-10: Key-removal greps must include client/src/components (Faq.tsx used 4 keys Gemini removed in #1302 with only page-level grep).
+- 2026-12-10: A PR adding a hook field call to a shared layout (useSubscription().canWrite in SettingsLayout) breaks every partial mock of that hook; grep tests/unit for the hook's mocks and add the field before pushing.
+- 2026-12-10: Run tsc right after assembling a train: deleted locale keys still used elsewhere surface only as type errors.
