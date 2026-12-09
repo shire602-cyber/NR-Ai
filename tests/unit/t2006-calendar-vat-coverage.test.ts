@@ -4,7 +4,6 @@ import {
   makeCoveringReturnId,
   type ReturnLifecycle,
 } from "../../server/services/vat-autopilot.service";
-import { isVatPeriodCompleted } from "../../server/services/compliance-obligations.service";
 
 function makeLifecycle(
   overrides: Partial<ReturnLifecycle> & { returnId: string }
@@ -39,7 +38,6 @@ describe("T-2006: calendar VAT period coverage via autopilot containment rule", 
     );
 
     expect(coveringId).toBe("ret-q1-2026");
-    expect(isVatPeriodCompleted(undefined, coveringId !== null)).toBe(true);
   });
 
   it("does not treat a monthly period inside a draft quarter as covered or completed", () => {
@@ -63,7 +61,6 @@ describe("T-2006: calendar VAT period coverage via autopilot containment rule", 
     );
 
     expect(coveringId).toBeNull();
-    expect(isVatPeriodCompleted(undefined, coveringId !== null)).toBe(false);
   });
 
   it("returns null when a period extends past the filed range (partial coverage)", () => {
@@ -80,7 +77,6 @@ describe("T-2006: calendar VAT period coverage via autopilot containment rule", 
     );
 
     expect(coveringId).toBeNull();
-    expect(isVatPeriodCompleted(undefined, coveringId !== null)).toBe(false);
   });
 
   it("lets an exact lifecycle match win even when a containing quarter is filed", () => {
@@ -124,7 +120,6 @@ describe("T-2006: calendar VAT period coverage via autopilot containment rule", 
     );
 
     expect(coveringId).toBe("ret-jan-2026");
-    expect(isVatPeriodCompleted(undefined, coveringId !== null)).toBe(true);
   });
 
   it("returns null when a multi-month run has a gap in the middle", () => {
@@ -137,32 +132,5 @@ describe("T-2006: calendar VAT period coverage via autopilot containment rule", 
     const coveringReturnId = makeCoveringReturnId(returns);
 
     expect(coveringReturnId("2026-01-01", "2026-03-31", null)).toBeNull();
-  });
-
-  it("evaluates isVatPeriodCompleted from own return state when not covered", () => {
-    const filedState = {
-      id: "ret-1",
-      period_end: "2026-03-31",
-      status: "filed",
-      fta_reference_number: "FTA-2026-Q1",
-    };
-    const filedWithoutRef = {
-      id: "ret-2",
-      period_end: "2026-03-31",
-      status: "filed",
-      fta_reference_number: null,
-    };
-    const draftState = {
-      id: "ret-3",
-      period_end: "2026-03-31",
-      status: "draft",
-      fta_reference_number: null,
-    };
-
-    expect(isVatPeriodCompleted(filedState, false)).toBe(true);
-    expect(isVatPeriodCompleted(filedWithoutRef, false)).toBe(false);
-    expect(isVatPeriodCompleted(draftState, false)).toBe(false);
-    expect(isVatPeriodCompleted(undefined, false)).toBe(false);
-    expect(isVatPeriodCompleted(undefined, true)).toBe(true);
   });
 });
