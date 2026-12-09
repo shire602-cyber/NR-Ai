@@ -119,6 +119,7 @@ practical, non-obvious things that rules don't say.
 - (12-05) Gating tickets: Outbox/migration worktree flow: stacked PRs diff with three dots and merge the parent head into the child when the parent gains a commit; a merged PR number does not prove its last commits are on the base (`git merge-base --is-ancestor`); a builder reusing a merged PR's branch leaves commits in no open PR; owner commits can land mid-ticket (fetch and grep the base before starting).
 
 ## Briefing (how to write tickets that come back right the first time)
+- (12-09) The books pull emits Box 7 as a generated manual_adjustment on box7ImportsAdjVat, never as import_adjustment. Read rowsFromContribution before designing workpaper pairing rules.
 - (12-09) When a pure totals function filters by status itself, callers must pass every row. A pre-filtered query silently disables rules that need to see non-approved rows.
 - (12-09) Test any allocation heuristic with a zero amount and a pro-rata amount. An explicit nil row is a statement, not an absence. Over-claiming input VAT is penalty territory; under-claiming only defers.
 - (12-09) With 2+ builders running, tsc can take 30+ minutes; push first and let CI do the typecheck. A background command piped through tail writes nothing until it exits.
@@ -206,3 +207,5 @@ practical, non-obvious things that rules don't say.
 - 2026-12-09: PC1 must push BOARD.md right after marking tickets building AND have builders open a draft PR first thing; twice now PC2 picked PC1 tickets the board showed as ready.
 - 2026-12-09: There is no check-locale-duplicate-keys script on the integration branch; name the real check (or a JSON duplicate scan) in briefs. Run tsc alone, never in parallel with vitest.
 - 2026-12-09: jsdom clicks hidden buttons; disclosure tests must assert hidden/aria-expanded. A Disclosure holding the active mode's panel needs forceOpen for that mode.
+- 2026-12-09: 'Delete dead page' tickets must grep all of tests/ for the page path (file lists and source-read guards too), not only importers; Pricing.tsx had 4 more.
+- 2026-12-09: When Gemini retargets tests it may delete cases instead; review removed assertions against the live page. Run prettier --write only on files that were clean on base.
