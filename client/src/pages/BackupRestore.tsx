@@ -88,90 +88,6 @@ interface BackupSchedule {
   lastRunAt: string | null;
 }
 
-// W5-B (R19-06, R19-07, R17-22): wording matches what the server does.
-const BACKUP_COPY = {
-  en: {
-    restoreTitle: "Restore from backup",
-    restoreDescription: "Choose how to restore, review the dry-run changes, then confirm.",
-    modeMerge: "Merge: add missing records only",
-    modeMergeHelp:
-      "Records that were deleted are added back. Edited records keep their current values; nothing is deleted. Child rows (such as lines) that were deleted live under a parent that still exists are not re-added.",
-    modeReplace: "Replace: make company data match the backup",
-    modeReplaceHelp:
-      "Records created after the backup are deleted and edited records are reverted. A pre-restore backup is taken first.",
-    table: "Table",
-    insert: "Add",
-    update: "Revert",
-    del: "Delete",
-    noChanges: "Nothing would change.",
-    confirmName: "Type the backup name to confirm",
-    restore: "Restore",
-    restoring: "Restoring...",
-    preview: "Preview changes",
-    restoreDone: "Restore complete",
-    restoreFailed: "Restore failed",
-    aboutTitle: "About backups",
-    about1:
-      "A backup is an encrypted snapshot of every company table: ledger, invoices, bills, payments, contacts, products, bank, payroll, fixed assets, budgets, claims and VAT.",
-    about2:
-      "Audit logs, team access, API keys, billing and the email queue are never captured or overwritten by a restore.",
-    about3:
-      "Snapshots are checksummed and verified before a restore; a restore either completes in one transaction or changes nothing.",
-    about4:
-      "Point-in-time recovery and an off-site copy are set up on the database host and storage bucket (outside the app).",
-    scheduleTitle: "Scheduled backups",
-    scheduleHelp: "Runs nightly when due and keeps scheduled backups for the retention period.",
-    frequency: { off: "Off", daily: "Daily", weekly: "Weekly", monthly: "Monthly" } as Record<
-      string,
-      string
-    >,
-    retention: "Keep for (days)",
-    save: "Save schedule",
-    saved: "Schedule saved",
-    lastRun: "Last run",
-  },
-  ar: {
-    restoreTitle: "الاستعادة من نسخة احتياطية",
-    restoreDescription: "اختر طريقة الاستعادة وراجع التغييرات التجريبية ثم أكد.",
-    modeMerge: "دمج: إضافة السجلات المفقودة فقط",
-    modeMergeHelp:
-      "تُعاد السجلات المحذوفة. تحتفظ السجلات المعدلة بقيمها الحالية ولا يُحذف شيء. لا تُعاد السجلات الفرعية (مثل البنود) التي حُذفت حاليًا تحت سجل رئيسي ما زال موجودًا.",
-    modeReplace: "استبدال: مطابقة بيانات الشركة للنسخة الاحتياطية",
-    modeReplaceHelp:
-      "تُحذف السجلات المنشأة بعد النسخة وتُعاد السجلات المعدلة. تُؤخذ نسخة قبل الاستعادة أولاً.",
-    table: "الجدول",
-    insert: "إضافة",
-    update: "استرجاع",
-    del: "حذف",
-    noChanges: "لن يتغير شيء.",
-    confirmName: "اكتب اسم النسخة الاحتياطية للتأكيد",
-    restore: "استعادة",
-    restoring: "جارٍ الاستعادة...",
-    preview: "معاينة التغييرات",
-    restoreDone: "اكتملت الاستعادة",
-    restoreFailed: "فشلت الاستعادة",
-    aboutTitle: "حول النسخ الاحتياطية",
-    about1:
-      "النسخة الاحتياطية لقطة مشفرة لكل جداول الشركة: الدفاتر والفواتير والمدفوعات وجهات الاتصال والمنتجات والبنوك والرواتب والأصول والميزانيات والمطالبات والضريبة.",
-    about2:
-      "لا تُنسخ سجلات التدقيق وصلاحيات الفريق ومفاتيح API والفوترة وقائمة البريد ولا تُستبدل عند الاستعادة.",
-    about3:
-      "يتم التحقق من بصمة كل لقطة قبل الاستعادة؛ إما أن تكتمل الاستعادة في معاملة واحدة أو لا يتغير شيء.",
-    about4:
-      "الاستعادة لنقطة زمنية والنسخة خارج الموقع تُعدّان لدى مزود قاعدة البيانات والتخزين (خارج التطبيق).",
-    scheduleTitle: "النسخ الاحتياطي المجدول",
-    scheduleHelp: "يعمل ليلاً عند الاستحقاق ويحتفظ بالنسخ المجدولة طوال مدة الاحتفاظ.",
-    frequency: { off: "إيقاف", daily: "يومي", weekly: "أسبوعي", monthly: "شهري" } as Record<
-      string,
-      string
-    >,
-    retention: "مدة الاحتفاظ (أيام)",
-    save: "حفظ الجدولة",
-    saved: "تم حفظ الجدولة",
-    lastRun: "آخر تشغيل",
-  },
-};
-
 export default function BackupRestore() {
   const { t } = useTranslation();
   const { toast } = useToast();
@@ -190,7 +106,6 @@ export default function BackupRestore() {
   const [restoreMode, setRestoreMode] = useState<"merge" | "replace">("merge");
   const [confirmName, setConfirmName] = useState("");
   const { locale } = useI18n();
-  const c = BACKUP_COPY[locale === "ar" ? "ar" : "en"];
   const defaultBackupName = formatMessage(t["pageLabels.defaultBackupName"], {
     date: formatDate(new Date(), locale),
   });
@@ -269,7 +184,11 @@ export default function BackupRestore() {
       setRestorePreview(data);
     },
     onError: (error: Error) => {
-      toast({ title: c.restoreFailed, description: error?.message, variant: "destructive" });
+      toast({
+        title: t["backupRestore.copy.restoreFailed"],
+        description: error?.message,
+        variant: "destructive",
+      });
     },
   });
 
@@ -294,13 +213,17 @@ export default function BackupRestore() {
     onSuccess: (data: { message?: string }) => {
       restoreAttempt.current = null;
       refreshAfterWrite(["/api/companies", selectedCompanyId, "backups"]);
-      toast({ title: c.restoreDone, description: data.message });
+      toast({ title: t["backupRestore.copy.restoreDone"], description: data.message });
       setRestorePreview(null);
       setSelectedBackupForRestore(null);
       setConfirmName("");
     },
     onError: (error: Error) => {
-      toast({ title: c.restoreFailed, description: error?.message, variant: "destructive" });
+      toast({
+        title: t["backupRestore.copy.restoreFailed"],
+        description: error?.message,
+        variant: "destructive",
+      });
     },
   });
 
@@ -318,10 +241,14 @@ export default function BackupRestore() {
     onSuccess: () => {
       refreshAfterWrite(["/api/companies", selectedCompanyId, "backups", "schedule"]);
       setScheduleDraft(null);
-      toast({ title: c.saved });
+      toast({ title: t["backupRestore.copy.saved"] });
     },
     onError: (error: Error) =>
-      toast({ title: c.restoreFailed, description: error?.message, variant: "destructive" }),
+      toast({
+        title: t["backupRestore.copy.restoreFailed"],
+        description: error?.message,
+        variant: "destructive",
+      }),
   });
   const effectiveSchedule = scheduleDraft ?? {
     frequency: schedule?.isActive ? schedule.frequency : "off",
@@ -390,14 +317,20 @@ export default function BackupRestore() {
   const getBackupTypeLabel = (type: string) => {
     switch (type) {
       case "manual":
-        return "Manual";
+        return t["backupRestore.type.manual"];
       case "scheduled":
-        return "Scheduled";
+        return t["backupRestore.type.scheduled"];
       case "pre_restore":
-        return "Pre-Restore";
+        return t["backupRestore.type.pre_restore"];
       default:
         return type;
     }
+  };
+
+  const tableLabel = (table: string): string => {
+    const key = `backupRestore.table.${table}`;
+    const label = t[key];
+    return label && label !== key ? label : table;
   };
 
   const formatBytes = (bytes: number) => {
@@ -464,7 +397,7 @@ export default function BackupRestore() {
           eyebrow={t["shell.nav.settings"]}
           title={t["backupRestore.backupRestore"]}
           testId="text-backup-title"
-          description={t["backupRestore.safeguardYourFinancialRecordsWith"]}
+          description={t["backupRestore.introWhat"]}
           actions={
             <Button onClick={() => setIsCreateDialogOpen(true)} data-testid="button-create-backup">
               <Plus className="h-4 w-4 me-2" />
@@ -478,7 +411,7 @@ export default function BackupRestore() {
               <DialogTitle>
                 <T k="pageLabels.createNewBackup" />
               </DialogTitle>
-              <DialogDescription>{c.about1}</DialogDescription>
+              <DialogDescription>{t["backupRestore.copy.about1"]}</DialogDescription>
             </DialogHeader>
             <div className="space-y-4 py-4">
               <div className="space-y-2">
@@ -767,9 +700,9 @@ export default function BackupRestore() {
             <DialogHeader>
               <DialogTitle className="flex items-center gap-2">
                 <AlertTriangle className="h-5 w-5 text-warning" />
-                {c.restoreTitle}
+                {t["backupRestore.copy.restoreTitle"]}
               </DialogTitle>
-              <DialogDescription>{c.restoreDescription}</DialogDescription>
+              <DialogDescription>{t["backupRestore.copy.restoreDescription"]}</DialogDescription>
             </DialogHeader>
             {restorePreview && (
               <div className="space-y-4 py-2">
@@ -792,32 +725,42 @@ export default function BackupRestore() {
                         restoreMode === m ? "border-primary bg-primary/5" : ""
                       }`}
                     >
-                      <p className="font-medium">{m === "merge" ? c.modeMerge : c.modeReplace}</p>
+                      <p className="font-medium">
+                        {m === "merge"
+                          ? t["backupRestore.copy.modeMerge"]
+                          : t["backupRestore.copy.modeReplace"]}
+                      </p>
                       <p className="mt-1 text-xs text-muted-foreground">
-                        {m === "merge" ? c.modeMergeHelp : c.modeReplaceHelp}
+                        {m === "merge"
+                          ? t["backupRestore.copy.modeMergeHelp"]
+                          : t["backupRestore.copy.modeReplaceHelp"]}
                       </p>
                     </button>
                   ))}
                 </div>
                 {restorePreview.tables.length === 0 ? (
-                  <p className="text-sm text-muted-foreground">{c.noChanges}</p>
+                  <p className="text-sm text-muted-foreground">
+                    {t["backupRestore.copy.noChanges"]}
+                  </p>
                 ) : (
                   <div className="max-h-64 overflow-auto rounded border">
                     <Table>
                       <TableHeader>
                         <TableRow>
-                          <TableHead>{c.table}</TableHead>
-                          <TableHead className="text-end">{c.insert}</TableHead>
-                          <TableHead className="text-end">{c.update}</TableHead>
-                          <TableHead className="text-end">{c.del}</TableHead>
+                          <TableHead>{t["backupRestore.copy.table"]}</TableHead>
+                          <TableHead className="text-end">
+                            {t["backupRestore.copy.insert"]}
+                          </TableHead>
+                          <TableHead className="text-end">
+                            {t["backupRestore.copy.update"]}
+                          </TableHead>
+                          <TableHead className="text-end">{t["backupRestore.copy.del"]}</TableHead>
                         </TableRow>
                       </TableHeader>
                       <TableBody>
                         {restorePreview.tables.map((d) => (
                           <TableRow key={d.table}>
-                            <TableCell className="font-mono text-xs" dir="ltr">
-                              {d.table}
-                            </TableCell>
+                            <TableCell className="text-sm">{tableLabel(d.table)}</TableCell>
                             <TableCell className="text-end">{d.insert}</TableCell>
                             <TableCell className="text-end">{d.update}</TableCell>
                             <TableCell className="text-end">{d.delete}</TableCell>
@@ -829,7 +772,9 @@ export default function BackupRestore() {
                 )}
                 {restoreMode === "replace" && (
                   <div className="space-y-2">
-                    <Label htmlFor="confirm-backup-name">{c.confirmName}</Label>
+                    <Label htmlFor="confirm-backup-name">
+                      {t["backupRestore.copy.confirmName"]}
+                    </Label>
                     <Input
                       id="confirm-backup-name"
                       value={confirmName}
@@ -864,7 +809,9 @@ export default function BackupRestore() {
                 data-testid="button-confirm-restore"
               >
                 <Upload className="me-2 h-4 w-4" />
-                {restoreMutation.isPending ? c.restoring : c.restore}
+                {restoreMutation.isPending
+                  ? t["backupRestore.copy.restoring"]
+                  : t["backupRestore.copy.restore"]}
               </Button>
             </DialogFooter>
           </DialogContent>
@@ -874,9 +821,9 @@ export default function BackupRestore() {
           <CardHeader>
             <CardTitle className="text-base flex items-center gap-2">
               <Clock className="h-5 w-5" />
-              {c.scheduleTitle}
+              {t["backupRestore.copy.scheduleTitle"]}
             </CardTitle>
-            <CardDescription>{c.scheduleHelp}</CardDescription>
+            <CardDescription>{t["backupRestore.copy.scheduleHelp"]}</CardDescription>
           </CardHeader>
           <CardContent className="flex flex-wrap items-end gap-3">
             <div className="flex gap-2">
@@ -890,12 +837,12 @@ export default function BackupRestore() {
                   onClick={() => setScheduleDraft({ ...effectiveSchedule, frequency: f })}
                   data-testid={`button-schedule-${f}`}
                 >
-                  {c.frequency[f]}
+                  {t[`backupRestore.frequency.${f}`]}
                 </Button>
               ))}
             </div>
             <div className="space-y-1">
-              <Label htmlFor="retention-days">{c.retention}</Label>
+              <Label htmlFor="retention-days">{t["backupRestore.copy.retention"]}</Label>
               <Input
                 id="retention-days"
                 type="number"
@@ -913,11 +860,11 @@ export default function BackupRestore() {
               disabled={!scheduleDraft || scheduleMutation.isPending}
               onClick={() => scheduleDraft && scheduleMutation.mutate(scheduleDraft)}
             >
-              {c.save}
+              {t["backupRestore.copy.save"]}
             </Button>
             {schedule?.lastRunAt && (
               <p className="text-xs text-muted-foreground">
-                {c.lastRun}: {formatDateTime(schedule.lastRunAt, locale)}
+                {t["backupRestore.copy.lastRun"]}: {formatDateTime(schedule.lastRunAt, locale)}
               </p>
             )}
           </CardContent>
@@ -927,14 +874,20 @@ export default function BackupRestore() {
           <CardHeader>
             <CardTitle className="text-base flex items-center gap-2">
               <FileJson className="h-5 w-5" />
-              {c.aboutTitle}
+              {t["backupRestore.copy.aboutTitle"]}
             </CardTitle>
           </CardHeader>
           <CardContent className="text-sm text-muted-foreground space-y-2">
-            <p>{c.about1}</p>
-            <p>{c.about2}</p>
-            <p>{c.about3}</p>
-            <p>{c.about4}</p>
+            <p>{t["backupRestore.introRestore"]}</p>
+            <details className="space-y-2 pt-1">
+              <summary className="cursor-pointer font-medium text-foreground">
+                {t["backupRestore.technicalDetails"]}
+              </summary>
+              <p>{t["backupRestore.copy.about1"]}</p>
+              <p>{t["backupRestore.copy.about2"]}</p>
+              <p>{t["backupRestore.copy.about3"]}</p>
+              <p>{t["backupRestore.copy.about4"]}</p>
+            </details>
           </CardContent>
         </Card>
       </div>
