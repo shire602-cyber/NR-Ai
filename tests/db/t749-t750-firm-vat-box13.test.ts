@@ -394,3 +394,52 @@ describe("T-750 generated recovery row delete", () => {
     expect(del.status, del.text).toBe(409);
   });
 });
+
+describe("T-2012 pulled import pair", () => {
+  it("cap and totals follow the approved partner only (driven through refreshWorkpaperTotals)", async () => {
+    const { t, wpId, base } = await setup();
+    const doc = randomUUID();
+    const importRow = await insertRow(t, wpId, {
+      category: "import",
+      box: "box6ImportsAmount",
+      taxable: 10000,
+      vat: 500,
+      method: "generated",
+      docId: doc,
+    });
+    const partner = await insertRow(t, wpId, {
+      category: "reverse_charge_input",
+      box: "box10ReverseChargeAmount",
+      taxable: 10000,
+      vat: 500,
+      method: "generated",
+      docId: doc,
+    });
+    const manual = await insertRow(t, wpId, {
+      category: "import_recovery",
+      box: "box10ReverseChargeAmount",
+      taxable: 6000,
+      vat: 300,
+      method: "manual",
+      status: "draft",
+    });
+    // Partner approved consumes the import's headroom: approving the manual row is refused.
+    const blocked = await t.as.patch(`${base}/rows/${manual}`, { status: "approved" });
+    expect(blocked.status, blocked.text).toBe(422);
+    // Excluding the partner frees the headroom (no dead end).
+    const ex = await t.as.patch(`${base}/rows/${partner}`, { status: "excluded" });
+    expect(ex.status, ex.text).toBe(200);
+    const ok = await t.as.patch(`${base}/rows/${manual}`, { status: "approved" });
+    expect(ok.status, ok.text).toBe(200);
+    // Excluding the import while the recovery partner stays approved drops the partner too.
+    await h.sql(`UPDATE vat_workpaper_rows SET status = 'draft' WHERE id = $1`, [manual]);
+    await h.sql(`UPDATE vat_workpaper_rows SET status = 'approved' WHERE id = $1`, [partner]);
+    const exImport = await t.as.patch(`${base}/rows/${importRow}`, { status: "excluded" });
+    expect(exImport.status, exImport.text).toBe(200);
+    expect(exImport.body.totals?.box10ReverseChargeVat ?? 0).toBe(0);
+    const detail = await t.as.get(base);
+    expect(detail.body.totals.box6ImportsVat).toBe(0);
+    expect(detail.body.totals.box10ReverseChargeVat).toBe(0);
+    expect(detail.body.totals.box13RecoverableTax).toBe(0);
+  });
+});

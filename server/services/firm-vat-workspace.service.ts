@@ -353,7 +353,20 @@ export function calculateVatWorkpaperTotals(
     if (row.rowCategory === "reverse_charge_input" || row.rowCategory === "import_recovery")
       recoveryDocs.add(key);
   }
-  let pairedImportVatFils = 0;
+  // T-2012: a generated recovery partner only counts while its paired generated import (same
+  // source document) is approved; excluding the import drops the partner from Box 10/13 too.
+  // Generated Box 10 rows with no generated import row (reverse-charge service bills) always count.
+  const generatedImportDocs = new Set<string>();
+  const approvedGeneratedImportDocs = new Set<string>();
+  for (const row of rows) {
+    const key = generatedKey(row);
+    if (!key || row.rowCategory !== "import") continue;
+    generatedImportDocs.add(key);
+    if (row.status === "approved") approvedGeneratedImportDocs.add(key);
+  }
+  // Per-row Box 6 / Box 7 VAT contributions that the Box 13 mirror may cover.
+  const mirrorParts: number[] = [];
+  let explicitRecoveryFils = 0;
   let explicitBox10Rows = 0;
   let manualBox10Fils = 0;
   let manualBox3Fils = 0;
@@ -361,9 +374,18 @@ export function calculateVatWorkpaperTotals(
     if (row.status !== "approved") continue;
     const category = row.rowCategory as VatWorkpaperCategory;
     const key = generatedKey(row);
-    if (category === "import" && key && recoveryDocs.has(key))
-      pairedImportVatFils += toWorkpaperFils(row.vatAmount);
-    if (isImportRecoveryRow(row)) explicitBox10Rows += 1;
+    if (
+      key &&
+      (category === "reverse_charge_input" || category === "import_recovery") &&
+      generatedImportDocs.has(key) &&
+      !approvedGeneratedImportDocs.has(key)
+    )
+      continue;
+    const pairedImport = category === "import" && key !== null && recoveryDocs.has(key);
+    if (isImportRecoveryRow(row)) {
+      explicitBox10Rows += 1;
+      explicitRecoveryFils += toWorkpaperFils(row.vatAmount);
+    }
     // T-749: the fallback offset uses only rows the preparer entered; generated reverse-charge
     // rows (a pulled RC bill, partly recovered) must not absorb the preparer's Box 10 row.
     if (row.sourceMethod !== "generated") {
@@ -376,7 +398,10 @@ export function calculateVatWorkpaperTotals(
     const adjustmentFils = toWorkpaperFils(row.adjustmentAmount);
 
     if (category === "manual_adjustment") {
-      addFils(fils, row.vat201Box as string, adjustmentFils || vatFils || taxableFils);
+      const adjusted = adjustmentFils || vatFils || taxableFils;
+      addFils(fils, row.vat201Box as string, adjusted);
+      if (row.vat201Box === "box6ImportsVat" || row.vat201Box === "box7ImportsAdjVat")
+        mirrorParts.push(adjusted);
       continue;
     }
 
@@ -400,6 +425,8 @@ export function calculateVatWorkpaperTotals(
       const vatBox = amountBox.replace(/Amount$/, "Vat");
       if ((ALL_TOTAL_KEYS as readonly string[]).includes(vatBox))
         addFils(fils, vatBox, sign === -1 ? -Math.abs(vatFils) : vatFils);
+      if (!pairedImport && (vatBox === "box6ImportsVat" || vatBox === "box7ImportsAdjVat"))
+        mirrorParts.push(vatFils);
     }
 
     if (category === "standard_sale") {
@@ -430,8 +457,7 @@ export function calculateVatWorkpaperTotals(
   // For imports without a paired generated Box 10 row (legacy / manual import rows) the mirror covers only the part of the
   // import VAT not already matched by a Box 10 row beyond the Box 3 reverse-charge output, so a
   // preparer who also enters a Box 10 row is not counted twice.
-  const importVatFils =
-    (fils.box6ImportsVat ?? 0) + (fils.box7ImportsAdjVat ?? 0) - pairedImportVatFils;
+  const importVatFils = sumFils(mirrorParts);
   // T-749: a non-generated reverse_charge_input row tagged vatOverrideReason =
   // IMPORT_RECOVERY_REASON IS the import recovery, so the import is not mirrored on top (the row
   // is already in Box 11 above). Untagged manual Box 10 rows (e.g. a services reverse charge)
@@ -439,8 +465,20 @@ export function calculateVatWorkpaperTotals(
   // exists: it let a partially recovered reverse charge (generated Box 3 and
   // Box 10 rows) absorb the preparer's Box 10 and overstate Box 13.
   const hasExplicitBox10 = explicitBox10Rows > 0;
+  // T-2012: an explicit recovery row covers only the imports its VAT accounts for, not every
+  // import in the workpaper. The row does not name its import, so it is applied to the largest
+  // unpaired import amounts first (never over-claims); the rest are still mirrored.
+  let uncoveredFils = importVatFils;
+  if (hasExplicitBox10) {
+    let remaining = explicitRecoveryFils;
+    for (const part of [...mirrorParts].sort((a, b) => b - a)) {
+      if (remaining <= 0 || part <= 0) break;
+      uncoveredFils -= part;
+      remaining -= part;
+    }
+  }
   const importVatRecoverableFils = hasExplicitBox10
-    ? 0
+    ? Math.max(0, uncoveredFils)
     : Math.max(
         0,
         Math.min(importVatFils, importVatFils - Math.max(0, manualBox10Fils - manualBox3Fils))
@@ -1440,14 +1478,42 @@ export function assertImportRecoveryWithinImportVat(
 ): void {
   // A pulled import whose generated recovery partner (same source document) exists is already
   // recovered by that row, so its VAT is not headroom for a manual recovery.
+  // T-2012: only an APPROVED partner pairs (an excluded one is not counted in the totals either).
   const pairedDocs = new Set<string>();
+  const partnerVat = new Map<string, number>();
+  const docImportVat = new Map<string, number>();
   for (const row of rows) {
+    if (row.status !== "approved") continue;
     if (
       row.sourceMethod === "generated" &&
       row.sourceDocumentId &&
       (row.rowCategory === "reverse_charge_input" || row.rowCategory === "import_recovery")
-    )
+    ) {
       pairedDocs.add(row.sourceDocumentId);
+      partnerVat.set(
+        row.sourceDocumentId,
+        (partnerVat.get(row.sourceDocumentId) ?? 0) + toWorkpaperFils(row.vatAmount)
+      );
+    }
+    if (row.sourceMethod === "generated" && row.sourceDocumentId && row.rowCategory === "import")
+      docImportVat.set(
+        row.sourceDocumentId,
+        (docImportVat.get(row.sourceDocumentId) ?? 0) + toWorkpaperFils(row.vatAmount)
+      );
+  }
+  // T-2012: a generated recovery partner is capped by its own document's approved import VAT.
+  // Reverse-charge service bills have no generated import row and are not affected.
+  for (const [doc, vat] of partnerVat) {
+    const importOfDoc = docImportVat.get(doc);
+    if (importOfDoc !== undefined && vat > Math.max(0, importOfDoc)) {
+      throw new DomainError(
+        "IMPORT_RECOVERY_EXCEEDS_IMPORT_VAT",
+        422,
+        { recoveryVat: vat / 100, importVat: importOfDoc / 100 },
+        `Generated import recovery VAT (${(vat / 100).toFixed(2)}) exceeds the approved import ` +
+          `VAT of the same document (${(importOfDoc / 100).toFixed(2)}).`
+      );
+    }
   }
   let recovery = 0;
   let importVat = 0;
