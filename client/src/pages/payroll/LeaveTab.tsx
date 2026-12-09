@@ -1,6 +1,7 @@
 import { errorHeading } from "@/lib/error-heading";
 import { useContext, useState } from "react";
 import { TrialReadOnlyContext } from "@/lib/trial-access";
+import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { EmptyState } from "@/components/ui/empty-state";
 import { DatePicker } from "@/components/ui/date-picker";
 import { useMutation, useQuery } from "@tanstack/react-query";
@@ -110,6 +111,9 @@ export function LeaveBalanceCards({
 
 export function LeaveTab({ companyId }: { companyId: string }) {
   const readOnly = useContext(TrialReadOnlyContext);
+  const { can, gate } = useCompanyPermission();
+  const decideGate: ReturnType<typeof gate> =
+    can("payroll.manage") || can("payroll.approve") ? {} : gate("payroll.approve");
   const { tx, locale } = useHr();
   const { toast } = useToast();
   const reqKey = [`/api/companies/${companyId}/payroll/leave-requests`];
@@ -189,7 +193,8 @@ export function LeaveTab({ companyId }: { companyId: string }) {
         <>
           <Button
             size="sm"
-            disabled={readOnly || decide.isPending}
+            {...decideGate}
+            disabled={readOnly || decide.isPending || !!decideGate.disabled}
             data-testid={`${testIdPrefix}leave-approve-${r.id}`}
             onClick={() => decide.mutate({ id: r.id, decision: "approve" })}
           >
@@ -199,7 +204,8 @@ export function LeaveTab({ companyId }: { companyId: string }) {
           <Button
             size="sm"
             variant="outline"
-            disabled={readOnly || decide.isPending}
+            {...decideGate}
+            disabled={readOnly || decide.isPending || !!decideGate.disabled}
             data-testid={`${testIdPrefix}leave-reject-${r.id}`}
             onClick={() => decide.mutate({ id: r.id, decision: "reject" })}
           >
@@ -212,7 +218,8 @@ export function LeaveTab({ companyId }: { companyId: string }) {
         <Button
           size="sm"
           variant="ghost"
-          disabled={readOnly || decide.isPending}
+          {...decideGate}
+          disabled={readOnly || decide.isPending || !!decideGate.disabled}
           data-testid={`${testIdPrefix}leave-cancel-${r.id}`}
           onClick={() => decide.mutate({ id: r.id, decision: "cancel" })}
         >
