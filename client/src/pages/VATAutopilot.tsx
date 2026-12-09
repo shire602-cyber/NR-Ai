@@ -80,6 +80,21 @@ interface ReturnLifecycle {
   paymentDate: string | null;
 }
 
+interface DueDateView {
+  companyId: string;
+  periodEnd: string;
+  dueDate: string;
+  daysUntilDue: number;
+  lifecycle?: ReturnLifecycle | null;
+}
+
+/** "5d" / "12d late", the same words the period list badge uses. */
+function daysText(t: Record<string, string>, daysUntilDue: number): string {
+  return daysUntilDue >= 0
+    ? formatMessage(t["compliance.autopilotDaysLeft"], { n: daysUntilDue })
+    : formatMessage(t["compliance.autopilotDaysLate"], { n: Math.abs(daysUntilDue) });
+}
+
 /** Status label: a filed return reads Filed / Paid (the Returns tab's words), else the stage. */
 function statusKeyFor(status: VatPeriodStatus, lifecycle?: ReturnLifecycle | null): string {
   if (lifecycle?.filed) {
@@ -272,7 +287,23 @@ export function VatPeriodsPanel() {
     queryFn: () => apiRequest("GET", `/api/vat/autopilot/periods/${companyId}`),
   });
 
+  const dueDatesQuery = useQuery<DueDateView[]>({
+    queryKey: ["/api/vat/autopilot/due-dates", companyId],
+    enabled: !!companyId,
+    queryFn: () => apiRequest("GET", `/api/vat/autopilot/due-dates?companyId=${companyId}`),
+  });
+
   const periods = useMemo(() => periodsQuery.data || [], [periodsQuery.data]);
+  // The next return that the period list (ended periods only) does not already show.
+  const nextDue = useMemo(() => {
+    const listed = new Set(periods.map((p) => p.periodEnd.slice(0, 10)));
+    return (
+      (dueDatesQuery.data || []).find(
+        (d) =>
+          d.companyId === companyId && !d.lifecycle?.filed && !listed.has(d.periodEnd.slice(0, 10))
+      ) ?? null
+    );
+  }, [dueDatesQuery.data, periods, companyId]);
   // A pick that is no longer among the loaded periods reads as "no selection".
   const selectedPeriodKey =
     pickedPeriodKey &&
@@ -296,6 +327,7 @@ export function VatPeriodsPanel() {
       );
       if (previewOnly) return;
       queryClient.invalidateQueries({ queryKey: ["/api/vat/autopilot/periods", companyId] });
+      queryClient.invalidateQueries({ queryKey: ["/api/vat/autopilot/due-dates", companyId] });
       if (calc.snapshotSaved === false) return;
       toast({
         title: t["compliance.autopilotRecalculated"],
@@ -359,6 +391,7 @@ export function VatPeriodsPanel() {
       setAdjustmentAmount("0");
       setAdjustmentBox("");
       queryClient.invalidateQueries({ queryKey: ["/api/vat/autopilot/periods", companyId] });
+      queryClient.invalidateQueries({ queryKey: ["/api/vat/autopilot/due-dates", companyId] });
     },
     onError: (err: any) => {
       toast({
@@ -391,6 +424,7 @@ export function VatPeriodsPanel() {
       }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/vat/autopilot/periods", companyId] });
+      queryClient.invalidateQueries({ queryKey: ["/api/vat/autopilot/due-dates", companyId] });
       toast({ title: t["compliance.autopilotStatusUpdated"] });
     },
     onError: (err: Error, vars) => {
@@ -504,6 +538,8 @@ export function VatPeriodsPanel() {
                           {p.lifecycle?.filed || p.coveredByReturnId ? null : (
                             <Badge className={LEVEL_BADGE[p.deadline.level].className}>
                               {t[LEVEL_BADGE[p.deadline.level].labelKey]}
+                              {" · "}
+                              {daysText(t, p.deadline.daysUntilDue)}
                             </Badge>
                           )}
                         </div>
@@ -563,6 +599,15 @@ export function VatPeriodsPanel() {
               </TableBody>
             </Table>
           )}
+          {nextDue ? (
+            <p className="mt-3 text-sm text-muted-foreground" data-testid="vat-next-return-due">
+              {formatMessage(t["compliance.autopilotNextReturnDue"], {
+                end: formatDate(nextDue.periodEnd, locale),
+                due: formatDate(nextDue.dueDate, locale),
+                days: daysText(t, nextDue.daysUntilDue),
+              })}
+            </p>
+          ) : null}
         </CardContent>
       </Card>
 

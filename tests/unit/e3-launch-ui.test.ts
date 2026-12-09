@@ -100,7 +100,7 @@ async function render(
 }
 
 describe("[E3][J3-r3] VAT Periods follow the return lifecycle", () => {
-  it("a filed and paid Q3 reads Paid with its figures; it is not shown late", async () => {
+  it("a filed and paid Q3 reads Paid with its figures; it is not shown late; the open Q4 due date still shows", async () => {
     const lifecycle = {
       returnId: "r1",
       returnStatus: "filed",
@@ -131,6 +131,15 @@ describe("[E3][J3-r3] VAT Periods follow the return lifecycle", () => {
           lifecycle,
         },
       ],
+      [`/api/vat/autopilot/due-dates?companyId=${COMPANY_ID}`]: [
+        {
+          companyId: COMPANY_ID,
+          periodEnd: "2026-12-31T23:59:59.999Z",
+          dueDate: "2027-01-28T00:00:00.000Z",
+          daysUntilDue: 71,
+          lifecycle: null,
+        },
+      ],
     });
     const { VatPeriodsPanel } = await import("../../client/src/pages/VATAutopilot");
     await renderPage(VatPeriodsPanel);
@@ -142,6 +151,11 @@ describe("[E3][J3-r3] VAT Periods follow the return lifecycle", () => {
     expect(row.textContent).toContain("1,300.00");
     expect(byTestId("button-select-vat-period-2026-07-01")?.textContent).not.toMatch(/Prepare/);
     expect(text()).not.toMatch(/\d+d late/);
+    // Q4 is in progress (not in the period list): its due date still shows, once.
+    const next = byTestId("vat-next-return-due")?.textContent ?? "";
+    expect(next).toContain("Next return due");
+    expect(next).toMatch(/28 Jan 2027|Jan 28, 2027|28\/01\/2027/);
+    expect(next).toContain("71d");
   });
 });
 

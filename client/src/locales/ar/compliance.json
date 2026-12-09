@@ -129,6 +129,7 @@
   "compliance.autopilotDeadlinesHint": "مواعيد استحقاق إقرار VAT 201 لملف الشركة الحالية.",
   "compliance.autopilotDaysLeft": "{n} يوم",
   "compliance.autopilotDaysLate": "متأخر {n} يوم",
+  "compliance.autopilotNextReturnDue": "الإقرار القادم: {end} · الاستحقاق {due} · {days}",
   "compliance.autopilotBoxLabel": "الخانة",
   "compliance.autopilotBoxOpt.box1aAbuDhabiAmount": "الخانة 1 (أ) — التوريدات القياسية في أبوظبي (المبلغ)",
   "compliance.autopilotBoxOpt.box1aAbuDhabiVat": "الخانة 1 (أ) — التوريدات القياسية في أبوظبي (الضريبة)",
