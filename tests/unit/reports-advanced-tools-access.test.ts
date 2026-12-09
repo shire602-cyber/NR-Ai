@@ -1,6 +1,7 @@
 // T-847: Reports advanced tools are for accountant and firm roles only.
 import { roleHasPermission } from "../../shared/permissions";
 import { describe, expect, it } from "vitest";
+import { reportWorkspaceTabFromLocation } from "../../client/src/pages/reports/model/reportWorkspace";
 import {
   ADVANCED_WORKSPACE_TABS,
   canOpenReportDelivery,
@@ -122,4 +123,22 @@ describe("Scheduled delivery shortcut", () => {
     expect(withPack).toContain("button-reports-export-pack");
     expect(withPack).not.toContain("button-reports-scheduled-delivery");
   }, 120_000);
+});
+
+// T-854: the automation workspace was removed; old links fall back to the default view.
+describe("removed automation workspace", () => {
+  it("sends ?workspace=automation and the old automation anchors to the default reports view", () => {
+    expect(reportWorkspaceTabFromLocation("?workspace=automation", "")).toBe("reports");
+    for (const anchor of [
+      "#report-automation-operations",
+      "#automation-rule-x",
+      "#report-trigger-rule-x",
+      "#trigger-rules-title",
+      "#decision-shortcuts-title",
+      "#automation-starters-title",
+      "#report-workflow-readiness-title",
+    ]) {
+      expect(reportWorkspaceTabFromLocation("", anchor)).toBe("reports");
+    }
+  });
 });
