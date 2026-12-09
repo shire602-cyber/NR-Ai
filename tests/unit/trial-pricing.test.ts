@@ -279,7 +279,7 @@ describe("/subscription", () => {
     expect(text()).not.toMatch(/not enforced/i);
     expect(text()).toContain(`100 / ${TRIAL_LIMITS.aiCreditsPerMonth}`);
     expect(text()).toContain("12.5 MB / 1,024 MB");
-    expect(container.querySelector("[data-testid=usage-users]")?.textContent).toContain(
+    expect(container.querySelector("[data-testid=usage-unlimited]")?.textContent).toContain(
       "unlimited"
     );
   });
