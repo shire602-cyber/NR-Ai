@@ -89,13 +89,13 @@ describe("shared daysUntil", () => {
   });
 });
 
-describe("FirmHealth DeadlineBadge", () => {
+describe("FirmDeadlines DeadlineBadge", () => {
   afterEach(() => {
     mockLocale = "en";
   });
 
   it("says Due today for 0 days, in English and Arabic, and keeps Due in N otherwise", async () => {
-    const { DeadlineBadge } = await import("../../client/src/pages/firm/FirmHealth");
+    const { DeadlineBadge } = await import("../../client/src/components/firm/FirmDeadlines");
     const html = (status: "due-soon" | "upcoming" | "overdue", n: number) =>
       renderToStaticMarkup(createElement(DeadlineBadge, { status, daysTilDue: n }));
     expect(html("due-soon", 0)).toContain(enFirmOps["firmOps.healthDueToday"]);

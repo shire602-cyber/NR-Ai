@@ -44,6 +44,7 @@ const VAT_NAME_AR: Record<string, string> = {
   "Reverse charge": "الاحتساب العكسي",
   "Reverse charge output": "مخرجات الاحتساب العكسي",
   "Reverse charge input": "مدخلات الاحتساب العكسي",
+  "Import recovery": "استرداد ضريبة الاستيراد",
   "Zero-rated": "صفرية",
   "Zero-rated supplies": "توريدات صفرية",
   Exempt: "معفاة",

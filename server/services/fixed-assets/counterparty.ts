@@ -79,6 +79,11 @@ const sameText = (a: string | null | undefined, b: string | null | undefined): b
  * - a vendorId that differs from the stored one (or none stored) replaces all three columns;
  * - a typed name that differs from the stored one, with no vendorId, is a different
  *   supplier: the vendor id is cleared and the TRN is the typed one (or none);
+ *   "differs from the stored one" includes "no name stored": a stored TRN with no stored name
+ *   or vendor is dropped too, unless the body also sends supplierTrn (the capitalize dialog never
+ *   shows the stored TRN, so pairing it with a typed name would be a silent, frozen pairing).
+ *   A name that matches the stored one ignoring case and leading/trailing spaces is the same supplier: the TRN is
+ *   kept and the typed (trimmed) wording is stored;
  * - otherwise (same vendor, same name, or only a TRN) each column falls back to the stored value.
  */
 export function mergeSupplierSnapshot(

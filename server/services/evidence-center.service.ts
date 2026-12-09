@@ -77,7 +77,11 @@ const OUTPUT_VAT_CATEGORIES = new Set([
   "import_adjustment",
 ]);
 
-const INPUT_VAT_CATEGORIES = new Set(["standard_expense", "reverse_charge_input"]);
+const INPUT_VAT_CATEGORIES = new Set([
+  "standard_expense",
+  "reverse_charge_input",
+  "import_recovery",
+]);
 
 function toMoney(value: unknown): number {
   const parsed = Number(value ?? 0);

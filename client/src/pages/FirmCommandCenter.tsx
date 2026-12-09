@@ -5,6 +5,10 @@ import type * as React from "react";
  * Executive dashboard for firm owners with key metrics, client health table,
  * alerts feed, period comparison, and batch ops.
  */
+import { resolveCommandCentreTab } from "@/components/firm/commandCentreTabs";
+import { FirmDeadlinesCard } from "@/components/firm/FirmDeadlines";
+import { FirmHealthTable } from "@/components/firm/FirmHealthTable";
+import { Disclosure } from "@/components/ui/disclosure";
 import { PracticeNav } from "@/components/firm/PracticeNav";
 import { LoadErrorState } from "@/components/ui/load-error-state";
 import { StaleDataNotice } from "@/components/ui/stale-data-notice";
@@ -22,7 +26,7 @@ import { PageHeader } from "@/components/ui/page-header";
 import { formatMessage, useTranslation, translateNow } from "@/lib/i18n";
 import { useMemo, useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
-import { useLocation } from "wouter";
+import { useLocation, useSearch } from "wouter";
 import {
   ArrowDownRight,
   ArrowRight,
@@ -242,7 +246,15 @@ function MetricCard({
 const CLIENTS_PAGE_SIZE = 25;
 
 export default function FirmCommandCenter() {
-  const [, navigate] = useLocation();
+  const [location, navigate] = useLocation();
+  const urlSearch = useSearch();
+  const activeTab = resolveCommandCentreTab(new URLSearchParams(urlSearch).get("tab"));
+  const [checksOpened, setChecksOpened] = useState(false);
+  const changeTab = (value: string) => {
+    const params = new URLSearchParams(urlSearch);
+    params.set("tab", value);
+    navigate(`${location.split("?")[0]}?${params.toString()}`, { replace: true });
+  };
   const { toast } = useToast();
   const { t } = useTranslation();
   const refreshAlertList = () => refreshAfterWrite(["/api/firm/command-center/alerts"]);
@@ -579,7 +591,7 @@ export default function FirmCommandCenter() {
         </p>
       )}
 
-      <Tabs defaultValue="clients" className="space-y-4">
+      <Tabs value={activeTab} onValueChange={changeTab} className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <TabsList>
             <TabsTrigger value="clients">
@@ -847,6 +859,14 @@ export default function FirmCommandCenter() {
               )}
             </CardContent>
           </Card>
+          <FirmDeadlinesCard />
+          <Disclosure
+            title={t.clientHealthTable}
+            onOpenChange={(open) => open && setChecksOpened(true)}
+            data-testid="firm-client-checks"
+          >
+            {checksOpened && <FirmHealthTable />}
+          </Disclosure>
         </TabsContent>
 
         {/* ─── Alerts tab ─── */}

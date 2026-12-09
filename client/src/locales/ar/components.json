@@ -161,6 +161,7 @@
   "components.vwCategory.import_adjustment": "تسويات الواردات",
   "components.vwCategory.standard_expense": "المصروفات القياسية",
   "components.vwCategory.reverse_charge_input": "مدخلات الاحتساب العكسي",
+  "components.vwCategory.import_recovery": "استرداد ضريبة الاستيراد",
   "components.vwCategory.manual_adjustment": "تسوية يدوية",
   "components.launchPinnedRetry": "إعادة محاولة الاسترداد",
   "components.launchPinnedReview": "مراجعة الضوابط",
