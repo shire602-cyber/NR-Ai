@@ -26,7 +26,8 @@ import { DatePicker } from "@/components/ui/date-picker";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { uaeToday } from "@shared/uae-date";
-import { Badge } from "@/components/ui/badge";
+import { Badge, badgeVariants } from "@/components/ui/badge";
+import { Disclosure } from "@/components/ui/disclosure";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
@@ -1401,338 +1402,339 @@ export default function CorporateTax() {
             </CardContent>
           </Card>
 
-          <Card>
-            <CardHeader>
-              <CardTitle>{t["corporateTax.workpaperTitle"]}</CardTitle>
-              <CardDescription>{t["corporateTax.workpaperDescription"]}</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="text-sm text-muted-foreground">
-                  {t["corporateTax.period"]}:{" "}
-                  <span className="font-medium text-foreground">
-                    {periodStart && periodEnd
-                      ? formatDateRange(periodStart, periodEnd, locale)
-                      : "—"}
+          <Disclosure
+            data-testid="ct-manual-workpaper"
+            title={
+              <span className="flex flex-wrap items-center gap-2">
+                <span>{t["corporateTax.workpaperTitle"]}</span>
+                {hasManualWorkpaper ? (
+                  <span
+                    className={badgeVariants({ variant: "outline" })}
+                    data-testid="badge-ct-manual-workpaper"
+                  >
+                    {t["corporateTax.workpaperInUse"]}
                   </span>
-                </p>
-                <div className="flex flex-wrap gap-2">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={() => addWorkpaperRow("revenue")}
-                    {...gate("documents.write")}
-                  >
-                    <Plus className="w-4 h-4 me-2" />
-                    <T k="pageLabels.revenueRow" />
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={() => addWorkpaperRow("expense")}
-                    {...gate("documents.write")}
-                  >
-                    <Plus className="w-4 h-4 me-2" />
-                    <T k="pageLabels.expenseRow" />
-                  </Button>
-                  {/* Spec 3.12: Reset lives in the overflow menu. */}
-                  <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
+                ) : null}
+              </span>
+            }
+            forceOpen={hasManualWorkpaper}
+            contentClassName="space-y-4"
+          >
+            <p className="text-sm text-muted-foreground">
+              {t["corporateTax.workpaperDescription"]}
+            </p>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-sm text-muted-foreground">
+                {t["corporateTax.period"]}:{" "}
+                <span className="font-medium text-foreground">
+                  {periodStart && periodEnd ? formatDateRange(periodStart, periodEnd, locale) : "—"}
+                </span>
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => addWorkpaperRow("revenue")}
+                  {...gate("documents.write")}
+                >
+                  <Plus className="w-4 h-4 me-2" />
+                  <T k="pageLabels.revenueRow" />
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => addWorkpaperRow("expense")}
+                  {...gate("documents.write")}
+                >
+                  <Plus className="w-4 h-4 me-2" />
+                  <T k="pageLabels.expenseRow" />
+                </Button>
+                {/* Spec 3.12: Reset lives in the overflow menu. */}
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      aria-label={t["reportCenter.moreActions"]}
+                      data-testid="button-workpaper-more"
+                    >
+                      <MoreHorizontal className="h-4 w-4" aria-hidden />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end">
+                    <DropdownMenuItem
+                      onSelect={() => setWorkpaperRows(defaultWorkpaperRows(locale))}
+                    >
+                      <RotateCcw className="w-4 h-4 me-2" /> <T k="pages.reset" />
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </div>
+            </div>
+
+            {/* Below 768px: each worksheet line is a stacked card (description, amount, note, remove). */}
+            <div className="space-y-3 md:hidden" data-testid="mobile-workpaper-list">
+              {workpaperRows.map((row) => (
+                <div key={row.id} className="space-y-2 rounded-md border p-3">
+                  <div className="flex items-center gap-2">
+                    <Input
+                      value={row.label}
+                      onChange={(e) => updateWorkpaperRow(row.id, { label: e.target.value })}
+                      className="font-medium"
+                      aria-label={`${ctTr(locale, "Workpaper line description", "وصف بند ورقة العمل")}: ${row.label}`}
+                    />
+                    {workpaperRows.length > 1 && (
                       <Button
                         type="button"
                         variant="ghost"
                         size="icon"
-                        aria-label={t["reportCenter.moreActions"]}
-                        data-testid="button-workpaper-more"
+                        className="shrink-0"
+                        onClick={() => removeWorkpaperRow(row.id)}
+                        {...gate("documents.write")}
+                        aria-label={`${ctTr(locale, "Remove", "إزالة")} ${row.label}`}
                       >
-                        <MoreHorizontal className="h-4 w-4" aria-hidden />
+                        <Trash2 className="w-4 h-4 text-muted-foreground" aria-hidden />
                       </Button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end">
-                      <DropdownMenuItem
-                        onSelect={() => setWorkpaperRows(defaultWorkpaperRows(locale))}
-                      >
-                        <RotateCcw className="w-4 h-4 me-2" /> <T k="pages.reset" />
-                      </DropdownMenuItem>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                </div>
-              </div>
-
-              {/* Below 768px: each worksheet line is a stacked card (description, amount, note, remove). */}
-              <div className="space-y-3 md:hidden" data-testid="mobile-workpaper-list">
-                {workpaperRows.map((row) => (
-                  <div key={row.id} className="space-y-2 rounded-md border p-3">
-                    <div className="flex items-center gap-2">
-                      <Input
-                        value={row.label}
-                        onChange={(e) => updateWorkpaperRow(row.id, { label: e.target.value })}
-                        className="font-medium"
-                        aria-label={`${ctTr(locale, "Workpaper line description", "وصف بند ورقة العمل")}: ${row.label}`}
-                      />
-                      {workpaperRows.length > 1 && (
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon"
-                          className="shrink-0"
-                          onClick={() => removeWorkpaperRow(row.id)}
-                          {...gate("documents.write")}
-                          aria-label={`${ctTr(locale, "Remove", "إزالة")} ${row.label}`}
-                        >
-                          <Trash2 className="w-4 h-4 text-muted-foreground" aria-hidden />
-                        </Button>
-                      )}
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <span className="w-20 shrink-0 text-caption text-muted-foreground">
-                        {row.type === "expense" ? <T k="pages.expense" /> : <T k="pages.revenue" />}
-                      </span>
-                      <Input
-                        type="number"
-                        inputMode="decimal"
-                        min={0}
-                        step="0.01"
-                        value={moneyInputValue(row.amount)}
-                        onChange={(e) =>
-                          updateWorkpaperRow(row.id, { amount: parseMoneyInput(e.target.value) })
-                        }
-                        aria-label={`${row.label} ${ctTr(locale, "amount", "المبلغ")}`}
-                        className="text-end"
-                        placeholder="0.00"
-                      />
-                    </div>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="w-20 shrink-0 text-caption text-muted-foreground">
+                      {row.type === "expense" ? <T k="pages.expense" /> : <T k="pages.revenue" />}
+                    </span>
                     <Input
-                      value={row.notes ?? ""}
-                      onChange={(e) => updateWorkpaperRow(row.id, { notes: e.target.value })}
-                      placeholder={ctTr(
-                        locale,
-                        "Evidence or adjustment note",
-                        "ملاحظة الدليل أو التسوية"
-                      )}
-                      aria-label={`${row.label} ${ctTr(locale, "note", "ملاحظة")}`}
+                      type="number"
+                      inputMode="decimal"
+                      min={0}
+                      step="0.01"
+                      value={moneyInputValue(row.amount)}
+                      onChange={(e) =>
+                        updateWorkpaperRow(row.id, { amount: parseMoneyInput(e.target.value) })
+                      }
+                      aria-label={`${row.label} ${ctTr(locale, "amount", "المبلغ")}`}
+                      className="text-end"
+                      placeholder="0.00"
                     />
                   </div>
-                ))}
-                <div className="space-y-1 rounded-md bg-muted/40 p-3 text-sm">
-                  <div className="flex items-center justify-between gap-3">
-                    <span className="font-bold">
-                      <T k="pages.totals" />
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between gap-3">
-                    <span className="text-muted-foreground">
-                      <T k="pages.expense" />
-                    </span>
-                    <Money amount={workpaperTotals.totalExpenses} currency={"AED"} />
-                  </div>
-                  <div className="flex items-center justify-between gap-3">
-                    <span className="text-muted-foreground">
-                      <T k="pages.revenue" />
-                    </span>
-                    <Money amount={workpaperTotals.totalRevenue} currency={"AED"} />
-                  </div>
-                  <div className="flex items-center justify-between gap-3 border-t border-border-strong pt-1 font-semibold">
-                    <span>{t["corporateTax.workpaperProfitLoss"]}</span>
-                    <span
-                      className={
-                        workpaperTotals.profitOrLoss < 0 ? "text-negative" : "text-foreground"
-                      }
-                    >
-                      {workpaperTotals.profitOrLoss < 0
-                        ? `(${formatCurrency(Math.abs(workpaperTotals.profitOrLoss), "AED", locale)})`
-                        : formatCurrency(workpaperTotals.profitOrLoss, "AED", locale)}
-                    </span>
-                  </div>
+                  <Input
+                    value={row.notes ?? ""}
+                    onChange={(e) => updateWorkpaperRow(row.id, { notes: e.target.value })}
+                    placeholder={ctTr(
+                      locale,
+                      "Evidence or adjustment note",
+                      "ملاحظة الدليل أو التسوية"
+                    )}
+                    aria-label={`${row.label} ${ctTr(locale, "note", "ملاحظة")}`}
+                  />
+                </div>
+              ))}
+              <div className="space-y-1 rounded-md bg-muted/40 p-3 text-sm">
+                <div className="flex items-center justify-between gap-3">
+                  <span className="font-bold">
+                    <T k="pages.totals" />
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-3">
+                  <span className="text-muted-foreground">
+                    <T k="pages.expense" />
+                  </span>
+                  <Money amount={workpaperTotals.totalExpenses} currency={"AED"} />
+                </div>
+                <div className="flex items-center justify-between gap-3">
+                  <span className="text-muted-foreground">
+                    <T k="pages.revenue" />
+                  </span>
+                  <Money amount={workpaperTotals.totalRevenue} currency={"AED"} />
+                </div>
+                <div className="flex items-center justify-between gap-3 border-t border-border-strong pt-1 font-semibold">
+                  <span>{t["corporateTax.workpaperProfitLoss"]}</span>
+                  <span
+                    className={
+                      workpaperTotals.profitOrLoss < 0 ? "text-negative" : "text-foreground"
+                    }
+                  >
+                    {workpaperTotals.profitOrLoss < 0
+                      ? `(${formatCurrency(Math.abs(workpaperTotals.profitOrLoss), "AED", locale)})`
+                      : formatCurrency(workpaperTotals.profitOrLoss, "AED", locale)}
+                  </span>
                 </div>
               </div>
+            </div>
 
-              <div className="hidden overflow-x-auto rounded-md border md:block">
-                <Table density="compact">
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead className="min-w-[260px]">
-                        {formatMessage(t["corporateTax.workpaperYear"], {
-                          year:
-                            new Date(periodEnd || periodStart).getFullYear() ||
-                            defaultFy.fiscalYear,
-                        })}
-                      </TableHead>
-                      <TableHead data-numeric className="min-w-[180px]">
-                        <T k="pages.expense" />
-                      </TableHead>
-                      <TableHead data-numeric className="min-w-[180px]">
-                        <T k="pages.revenue" />
-                      </TableHead>
-                      <TableHead className="w-[56px]">
-                        <span className="sr-only">
-                          <T k="pages.notes" />
-                        </span>
-                      </TableHead>
-                      <TableHead className="w-[56px]" />
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {workpaperRows.map((row) => (
-                      <Fragment key={row.id}>
-                        <TableRow>
-                          <TableCell>
+            <div className="hidden overflow-x-auto rounded-md border md:block">
+              <Table density="compact">
+                <TableHeader>
+                  <TableRow>
+                    <TableHead className="min-w-[260px]">
+                      {formatMessage(t["corporateTax.workpaperYear"], {
+                        year:
+                          new Date(periodEnd || periodStart).getFullYear() || defaultFy.fiscalYear,
+                      })}
+                    </TableHead>
+                    <TableHead data-numeric className="min-w-[180px]">
+                      <T k="pages.expense" />
+                    </TableHead>
+                    <TableHead data-numeric className="min-w-[180px]">
+                      <T k="pages.revenue" />
+                    </TableHead>
+                    <TableHead className="w-[56px]">
+                      <span className="sr-only">
+                        <T k="pages.notes" />
+                      </span>
+                    </TableHead>
+                    <TableHead className="w-[56px]" />
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {workpaperRows.map((row) => (
+                    <Fragment key={row.id}>
+                      <TableRow>
+                        <TableCell>
+                          <Input
+                            value={row.label}
+                            onChange={(e) => updateWorkpaperRow(row.id, { label: e.target.value })}
+                            className="h-8 font-medium"
+                            aria-label={`${ctTr(locale, "Workpaper line description", "وصف بند ورقة العمل")}: ${row.label}`}
+                          />
+                        </TableCell>
+                        <TableCell>
+                          {row.type === "expense" ? (
                             <Input
-                              value={row.label}
+                              type="number"
+                              inputMode="decimal"
+                              min={0}
+                              step="0.01"
+                              value={moneyInputValue(row.amount)}
                               onChange={(e) =>
-                                updateWorkpaperRow(row.id, { label: e.target.value })
+                                updateWorkpaperRow(row.id, {
+                                  amount: parseMoneyInput(e.target.value),
+                                })
                               }
-                              className="h-8 font-medium"
-                              aria-label={`${ctTr(locale, "Workpaper line description", "وصف بند ورقة العمل")}: ${row.label}`}
+                              aria-label={`${row.label} ${ctTr(locale, "amount", "المبلغ")}`}
+                              className="h-8 text-end"
+                              placeholder="0.00"
                             />
-                          </TableCell>
-                          <TableCell>
-                            {row.type === "expense" ? (
-                              <Input
-                                type="number"
-                                inputMode="decimal"
-                                min={0}
-                                step="0.01"
-                                value={moneyInputValue(row.amount)}
-                                onChange={(e) =>
-                                  updateWorkpaperRow(row.id, {
-                                    amount: parseMoneyInput(e.target.value),
-                                  })
-                                }
-                                aria-label={`${row.label} ${ctTr(locale, "amount", "المبلغ")}`}
-                                className="h-8 text-end"
-                                placeholder="0.00"
-                              />
-                            ) : (
-                              <span
-                                className="block pe-3 text-end text-muted-foreground"
-                                aria-hidden
-                              >
-                                –
-                              </span>
-                            )}
-                          </TableCell>
-                          <TableCell>
-                            {row.type === "revenue" ? (
-                              <Input
-                                type="number"
-                                inputMode="decimal"
-                                min={0}
-                                step="0.01"
-                                value={moneyInputValue(row.amount)}
-                                onChange={(e) =>
-                                  updateWorkpaperRow(row.id, {
-                                    amount: parseMoneyInput(e.target.value),
-                                  })
-                                }
-                                aria-label={`${row.label} ${ctTr(locale, "amount", "المبلغ")}`}
-                                className="h-8 text-end"
-                                placeholder="0.00"
-                              />
-                            ) : (
-                              <span
-                                className="block pe-3 text-end text-muted-foreground"
-                                aria-hidden
-                              >
-                                –
-                              </span>
-                            )}
-                          </TableCell>
-                          <TableCell>
-                            {/* Spec 3.12: the note opens as a row under the line (expander). */}
+                          ) : (
+                            <span className="block pe-3 text-end text-muted-foreground" aria-hidden>
+                              –
+                            </span>
+                          )}
+                        </TableCell>
+                        <TableCell>
+                          {row.type === "revenue" ? (
+                            <Input
+                              type="number"
+                              inputMode="decimal"
+                              min={0}
+                              step="0.01"
+                              value={moneyInputValue(row.amount)}
+                              onChange={(e) =>
+                                updateWorkpaperRow(row.id, {
+                                  amount: parseMoneyInput(e.target.value),
+                                })
+                              }
+                              aria-label={`${row.label} ${ctTr(locale, "amount", "المبلغ")}`}
+                              className="h-8 text-end"
+                              placeholder="0.00"
+                            />
+                          ) : (
+                            <span className="block pe-3 text-end text-muted-foreground" aria-hidden>
+                              –
+                            </span>
+                          )}
+                        </TableCell>
+                        <TableCell>
+                          {/* Spec 3.12: the note opens as a row under the line (expander). */}
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            aria-expanded={openNotes.has(row.id) || Boolean(row.notes)}
+                            aria-label={`${row.label} ${ctTr(locale, "note", "ملاحظة")}`}
+                            onClick={() =>
+                              setOpenNotes((prev) => {
+                                const next = new Set(prev);
+                                if (next.has(row.id)) next.delete(row.id);
+                                else next.add(row.id);
+                                return next;
+                              })
+                            }
+                          >
+                            <MessageSquare
+                              className={`h-4 w-4 ${row.notes ? "text-foreground" : "text-muted-foreground"}`}
+                              aria-hidden
+                            />
+                          </Button>
+                        </TableCell>
+                        <TableCell data-numeric>
+                          {workpaperRows.length > 1 && (
                             <Button
                               type="button"
                               variant="ghost"
                               size="icon"
-                              aria-expanded={openNotes.has(row.id) || Boolean(row.notes)}
-                              aria-label={`${row.label} ${ctTr(locale, "note", "ملاحظة")}`}
-                              onClick={() =>
-                                setOpenNotes((prev) => {
-                                  const next = new Set(prev);
-                                  if (next.has(row.id)) next.delete(row.id);
-                                  else next.add(row.id);
-                                  return next;
-                                })
-                              }
+                              onClick={() => removeWorkpaperRow(row.id)}
+                              {...gate("documents.write")}
+                              aria-label={`${ctTr(locale, "Remove", "إزالة")} ${row.label}`}
                             >
-                              <MessageSquare
-                                className={`h-4 w-4 ${row.notes ? "text-foreground" : "text-muted-foreground"}`}
-                                aria-hidden
-                              />
+                              <Trash2 className="w-4 h-4 text-muted-foreground" aria-hidden />
                             </Button>
-                          </TableCell>
-                          <TableCell data-numeric>
-                            {workpaperRows.length > 1 && (
-                              <Button
-                                type="button"
-                                variant="ghost"
-                                size="icon"
-                                onClick={() => removeWorkpaperRow(row.id)}
-                                {...gate("documents.write")}
-                                aria-label={`${ctTr(locale, "Remove", "إزالة")} ${row.label}`}
-                              >
-                                <Trash2 className="w-4 h-4 text-muted-foreground" aria-hidden />
-                              </Button>
-                            )}
+                          )}
+                        </TableCell>
+                      </TableRow>
+                      {openNotes.has(row.id) || row.notes ? (
+                        <TableRow>
+                          <TableCell colSpan={5} className="pt-0">
+                            <Input
+                              value={row.notes ?? ""}
+                              onChange={(e) =>
+                                updateWorkpaperRow(row.id, { notes: e.target.value })
+                              }
+                              placeholder={ctTr(
+                                locale,
+                                "Evidence or adjustment note",
+                                "ملاحظة الدليل أو التسوية"
+                              )}
+                              aria-label={`${row.label} ${ctTr(locale, "note", "ملاحظة")}`}
+                              className="h-8"
+                            />
                           </TableCell>
                         </TableRow>
-                        {openNotes.has(row.id) || row.notes ? (
-                          <TableRow>
-                            <TableCell colSpan={5} className="pt-0">
-                              <Input
-                                value={row.notes ?? ""}
-                                onChange={(e) =>
-                                  updateWorkpaperRow(row.id, { notes: e.target.value })
-                                }
-                                placeholder={ctTr(
-                                  locale,
-                                  "Evidence or adjustment note",
-                                  "ملاحظة الدليل أو التسوية"
-                                )}
-                                aria-label={`${row.label} ${ctTr(locale, "note", "ملاحظة")}`}
-                                className="h-8"
-                              />
-                            </TableCell>
-                          </TableRow>
-                        ) : null}
-                      </Fragment>
-                    ))}
-                    <TableRow className="bg-muted/40">
-                      <TableCell className="font-bold">
-                        <T k="pages.totals" />
-                      </TableCell>
-                      <TableCell data-numeric className="font-semibold">
-                        <Money amount={workpaperTotals.totalExpenses} currency={"AED"} />
-                      </TableCell>
-                      <TableCell data-numeric className=" font-bold">
-                        <Money amount={workpaperTotals.totalRevenue} currency={"AED"} />
-                      </TableCell>
-                      <TableCell colSpan={2} />
-                    </TableRow>
-                    <TableRow>
-                      <TableCell className="font-bold">
-                        {t["corporateTax.workpaperProfitLoss"]}
-                      </TableCell>
-                      <TableCell />
-                      <TableCell
-                        data-numeric
-                        className={`font-semibold ${workpaperTotals.profitOrLoss < 0 ? "text-negative" : "text-foreground"}`}
-                      >
-                        {workpaperTotals.profitOrLoss < 0
-                          ? `(${formatCurrency(Math.abs(workpaperTotals.profitOrLoss), "AED", locale)})`
-                          : formatCurrency(workpaperTotals.profitOrLoss, "AED", locale)}
-                      </TableCell>
-                      <TableCell colSpan={2} />
-                    </TableRow>
-                  </TableBody>
-                </Table>
-              </div>
+                      ) : null}
+                    </Fragment>
+                  ))}
+                  <TableRow className="bg-muted/40">
+                    <TableCell className="font-bold">
+                      <T k="pages.totals" />
+                    </TableCell>
+                    <TableCell data-numeric className="font-semibold">
+                      <Money amount={workpaperTotals.totalExpenses} currency={"AED"} />
+                    </TableCell>
+                    <TableCell data-numeric className=" font-bold">
+                      <Money amount={workpaperTotals.totalRevenue} currency={"AED"} />
+                    </TableCell>
+                    <TableCell colSpan={2} />
+                  </TableRow>
+                  <TableRow>
+                    <TableCell className="font-bold">
+                      {t["corporateTax.workpaperProfitLoss"]}
+                    </TableCell>
+                    <TableCell />
+                    <TableCell
+                      data-numeric
+                      className={`font-semibold ${workpaperTotals.profitOrLoss < 0 ? "text-negative" : "text-foreground"}`}
+                    >
+                      {workpaperTotals.profitOrLoss < 0
+                        ? `(${formatCurrency(Math.abs(workpaperTotals.profitOrLoss), "AED", locale)})`
+                        : formatCurrency(workpaperTotals.profitOrLoss, "AED", locale)}
+                    </TableCell>
+                    <TableCell colSpan={2} />
+                  </TableRow>
+                </TableBody>
+              </Table>
+            </div>
 
-              <p className="text-xs text-muted-foreground">
-                {t["corporateTax.workpaperDisclaimer"]}
-              </p>
-            </CardContent>
-          </Card>
+            <p className="text-xs text-muted-foreground">{t["corporateTax.workpaperDisclaimer"]}</p>
+          </Disclosure>
         </TabsContent>
 
         <TabsContent

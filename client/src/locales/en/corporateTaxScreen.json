@@ -8,7 +8,7 @@
   "corporateTaxScreen.emptyPeriod": "No posted journal entries were found for this period, so the figures below are zero because there is nothing to calculate, not because the tax due is nil. Check the period dates or enter the workpaper lines manually.",
   "corporateTaxScreen.taxableAmountAboveThreshold": "Taxable Amount (above threshold)",
   "corporateTaxScreen.basedOnEntries": "Based on {count} posted journal entries in the selected period.",
-  "corporateTaxScreen.basedOnManual": "Based on the manual corporate tax workpaper rows above.",
+  "corporateTaxScreen.basedOnManual": "Based on the manual corporate tax workpaper rows below.",
   "corporateTaxScreen.notesOptional": "Notes (optional)",
   "corporateTaxScreen.figuresOutOfDate": "These figures are out of date and are being updated. Saving is paused until they refresh.",
   "corporateTaxScreen.saveAsDraft": "Save as Draft"
