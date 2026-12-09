@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useLocation, useSearch } from "wouter";
-import { Plus, Trash2 } from "lucide-react";
+import { Info, Plus, Trash2 } from "lucide-react";
 import { LoadErrorState } from "@/components/ui/load-error-state";
 import { EditorShell } from "@/components/ui/editor-shell";
 import { Button } from "@/components/ui/button";
@@ -12,6 +12,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Money } from "@/components/ui/money";
 import { FormSection, FormTotals } from "@/components/ui/form-layout";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import {
   Select,
   SelectContent,
@@ -236,7 +237,15 @@ export default function DebitNoteEditor() {
       backLabel={t["purchases.debitNote.listTitle"]}
       eyebrow={t["purchases.eyebrow"]}
       title={t["purchases.debitNote.new"]}
-      description={t["purchases.debitNote.editorDesc"]}
+      description={
+        <>
+          {t["purchases.debitNote.editorDesc"]}{" "}
+          <DebitNoteRecordedHint
+            detail={t["purchases.debitNote.recordedEditorDetail"]}
+            testId="debit-note-recorded-editor"
+          />
+        </>
+      }
       footerSummary={
         <span className="flex flex-wrap items-baseline gap-x-2">
           <span>{t["purchases.debitNote.total"]}</span>
@@ -372,7 +381,15 @@ export default function DebitNoteEditor() {
 
       <FormSection
         title={t["purchases.debitNote.sectionLines"]}
-        description={t["purchases.debitNote.linesDesc"]}
+        description={
+          <>
+            {t["purchases.debitNote.linesDesc"]}{" "}
+            <DebitNoteRecordedHint
+              detail={t["purchases.debitNote.recordedLinesDetail"]}
+              testId="debit-note-recorded-lines"
+            />
+          </>
+        }
         actions={
           <Button
             type="button"
@@ -491,5 +508,28 @@ export default function DebitNoteEditor() {
         )}
       </FormSection>
     </EditorShell>
+  );
+}
+
+function DebitNoteRecordedHint({ detail, testId }: { detail: string; testId: string }) {
+  const { t } = useTranslation();
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          className="ms-1 h-6 w-6 align-middle text-muted-foreground hover:text-foreground"
+          aria-label={t["purchases.debitNote.howRecorded"]}
+          data-testid={testId}
+        >
+          <Info className="h-3.5 w-3.5" aria-hidden />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align="start" className="text-sm leading-relaxed">
+        {detail}
+      </PopoverContent>
+    </Popover>
   );
 }

@@ -7,7 +7,7 @@
 import { Suspense, useMemo, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useLocation } from "wouter";
-import { Ban, Plus, Undo2 } from "lucide-react";
+import { Ban, Info, Plus, Undo2 } from "lucide-react";
 import { PageSkeleton } from "@/components/PageSkeleton";
 import { DocumentListTable } from "@/components/documents/DocumentListTable";
 import { DocumentSearchInput } from "@/components/documents/DocumentSearchInput";
@@ -22,6 +22,7 @@ import { MoneyCell } from "@/components/ui/money";
 import { StatusBadge } from "@/components/ui/badge";
 import { RowActions, RowActionButton } from "@/components/ui/row-actions";
 import { MiddleTruncate } from "@/components/ui/middle-truncate";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import {
   Dialog,
   DialogContent,
@@ -127,7 +128,15 @@ function DebitNoteList() {
       <PageHeader
         eyebrow={t["purchases.eyebrow"]}
         title={t["purchases.debitNote.listTitle"]}
-        description={t["purchases.debitNote.listDesc"]}
+        description={
+          <>
+            {t["purchases.debitNote.listDesc"]}{" "}
+            <DebitNoteRecordedHint
+              detail={t["purchases.debitNote.recordedListDetail"]}
+              testId="debit-note-recorded-list"
+            />
+          </>
+        }
         backHref="/bill-pay"
         backLabel={t["invoices.editor.backBills"]}
         actions={
@@ -263,6 +272,29 @@ function DebitNoteList() {
       />
       <VoidDialog companyId={companyId} note={voiding} onClose={() => setVoiding(null)} />
     </div>
+  );
+}
+
+function DebitNoteRecordedHint({ detail, testId }: { detail: string; testId: string }) {
+  const { t } = useTranslation();
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          className="ms-1 h-6 w-6 align-middle text-muted-foreground hover:text-foreground"
+          aria-label={t["purchases.debitNote.howRecorded"]}
+          data-testid={testId}
+        >
+          <Info className="h-3.5 w-3.5" aria-hidden />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align="start" className="text-sm leading-relaxed">
+        {detail}
+      </PopoverContent>
+    </Popover>
   );
 }
 
