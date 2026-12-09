@@ -16,7 +16,12 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { useTranslation } from "@/lib/i18n";
 import { useNavGroups } from "@/components/layout/useNavGroups";
-import { itemIsActive, type NavGroup } from "@/components/layout/nav-config";
+import {
+  itemIsActive,
+  splitNavItems,
+  type NavGroup,
+  type NavSubItem,
+} from "@/components/layout/nav-config";
 import { isCustomerOnlyRoute } from "@/lib/route-config";
 
 interface NavItem {
@@ -55,12 +60,27 @@ interface MoreSection {
 /** Destinations already on the bottom bar are not repeated in the More sheet. */
 const TAB_HREFS = new Set(["/dashboard", "/invoices", "/receipts", "/reports"]);
 
+function toMoreRow(group: NavGroup, item: NavSubItem, label: (key: string) => string): MoreRow {
+  return {
+    key: item.key ?? item.url,
+    label: label(item.titleKey),
+    href: item.url,
+    icon: item.icon ?? group.icon,
+    testId: `mobile-more-${item.testId ?? item.titleKey}`,
+    matches: item.matches,
+  };
+}
+
 /**
  * Spec 3.5: the More sheet lists the sidebar's groups (same headings, same order) as a single
  * column of 44 px rows — icon, full label, chevron — so no label is ever truncated. Single
- * destinations (Inventory, Payroll, Assistant, Settings) lead under "Workspace".
+ * destinations (Inventory, Payroll, Assistant, Settings) lead under "Workspace". Everyday items
+ * come first; specialist items mirror the desktop sidebar split behind "All sections".
  */
-function buildMoreSections(groups: NavGroup[], label: (key: string) => string): MoreSection[] {
+function buildMoreSections(
+  groups: NavGroup[],
+  label: (key: string) => string
+): { core: MoreSection[]; specialist: MoreSection[] } {
   const direct: MoreRow[] = groups
     .filter((g) => g.url && !TAB_HREFS.has(g.url))
     .map((g) => ({
@@ -71,24 +91,37 @@ function buildMoreSections(groups: NavGroup[], label: (key: string) => string): 
       testId: `mobile-more-${g.key}`,
       matches: g.matches,
     }));
-  const grouped = groups
-    .filter((g) => !g.url)
-    .map((g) => ({
-      key: g.key,
-      heading: label(g.titleKey),
-      rows: g.items
-        .filter((item) => !TAB_HREFS.has(item.url))
-        .map((item) => ({
-          key: item.key ?? item.url,
-          label: label(item.titleKey),
-          href: item.url,
-          icon: item.icon ?? g.icon,
-          testId: `mobile-more-${item.testId ?? item.titleKey}`,
-          matches: item.matches,
-        })),
-    }))
-    .filter((section) => section.rows.length > 0);
-  return [{ key: "workspace", heading: label("shell.nav.workspace"), rows: direct }, ...grouped];
+  const coreGrouped: MoreSection[] = [];
+  const specialist: MoreSection[] = [];
+  for (const g of groups) {
+    if (g.url) continue;
+    const { core: coreItems, specialist: specialistItems } = splitNavItems(g.items);
+    const coreRows = coreItems
+      .filter((item) => !TAB_HREFS.has(item.url))
+      .map((item) => toMoreRow(g, item, label));
+    if (coreRows.length > 0) {
+      coreGrouped.push({
+        key: g.key,
+        heading: label(g.titleKey),
+        rows: coreRows,
+      });
+    }
+    const specialistRows = specialistItems
+      .filter((item) => !TAB_HREFS.has(item.url))
+      .map((item) => toMoreRow(g, item, label));
+    if (specialistRows.length > 0) {
+      specialist.push({
+        key: g.key,
+        heading: label(g.titleKey),
+        rows: specialistRows,
+      });
+    }
+  }
+  const core: MoreSection[] =
+    direct.length > 0
+      ? [{ key: "workspace", heading: label("shell.nav.workspace"), rows: direct }, ...coreGrouped]
+      : coreGrouped;
+  return { core, specialist };
 }
 
 /**
@@ -106,6 +139,7 @@ export function MobileNav() {
 function MobileNavBar() {
   const [location, setLocation] = useLocation();
   const [moreOpen, setMoreOpen] = useState(false);
+  const [specialistOpen, setSpecialistOpen] = useState(false);
   const { t } = useTranslation();
   const { allGroups, userType } = useNavGroups();
   const label = (key: string) => (t as Record<string, string>)[key] ?? key;
@@ -116,17 +150,26 @@ function MobileNavBar() {
           .filter((g) => !g.url || !isCustomerOnlyRoute(g.url))
           .map((g) => ({ ...g, items: g.items.filter((i) => !isCustomerOnlyRoute(i.url)) }))
       : allGroups;
-  const sections = buildMoreSections(groups, label);
+  const { core, specialist } = buildMoreSections(groups, label);
+  const specialistHasActive = specialist.some((section) =>
+    section.rows.some((row) => itemIsActive(location, { url: row.href, matches: row.matches }))
+  );
+  const expanded = specialistOpen || specialistHasActive;
   const { toggleLanguage, locale } = useSessionActions();
   const text = (item: { label: string; labelKey?: string }) =>
     item.labelKey ? t[item.labelKey] || item.label : item.label;
 
+  const handleOpenChange = useCallback((open: boolean) => {
+    setMoreOpen(open);
+    if (!open) setSpecialistOpen(false);
+  }, []);
+
   const handleMoreLink = useCallback(
     (href: string) => {
-      setMoreOpen(false);
+      handleOpenChange(false);
       setLocation(href);
     },
-    [setLocation]
+    [handleOpenChange, setLocation]
   );
 
   const renderMoreRow = (row: MoreRow) => {
@@ -157,7 +200,7 @@ function MobileNavBar() {
   };
 
   return (
-    <Sheet open={moreOpen} onOpenChange={setMoreOpen}>
+    <Sheet open={moreOpen} onOpenChange={handleOpenChange}>
       <SheetContent
         side="bottom"
         aria-describedby={undefined}
@@ -167,12 +210,46 @@ function MobileNavBar() {
           <SheetTitle>{t["shell.navMore"]}</SheetTitle>
         </SheetHeader>
         <nav aria-label={t["shell.moreSectionWorkspace"]} data-testid="mobile-more-nav">
-          {sections.map((section) => (
+          {core.map((section) => (
             <section key={section.key} className="mobile-nav-more-group">
               <h2 className="mobile-nav-more-heading">{section.heading}</h2>
               <ul className="mobile-nav-more-rows">{section.rows.map(renderMoreRow)}</ul>
             </section>
           ))}
+          {specialist.length > 0 ? (
+            <div className="mobile-nav-more-section">
+              <button
+                type="button"
+                onClick={() => setSpecialistOpen((prev) => !prev)}
+                className="mobile-nav-more-row"
+                aria-expanded={expanded}
+                aria-controls="mobile-more-specialist"
+                data-testid="mobile-more-all-sections"
+              >
+                <span className="mobile-nav-more-label">{t["shell.moreAllSections"]}</span>
+                <ChevronRight
+                  className={cn(
+                    "mobile-nav-more-chevron transition-transform duration-150",
+                    expanded ? "rotate-90 rtl:-rotate-90" : "rtl:rotate-180"
+                  )}
+                  aria-hidden
+                />
+              </button>
+              <div
+                id="mobile-more-specialist"
+                data-testid="mobile-more-specialist"
+                hidden={!expanded}
+                className="mt-2"
+              >
+                {specialist.map((section) => (
+                  <section key={section.key} className="mobile-nav-more-group">
+                    <h2 className="mobile-nav-more-heading">{section.heading}</h2>
+                    <ul className="mobile-nav-more-rows">{section.rows.map(renderMoreRow)}</ul>
+                  </section>
+                ))}
+              </div>
+            </div>
+          ) : null}
         </nav>
         {/* On phones the sidebar is hidden, so the single language switch lives here; theme and logout live in AccountMenu. */}
         <div className="mobile-nav-more-section" data-testid="mobile-account-actions">
