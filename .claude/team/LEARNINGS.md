@@ -224,3 +224,5 @@ practical, non-obvious things that rules don't say.
 - 2026-12-10: When copy that states a ledger effect is simplified, check whether the action has a confirmation step; if not (payroll approve), the plain copy must still say it records to the books. Radix Tooltip doesn't open on tap; use Popover/Disclosure for information users need.
 - 2026-12-10: Hand-applied fixes must not carry the Code-edits-by Gemini trailer; the gemini-builder must set trailers per commit from who actually edited.
 - 2026-12-10: Before merging option lists compare rendered labels, not just values. Receipt OCR category is compared exactly with the classifier suggestion (gates auto-post and the accuracy failsafe); only the 12 standard values count as accepting.
+- 2026-12-10: The e-invoice documents API returns a projected status (a stored failed row with a scheduled retry arrives as 'queued'); gate retry UI on nextRetryAt/attempts. Test fixtures must use shapes the API can emit.
+- 2026-12-10: Under jsdom, import.meta.url is not a file URL; source-inspection tests read via process.cwd(). Gemini can write CRLF; normalise to LF before prettier.
