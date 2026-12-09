@@ -415,6 +415,8 @@ async function runScenario(browser, scenario, viewport) {
     await page.getByTestId("contact-more-details-toggle").click();
     await page.getByTestId("input-contact-name-ar").fill(CUSTOMER_NAME_AR);
     await page.getByTestId("input-contact-email").fill(cEmail);
+    // T-820: the language select is inside the collapsed "Accounting defaults" disclosure.
+    await page.getByTestId("contact-accounting-defaults-toggle").click();
     const sel = page.getByTestId("select-contact-language");
     await sel.scrollIntoViewIfNeeded();
     await sel.click();

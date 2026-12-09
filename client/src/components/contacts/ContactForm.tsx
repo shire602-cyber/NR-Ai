@@ -200,27 +200,6 @@ export function ContactForm({
   ];
   const gate = useFormGate(checks);
 
-  const moreDetailsErrorIds = [
-    `${idp}-name-ar`,
-    `${idp}-id-type`,
-    `${idp}-id-number`,
-    `${idp}-id-country`,
-    `${idp}-free-zone`,
-    `${idp}-building`,
-    `${idp}-district`,
-    `${idp}-postal`,
-  ];
-  const defaultsErrorIds = [
-    `${idp}-terms`,
-    `${idp}-language`,
-    `${idp}-vat-treatment`,
-    `${idp}-revenue`,
-    `${idp}-expense`,
-    `${idp}-cost-centre`,
-  ];
-  const hasMoreDetailsError = moreDetailsErrorIds.some((id) => Boolean(gate.errorFor(id)));
-  const hasDefaultsError = defaultsErrorIds.some((id) => Boolean(gate.errorFor(id)));
-
   const regLabel = (type: TaxRegistrationType) => t[`forms.contact.reg_${type}`];
 
   return (
@@ -231,12 +210,6 @@ export function ContactForm({
         e.preventDefault();
         if (pending) return;
         if (!gate.attempt()) {
-          if (checks.some((c) => c.invalid && moreDetailsErrorIds.includes(c.id))) {
-            setMoreDetailsOpen(true);
-          }
-          if (checks.some((c) => c.invalid && defaultsErrorIds.includes(c.id))) {
-            setDefaultsOpen(true);
-          }
           return;
         }
         onSubmit(contactBodyFromForm(f));
@@ -417,7 +390,7 @@ export function ContactForm({
 
       <ContactDisclosure
         title={t["forms.contact.moreDetails"]}
-        open={moreDetailsOpen || hasMoreDetailsError}
+        open={moreDetailsOpen}
         onOpenChange={setMoreDetailsOpen}
         testId="contact-more-details"
       >
@@ -610,7 +583,7 @@ export function ContactForm({
       <ContactDisclosure
         title={t["forms.contact.accountingDefaults"]}
         description={t["forms.contact.defaultsDesc"]}
-        open={defaultsOpen || hasDefaultsError}
+        open={defaultsOpen}
         onOpenChange={setDefaultsOpen}
         testId="contact-accounting-defaults"
       >
