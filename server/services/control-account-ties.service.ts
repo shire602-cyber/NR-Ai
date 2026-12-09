@@ -39,6 +39,7 @@ import { computeVat201, type VatComputation } from "../tax/vat-engine";
 import { inputEffect } from "../tax/vat-boxes";
 import { assetRegister } from "./fixed-assets";
 import { computeFxExposure, type FxExposure } from "./fx/exposure";
+import { addDaysIso } from "./fx/rates";
 import { getEffectiveLock } from "./period-lock.service";
 
 export type ControlTieKey =
@@ -76,6 +77,12 @@ export interface ControlTie {
    * stored (stale) revaluation. Reporting only: nothing is posted.
    */
   fxRevaluationStale?: boolean;
+  /**
+   * T-2018: with `fxRevaluationStale`, true when the next day (the revaluation's reversal date)
+   * is in a hard-locked period, so undoing and re-running the revaluation is refused until that
+   * period is unlocked. The stale difference is still reported.
+   */
+  fxRevaluationNextPeriodLocked?: boolean;
 }
 
 export interface VatSourceDrift {
@@ -340,6 +347,7 @@ export async function controlAccountTies(
   const FX_TOLERANCE_FILS = 1;
   let arStale = false;
   let apStale = false;
+  let nextPeriodLocked = false;
   const active = await q.query(
     `SELECT 1 FROM fx_revaluations
       WHERE company_id = $1 AND as_of = $2::date AND status <> 'undone' LIMIT 1`,
@@ -350,6 +358,11 @@ export async function controlAccountTies(
     const exposure = opts.exposure ?? (await computeFxExposure(companyId, periodEnd, {}, tx));
     arStale = Math.abs(fils(ar.fxRevaluation) - exposure.totals.receivableFils) > FX_TOLERANCE_FILS;
     apStale = Math.abs(fils(ap.fxRevaluation) + exposure.totals.payableFils) > FX_TOLERANCE_FILS;
+    // T-2018: run and undo also need the reversal date (the next day) unlocked.
+    if (arStale || apStale) {
+      const next = await getEffectiveLock(companyId, addDaysIso(periodEnd, 1), tx);
+      nextPeriodLocked = next?.lockType === "hard";
+    }
   }
   out.push(
     tie(
@@ -370,6 +383,8 @@ export async function controlAccountTies(
 
   out[0].fxRevaluationStale = arStale;
   out[1].fxRevaluationStale = apStale;
+  out[0].fxRevaluationNextPeriodLocked = arStale && nextPeriodLocked;
+  out[1].fxRevaluationNextPeriodLocked = apStale && nextPeriodLocked;
 
   out.push(await inventoryTie(companyId, periodEnd, q));
   const grni = await grniTie(companyId, periodEnd, q);

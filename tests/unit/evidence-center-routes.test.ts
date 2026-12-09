@@ -430,6 +430,10 @@ describe("evidence center seeded route flow", () => {
         notes: [
           { text: STALE, copy: { key: "monthEnd.controls.fxStale", params: {} } },
           {
+            text: "FX revaluation is out of date, but the next period is locked: unlock it before undoing and re-running the revaluation",
+            copy: { key: "monthEnd.controls.fxStaleNextLocked", params: {} },
+          },
+          {
             text: "VAT engine vs GL differ on debit note(s): DN-1",
             copy: { key: "monthEnd.controls.vatDrift", params: { list: "DN-1" } },
           },
@@ -453,6 +457,7 @@ describe("evidence center seeded route flow", () => {
     walk(res.body);
     const byId = new Map(found.map((i) => [i.id, i]));
     expect(byId.get("month-end:11:fxStale")?.detail).toBe(STALE);
+    expect(byId.get("month-end:11:fxStaleNextLocked")?.detail).toContain("next period is locked");
     expect(byId.get("month-end:11:vatDrift")?.detail).toBe(
       "VAT engine vs GL differ on debit note(s): DN-1"
     );
