@@ -334,8 +334,6 @@
   "invoices.reminders.metricConversionHint": "{paid} من {total} فواتير تم التذكير بها",
   "invoices.reminders.metricAvgDays": "متوسط أيام السداد",
   "invoices.reminders.metricAvgDaysHint": "بعد التذكير الأول",
-  "invoices.reminders.metricWindow": "سُددت خلال 7 · 14 · 30 يومًا",
-  "invoices.reminders.metricWindowHint": "عدد الفواتير محسوبًا من التذكير",
   "invoices.reminders.colSent": "تاريخ الإرسال",
   "invoices.reminders.colStep": "الخطوة",
   "invoices.reminders.colLanguage": "اللغة",

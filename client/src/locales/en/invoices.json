@@ -334,8 +334,6 @@
   "invoices.reminders.metricConversionHint": "{paid} of {total} reminded invoices",
   "invoices.reminders.metricAvgDays": "Average days to payment",
   "invoices.reminders.metricAvgDaysHint": "After the first reminder",
-  "invoices.reminders.metricWindow": "Paid within 7 · 14 · 30 days",
-  "invoices.reminders.metricWindowHint": "Invoices, counted from the reminder",
   "invoices.reminders.colSent": "Sent",
   "invoices.reminders.colStep": "Step",
   "invoices.reminders.colLanguage": "Language",
