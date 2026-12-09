@@ -7,10 +7,11 @@ import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { agyInstallHint, findAgy, resolveOwnerCheckout, resolveWorktreeRoot } from "./agy-env.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const REPO = path.resolve(here, "../..");
-const WORKTREE = "C:/Users/arahm/muhasib-wt/ui-audit";
+const REPO = resolveOwnerCheckout(here);
+const WORKTREE = path.join(resolveWorktreeRoot(), "ui-audit");
 const SCHEMA = path.join(here, "audit-finding.schema.json");
 // Session-only settings (never saved); reads are pre-allowed because headless mode cannot prompt.
 const SETTINGS = JSON.stringify({ permissions: { allow: ["read_file"] } });
@@ -46,14 +47,6 @@ const sh = (cmd, args, opts = {}) =>
   spawnSync(cmd, args, { encoding: "utf8", maxBuffer: 64 << 20, ...opts });
 const git = (...args) => sh("git", ["-C", REPO, ...args]);
 const readJson = (f) => (existsSync(f) ? JSON.parse(readFileSync(f, "utf8")) : null);
-
-function findAgy() {
-  if (process.env.AGY_BIN) return process.env.AGY_BIN;
-  if (sh(process.platform === "win32" ? "where" : "which", ["agy"]).status === 0) return "agy";
-  const local = process.env.LOCALAPPDATA;
-  const fallback = local && path.join(local, "agy", "bin", "agy.exe");
-  return fallback && existsSync(fallback) ? fallback : null;
-}
 
 // One detached, throwaway snapshot at the base commit; reused when it is already at that commit.
 function ensureWorktree(base) {
@@ -170,9 +163,7 @@ async function main() {
   }
   const agy = findAgy();
   if (!agy) {
-    console.error(
-      "agy not found (PATH or %LOCALAPPDATA%/agy/bin/agy.exe). See docs/agents/GEMINI-BUILDER-SETUP.md"
-    );
+    console.error(agyInstallHint);
     process.exit(2);
   }
   const outDir = path.resolve(opts.out);

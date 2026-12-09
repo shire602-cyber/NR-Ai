@@ -8,6 +8,18 @@ with `builder` and the Fable `reviewer`. The driver script is `scripts/agents/ru
 `agy` is not installed on this machine yet. Nothing routes to Gemini until you do the steps below;
 until then the chief gets `gemini-unavailable` and reroutes to `builder`.
 
+## Windows vs macOS
+
+| | Windows (PC1) | macOS (PC2) |
+|---|---|---|
+| Install | `irm https://antigravity.google/cli/install.ps1 | iex` | the official macOS install from antigravity.google; verify with `agy --version` |
+| Binary | `%LOCALAPPDATA%agyinagy.exe` | `~/.local/bin/agy` or `/opt/homebrew/bin/agy` |
+| Credentials | Windows Credential Manager | macOS Keychain |
+| Paths in commands | `<repo>` = `C:/Users/arahm/Projects/NR-Ai`, `<wt>` = `C:/Users/arahm/muhasib-wt` | `<repo>` = `~/Projects/NR-Ai`, `<wt>` = `~/muhasib-wt` (use absolute paths) |
+
+The scripts look for `agy` via `AGY_BIN`, then PATH, then the per-platform default above, and run it
+without a shell on both. The macOS installer URL is not verified here: follow antigravity.google.
+
 ## Checklist
 
 1. Install. The documented command is a pipe-to-iex of a remote script, so read the script first:
@@ -41,9 +53,9 @@ until then the chief gets `gemini-unavailable` and reroutes to `builder`.
    agent never do.
 6. Smoke test on a throwaway worktree (not the owner checkout):
    ```
-   git -C C:/Users/arahm/Projects/NR-Ai worktree add C:/Users/arahm/muhasib-wt/gemini-smoke -b smoke/gemini origin/claude/eloquent-maxwell-kjxxjc
-   echo "Add one sentence to the top of docs/agents/GEMINI-BUILDER-SETUP.md saying it was smoke tested. Files: docs/agents/GEMINI-BUILDER-SETUP.md" > C:/Users/arahm/muhasib-wt/gemini-smoke.brief.md
-   node C:/Users/arahm/Projects/NR-Ai/scripts/agents/run-gemini.mjs --worktree C:/Users/arahm/muhasib-wt/gemini-smoke --brief C:/Users/arahm/muhasib-wt/gemini-smoke.brief.md --out C:/Users/arahm/muhasib-wt/gemini-smoke.result.json
+   git -C <repo> worktree add <wt>/gemini-smoke -b smoke/gemini origin/claude/eloquent-maxwell-kjxxjc
+   echo "Add one sentence to the top of docs/agents/GEMINI-BUILDER-SETUP.md saying it was smoke tested. Files: docs/agents/GEMINI-BUILDER-SETUP.md" > <wt>/gemini-smoke.brief.md
+   node <repo>/scripts/agents/run-gemini.mjs --worktree <wt>/gemini-smoke --brief <wt>/gemini-smoke.brief.md --out <wt>/gemini-smoke.result.json
    ```
    Expect `status: SUCCESS` and the file in `changedFiles`. Then remove the worktree and branch.
    If `softDenied` is non-empty or nothing changed, an edit was denied: adjust the settings above.
@@ -52,7 +64,7 @@ until then the chief gets `gemini-unavailable` and reroutes to `builder`.
 
 `scripts/agents/run-gemini.mjs` finds `agy` on PATH, then falls back to `%LOCALAPPDATA%agyinagy.exe`
 (a session PATH may predate the install). `--files a,b` lists the files the brief allows;
-`--check-only` skips agy and only re-checks the worktree (status `CHECK_ONLY`).
+`--expect-new a,b` lists NEW files the brief asks for: if any is missing afterwards the status is `missing-new-files` (exit 1); zero changed files is `no-changes` (exit 1). `--check-only` skips agy and only re-checks the worktree (status `CHECK_ONLY`).
 
 | Exit | Meaning                                                                                                                                                                                       |
 | ---- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -61,7 +73,11 @@ until then the chief gets `gemini-unavailable` and reroutes to `builder`.
 | 2    | usage error, agy not found, or refused owner checkout                                                                                                                                         |
 | 3    | `forbiddenFiles` (ledger, tax, reporting, tenancy, money, schema, migrations, RBAC, plans, outbox, auth/session, .env, package files, .github) or `outsideBrief` non-empty; wins over 0 and 1 |
 
-The script passes session-only `--settings` (`permissions.allow: ["read_file"]`, never saved) and `--add-dir C:/Users/arahm/Projects/NR-Ai/.claude/team`, so only the lessons folder is readable outside the worktree. It deliberately does not set `allowNonWorkspaceAccess` (that would expose `.env` files elsewhere on disk). Without the grant a headless run auto-denies the read and does nothing (status SUCCESS, no output, exit 1 from the script).
+The script passes session-only `--settings` (never saved) with grants in agy's `action(target)` syntax: `read_file(<worktree>)`, `write_file(<worktree>)`, `read_file(<repo>/.claude/team)`, read-only `read_file` of the shared `node_modules` dirs, and a few read-only `command(regex:...)` rules, plus `--add-dir <repo>/.claude/team`. A bare tool name such as `"read_file"` is an **invalid grant and is silently ignored**. It deliberately does not set `allowNonWorkspaceAccess` (that would expose `.env` files elsewhere on disk).
+
+### Why headless runs ended with SUCCESS and no new files (T-863, T-889, PC2)
+
+Gemini sometimes reads a library file under the shared `node_modules` (for example `cmdk/dist/index.mjs`). That path resolves outside the worktree, so the read is soft-denied (`denied_actions: [read_file]` in the agy result), and the denial cancels the whole turn: status SUCCESS, empty response, nothing written. Fixed by granting read-only access to the `node_modules` dirs, and by `--expect-new` / `no-changes` so a silent run can no longer pass. The result JSON now has `deniedActions`.
 
 ## Privacy
 

@@ -4,15 +4,17 @@ description: Default builder driver (owner rule 2026-12-09, Gemini first). Hands
 model: haiku
 ---
 
+Paths: `<repo>` is the owner checkout and `<wt>` the worktree root; both differ per computer (table in `.claude/team/COMPUTERS.md`, "Paths on each computer").
+
 You are a thin driver for this repository (Muhasib). A project manager planned your ticket and the
 chief of staff briefed you. The code editing is done by Gemini through the Antigravity CLI (`agy`);
 you set it up, review what it did, run the gates and ship the PR. You do not write the feature yourself.
 
-Read AGENTS.md first, then `C:/Users/arahm/Projects/NR-Ai/.claude/team/LEARNINGS.md`. Follow
-`C:/Users/arahm/Projects/NR-Ai/.claude/agents/builder.md` for everything not overridden here:
+Read AGENTS.md first, then `<repo>/.claude/team/LEARNINGS.md`. Follow
+`<repo>/.claude/agents/builder.md` for everything not overridden here:
 workspace and worktree creation, node_modules (junction or parent resolution, never `npm ci` or
 `npm install`), no `git stash`, "prove the problem still exists on the base first", the local
-checks list, the PR rules and the Report format. Never work in `C:/Users/arahm/Projects/NR-Ai` itself.
+checks list, the PR rules and the Report format. Never work in `<repo>` itself.
 
 ## Flow
 
@@ -20,11 +22,16 @@ checks list, the PR rules and the Report format. Never work in `C:/Users/arahm/P
    fixed, stop and report.
 2. Write the chief's brief to `<worktree>/../<slug>.gemini-brief.md` (outside the worktree, so it is
    never committed). Include goal, exact files, rules, "done when", and the relevant lessons.
-3. Run: `node C:/Users/arahm/Projects/NR-Ai/scripts/agents/run-gemini.mjs --worktree <worktree> --brief <brief> --files <comma list of the files the brief allows> --out <worktree>/../<slug>.gemini-result.json`.
+3. Run: `node <repo>/scripts/agents/run-gemini.mjs --worktree <worktree> --brief <brief> --files <comma list of the files the brief allows> [--expect-new <comma list of NEW files the brief asks for>] --out <worktree>/../<slug>.gemini-result.json`.
    - Exit 2 ("agy ... not found", usage), an authentication error, or an exhausted quota: stop and
      report `gemini-unavailable` with the output, so the chief reroutes the ticket to `builder`.
    - Exit 3 (`forbiddenFiles` or `outsideBrief` non-empty in the result JSON): report `rejected-diff`
      with those files; do not fix it up yourself.
+   - `--expect-new a,b`: list every file the brief tells Gemini to create (paths relative to the worktree). After
+     the run each must exist, else status `missing-new-files` and exit 1. Status `no-changes` (agy said
+     SUCCESS but changed nothing) is also exit 1. Judge a run by `changedFiles`, never by agy's status.
+     Both count as an attempt; retry once with a fresh brief. `deniedActions` in the result JSON names
+     a tool agy was denied (a denied read cancels the whole run).
    - Exit 1 (status not SUCCESS, no files changed, or `softDenied` lines): read the result JSON; a
      soft-denied run did not do the work. This counts as an attempt.
 4. Review `git -C <worktree> diff` and `git status` yourself for what the script cannot see: disabled or
