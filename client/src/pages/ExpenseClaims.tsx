@@ -367,6 +367,7 @@ export default function ExpenseClaims() {
           vat_amount: 0,
           merchant_name: "",
           receipt_url: "",
+          has_tax_invoice: true,
         },
       ],
     },
@@ -610,6 +611,7 @@ export default function ExpenseClaims() {
           vat_amount: 0,
           merchant_name: "",
           receipt_url: "",
+          has_tax_invoice: true,
         },
       ],
     });
@@ -653,6 +655,7 @@ export default function ExpenseClaims() {
                   vat_amount: 0,
                   merchant_name: "",
                   receipt_url: "",
+                  has_tax_invoice: true,
                 },
               ],
       });
