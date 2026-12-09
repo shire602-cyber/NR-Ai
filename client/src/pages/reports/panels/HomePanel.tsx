@@ -1,7 +1,7 @@
 // Reports > home workspace panel.
 // Split out of Reports.tsx (W5-A, R20-09); state comes from useReportsPage via context.
 import { formatMessage, useTranslation } from "@/lib/i18n";
-import { ArrowRight, BarChart3, FileText, Search, Send, Sparkles } from "lucide-react";
+import { ArrowRight, BarChart3, FileText, Search, Send } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -126,15 +126,6 @@ export default function HomePanel() {
                   >
                     <BarChart3 className="h-4 w-4" />
                     <T k="reportCenter.compare" />
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    className="justify-start"
-                    onClick={() => setReportWorkspaceTab("automation")}
-                  >
-                    <Sparkles className="h-4 w-4" />
-                    <T k="reportCenter.automate" />
                   </Button>
                   <Button
                     type="button"

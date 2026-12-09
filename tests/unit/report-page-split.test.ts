@@ -48,13 +48,7 @@ describe("Reports page split (R20-09)", () => {
     expect(shell.split("\n").length).toBeLessThan(500);
     expect(shell).toContain("useReportsPage()");
     expect(shell).toContain("ReportsPageContext.Provider");
-    for (const panel of [
-      "HomePanel",
-      "SuitesPanel",
-      "DeliveryPanel",
-      "AutomationPanel",
-      "ReportsPanel",
-    ]) {
+    for (const panel of ["HomePanel", "SuitesPanel", "DeliveryPanel", "ReportsPanel"]) {
       expect(shell).toContain(`const ${panel} = lazy(() => import("./reports/panels/${panel}"))`);
     }
   });

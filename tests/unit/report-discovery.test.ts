@@ -1708,16 +1708,17 @@ describe("report discoverability", () => {
 
   it("keeps persona automation playbooks tied to real reports and workflows", () => {
     expect(reportsSource).toContain("Automation playbooks");
-    expect(reportsSource).toContain("Report automation rules");
+    // T-854: the Reports automation panel was removed; its UI copy and test ids must not return.
+    expect(reportsSource).not.toContain("Report automation rules");
     expect(reportsSource).toContain("reportAutomationRules");
     expect(reportsSource).toContain("visibleReportAutomationRules");
-    expect(reportsSource).toContain("automation-rule-${rule.id}");
+    expect(reportsSource).not.toContain("automation-rule-${rule.id}");
     expect(reportsSource).toContain("Review before auto-send");
     expect(reportsSource).toContain("Ready to auto-send");
-    expect(reportsSource).toContain("Automation runbook");
+    expect(reportsSource).not.toContain("Automation runbook");
     expect(reportsSource).toContain("runbookSteps");
     expect(reportsSource).toContain("buildReportAutomationRunbookSteps(workspace, playbook)");
-    expect(reportsSource).toContain("automation-rule-runbook-${rule.id}-${step.phase}");
+    expect(reportsSource).not.toContain("automation-rule-runbook-${rule.id}-${step.phase}");
     expect(reportsSource).toContain("workspace.automations.length");
     expect(reportsSource).toContain("setupChecklist");
     expect(reportsSource).toContain("report-role-setup-title");
@@ -1985,7 +1986,8 @@ describe("report discoverability", () => {
     expect(reportsSource).toContain("search: shortcut.question");
     expect(reportsSource).toContain("visibleReportQuickAccessSummaries");
     expect(reportsSource).toContain("profile.primaryReports");
-    expect(reportsSource).toContain("Report automation operations");
+    // T-854: the Reports automation panel was removed; its UI copy and test ids must not return.
+    expect(reportsSource).not.toContain("Report automation operations");
     // T-806: synthetic 'Automation impact' hours-saved section removed from Reports UI.
     expect(reportsSource).not.toContain("Automation impact");
     expect(reportsSource).toContain("reportAutomationImpactProfiles");
@@ -2097,27 +2099,36 @@ describe("report discoverability", () => {
     expect(reportsSource).toContain("automationRuleGapCount");
     expect(reportsSource).toContain("deliveryGapCount");
     expect(reportsSource).toContain("applyReportWorkflowGapFilter");
-    expect(reportsSource).toContain('data-testid="report-workflow-readiness"');
-    expect(reportsSource).toContain("report-workflow-readiness-${item.workspace.persona}");
-    expect(reportsSource).toContain("report-workflow-readiness-gap-${item.workspace.persona}");
-    expect(reportsSource).toContain("report-workflow-readiness-filters-${item.workspace.persona}");
-    expect(reportsSource).toContain("report-workflow-filter-report-gaps-${item.workspace.persona}");
-    expect(reportsSource).toContain("report-workflow-filter-rule-gaps-${item.workspace.persona}");
-    expect(reportsSource).toContain(
+    // T-854: the Reports automation panel was removed; its UI copy and test ids must not return.
+    expect(reportsSource).not.toContain('data-testid="report-workflow-readiness"');
+    expect(reportsSource).not.toContain("report-workflow-readiness-${item.workspace.persona}");
+    expect(reportsSource).not.toContain("report-workflow-readiness-gap-${item.workspace.persona}");
+    expect(reportsSource).not.toContain(
+      "report-workflow-readiness-filters-${item.workspace.persona}"
+    );
+    expect(reportsSource).not.toContain(
+      "report-workflow-filter-report-gaps-${item.workspace.persona}"
+    );
+    expect(reportsSource).not.toContain(
+      "report-workflow-filter-rule-gaps-${item.workspace.persona}"
+    );
+    expect(reportsSource).not.toContain(
       "report-workflow-filter-delivery-gaps-${item.workspace.persona}"
     );
-    expect(reportsSource).toContain("report-workflow-readiness-action-${item.workspace.persona}");
-    expect(reportsSource).toContain("Automation readiness");
-    expect(reportsSource).toContain("Role-specific coverage gaps before report packs");
-    expect(reportsSource).toContain("report-automation-operations-${workspace.persona}");
-    expect(reportsSource).toContain("report-automation-operations-title");
+    expect(reportsSource).not.toContain(
+      "report-workflow-readiness-action-${item.workspace.persona}"
+    );
+    expect(reportsSource).not.toContain("Automation readiness");
+    expect(reportsSource).not.toContain("Role-specific coverage gaps before report packs");
+    expect(reportsSource).not.toContain("report-automation-operations-${workspace.persona}");
+    expect(reportsSource).not.toContain("report-automation-operations-title");
     expect(reportsSource).not.toContain("report-automation-impact-title");
     expect(reportsSource).not.toContain('data-testid="report-automation-impact"');
     expect(reportsSource).not.toContain("report-automation-impact-${workspace.persona}");
     expect(reportsSource).not.toContain("Hours saved");
     expect(reportsSource).not.toContain("Open autopilot");
     expect(reportsSource).toContain("Recover failed delivery");
-    expect(reportsSource).toContain("Open command center");
+    expect(reportsSource).not.toContain("Open command center");
     expect(reportsSource).toContain("Open delivery");
     expect(reportsSource).toContain("report-delivery-subscription-${subscription.id}");
     expect(reportsSource).toContain('data-testid="report-delivery-subscriptions-table"');
@@ -2161,9 +2172,12 @@ describe("report discoverability", () => {
     expect(reportsSource).not.toContain("Guardrail skips");
     expect(reportsSource).not.toContain("Actor skips");
     expect(reportsSource).not.toContain("Scan errors");
-    expect(reportsSource).toContain("report-delivery-scheduler-handoff-skips");
-    expect(reportsSource).toContain("report-delivery-scheduler-handoff-${review.subscriptionId}");
-    expect(reportsSource).toContain("Scheduled sends held for handoff");
+    // T-854: the Reports automation panel was removed; its UI copy and test ids must not return.
+    expect(reportsSource).not.toContain("report-delivery-scheduler-handoff-skips");
+    expect(reportsSource).not.toContain(
+      "report-delivery-scheduler-handoff-${review.subscriptionId}"
+    );
+    expect(reportsSource).not.toContain("Scheduled sends held for handoff");
     expect(reportsSource).toContain("Last sent");
     expect(reportsSource).toContain("Send now");
     expect(reportsSource).toContain("report-delivery-edit-${subscription.id}");
@@ -3143,15 +3157,16 @@ describe("report discoverability", () => {
     expect(reportsSource).toContain("Report pack templates");
     expect(reportsSource).toContain("Decision shortcuts");
     expect(reportsSource).toContain("visibleReportDecisionShortcuts");
-    expect(reportsSource).toContain("data-testid={`report-decision-shortcut-${shortcut.id}`}");
-    expect(reportsSource).toContain("report-decision-shortcut-automation-${shortcut.id}");
+    // T-854: the Reports automation panel was removed; its UI copy and test ids must not return.
+    expect(reportsSource).not.toContain("data-testid={`report-decision-shortcut-${shortcut.id}`}");
+    expect(reportsSource).not.toContain("report-decision-shortcut-automation-${shortcut.id}");
     expect(reportsSource).toContain("Open comparison");
     expect(reportsSource).toContain("Open automation");
     expect(reportsSource).toContain("Trigger rules");
     expect(reportsSource).toContain("visibleReportAutomationTriggerRules");
-    expect(reportsSource).toContain("data-testid={`report-trigger-rule-${rule.id}`}");
+    expect(reportsSource).not.toContain("data-testid={`report-trigger-rule-${rule.id}`}");
     expect(reportsSource).toContain("triggerSeverityMeta[rule.severity]");
-    expect(reportsSource).toContain("Open question");
+    expect(reportsSource).not.toContain("Open question");
     expect(reportsSource).toContain("Delivery subscriptions");
     expect(reportsSource).toContain("visibleReportDeliverySubscriptions");
     expect(reportsSource).toContain(
@@ -3161,7 +3176,7 @@ describe("report discoverability", () => {
     expect(reportsSource).toContain("Open suite");
     expect(reportsSource).toContain("Automation starters");
     expect(reportsSource).toContain("visibleReportAutomationStarters");
-    expect(reportsSource).toContain("data-testid={`report-automation-starter-${starter.id}`}");
+    expect(reportsSource).not.toContain("data-testid={`report-automation-starter-${starter.id}`}");
     expect(reportsSource).toContain("starter.primaryAction");
     expect(reportsSource).toContain("visibleReportPackTemplates");
     expect(reportsSource).toContain("data-testid={`report-pack-template-${template.id}`}");
@@ -3179,29 +3194,30 @@ describe("report discoverability", () => {
   });
 
   it("surfaces report-driven automation queues for next actions", () => {
-    expect(reportsSource).toContain("Automation queues");
-    expect(reportsSource).toContain("Live report signals routed to the next workflow.");
-    expect(reportsSource).toContain("Automation coverage");
-    expect(reportsSource).toContain("Automation command center");
-    expect(reportsSource).toContain("Auto-send readiness across report rules");
-    expect(reportsSource).toContain("Auto-send readiness");
+    // T-854: the Reports automation panel was removed; its UI copy and test ids must not return.
+    expect(reportsSource).not.toContain("Automation queues");
+    expect(reportsSource).not.toContain("Live report signals routed to the next workflow.");
+    expect(reportsSource).not.toContain("Automation coverage");
+    expect(reportsSource).not.toContain("Automation command center");
+    expect(reportsSource).not.toContain("Auto-send readiness across report rules");
+    expect(reportsSource).not.toContain("Auto-send readiness");
     expect(reportsSource).toContain("reportAutomationCommandCenter");
     expect(reportsSource).toContain("automation-command-center");
-    expect(reportsSource).toContain("automation-command-center-title");
-    expect(reportsSource).toContain("Top blockers");
-    expect(reportsSource).toContain("Pack delivery readiness");
+    expect(reportsSource).not.toContain("automation-command-center-title");
+    expect(reportsSource).not.toContain("Top blockers");
+    expect(reportsSource).not.toContain("Pack delivery readiness");
     expect(reportsSource).toContain("Ready auto-send");
-    expect(reportsSource).toContain("Packs in review");
+    expect(reportsSource).not.toContain("Packs in review");
     expect(reportsSource).toContain("automationCoverageSummary");
     expect(reportsSource).toContain("visibleAutomationCoverage");
-    expect(reportsSource).toContain("Role coverage across live reports");
-    expect(reportsSource).toContain("Signal coverage");
+    expect(reportsSource).not.toContain("Role coverage across live reports");
+    expect(reportsSource).not.toContain("Signal coverage");
     expect(reportsSource).toContain("Pack automation");
-    expect(reportsSource).toContain("Report automation rules");
-    expect(reportsSource).toContain("Role-specific pack rules");
+    expect(reportsSource).not.toContain("Report automation rules");
+    expect(reportsSource).not.toContain("Role-specific pack rules");
     expect(reportsSource).toContain("reportAutomationRuleReviewCount");
-    expect(reportsSource).toContain("Rule signals");
-    expect(reportsSource).toContain("automation-coverage-${workspace.persona}");
+    expect(reportsSource).not.toContain("Rule signals");
+    expect(reportsSource).not.toContain("automation-coverage-${workspace.persona}");
     expect(reportsSource).toContain("workflowReportCount");
     expect(reportsSource).toContain("comparisonTypeCount");
     expect(reportsSource).toContain("automatedSignalCount");
