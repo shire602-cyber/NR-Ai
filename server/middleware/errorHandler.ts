@@ -48,6 +48,12 @@ function findMappedPgError(err: unknown): { code: string; source: object } | nul
  * Postgres SQLSTATEs caused by client input. The response never carries SQL
  * text, constraint names or column values — only a stable code.
  */
+const FOREIGN_KEY_CONFLICT = {
+  status: 409,
+  code: "REFERENCE_CONFLICT",
+  message: "The record references, or is referenced by, another record",
+};
+
 const PG_ERRORS: Record<string, { status: number; code: string; message: string }> = {
   "40001": {
     status: 409,
@@ -81,11 +87,10 @@ const PG_ERRORS: Record<string, { status: number; code: string; message: string 
     code: "DUPLICATE_VALUE",
     message: "A record with this value already exists",
   },
-  "23503": {
-    status: 409,
-    code: "REFERENCE_CONFLICT",
-    message: "The record references, or is referenced by, another record",
-  },
+  "23503": FOREIGN_KEY_CONFLICT,
+  // PostgreSQL 18 (and PGlite) report ON DELETE RESTRICT violations as 23001
+  // (restrict_violation) instead of 23503; treat both the same.
+  "23001": FOREIGN_KEY_CONFLICT,
 };
 
 /** Message the CORS origin callback (middleware/security.ts) rejects with. */
