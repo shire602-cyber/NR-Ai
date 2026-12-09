@@ -24,7 +24,6 @@ import { formatDays, hasClientService, ownerPreview, priorityLabel } from "./por
 import { PriorityBadge, ServiceScopeBadges, StatusBadge } from "./portfolio/badges";
 import { OperationsBriefDialog } from "./portfolio/OperationsBriefDialog";
 import { BookkeeperCommandCenter } from "./portfolio/BookkeeperCommandCenter";
-import { RevenueGrowthPanel } from "./portfolio/RevenueGrowthPanel";
 import { VatWorkspaceDialog, VatWorkspacePanel } from "./portfolio/VatWorkspace";
 import { useFirmText } from "./portfolio/text";
 
@@ -258,8 +257,6 @@ export function PracticePlanTab() {
           </Card>
         </Disclosure>
       )}
-
-      <RevenueGrowthPanel onOpenClient={handleViewProfile} />
 
       <VatWorkspacePanel
         dashboard={bookkeeperDashboard}
