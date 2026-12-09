@@ -39,6 +39,7 @@
   "dashboard.moreActions": "More actions",
   "dashboard.performanceHeading": "Performance",
   "dashboard.positionHeading": "Position today",
+  "dashboard.positionAsOfToday": "As of today",
   "dashboard.kpiRevenue": "Revenue",
   "dashboard.kpiExpenses": "Expenses",
   "dashboard.kpiNetProfit": "Net profit",

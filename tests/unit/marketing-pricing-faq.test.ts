@@ -262,7 +262,7 @@ describe.each(["en", "ar"] as const)("%s", (locale) => {
     const strip = page.querySelector('section[data-testid="section-switch"]')!;
     expect(strip.querySelector(`a[href="/${locale}/compare/wafeq"]`)).not.toBeNull();
     expect(strip.querySelector(`a[href="/${locale}/compare/zoho"]`)).not.toBeNull();
-    expect(page.querySelectorAll("section#faq details").length).toBeGreaterThanOrEqual(10);
+    expect(page.querySelectorAll("section#faq details")).toHaveLength(5);
     expect(page.querySelector('[data-testid="price-readonly"]')?.textContent).toBe(
       catalog["marketing.hxPriceReadOnly"]
     );

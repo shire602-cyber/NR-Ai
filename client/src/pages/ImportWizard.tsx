@@ -312,12 +312,12 @@ export default function ImportWizard() {
               </Select>
             </div>
             {(kind === "open_invoices" || kind === "open_bills") && (
-              <p
-                className="text-sm text-muted-foreground md:col-span-2"
-                data-testid="text-import-fx-hint"
-              >
-                {t["importWizard.fxHint"]}
-              </p>
+              <div className="space-y-1 md:col-span-2">
+                <p className="text-sm text-muted-foreground" data-testid="text-import-fx-hint">
+                  {t["importWizard.fxHint"]}
+                </p>
+                <p className="text-xs text-muted-foreground">{t["importWizard.glossFx"]}</p>
+              </div>
             )}
             {needsCutOver(kind) && (
               <div className="space-y-2">
@@ -344,6 +344,7 @@ export default function ImportWizard() {
                     <SelectItem value="documents">{t["importWizard.modeDocuments"]}</SelectItem>
                   </SelectContent>
                 </Select>
+                <p className="text-xs text-muted-foreground">{t["importWizard.glossArAp"]}</p>
               </div>
             )}
             <div className="space-y-2 md:col-span-2">

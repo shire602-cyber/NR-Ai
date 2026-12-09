@@ -18,10 +18,12 @@ export function PlanCards({
   tr,
   immediate = false,
   cycle = "monthly",
+  compareLink = true,
 }: SectionProps & {
   tr: Translate;
   immediate?: boolean;
   cycle?: BillingCycle;
+  compareLink?: boolean;
 }) {
   const text = useMarketingText(locale);
   return (
@@ -34,9 +36,11 @@ export function PlanCards({
         <Link href={`${base}/compare`} data-testid="link-price-compare">
           {text("hxPriceCompareLink")}
         </Link>
-        <Link href={`${base}/pricing`} data-testid="link-price-full">
-          {text("hxPriceCompare")} <ArrowRight aria-hidden="true" />
-        </Link>
+        {compareLink ? (
+          <Link href={`${base}/pricing`} data-testid="link-price-full">
+            {text("hxPriceCompare")} <ArrowRight aria-hidden="true" />
+          </Link>
+        ) : null}
       </p>
     </div>
   );

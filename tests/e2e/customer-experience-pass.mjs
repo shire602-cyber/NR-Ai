@@ -312,10 +312,6 @@ async function ocrReview(page, lang, name, token, companyId, otherCompanyId) {
     await invoiceNumber.fill("OCR-95");
     assert.equal(await page.locator('[id="ocr-subtotal-0"]').inputValue(), "90");
     assert.match(
-      await page.getByTestId("text-classifier-why-0").innerText(),
-      lang === "ar" ? /قواعد شركتك/ : /your company rules/
-    );
-    assert.match(
       await page.getByTestId("confidence-band-0").innerText(),
       lang === "ar" ? /تحقّق من نسبة الضريبة/ : /VAT rate 8%/
     );

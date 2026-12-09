@@ -45,8 +45,22 @@ const FAQ_ITEMS: readonly FaqItem[] = [
   { id: "security", q: "faq7Q", a: "faq7A" },
 ];
 
+const PRICING_FAQ_ITEMS: readonly FaqItem[] = [
+  { id: "card", q: "hxFaqCardQ", a: "hxFaqCardA" },
+  { id: "trial-end", q: "prFaqAfterQ", a: "prFaqAfterReadOnlyA" },
+  { id: "billing", q: "prFaqBillingQ", a: "prFaqBillingYearlyA" },
+  { id: "change", q: "prFaqChangeQ", a: "prFaqChangeA" },
+  { id: "cancel", q: "hxFaqCancelQ", a: "hxFaqCancelA" },
+];
+
+type FaqVariant = "home" | "pricing";
+
 /** The question list alone (no section chrome), shared by the homepage and /pricing. */
-export function FaqList({ locale, tr }: Pick<SectionProps, "locale"> & { tr: Translate }) {
+export function FaqList({
+  locale,
+  tr,
+  variant = "home",
+}: Pick<SectionProps, "locale"> & { tr: Translate; variant?: FaqVariant }) {
   const text = useMarketingText(locale);
   const vars = {
     brand: MARKETING_BRAND.name[locale],
@@ -59,8 +73,11 @@ export function FaqList({ locale, tr }: Pick<SectionProps, "locale"> & { tr: Tra
     credits: TRIAL_LIMITS.aiCreditsPerMonth,
     storageGb: TRIAL_LIMITS.maxStorageMb / 1024,
   };
-  const entries = FAQ_ITEMS.map(({ id, q, a }) => ({ id, q: text(q, vars), a: text(a, vars) }));
-  entries.splice(2, 0, { id: BANK_FAQ.id, q: tr(BANK_FAQ.q), a: tr(BANK_FAQ.a) });
+  const items = variant === "pricing" ? PRICING_FAQ_ITEMS : FAQ_ITEMS;
+  const entries = items.map(({ id, q, a }) => ({ id, q: text(q, vars), a: text(a, vars) }));
+  if (variant === "home") {
+    entries.splice(2, 0, { id: BANK_FAQ.id, q: tr(BANK_FAQ.q), a: tr(BANK_FAQ.a) });
+  }
   return (
     <div className="mz-faq-list" data-testid="faq-list">
       {entries.map(({ id, q, a }) => (
@@ -75,7 +92,12 @@ export function FaqList({ locale, tr }: Pick<SectionProps, "locale"> & { tr: Tra
   );
 }
 
-export function Faq({ base, locale, tr }: LegacySectionProps) {
+export function Faq({
+  base,
+  locale,
+  tr,
+  variant = "home",
+}: LegacySectionProps & { variant?: FaqVariant }) {
   const text = useMarketingText(locale);
   return (
     <section id="faq" data-testid="section-faq" className="mz-band mz-band--sand mz-faq">
@@ -86,7 +108,7 @@ export function Faq({ base, locale, tr }: LegacySectionProps) {
             {text("hxFaqSample")}
           </Link>
         </div>
-        <FaqList locale={locale} tr={tr} />
+        <FaqList locale={locale} tr={tr} variant={variant} />
       </div>
     </section>
   );

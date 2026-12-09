@@ -80,7 +80,10 @@ afterEach(() => {
 });
 
 /** Render the sidebar, open every group, and return rendered links, labels and group buttons. */
-async function renderSidebar(currentUser: Record<string, unknown> = user.current) {
+async function renderSidebar(
+  currentUser: Record<string, unknown> = user.current,
+  opts: { expandMore?: boolean; skipGroupClicks?: boolean } = {}
+) {
   user.current = currentUser;
   const { AppSidebar } = await import("../../client/src/components/layout/AppSidebar");
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -100,10 +103,20 @@ async function renderSidebar(currentUser: Record<string, unknown> = user.current
       links.set(a.getAttribute("href")!, a.getAttribute("title") ?? a.textContent ?? "");
     }
   };
-  for (const btn of groupButtons) {
+  for (const btn of opts.skipGroupClicks ? [] : groupButtons) {
     await act(async () => {
       btn.click();
     });
+    if (opts.expandMore !== false) {
+      // T-808: specialist items sit behind each group's "More" disclosure.
+      for (const more of container.querySelectorAll<HTMLElement>(
+        '[data-testid^="more-"][aria-expanded="false"]'
+      )) {
+        await act(async () => {
+          more.click();
+        });
+      }
+    }
     collect();
   }
   collect();
@@ -183,12 +196,13 @@ describe("AppSidebar navigation (rendered)", () => {
     }
   );
 
-  it("R18-02: section headings are translated, not hard-coded English", async () => {
+  it("R18-02: the portal section headings are translated; the staff sidebar has no Overview/Operations labels", async () => {
     const { text } = await renderSidebar();
-    for (const key of ["sidebarOverview", "sidebarOperations"]) {
-      expect(text).toContain(catalogs.en[`shell.${key}`]);
-      expect(catalogs.ar[`shell.${key}`]).toMatch(/[؀-ۿ]/);
-    }
+    expect(text).not.toMatch(/Overview|Operations/);
+    expect(catalogs.en["shell.nav.more"]).toBe("More");
+    expect(catalogs.en["shell.nav.fewer"]).toBeTruthy();
+    expect(catalogs.ar["shell.nav.more"]).toMatch(/[؀-ۿ]/);
+    expect(catalogs.ar["shell.nav.fewer"]).toMatch(/[؀-ۿ]/);
     for (const key of ["sidebarWorkspace", "sidebarDocuments", "sidebarInsights"]) {
       expect(catalogs.en[`shell.${key}`], key).toBeTruthy();
       expect(catalogs.ar[`shell.${key}`], key).toMatch(/[؀-ۿ]/);
@@ -258,6 +272,106 @@ describe("AppSidebar navigation (rendered)", () => {
     }
     expect(text).not.toContain(catalogs.en.smartAccounting ?? "Smart Accounting");
     expect(links.has("/settings/zatca")).toBe(false);
+  });
+
+  describe("T-808: specialist items behind a per-group More disclosure", () => {
+    const owner = { id: "u-owner", isAdmin: false, userType: "customer", firmRole: null };
+    const SPECIALIST = [
+      "/purchase-orders",
+      "/expense-claims",
+      "/fixed-assets",
+      "/budgets",
+      "/cost-centers",
+      "/exchange-rates",
+      "/month-end",
+      "/vat-bad-debt-relief",
+      "/tax-return-archive",
+      "/evidence-center",
+    ];
+    const moreBtn = (key: string) =>
+      container.querySelector<HTMLButtonElement>(`[data-testid="more-${key}"]`);
+    const openAccounting = async () => {
+      if (moreBtn("accounting")) return;
+      await act(async () => {
+        container.querySelector<HTMLElement>('[data-testid="group-accounting"]')!.click();
+      });
+    };
+    const hrefs = () =>
+      [...container.querySelectorAll<HTMLAnchorElement>("a[href]")].map((a) =>
+        a.getAttribute("href")
+      );
+
+    afterEach(() => window.history.pushState({}, "", "/"));
+
+    it("hides specialist items by default and shows them on expanding", async () => {
+      await renderSidebar(owner, { expandMore: false, skipGroupClicks: true });
+      await openAccounting();
+      for (const href of SPECIALIST) expect(hrefs(), href).not.toContain(href);
+      expect(hrefs()).toContain("/journal");
+      const btn = moreBtn("accounting")!;
+      expect(btn.getAttribute("aria-expanded")).toBe("false");
+      expect(btn.textContent).toContain("More");
+      await act(async () => {
+        btn.click();
+      });
+      expect(moreBtn("accounting")!.getAttribute("aria-expanded")).toBe("true");
+      expect(moreBtn("accounting")!.textContent).toContain("Fewer");
+      expect(hrefs()).toEqual(expect.arrayContaining(["/fixed-assets", "/cost-centers"]));
+    });
+
+    it("keeps every route reachable once More is expanded", async () => {
+      const { links } = await renderSidebar(owner);
+      for (const href of SPECIALIST) expect(links.has(href), href).toBe(true);
+    });
+
+    it("opens the group when the current route is one of its specialist items", async () => {
+      window.history.pushState({}, "", "/cost-centers");
+      await renderSidebar(owner, { expandMore: false, skipGroupClicks: true });
+      await openAccounting();
+      expect(moreBtn("accounting")!.getAttribute("aria-expanded")).toBe("true");
+      expect(hrefs()).toContain("/cost-centers");
+    });
+
+    it("remembers the state per user and group", async () => {
+      await renderSidebar(owner, { expandMore: false, skipGroupClicks: true });
+      await openAccounting();
+      await act(async () => {
+        moreBtn("accounting")!.click();
+      });
+      expect(localStorage.getItem("sidebar-more:u-owner:accounting")).toBe("1");
+      expect(localStorage.getItem("sidebar-more:u-owner:purchases")).toBeNull();
+      act(() => root.unmount());
+      root = createRoot(container);
+      await renderSidebar(owner, { expandMore: false, skipGroupClicks: true });
+      await openAccounting();
+      expect(moreBtn("accounting")!.getAttribute("aria-expanded")).toBe("true");
+      act(() => root.unmount());
+      root = createRoot(container);
+      // Another user on the same browser starts collapsed.
+      await renderSidebar(
+        { ...owner, id: "u-other" },
+        { expandMore: false, skipGroupClicks: true }
+      );
+      await openAccounting();
+      expect(moreBtn("accounting")!.getAttribute("aria-expanded")).toBe("false");
+    });
+
+    it("opens by default for firm users and remembers an explicit collapse", async () => {
+      const firm = { id: "u-firm", isAdmin: false, userType: "customer", firmRole: "firm_admin" };
+      await renderSidebar(firm, { expandMore: false, skipGroupClicks: true });
+      await openAccounting();
+      expect(moreBtn("accounting")!.getAttribute("aria-expanded")).toBe("true");
+      expect(hrefs()).toContain("/fixed-assets");
+      await act(async () => {
+        moreBtn("accounting")!.click();
+      });
+      expect(localStorage.getItem("sidebar-more:u-firm:accounting")).toBe("0");
+      act(() => root.unmount());
+      root = createRoot(container);
+      await renderSidebar(firm, { expandMore: false, skipGroupClicks: true });
+      await openAccounting();
+      expect(moreBtn("accounting")!.getAttribute("aria-expanded")).toBe("false");
+    });
   });
 
   it("Reports stays one direct /reports item with no children", async () => {

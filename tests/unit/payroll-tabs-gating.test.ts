@@ -122,10 +122,12 @@ const FIXTURES: Record<string, unknown> = {
       period_month: 10,
       period_year: 2026,
       status: "approved",
+      wps_status: "not_submitted",
       total_net: "5000",
       employee_count: 1,
     },
   ],
+  [`/api/payroll-runs/${RUN}/items`]: [],
   [`/api/payroll-runs/${RUN}/payslips`]: [
     {
       id: ITEM,
@@ -301,16 +303,18 @@ describe("T-342 payroll tab gating", () => {
   it(
     "approver: Payslip email and self-service link are disabled; accountant keeps them",
     async () => {
-      await mount("approver", "PayslipsTab");
-      await pickOption(document.querySelector('[role="combobox"]'), /2026/);
+      await mount("approver", "RunsTab");
+      await click(byLabel("View")[0] ?? null);
+      await flush(5);
       expectDenied(buttonByText(/^Email payslips$/), en["common.noPermission"]);
       expectDenied(byLabel("Self-service link")[0], en["common.noPermission"]);
       // The PDF download is a GET (reports-level read) and is not gated.
       expectAllowed(byLabel("Download payslip")[0] ?? null);
       await unmountPage();
 
-      await mount("accountant", "PayslipsTab");
-      await pickOption(document.querySelector('[role="combobox"]'), /2026/);
+      await mount("accountant", "RunsTab");
+      await click(byLabel("View")[0] ?? null);
+      await flush(5);
       expectAllowed(buttonByText(/^Email payslips$/));
       expectAllowed(byLabel("Self-service link")[0]);
     },
