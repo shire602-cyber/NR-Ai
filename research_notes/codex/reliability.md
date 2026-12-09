@@ -1,0 +1,24 @@
+# E-invoicing reliability verification
+
+Round 6 · 5 December 2026 · integration commit `9611b0fb757978707631085b8a31e6b250439fb1`
+
+## Submission capacity
+
+One minute-scheduled worker selects up to 50 due documents globally and handles them serially. Initial sends and retries use the same due-row selection. The scheduler skips ticks while its prior run is still active. A 10,000-document day averages 6.94 per minute. Concentrating the same volume into two hours needs 83.33 per minute before retries. [Schedule](https://github.com/shire602-cyber/NR-Ai/blob/9611b0fb757978707631085b8a31e6b250439fb1/server/routes/einvoice.routes.ts#L374-L383), [due-row selection](https://github.com/shire602-cyber/NR-Ai/blob/9611b0fb757978707631085b8a31e6b250439fb1/server/services/einvoice/store.ts#L513-L529), [serial dispatch](https://github.com/shire602-cyber/NR-Ai/blob/9611b0fb757978707631085b8a31e6b250439fb1/server/services/einvoice/workflow.ts#L1611-L1643), [overlap guard](https://github.com/shire602-cyber/NR-Ai/blob/9611b0fb757978707631085b8a31e6b250439fb1/server/platform/job-registry.ts#L97-L112).
+
+| Elapsed work per attempt | Modelled attempts per minute | Approximate scheduled slots to drain 10,000 |
+| --- | ---: | ---: |
+| 1 s | 50 | 3 h 20 min |
+| 2 s | 25 | 6 h 40 min |
+| 5 s | 10 | 16 h 40 min |
+| 20 s | 2.94 | 56 h 40 min |
+
+The model assumes full pages, one worker, a continuously nonempty queue, fixed elapsed work per attempt and no retries, other tenants or provider quotas. Each page uses `ceil(50 × seconds / 60)` minute slots. A-Cube's default HTTP request timeout is 20 seconds. One document can require multiple requests. Provider capacity and multi-replica throughput remain unmeasured. Track the backlog-age, fairness and duplicate-handoff checks in [#822](https://github.com/shire602-cyber/NR-Ai/issues/822). [A-Cube timeout defaults](https://github.com/shire602-cyber/NR-Ai/blob/9611b0fb757978707631085b8a31e6b250439fb1/server/services/einvoice/providers/acube.ts#L82-L98).
+
+## Defensive checks and local results
+
+- Submission state uses durable e-invoice rows and snapshots. Reviewed claim expiry, retry and lookup recovery, provider event persistence, audit entries, request timeouts, and the Dubai business-date helper. [Queue and snapshot](https://github.com/shire602-cyber/NR-Ai/blob/9611b0fb757978707631085b8a31e6b250439fb1/server/services/einvoice/workflow.ts#L495-L560), [claim lease](https://github.com/shire602-cyber/NR-Ai/blob/9611b0fb757978707631085b8a31e6b250439fb1/server/services/einvoice/store.ts#L503), [retry schedule](https://github.com/shire602-cyber/NR-Ai/blob/9611b0fb757978707631085b8a31e6b250439fb1/server/services/einvoice-status.ts#L89-L102), [Dubai scope date](https://github.com/shire602-cyber/NR-Ai/blob/9611b0fb757978707631085b8a31e6b250439fb1/server/services/einvoice/scope.ts#L69-L72).
+- Reviewed route ownership and central role policy, strict request validation on applicable mutations, and current defensive coverage for another tenant's document and provider-event isolation. Checked inspected warning paths for payload exposure. The queue warnings inspected recorded an internal invoice ID and an error type or status. Provider audit records can contain provider references. [Route module](https://github.com/shire602-cyber/NR-Ai/blob/9611b0fb757978707631085b8a31e6b250439fb1/server/routes/einvoice.routes.ts), [role policy](https://github.com/shire602-cyber/NR-Ai/blob/9611b0fb757978707631085b8a31e6b250439fb1/server/middleware/companyRolePolicy.ts), [permissions regression](https://github.com/shire602-cyber/NR-Ai/blob/9611b0fb757978707631085b8a31e6b250439fb1/tests/db/einvoice-permissions.test.ts), [event-scope regression](https://github.com/shire602-cyber/NR-Ai/blob/9611b0fb757978707631085b8a31e6b250439fb1/tests/db/einvoice-event-scope.test.ts).
+- Unit selection `npm test -- --maxWorkers=3 einvoice a2-acube pint-ae` ran 505 tests in 39 files. The first run passed 503 and timed out on two filesystem scans at the default 5 seconds. Both files passed all 10 tests on a focused serial rerun with `--testTimeout=60000`.
+- Database selection `npm run test:db -- --maxWorkers=3 einvoice a2-acube` passed **335 tests in 28 files** against a disposable PostgreSQL 17 instance. The Windows harness used a temporary preload shim to launch its migration subprocess through Node. Application and test code used the pinned integration revision.
+- Provider behaviour was covered through fixtures and local mocks. Real ASP delivery and receipt still require sandbox evidence. The documented pilot exclusion can suppress transmission jobs when enabled. [Pilot job mapping](https://github.com/shire602-cyber/NR-Ai/blob/9611b0fb757978707631085b8a31e6b250439fb1/server/config/pilot-exclusions.ts#L39-L41), [deploy runbook](https://github.com/shire602-cyber/NR-Ai/blob/9611b0fb757978707631085b8a31e6b250439fb1/docs/release/DEPLOY-RUNBOOK.md#L460).
