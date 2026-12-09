@@ -366,6 +366,41 @@ describe("T-2008 month-end step 11 stale FX revaluation", () => {
     expect(item.ties.find((x: any) => x.key === "receivables").fxRevaluationStale).toBe(false);
   });
 
+  it("T-2018: stale with the next month hard-locked shows the next-period-locked note, not the undo note", async () => {
+    const t = await tenant("StaleNextLocked");
+    await staleOctober(t);
+    // November alone is hard-locked ("month" scope), so October stays open but the revaluation's
+    // reversal date (1 Nov) cannot be written or undone.
+    const locked = await t.as.post(`/api/companies/${t.company.id}/month-end/lock-period`, {
+      periodEnd: "2026-11-30",
+      lockType: "hard",
+      lockScope: "month",
+      overrideChecklist: true,
+      reason: "Closing November with a known revaluation difference",
+    });
+    expect(locked.status, locked.text).toBe(200);
+    const entriesBefore = await journalCount(t);
+    const item = await step11(t);
+    expect(item.status).toBe("incomplete");
+    expect(item.notes).toEqual([
+      {
+        text: "FX revaluation is out of date, but the next period is locked: unlock it before undoing and re-running the revaluation",
+        copy: { key: "monthEnd.controls.fxStaleNextLocked", params: {} },
+      },
+    ]);
+    // The true difference is still reported.
+    const ar = item.ties.find((x: any) => x.key === "receivables");
+    expect(ar.fxRevaluationStale).toBe(true);
+    expect(ar.fxRevaluationNextPeriodLocked).toBe(true);
+    // The undo really is refused, which is why the note differs.
+    const undo = await t.as.post(
+      `/api/companies/${t.company.id}/fx-revaluations/${lastRevaluationId}/undo`,
+      {}
+    );
+    expect(undo.status).toBeGreaterThanOrEqual(400);
+    expect(await journalCount(t)).toBe(entriesBefore);
+  });
+
   it("undoing a stale revaluation clears the flag, step 10 asks for a re-run, and the re-run passes", async () => {
     const t = await tenant("UndoRerun");
     const cid = t.company.id;

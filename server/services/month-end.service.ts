@@ -525,10 +525,18 @@ export async function getCloseChecklist(
   // T-2008: a revaluation made stale by a back-dated payment or void keeps the step open.
   const fxStale = ties.some((t) => t.fxRevaluationStale);
   if (fxStale) {
-    notes.push({
-      text: "FX revaluation is out of date: undo it and run it again",
-      copy: { key: "monthEnd.controls.fxStale", params: {} },
-    });
+    // T-2018: undo and re-run also need the reversal date (next day) unlocked.
+    if (ties.some((t) => t.fxRevaluationNextPeriodLocked)) {
+      notes.push({
+        text: "FX revaluation is out of date, but the next period is locked: unlock it before undoing and re-running the revaluation",
+        copy: { key: "monthEnd.controls.fxStaleNextLocked", params: {} },
+      });
+    } else {
+      notes.push({
+        text: "FX revaluation is out of date: undo it and run it again",
+        copy: { key: "monthEnd.controls.fxStale", params: {} },
+      });
+    }
   }
   if (driftNotes.length) {
     const shown = driftNotes.slice(0, 10).join(", ");

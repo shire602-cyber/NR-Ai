@@ -1112,6 +1112,10 @@ export const MONTH_END_TEMPLATES: readonly CopyTemplate[] = [
   T("monthEnd.controls.differences", "{n} control account(s) differ from their sub-ledger: {list}"),
   T("monthEnd.controls.fxStale", "FX revaluation is out of date: undo it and run it again"),
   T(
+    "monthEnd.controls.fxStaleNextLocked",
+    "FX revaluation is out of date, but the next period is locked: unlock it before undoing and re-running the revaluation"
+  ),
+  T(
     "monthEnd.controls.vatDriftMore",
     "VAT engine vs GL differ on debit note(s): {list} and {n} more"
   ),
