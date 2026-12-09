@@ -274,13 +274,12 @@ describe.each(["en", "ar"] as const)("App screen load errors (%s)", (locale) => 
     expect(retryButton()).toBeDefined();
   });
 
-  it("budget vs actual: successful empty load still shows the empty line", async () => {
+  it("budget vs actual: successful empty load shows no widget", async () => {
     const { BudgetVsActualWidget } =
       await import("../../client/src/pages/dashboard/PlanningWidgets");
     await mount(BudgetVsActualWidget as never, budget, locale, () => ok([]));
     expect(tid("budget-load-error")).toBeNull();
-    expect(tid("dashboard-budget-vs-actual")).not.toBeNull();
-    expect(tid("dashboard-budget-vs-actual")!.querySelector("table")).toBeNull();
+    expect(tid("dashboard-budget-vs-actual")).toBeNull();
   });
 
   it("reminder schedule: failed loads show errors, not default settings", async () => {
