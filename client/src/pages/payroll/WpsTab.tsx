@@ -6,10 +6,8 @@ import { FileDrop } from "@/components/ui/file-drop";
 import { EmptyState } from "@/components/ui/empty-state";
 import { formatDate } from "@/lib/format-date";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { Link } from "wouter";
 import { LoadErrorState } from "@/components/ui/load-error-state";
 import { FileSearch, Save, ShieldAlert } from "lucide-react";
-import { Alert } from "@/components/ui/alert";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import {
@@ -54,7 +52,7 @@ const WPS_FIELDS: Array<[keyof WpsSettings, string]> = [
   ["wpsAgentId", "hr.wps.agentId"],
 ];
 
-/** Company WPS / MOL settings. Also rendered in Company Settings. */
+/** Company WPS / MOL settings. */
 export function WpsSettingsCard({ companyId }: { companyId: string }) {
   const { tx } = useHr();
   const { toast } = useToast();
@@ -258,9 +256,6 @@ export function WpsTab({ companyId }: { companyId: string }) {
   const { toast } = useToast();
   const runsKey = [`/api/companies/${companyId}/payroll-runs`];
   const { data: runs = [] } = useQuery<PayrollRun[]>({ queryKey: runsKey });
-  const { data: wpsSettings } = useQuery<WpsSettings>({
-    queryKey: [`/api/companies/${companyId}/payroll/wps-settings`],
-  });
   const {
     data: expiries = [],
     isPending: expiriesPending,
@@ -279,10 +274,6 @@ export function WpsTab({ companyId }: { companyId: string }) {
   const [status, setStatus] = useState("submitted");
   const [notes, setNotes] = useState("");
   const withSif = runs.filter((r) => r.sif_file_content);
-  const establishmentId = wpsSettings?.mohreEstablishmentId?.trim() || "";
-  const routingCode = wpsSettings?.wpsEmployerRoutingCode?.trim() || "";
-  const wpsSettingsComplete = Boolean(establishmentId && routingCode);
-  const wpsSettingsMissing = wpsSettings !== undefined && !wpsSettingsComplete;
   const fail = (err: unknown) =>
     toast({ title: errorHeading(err), description: errorMessage(err), variant: "destructive" });
 
@@ -308,24 +299,7 @@ export function WpsTab({ companyId }: { companyId: string }) {
 
   return (
     <div className="max-w-narrow space-y-6">
-      <Alert
-        tone={wpsSettingsMissing ? "warning" : "neutral"}
-        data-testid="wps-settings-status"
-        role="note"
-        action={
-          <Button asChild size="sm" variant="outline">
-            <Link href="/settings/company" data-testid="wps-company-settings-link">
-              {tx("hr.wps.companySettingsLink")}
-            </Link>
-          </Button>
-        }
-      >
-        {wpsSettingsMissing
-          ? tx("hr.wps.settingsMissing")
-          : wpsSettingsComplete
-            ? tx("hr.wps.settingsConfigured", { establishmentId, routingCode })
-            : tx("hr.wps.settingsManagedInCompany")}
-      </Alert>
+      <WpsSettingsCard companyId={companyId} />
 
       <Card>
         <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
