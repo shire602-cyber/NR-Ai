@@ -449,8 +449,10 @@ export async function resolvePaymentNeedingReview(
       .returning({ eventId: paymentGatewayEvents.eventId });
     if (!done.length) throw new DomainError("PAYMENT_EVENT_NOT_FOUND", 404);
     // T-2005: the receipt was already reversed through invoices.reversePayment, so the link is
-    // left 'processing'. Close it (only from 'processing') so it is not stale and a new checkout
-    // is not silently refused. No settlement or ledger writes here.
+    // left 'processing'. Close it (only from 'processing') so it is not stale, so replace
+    // restore (backup.service.ts) is no longer blocked by an in-flight link, and so the link
+    // is claimable again ('cancelled' is claimable). It never blocked new checkouts:
+    // checkoutForInvoice creates a fresh link. No settlement or ledger writes here.
     const closed = await tx
       .update(paymentLinks)
       .set({ status: "cancelled", updatedAt: new Date() })
@@ -468,7 +470,7 @@ export async function resolvePaymentNeedingReview(
       action: "payment_link.review_resolved",
       entityType: "invoice",
       entityId: row.invoiceId,
-      description: `Gateway payment ${eventId} marked reviewed${note ? `: ${note}` : ""}${closed.length ? "; payment link cancelled" : ""}`,
+      description: `${closed.length ? "Payment link cancelled. " : ""}Gateway payment ${eventId} marked reviewed${note ? `: ${note}` : ""}`,
     });
   });
 }
@@ -940,7 +942,10 @@ async function applyPaidEvent(
       "Gateway payment was already recorded and reversed; link left for review"
     );
     // payment_links.status has no review value (no migration here): the link stays
-    // 'processing', which blocks a new paid event, and the event outcome says needs_review.
+    // 'processing' (a new paid event cannot claim it) and the event outcome says needs_review.
+    // Once staff resolve the event the link is cancelled (T-2005), which is claimable: a later
+    // paid event with the same reference (for example Stripe async_payment_succeeded) re-claims
+    // it and lands in needs_review again, with no double post.
     // Outside the try above: a notify failure must never reach the catch that resets the link.
     await notifyPaymentNeedsReview(link, adapter, reference);
     // The event's own record of what the gateway reported, shown in the review list (T-782).
