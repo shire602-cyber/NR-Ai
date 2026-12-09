@@ -511,7 +511,7 @@ export function reverseChargeImbalanceWarning(totals: Vat201Totals): string | nu
 export const IMPORT_RECOVERY_MIRROR_OFF_CODE = "IMPORT_RECOVERY_MIRROR_OFF";
 export function importRecoveryMirrorWarning(
   rows: Array<
-    Pick<VatWorkpaperRow, "rowCategory" | "status"> & {
+    Pick<VatWorkpaperRow, "rowCategory" | "status" | "emirate" | "vat201Box"> & {
       sourceMethod?: string | null;
       sourceDocumentId?: string | null;
       vatOverrideReason?: string | null;
@@ -529,16 +529,33 @@ export function importRecoveryMirrorWarning(
     )
       pairedDocs.add(row.sourceDocumentId);
   }
-  const manualImports = approved.filter(
-    (row) =>
+  const mirrorCount = approved.filter((row) => {
+    if (
       row.rowCategory === "import" &&
-      !(
-        row.sourceMethod === "generated" &&
-        row.sourceDocumentId &&
-        pairedDocs.has(row.sourceDocumentId)
-      )
-  );
-  if (manualImports.length <= 1) return null;
+      row.sourceMethod === "generated" &&
+      row.sourceDocumentId &&
+      pairedDocs.has(row.sourceDocumentId)
+    ) {
+      return false;
+    }
+    let mappedBox: string;
+    try {
+      mappedBox = mapVatWorkpaperRowToBox({
+        rowCategory: row.rowCategory,
+        emirate: row.emirate,
+        vat201Box: row.vat201Box,
+      });
+    } catch {
+      return false;
+    }
+    if (row.rowCategory === "manual_adjustment") {
+      return mappedBox === "box6ImportsVat" || mappedBox === "box7ImportsAdjVat";
+    }
+    if (!mappedBox.endsWith("Amount")) return false;
+    const vatBox = mappedBox.replace(/Amount$/, "Vat");
+    return vatBox === "box6ImportsVat" || vatBox === "box7ImportsAdjVat";
+  }).length;
+  if (mirrorCount <= 1) return null;
   return {
     code: IMPORT_RECOVERY_MIRROR_OFF_CODE,
     message:

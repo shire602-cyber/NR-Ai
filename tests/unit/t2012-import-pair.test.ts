@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  IMPORT_RECOVERY_MIRROR_OFF_CODE,
   assertImportRecoveryWithinImportVat,
   calculateVatWorkpaperTotals,
   importRecoveryMirrorWarning,
@@ -150,5 +151,115 @@ describe("T-2012 cap", () => {
         partner({ sourceDocumentId: "svc", vatAmount: "600" }),
       ] as never)
     ).not.toThrow();
+  });
+});
+
+describe("T-2022 mirror warning", () => {
+  const recoveryRow = {
+    ...base,
+    rowCategory: "import_recovery",
+    sourceMethod: "manual",
+    taxableAmount: "2000",
+    vatAmount: "100",
+  };
+  const manualImport = {
+    ...base,
+    rowCategory: "import",
+    taxableAmount: "10000",
+    vatAmount: "500",
+  };
+  const importAdjustment = (over: Record<string, unknown> = {}) => ({
+    ...base,
+    rowCategory: "import_adjustment",
+    vatAmount: "50",
+    ...over,
+  });
+
+  it("warns when an approved import and an approved import_adjustment both feed the mirror", () => {
+    const rows = [recoveryRow, manualImport, importAdjustment()];
+
+    const warning = importRecoveryMirrorWarning(rows as never);
+
+    expect(warning).not.toBeNull();
+    expect(warning?.code).toBe(IMPORT_RECOVERY_MIRROR_OFF_CODE);
+    expect(calculateVatWorkpaperTotals(rows as never).box13RecoverableTax).toBe(100);
+  });
+
+  it("warns for an approved import plus a manual_adjustment to box6ImportsVat", () => {
+    const rows = [
+      recoveryRow,
+      manualImport,
+      {
+        ...base,
+        rowCategory: "manual_adjustment",
+        vat201Box: "box6ImportsVat",
+        adjustmentAmount: "50",
+        auditReason: "test",
+      },
+    ];
+
+    const warning = importRecoveryMirrorWarning(rows as never);
+
+    expect(warning).not.toBeNull();
+    expect(warning?.code).toBe(IMPORT_RECOVERY_MIRROR_OFF_CODE);
+  });
+
+  it("warns for an approved import plus a manual_adjustment to box7ImportsAdjVat", () => {
+    const rows = [
+      recoveryRow,
+      manualImport,
+      {
+        ...base,
+        rowCategory: "manual_adjustment",
+        vat201Box: "box7ImportsAdjVat",
+        adjustmentAmount: "50",
+        auditReason: "test",
+      },
+    ];
+
+    const warning = importRecoveryMirrorWarning(rows as never);
+
+    expect(warning).not.toBeNull();
+    expect(warning?.code).toBe(IMPORT_RECOVERY_MIRROR_OFF_CODE);
+  });
+
+  it("returns null when only one approved import feeds the mirror", () => {
+    const rows = [recoveryRow, manualImport];
+
+    const warning = importRecoveryMirrorWarning(rows as never);
+
+    expect(warning).toBeNull();
+  });
+
+  it("returns null when only one approved import_adjustment feeds the mirror", () => {
+    const rows = [recoveryRow, importAdjustment()];
+
+    const warning = importRecoveryMirrorWarning(rows as never);
+
+    expect(warning).toBeNull();
+  });
+
+  it("returns null when the second mirror contribution is still draft", () => {
+    const rows = [recoveryRow, manualImport, importAdjustment({ status: "draft" })];
+
+    const warning = importRecoveryMirrorWarning(rows as never);
+
+    expect(warning).toBeNull();
+  });
+
+  it("skips a paired pulled import so one remaining import_adjustment returns null", () => {
+    const rows = [recoveryRow, pulledImport(), partner(), importAdjustment()];
+
+    const warning = importRecoveryMirrorWarning(rows as never);
+
+    expect(warning).toBeNull();
+  });
+
+  it("returns null when no approved recovery row is present", () => {
+    const rows = [manualImport, importAdjustment()];
+
+    const warning = importRecoveryMirrorWarning(rows as never);
+
+    expect(warning).toBeNull();
   });
 });

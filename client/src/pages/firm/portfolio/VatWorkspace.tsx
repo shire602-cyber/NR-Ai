@@ -28,6 +28,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import {
   Dialog,
   DialogContent,
@@ -97,6 +98,8 @@ import { translateNow, formatMessage } from "@/lib/i18n";
 import { useConfirm } from "@/components/ConfirmDialog";
 import { vatWorkpaperTiles } from "@/lib/vat-workpaper-tiles";
 import { failedDownloadMessage } from "@/lib/validation-messages";
+
+type VatWorkpaperWarning = { code: string; message: string };
 
 const VX_AR: Record<string, string> = {
   "VAT workpaper ready": "ورقة عمل الضريبة جاهزة",
@@ -401,7 +404,7 @@ export function VatWorkspaceDialog({
     ? resolveSelectedId(pickedWorkpaperId, workpapers)
     : pickedWorkpaperId;
 
-  const detailQuery = useQuery<VatWorkpaperDetail>({
+  const detailQuery = useQuery<VatWorkpaperDetail & { warnings?: VatWorkpaperWarning[] }>({
     queryKey: ["/api/firm/vat-workpapers/detail", selectedWorkpaperId],
     queryFn: () => apiRequest("GET", `/api/firm/vat-workpapers/${selectedWorkpaperId}`),
     enabled: open && !!selectedWorkpaperId,
@@ -757,6 +760,7 @@ export function VatWorkspaceDialog({
   });
 
   const detail = detailQuery.data;
+  const warnings = detail?.warnings ?? [];
   // T-760: a view-only client link keeps the workpaper readable; every write is refused by the server.
   // T-779: each control follows the firm role capped at the link level (as the server does).
   const { membership: firmMembership } = useFirmPermissions();
@@ -1065,6 +1069,18 @@ export function VatWorkspaceDialog({
           {selectedSummary || detail ? (
             <>
               <VatWorkpaperReadOnlyNote accessLevel={detail?.accessLevel} />
+              {warnings.length > 0 && (
+                <Alert tone="warning" data-testid="vat-workpaper-warnings">
+                  <AlertDescription>
+                    {warnings.map((w, index) => {
+                      const key = `serverErrors.${w.code}`;
+                      const copy = translateNow(key);
+                      const text = copy === key ? w.message : copy;
+                      return <p key={`${index}-${w.code}`}>{text}</p>;
+                    })}
+                  </AlertDescription>
+                </Alert>
+              )}
               <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-2">
                 <div className="rounded-md border bg-muted/20 p-3">
                   <p className="text-xs text-muted-foreground">
