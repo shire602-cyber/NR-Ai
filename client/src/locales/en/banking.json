@@ -57,6 +57,7 @@
   "banking.imports.none": "No imports yet",
   "banking.imports.loadError": "Import history could not be loaded",
   "banking.line.actions": "Other ways to reconcile",
+  "banking.line.moreOptions": "More options",
   "banking.line.createEntry": "Create entry",
   "banking.line.split": "Split across invoices / bills",
   "banking.line.transfer": "Transfer between accounts",

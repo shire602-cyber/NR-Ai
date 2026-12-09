@@ -12,6 +12,7 @@ import {
   onlineManager,
 } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
+import { Disclosure } from "@/components/ui/disclosure";
 import { Input } from "@/components/ui/input";
 import { FileDrop } from "@/components/ui/file-drop";
 import { Label } from "@/components/ui/label";
@@ -2624,9 +2625,11 @@ function BankLineActions({
     m.mutate();
   };
 
-  const modes: Array<[LineMode, string]> = [
+  const primaryModes: Array<[LineMode, string]> = [
     ["entry", "banking.line.createEntry"],
     ["document", "banking.line.matchDocument"],
+  ];
+  const moreModes: Array<[LineMode, string]> = [
     ...(inflow ? ([["split", "banking.line.split"]] as Array<[LineMode, string]>) : []),
     ["transfer", "banking.line.transfer"],
     ["exclude", "banking.line.exclude"],
@@ -2634,9 +2637,8 @@ function BankLineActions({
 
   return (
     <div className="mt-4 rounded-lg border p-4 space-y-3" data-testid="bank-line-actions">
-      <p className="text-xs font-semibold text-muted-foreground">{tr("banking.line.actions")}</p>
       <div className="flex flex-wrap gap-2">
-        {modes.map(([m, key]) => (
+        {primaryModes.map(([m, key]) => (
           <Button
             key={m}
             size="sm"
@@ -2731,189 +2733,210 @@ function BankLineActions({
         />
       )}
 
-      {mode === "split" && (
-        <div className="space-y-2">
-          {excludedForeign > 0 && (
-            <p className="text-xs text-muted-foreground" data-testid="split-foreign-excluded">
-              {formatMessage(tr("banking.match.splitExcluded"), { count: excludedForeign })}
-            </p>
-          )}
-          {allocations.map((a, i) => (
-            <div key={i} className="grid grid-cols-3 gap-2">
-              <Select
-                value={a.id}
-                onValueChange={(v) =>
-                  setAllocations(allocations.map((x, j) => (j === i ? { ...x, id: v } : x)))
-                }
+      <Disclosure
+        title={tr("banking.line.actions")}
+        defaultOpen={false}
+        contentClassName="space-y-3"
+      >
+        <Disclosure title={tr("banking.line.moreOptions")} defaultOpen={false}>
+          <div className="flex flex-wrap gap-2">
+            {moreModes.map(([m, key]) => (
+              <Button
+                key={m}
+                size="sm"
+                variant={mode === m ? "default" : "outline"}
+                onClick={() => setMode(m)}
               >
-                <SelectTrigger className="col-span-2">
-                  <SelectValue placeholder={tr("banking.line.document")} />
+                {tr(key)}
+              </Button>
+            ))}
+          </div>
+        </Disclosure>
+
+        {mode === "split" && (
+          <div className="space-y-2">
+            {excludedForeign > 0 && (
+              <p className="text-xs text-muted-foreground" data-testid="split-foreign-excluded">
+                {formatMessage(tr("banking.match.splitExcluded"), { count: excludedForeign })}
+              </p>
+            )}
+            {allocations.map((a, i) => (
+              <div key={i} className="grid grid-cols-3 gap-2">
+                <Select
+                  value={a.id}
+                  onValueChange={(v) =>
+                    setAllocations(allocations.map((x, j) => (j === i ? { ...x, id: v } : x)))
+                  }
+                >
+                  <SelectTrigger className="col-span-2">
+                    <SelectValue placeholder={tr("banking.line.document")} />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {openInvoices.map((inv) => (
+                      <SelectItem key={inv.id} value={inv.id}>
+                        {inv.number} {inv.customerName}{" "}
+                        {inv.total != null ? formatCurrency(inv.total) : ""}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <Input
+                  inputMode="decimal"
+                  value={a.amount}
+                  aria-label={tr("banking.common.amount")}
+                  onChange={(e) =>
+                    setAllocations(
+                      allocations.map((x, j) => (j === i ? { ...x, amount: e.target.value } : x))
+                    )
+                  }
+                />
+              </div>
+            ))}
+            <div className="flex items-center justify-between text-sm">
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => setAllocations([...allocations, { id: "", amount: "" }])}
+              >
+                {tr("banking.line.addAllocation")}
+              </Button>
+              <span>
+                {tr("banking.line.allocated")}: {(allocatedFils / 100).toFixed(2)} ·{" "}
+                {tr("banking.line.remaining")}: {((bankFils - allocatedFils) / 100).toFixed(2)}
+              </span>
+            </div>
+            <div className="flex justify-end">
+              <Button
+                size="sm"
+                onClick={() => submit(splitMutation)}
+                disabled={allocatedFils !== bankFils || splitMutation.isPending}
+              >
+                {tr("banking.line.applySplit")}
+              </Button>
+            </div>
+          </div>
+        )}
+
+        {mode === "transfer" && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <Label>{tr("banking.line.otherAccount")}</Label>
+              <Select value={otherAccount} onValueChange={setOtherAccount}>
+                <SelectTrigger>
+                  <SelectValue placeholder={tr("banking.line.otherAccount")} />
                 </SelectTrigger>
                 <SelectContent>
-                  {openInvoices.map((inv) => (
-                    <SelectItem key={inv.id} value={inv.id}>
-                      {inv.number} {inv.customerName}{" "}
-                      {inv.total != null ? formatCurrency(inv.total) : ""}
+                  {bankAccounts
+                    .filter((b) => b.id !== transaction.bankStatementAccountId)
+                    .map((b) => (
+                      <SelectItem key={b.id} value={b.id}>
+                        {b.nameEn}
+                      </SelectItem>
+                    ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div>
+              <Label>{tr("banking.line.counterpart")}</Label>
+              <Select value={counterpart} onValueChange={setCounterpart}>
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="none">{tr("banking.line.noCounterpart")}</SelectItem>
+                  {counterparts.map((c) => (
+                    <SelectItem key={c.id} value={c.id}>
+                      {c.transactionDate.slice(0, 10)} {c.description}
                     </SelectItem>
                   ))}
                 </SelectContent>
               </Select>
-              <Input
-                inputMode="decimal"
-                value={a.amount}
-                aria-label={tr("banking.common.amount")}
-                onChange={(e) =>
-                  setAllocations(
-                    allocations.map((x, j) => (j === i ? { ...x, amount: e.target.value } : x))
-                  )
-                }
-              />
+              {cpWindow && (
+                <p
+                  className="mt-1 text-caption text-muted-foreground"
+                  data-testid="counterparts-range"
+                >
+                  {formatMessage(t["banking.line.counterpartRange"], {
+                    from: cpWindow.from,
+                    to: cpWindow.to,
+                  })}{" "}
+                  <button
+                    type="button"
+                    className="underline"
+                    data-testid="counterparts-all-dates"
+                    onClick={() => setAllDates(true)}
+                  >
+                    {t["banking.line.counterpartAllDates"]}
+                  </button>
+                </p>
+              )}
+              {counterpartPage && counterpartPage.total > counterpartPage.rows.length && (
+                <p
+                  className="mt-1 text-caption text-muted-foreground"
+                  data-testid="counterparts-truncated"
+                >
+                  {formatMessage(t["screens.showingRange"], {
+                    from: 1,
+                    to: counterpartPage.rows.length,
+                    total: counterpartPage.total,
+                  })}{" "}
+                  <button
+                    type="button"
+                    className="underline"
+                    data-testid="counterparts-load-more"
+                    disabled={cpFetching}
+                    onClick={() => setCpPaging({ sig: cpSig, pages: cpPages + 1 })}
+                  >
+                    {t["banking.line.counterpartLoadMore"]}
+                  </button>
+                </p>
+              )}
             </div>
-          ))}
-          <div className="flex items-center justify-between text-sm">
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => setAllocations([...allocations, { id: "", amount: "" }])}
-            >
-              {tr("banking.line.addAllocation")}
-            </Button>
-            <span>
-              {tr("banking.line.allocated")}: {(allocatedFils / 100).toFixed(2)} ·{" "}
-              {tr("banking.line.remaining")}: {((bankFils - allocatedFils) / 100).toFixed(2)}
-            </span>
-          </div>
-          <div className="flex justify-end">
-            <Button
-              size="sm"
-              onClick={() => submit(splitMutation)}
-              disabled={allocatedFils !== bankFils || splitMutation.isPending}
-            >
-              {tr("banking.line.applySplit")}
-            </Button>
-          </div>
-        </div>
-      )}
-
-      {mode === "transfer" && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div>
-            <Label>{tr("banking.line.otherAccount")}</Label>
-            <Select value={otherAccount} onValueChange={setOtherAccount}>
-              <SelectTrigger>
-                <SelectValue placeholder={tr("banking.line.otherAccount")} />
-              </SelectTrigger>
-              <SelectContent>
-                {bankAccounts
-                  .filter((b) => b.id !== transaction.bankStatementAccountId)
-                  .map((b) => (
-                    <SelectItem key={b.id} value={b.id}>
-                      {b.nameEn}
-                    </SelectItem>
-                  ))}
-              </SelectContent>
-            </Select>
-          </div>
-          <div>
-            <Label>{tr("banking.line.counterpart")}</Label>
-            <Select value={counterpart} onValueChange={setCounterpart}>
-              <SelectTrigger>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="none">{tr("banking.line.noCounterpart")}</SelectItem>
-                {counterparts.map((c) => (
-                  <SelectItem key={c.id} value={c.id}>
-                    {c.transactionDate.slice(0, 10)} {c.description}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            {cpWindow && (
-              <p
-                className="mt-1 text-caption text-muted-foreground"
-                data-testid="counterparts-range"
-              >
-                {formatMessage(t["banking.line.counterpartRange"], {
-                  from: cpWindow.from,
-                  to: cpWindow.to,
-                })}{" "}
-                <button
-                  type="button"
-                  className="underline"
-                  data-testid="counterparts-all-dates"
-                  onClick={() => setAllDates(true)}
-                >
-                  {t["banking.line.counterpartAllDates"]}
-                </button>
-              </p>
+            {needsOtherAmount && (
+              <TransferOtherAmount
+                currency={otherCurrency}
+                value={otherAmount}
+                onChange={setOtherAmount}
+              />
             )}
-            {counterpartPage && counterpartPage.total > counterpartPage.rows.length && (
-              <p
-                className="mt-1 text-caption text-muted-foreground"
-                data-testid="counterparts-truncated"
+            <div className="sm:col-span-2 flex justify-end">
+              <Button
+                size="sm"
+                data-testid="button-apply-transfer"
+                onClick={() => {
+                  // The picked counterpart can become busy or reconciled after it was chosen.
+                  if (counterpart !== "none" && !canUseCounterpart(counterpart)) return;
+                  submit(transferMutation);
+                }}
+                disabled={
+                  !otherAccount ||
+                  transferMutation.isPending ||
+                  (needsOtherAmount && !otherAmountValid)
+                }
               >
-                {formatMessage(t["screens.showingRange"], {
-                  from: 1,
-                  to: counterpartPage.rows.length,
-                  total: counterpartPage.total,
-                })}{" "}
-                <button
-                  type="button"
-                  className="underline"
-                  data-testid="counterparts-load-more"
-                  disabled={cpFetching}
-                  onClick={() => setCpPaging({ sig: cpSig, pages: cpPages + 1 })}
-                >
-                  {t["banking.line.counterpartLoadMore"]}
-                </button>
-              </p>
-            )}
+                {tr("banking.line.applyTransfer")}
+              </Button>
+            </div>
           </div>
-          {needsOtherAmount && (
-            <TransferOtherAmount
-              currency={otherCurrency}
-              value={otherAmount}
-              onChange={setOtherAmount}
-            />
-          )}
-          <div className="sm:col-span-2 flex justify-end">
+        )}
+
+        {mode === "exclude" && (
+          <div className="flex gap-2 items-end">
+            <div className="flex-1">
+              <Label htmlFor="line-reason">{tr("banking.line.excludeReason")}</Label>
+              <Input id="line-reason" value={reason} onChange={(e) => setReason(e.target.value)} />
+            </div>
             <Button
               size="sm"
-              data-testid="button-apply-transfer"
-              onClick={() => {
-                // The picked counterpart can become busy or reconciled after it was chosen.
-                if (counterpart !== "none" && !canUseCounterpart(counterpart)) return;
-                submit(transferMutation);
-              }}
-              disabled={
-                !otherAccount ||
-                transferMutation.isPending ||
-                (needsOtherAmount && !otherAmountValid)
-              }
+              variant="destructive"
+              onClick={() => submit(excludeMutation)}
+              disabled={reason.trim().length < 3 || excludeMutation.isPending}
             >
-              {tr("banking.line.applyTransfer")}
+              {tr("banking.line.excludeApply")}
             </Button>
           </div>
-        </div>
-      )}
-
-      {mode === "exclude" && (
-        <div className="flex gap-2 items-end">
-          <div className="flex-1">
-            <Label htmlFor="line-reason">{tr("banking.line.excludeReason")}</Label>
-            <Input id="line-reason" value={reason} onChange={(e) => setReason(e.target.value)} />
-          </div>
-          <Button
-            size="sm"
-            variant="destructive"
-            onClick={() => submit(excludeMutation)}
-            disabled={reason.trim().length < 3 || excludeMutation.isPending}
-          >
-            {tr("banking.line.excludeApply")}
-          </Button>
-        </div>
-      )}
+        )}
+      </Disclosure>
     </div>
   );
 }
