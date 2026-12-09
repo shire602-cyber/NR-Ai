@@ -15,6 +15,9 @@ async function createEmployee(t: Tenant, fullName: string) {
     nationality: "IN",
     basicSalary: "10000.00",
     joinDate: "2020-03-01",
+    // A long-service employee needs an opening provision before their first payroll run.
+    openingGratuityProvision: "40000.00",
+    openingGratuityAsOf: "2025-12-31",
   });
   expect(emp.status, emp.text).toBe(201);
   return emp.body.id as string;
@@ -33,14 +36,14 @@ async function insertLeave(
 ) {
   await run(
     `INSERT INTO leave_types (id, company_id, code, name_en)
-     VALUES (gen_random_uuid(), $1, 'T1008-' || $3, 'T1008 leave')
+     VALUES (gen_random_uuid(), $1, 'T1008-' || $2::text, 'T1008 leave')
      ON CONFLICT DO NOTHING`,
-    [companyId, employeeId, status]
+    [companyId, status]
   );
   await run(
     `INSERT INTO leave_requests (company_id, employee_id, leave_type_id, start_date, end_date, days, status)
-     SELECT $1, $2, id, '2026-02-01', '2026-02-03', 3, $3 FROM leave_types
-      WHERE company_id = $1 AND code = 'T1008-' || $3 LIMIT 1`,
+     SELECT $1, $2, id, '2026-02-01', '2026-02-03', 3, $3::text FROM leave_types
+      WHERE company_id = $1 AND code = 'T1008-' || $3::text LIMIT 1`,
     [companyId, employeeId, status]
   );
 }

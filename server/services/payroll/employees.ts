@@ -393,7 +393,7 @@ const HAS_HISTORY_ERROR = () =>
  * T-1008: the history check and the delete run in one transaction under the company payroll lock
  * that calculate / approve / settle / terminate take, so a run cannot add payroll_items between
  * the check and the delete. The payroll_items / settlements / leave FKs are ON DELETE RESTRICT, so
- * a stray row would fail the delete with 23503; that is mapped to the same 409 as a backstop.
+ * a stray row would fail the delete with 23503; that (or 23001) is mapped to the same 409 as a backstop.
  */
 export async function deleteEmployee(companyId: string, employeeId: string): Promise<void> {
   try {
@@ -422,7 +422,9 @@ export async function deleteEmployee(companyId: string, employeeId: string): Pro
       );
     });
   } catch (err) {
-    const fk = findPgError(err, "23503");
+    // 23503 (foreign_key_violation) or 23001 (restrict_violation, reported for ON DELETE RESTRICT
+    // on PostgreSQL 18 / PGlite).
+    const fk = findPgError(err, "23503") ?? findPgError(err, "23001");
     if (fk?.constraint && EMPLOYEE_HISTORY_FK.test(fk.constraint)) throw HAS_HISTORY_ERROR();
     throw err;
   }
