@@ -67,12 +67,12 @@ const VALUE_OPS = {
     valueMetric: `${i} server metric`,
     count: i,
     impactAed: i * 1000,
-    topClient: i === 3 ? "Al Noor Trading LLC" : null,
+    topClient: i === 0 ? "Al Noor Trading LLC" : null,
   })),
   actions: [
     {
       id: "a1",
-      lane: "cash_recovery",
+      lane: "audit_defense",
       priority: "high",
       companyId: "x1",
       companyName: "Al Noor Trading LLC",
@@ -231,10 +231,11 @@ describe("value programmes", () => {
   it("shows one row per programme with count, value and next client, and opens its actions", async () => {
     const { default: ValueOps } = await import("../../client/src/pages/firm/ValueOps");
     await mount(ValueOps);
+    // Interim (T-965): only the Audit defense and CFO pack programmes are listed.
     const rows = container.querySelectorAll('[data-testid^="value-ops-programme-"]');
-    expect(rows.length).toBe(10);
+    expect(rows.length).toBe(2);
     const text = container.querySelector('[data-testid="value-ops-programmes"]')!.textContent!;
-    expect(text).toContain("Cash recovery");
+    expect(text).toContain("Audit defense");
     expect(text).toContain("Al Noor Trading LLC");
     // The server's English headline strings are no longer shown as tiles.
     expect(container.textContent).not.toContain("server metric");
@@ -242,13 +243,13 @@ describe("value programmes", () => {
     // Row click filters the actions to that programme.
     await act(async () => {
       container
-        .querySelector<HTMLElement>('[data-testid="value-ops-programme-cash_recovery"]')!
+        .querySelector<HTMLElement>('[data-testid="value-ops-programme-audit_defense"]')!
         .click();
     });
     await flush();
     expect(container.textContent).toContain("Recover overdue receivables");
     expect(container.textContent).not.toContain("Unblock month-end close");
-    expect(container.textContent).toContain("Programme: Cash recovery");
+    expect(container.textContent).toContain("Programme: Audit defense");
   });
 
   it("has no English app copy in Arabic (names and amounts aside)", async () => {

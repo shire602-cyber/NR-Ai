@@ -26,7 +26,6 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Progress } from "@/components/ui/progress";
 import {
   Table,
   TableBody,
@@ -197,18 +196,8 @@ interface ClientCfoPack {
   nextActions: string[];
 }
 
-const LANES: ValueLane[] = [
-  "audit_defense",
-  "bank_close",
-  "penalty_prevention",
-  "cash_recovery",
-  "nra_profitability",
-  "compliance_risk",
-  "ai_review",
-  "whatsapp_cockpit",
-  "monthly_cfo_pack",
-  "migration_concierge",
-];
+// Interim (audit firm-03): keep only the two programmes unique to this screen.
+const PROGRAMME_LANES: ValueLane[] = ["audit_defense", "monthly_cfo_pack"];
 
 const laneKey = (lane: ValueLane) => `firmOps.lane_${lane}`;
 const reviewKindKey = (kind: ReviewItemKind) => `firmOps.reviewKind_${kind}`;
@@ -248,25 +237,31 @@ function evidenceClass(status: ClientAuditPack["evidence"][number]["status"]): s
   }
 }
 
-function ScoreBar({
-  label,
-  value,
-  inverse = false,
-}: {
-  label: string;
-  value: number;
-  inverse?: boolean;
-}) {
-  const risk = inverse ? 100 - value : value;
-  const color = risk >= 75 ? "text-destructive" : risk >= 50 ? "text-warning" : "text-success";
+type HealthState = "healthy" | "attention" | "critical";
+
+const HEALTH_STATE_META: Record<
+  HealthState,
+  { variant: "success" | "warning" | "danger"; labelKey: string }
+> = {
+  healthy: { variant: "success", labelKey: "pages.healthy" },
+  attention: { variant: "warning", labelKey: "pages.needsAttention" },
+  critical: { variant: "danger", labelKey: "pages.critical" },
+};
+
+/** Client-side 3-state mapping from the existing value-ops scores (matches firm-02 thresholds). */
+function clientHealthState(scores: ValueOpsClient["scores"]): HealthState {
+  const lowest = Math.min(scores.auditDefense, scores.closeReadiness, 100 - scores.complianceRisk);
+  if (lowest >= 70) return "healthy";
+  if (lowest >= 30) return "attention";
+  return "critical";
+}
+
+function HealthStateBadge({ state }: { state: HealthState }) {
+  const { variant, labelKey } = HEALTH_STATE_META[state];
   return (
-    <div className="space-y-1">
-      <div className="flex justify-between gap-2 text-xs">
-        <span className="text-muted-foreground">{label}</span>
-        <span className={`font-medium ${color}`}>{value}</span>
-      </div>
-      <Progress value={value} className="h-2" />
-    </div>
+    <Badge variant={variant} dot>
+      <T k={labelKey} />
+    </Badge>
   );
 }
 
@@ -352,9 +347,9 @@ export default function ValueOps() {
   }
 
   // A programme row opens its open actions; the server sends one opportunity row per lane.
-  const programmes = LANES.map((id) => data.opportunities.find((o) => o.lane === id)).filter(
-    (o): o is ValueOpsOpportunity => !!o
-  );
+  const programmes = PROGRAMME_LANES.map((id) =>
+    data.opportunities.find((o) => o.lane === id)
+  ).filter((o): o is ValueOpsOpportunity => !!o);
   const visibleActions = lane ? data.actions.filter((a) => a.lane === lane) : data.actions;
   const openProgramme = (id: ValueLane) => {
     setLane(id);
@@ -652,12 +647,8 @@ export default function ValueOps() {
                       <T k="pages.client" />
                     </TableHead>
                     <TableHead>
-                      <T k="pages.audit" />
+                      <T k="pages.health" />
                     </TableHead>
-                    <TableHead>
-                      <T k="pages.close" />
-                    </TableHead>
-                    <TableHead>{t["firmOps.colRisk"]}</TableHead>
                     <TableHead data-numeric>
                       <T k="pages.overdueAr" />
                     </TableHead>
@@ -678,25 +669,8 @@ export default function ValueOps() {
                           {client.trn ?? t["firm.valueOpsNoTrn"]}
                         </div>
                       </TableCell>
-                      <TableCell className="min-w-[140px]">
-                        <ScoreBar
-                          label={t["firm.valueOpsScoreDefense"]}
-                          value={client.scores.auditDefense}
-                          inverse
-                        />
-                      </TableCell>
-                      <TableCell className="min-w-[140px]">
-                        <ScoreBar
-                          label={t["components.srv.firm.label.readiness"]}
-                          value={client.scores.closeReadiness}
-                          inverse
-                        />
-                      </TableCell>
-                      <TableCell className="min-w-[140px]">
-                        <ScoreBar
-                          label={t["pageLabels.compliance"]}
-                          value={client.scores.complianceRisk}
-                        />
+                      <TableCell>
+                        <HealthStateBadge state={clientHealthState(client.scores)} />
                       </TableCell>
                       <TableCell data-numeric>
                         <Money amount={client.money.overdueAr} currency="AED" />
@@ -730,7 +704,7 @@ export default function ValueOps() {
                   ))}
                   {data.clients.length === 0 && (
                     <TableRow>
-                      <TableCell colSpan={7} className="py-8 text-center text-muted-foreground">
+                      <TableCell colSpan={5} className="py-8 text-center text-muted-foreground">
                         <T k="pages.noManagedClients" />
                       </TableCell>
                     </TableRow>
