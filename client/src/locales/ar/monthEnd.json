@@ -1,4 +1,7 @@
 {
+  "monthEnd.rerunChecks": "إعادة تشغيل الفحوصات",
+  "monthEnd.tabMonthEnd": "إقفال الشهر",
+  "monthEnd.tabYearEnd": "إقفال السنة",
   "monthEnd.computeClose": "معاينة الإقفال",
   "monthEnd.computeCloseTitle": "معاينة الإقفال",
   "monthEnd.computeCloseBody": "يعرض أرصدة الإيرادات والمصروفات لفترة {period} وصافي النتيجة المرحّل إلى الأرباح المحتجزة. لا يُرحّل أي قيد.",
@@ -21,14 +24,9 @@
   "monthEnd.unlockTitle": "فتح قفل الفترة",
   "monthEnd.unlockBody": "يعيد فتح المعاملات المؤرخة في {date} أو قبله. يُسجَّل السبب في سجل التدقيق. السنة المقفلة صارمًا لا يعيد فتحها إلا المكتب أو المسؤول.",
   "monthEnd.unlocked": "تم فتح قفل الفترة",
-  "monthEnd.readyToClose": "جاهز للإقفال",
-  "monthEnd.notReady": "غير جاهز",
   "monthEnd.periodLabel": "الفترة:",
   "monthEnd.itemsCompleteFor": "اكتمل {done}/{total} من البنود لفترة {period}",
   "monthEnd.remainingCount": "{count} متبقٍ",
-  "monthEnd.runValidation": "تشغيل التحقق",
-  "monthEnd.runValidationHint": "شغّل الفحوصات لمعرفة ما تبقى.",
-  "monthEnd.validationError": "خطأ في التحقق",
   "monthEnd.eyebrowAccounting": "المحاسبة",
   "monthEnd.fix": "إصلاح",
   "monthEnd.checklistLoadFailed": "تعذّر تحميل قائمة المراجعة. لم يتم تأكيد أي بند لهذه الفترة.",
@@ -48,7 +46,5 @@
   "monthEnd.statusOpen": "مفتوحة",
   "monthEnd.debitAed": "مدين (درهم)",
   "monthEnd.creditAed": "دائن (درهم)",
-  "monthEnd.summaryReady": "جاهز للإقفال. اجتازت الفحوصات كلها ({total}). يمكنك معاينة الإقفال وقفل الفترة.",
-  "monthEnd.summaryNotReady": "غير جاهز للإقفال: اجتاز {done}/{total} من الفحوصات. المشكلات المعلقة:",
   "monthEnd.reasonMin3": "أدخل 3 أحرف على الأقل"
 }
