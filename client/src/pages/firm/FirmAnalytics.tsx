@@ -2,12 +2,14 @@ import { useQuery } from "@tanstack/react-query";
 import { PracticeNav } from "@/components/firm/PracticeNav";
 import { PageHeader } from "@/components/ui/page-header";
 import { SectionCard } from "@/components/ui/section-card";
-import { StatCard } from "@/components/ui/stat-card";
+import { StatCard, type StatDelta } from "@/components/ui/stat-card";
+import { LoadErrorState } from "@/components/ui/load-error-state";
 import { Money } from "@/components/ui/money";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { RankedBars, type RankedBarItem } from "@/components/ui/ranked-bars";
 import { formatMessage, useTranslation } from "@/lib/i18n";
+import { apiRequest } from "@/lib/queryClient";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -28,6 +30,37 @@ interface UtilizationData {
 interface HealthSummaryData {
   healthDistribution: { healthy: number; attention: number; critical: number };
   topIssues: { type: string; count: number; affectedClients: number }[];
+}
+
+interface ComparisonSide {
+  start: string;
+  end: string;
+  revenue: number | null;
+  revenueUnknownCount: number;
+  receipts: number;
+  invoices: number;
+}
+
+interface ComparisonResponse {
+  granularity: "month" | "quarter";
+  current: ComparisonSide;
+  previous: ComparisonSide;
+  deltas: { revenuePct: number | null; receiptsPct: number; invoicesPct: number };
+}
+
+function buildPeriodDelta(
+  pct: number | null | undefined,
+  allowed: boolean,
+  context: string
+): StatDelta | undefined {
+  if (!allowed || pct === null || pct === undefined || !Number.isFinite(pct)) {
+    return undefined;
+  }
+  const value = Object.is(pct, -0) ? 0 : pct;
+  const direction: StatDelta["direction"] = value > 0 ? "up" : value < 0 ? "down" : "flat";
+  const tone: StatDelta["tone"] = value > 0 ? "positive" : value < 0 ? "negative" : "neutral";
+  const label = `${value > 0 ? "+" : ""}${value}%`;
+  return { label, direction, tone, context };
 }
 
 const ISSUE_LABEL: Record<string, string> = {
@@ -53,6 +86,17 @@ export default function FirmAnalytics() {
   });
   const { data: health, isLoading: healthLoading } = useQuery<HealthSummaryData>({
     queryKey: ["/api/firm/analytics/client-health-summary"],
+  });
+  const comparisonQuery = useQuery<ComparisonResponse>({
+    queryKey: ["/api/firm/command-center/metrics/comparison", "month"],
+    queryFn: ({ signal }) =>
+      apiRequest(
+        "GET",
+        "/api/firm/command-center/metrics/comparison?granularity=month",
+        undefined,
+        undefined,
+        { signal }
+      ),
   });
 
   const header = (
@@ -97,6 +141,53 @@ export default function FirmAnalytics() {
         .map((r) => ({ id: r.key, label: r.label, value: r.value, display: r.value }))
     : [];
 
+  const comparison = comparisonQuery.data;
+  const periodContext = t["firmOps.analyticsPeriodContext"];
+  const noPriorHint = t["firmOps.analyticsPeriodNoPrior"];
+  const currentRevenue =
+    comparison && comparison.current.revenue !== null && Number.isFinite(comparison.current.revenue)
+      ? comparison.current.revenue
+      : null;
+  const previousRevenue =
+    comparison &&
+    comparison.previous.revenue !== null &&
+    Number.isFinite(comparison.previous.revenue)
+      ? comparison.previous.revenue
+      : null;
+  const revenueDelta = comparison
+    ? buildPeriodDelta(
+        comparison.deltas.revenuePct,
+        currentRevenue !== null && previousRevenue !== null && previousRevenue !== 0,
+        periodContext
+      )
+    : undefined;
+  const currentReceipts =
+    comparison && Number.isFinite(comparison.current.receipts) ? comparison.current.receipts : null;
+  const previousReceipts =
+    comparison && Number.isFinite(comparison.previous.receipts)
+      ? comparison.previous.receipts
+      : null;
+  const receiptsDelta = comparison
+    ? buildPeriodDelta(
+        comparison.deltas.receiptsPct,
+        currentReceipts !== null && previousReceipts !== null && previousReceipts > 0,
+        periodContext
+      )
+    : undefined;
+  const currentInvoices =
+    comparison && Number.isFinite(comparison.current.invoices) ? comparison.current.invoices : null;
+  const previousInvoices =
+    comparison && Number.isFinite(comparison.previous.invoices)
+      ? comparison.previous.invoices
+      : null;
+  const invoicesDelta = comparison
+    ? buildPeriodDelta(
+        comparison.deltas.invoicesPct,
+        currentInvoices !== null && previousInvoices !== null && previousInvoices > 0,
+        periodContext
+      )
+    : undefined;
+
   return (
     <div className="space-y-6">
       {header}
@@ -130,6 +221,45 @@ export default function FirmAnalytics() {
           value={utilization?.clientsPerStaff ?? 0}
         />
       </div>
+
+      {comparisonQuery.isPending ? (
+        <div className="grid gap-4 sm:grid-cols-3">
+          {[0, 1, 2].map((i) => (
+            <Skeleton key={i} className="h-28" />
+          ))}
+        </div>
+      ) : comparisonQuery.isError ? (
+        <LoadErrorState
+          compact
+          error={comparisonQuery.error}
+          onRetry={() => void comparisonQuery.refetch()}
+          testId="analytics-comparison-error"
+        />
+      ) : comparison ? (
+        <div className="grid gap-4 sm:grid-cols-3">
+          <StatCard
+            label={t["firmOps.analyticsPeriodRevenue"]}
+            value={<Money amount={currentRevenue} currency="AED" />}
+            delta={revenueDelta}
+            hint={revenueDelta ? undefined : noPriorHint}
+            testId="analytics-period-revenue"
+          />
+          <StatCard
+            label={t["firmOps.analyticsPeriodReceipts"]}
+            value={currentReceipts !== null ? currentReceipts : "—"}
+            delta={receiptsDelta}
+            hint={receiptsDelta ? undefined : noPriorHint}
+            testId="analytics-period-receipts"
+          />
+          <StatCard
+            label={t["firmOps.analyticsPeriodInvoices"]}
+            value={currentInvoices !== null ? currentInvoices : "—"}
+            delta={invoicesDelta}
+            hint={invoicesDelta ? undefined : noPriorHint}
+            testId="analytics-period-invoices"
+          />
+        </div>
+      ) : null}
 
       <div className="grid items-start gap-6 xl:grid-cols-3">
         <SectionCard className="xl:col-span-2" title={t["firmOps.revenueByClient"]}>

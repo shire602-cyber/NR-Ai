@@ -136,10 +136,11 @@ describe("T-909 wiring", () => {
 });
 
 describe("resolveCommandCentreTab", () => {
-  it("accepts the four tabs, falls back to clients for anything else", () => {
-    for (const tab of ["clients", "alerts", "comparison", "plan"]) {
+  it("accepts the three tabs, falls back to clients for anything else", () => {
+    for (const tab of ["clients", "alerts", "plan"]) {
       expect(resolveCommandCentreTab(tab)).toBe(tab);
     }
+    expect(resolveCommandCentreTab("comparison")).toBe("clients");
     expect(resolveCommandCentreTab("nope")).toBe("clients");
     expect(resolveCommandCentreTab("")).toBe("clients");
     expect(resolveCommandCentreTab(null)).toBe("clients");
@@ -187,8 +188,8 @@ describe("Command Centre ?tab= deep link", () => {
     );
 
   it("opens a non-default tab from ?tab= and writes tab changes back, keeping other params", async () => {
-    const loc = await mountCenter("/firm/command-center?tab=comparison&x=1");
-    expect(selected()).toEqual(["comparison"]);
+    const loc = await mountCenter("/firm/command-center?tab=alerts&x=1");
+    expect(selected()).toEqual(["alerts"]);
     const planTab = node!.querySelector('[data-testid="command-center-tab-plan"]') as HTMLElement;
     await act(async () => {
       planTab.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }));
