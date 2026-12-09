@@ -208,6 +208,24 @@ describe("server copy templates", () => {
     });
   });
 
+  it("T-756: a stored dunning reminder renders in Arabic from its stored text", () => {
+    const row = notificationCopy(
+      "notification.dunningReminder.title",
+      "notification.dunningReminder.message",
+      { level: 2, number: "INV-7", customer: "Acme LLC" }
+    );
+    const view = localizeNotification({ ...row, copy: withNotificationCopy(row).copy }, ar);
+    expect(view.title).toBe("التذكير 2 بالفاتورة INV-7");
+    expect(view.message).toContain("Acme LLC");
+    expect(view.message).toMatch(/[؀-ۿ]/);
+    expect(localizeNotification(row, en).title).toBe("Reminder 2 for invoice INV-7");
+    const noContact = {
+      title: row.title,
+      message: "Invoice INV-7 has no customer contact; the customer cannot be reminded.",
+    };
+    expect(localizeNotification(noContact, ar).message).toMatch(/[؀-ۿ]/);
+  });
+
   it("localises report delivery names and outcomes", () => {
     const n = buildReportDeliveryNotificationForPlan({
       userId: "u",

@@ -89,7 +89,13 @@ try {
       );
     }
     console.error(
-      `${audit.rows.length} receipts differ from today's rules; ${audit.unchanged} already match. Nothing was written.`
+      `${audit.rows.length} receipts differ from today's rules; ${audit.unchanged} already match; ` +
+        `skipped as the VAT 201 does not count them: ${audit.skipped.intraGroup} intra-group (TRN eliminated), ` +
+        `${audit.skipped.notReportable} not reportable, ${audit.skipped.beforeRegistration} before the VAT registration date. ` +
+        `Nothing was written.`
+    );
+    console.error(
+      "Limitation: VAT group scope is read as it is today; a filed return uses the group frozen when it was filed."
     );
   }
 } finally {

@@ -18,6 +18,7 @@ export const JOURNAL_MEMO_TEMPLATES = {
   salesInvoice: "Sales Invoice {ref} - {party}",
   debitNote: "Debit Note {ref} - {party}",
   paymentReceived: "Payment received for Invoice {ref} - {method}",
+  paymentReceivedNote: "Payment received for Invoice {ref} - {method}: {note}",
   cogs: "Cost of goods sold - Invoice {ref}",
   creditNote: "Credit note {ref} - {party}",
   creditNoteReversal: "Credit Note {ref} - reversal of Invoice {invoice}",

@@ -60,11 +60,58 @@ function mapPlatformError(err: unknown): never {
   throw err;
 }
 
-/** The stored credential is still the ciphertext a running sync started with (no reconnect since). */
-function sameCredential(integration: EcommerceIntegration) {
-  return integration.apiKey === null
-    ? isNull(ecommerceIntegrations.apiKey)
-    : eq(ecommerceIntegrations.apiKey, integration.apiKey);
+/** Same plaintext credential? A vault re-encrypt changes the ciphertext (random IV) but not the key. */
+function samePlaintext(a: string | null, b: string | null): boolean {
+  try {
+    return decryptSecret(a) === decryptSecret(b);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Write a sync's final state only while the credential is still the one this sync ran
+ * with: a reconnect with a new key mid-sync reset the row (status, lastSyncAt), and this
+ * run's outcome belongs to the old account. The guard is on the ciphertext, which a vault
+ * re-encrypt changes without changing the key, so when it matches nothing the current row
+ * is re-read and, if the decrypted key is unchanged, the write is retried against the
+ * current ciphertext (company-scoped). Never leaves 'syncing' behind on a re-encrypt.
+ */
+async function finishSync(
+  integration: EcommerceIntegration,
+  set: Partial<typeof ecommerceIntegrations.$inferInsert>
+): Promise<void> {
+  let expected = integration.apiKey;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const guard =
+      expected === null
+        ? isNull(ecommerceIntegrations.apiKey)
+        : eq(ecommerceIntegrations.apiKey, expected);
+    const updated = await db
+      .update(ecommerceIntegrations)
+      .set(set)
+      .where(
+        and(
+          eq(ecommerceIntegrations.id, integration.id),
+          eq(ecommerceIntegrations.companyId, integration.companyId),
+          guard
+        )
+      )
+      .returning({ id: ecommerceIntegrations.id });
+    if (updated.length) return;
+    const [current] = await db
+      .select({ apiKey: ecommerceIntegrations.apiKey })
+      .from(ecommerceIntegrations)
+      .where(
+        and(
+          eq(ecommerceIntegrations.id, integration.id),
+          eq(ecommerceIntegrations.companyId, integration.companyId)
+        )
+      );
+    // Row gone, or reconnected with a different key: leave the newer state alone.
+    if (!current || !samePlaintext(current.apiKey, integration.apiKey)) return;
+    expected = current.apiKey;
+  }
 }
 
 /** Verify credentials with the platform, then store an encrypted, connected integration. */
@@ -351,22 +398,21 @@ export async function syncIntegration(
     // Only while the credential is still the one this sync ran with: a reconnect
     // with a new key mid-sync reset lastSyncAt, and this run's watermark belongs
     // to the old account.
-    await db
-      .update(ecommerceIntegrations)
-      .set({ syncStatus: "success", lastSyncAt: watermark, syncError: null, updatedAt: new Date() })
-      .where(and(eq(ecommerceIntegrations.id, integration.id), sameCredential(integration)));
+    await finishSync(integration, {
+      syncStatus: "success",
+      lastSyncAt: watermark,
+      syncError: null,
+      updatedAt: new Date(),
+    });
     return { ...counts, status: "success" };
   } catch (err) {
     const auth = err instanceof PlatformAuthError;
-    await db
-      .update(ecommerceIntegrations)
-      .set({
-        syncStatus: "failed",
-        syncError: (err as Error).message?.slice(0, 500) ?? "sync failed",
-        ...(auth ? { connectionStatus: "error", isActive: false } : {}),
-        updatedAt: new Date(),
-      })
-      .where(and(eq(ecommerceIntegrations.id, integration.id), sameCredential(integration)));
+    await finishSync(integration, {
+      syncStatus: "failed",
+      syncError: (err as Error).message?.slice(0, 500) ?? "sync failed",
+      ...(auth ? { connectionStatus: "error" as const, isActive: false } : {}),
+      updatedAt: new Date(),
+    });
     log.warn(
       { integrationId: integration.id, err: (err as Error).message },
       "E-commerce sync failed"

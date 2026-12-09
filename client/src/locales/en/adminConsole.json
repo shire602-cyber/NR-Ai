@@ -267,6 +267,7 @@
   "activityLog.action.delete": "Deleted",
   "activityLog.action.void": "Voided",
   "activityLog.action.view": "Viewed",
+  "activityLog.action.verify": "Verified",
   "activityLog.action.login": "Signed in",
   "activityLog.action.logout": "Signed out",
   "activityLog.entity.user": "User",

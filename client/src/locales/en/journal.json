@@ -59,6 +59,7 @@
   "journal.memo.salesInvoice": "Sales invoice {ref} - {party}",
   "journal.memo.debitNote": "Debit note {ref} - {party}",
   "journal.memo.paymentReceived": "Payment received for Invoice {ref} - {method}",
+  "journal.memo.paymentReceivedNote": "Payment received for Invoice {ref} - {method}: {note}",
   "journal.memo.cogs": "Cost of goods sold - Invoice {ref}",
   "journal.memo.vendorBill": "Vendor bill {ref} - {party}",
   "journal.memo.billPayment": "Payment - bill {ref} - {party}",
