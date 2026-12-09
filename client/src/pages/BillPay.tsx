@@ -453,7 +453,7 @@ export default function BillPay() {
       }) as Record<string, string>
     )[method] ?? method.replace(/_/g, " ");
   const { toast } = useToast();
-  const { company, companyId } = useDefaultCompany();
+  const { companyId } = useDefaultCompany();
   const { gate } = useCompanyPermission();
 
   const search = useSearch();
@@ -1068,7 +1068,7 @@ export default function BillPay() {
   const watchReverseCharge = isBillWideReverseCharge(watchReverseChargeField, watchIsImport);
   const watchCurrency = billForm.watch("currency");
   const watchPlaceOfSupply = billForm.watch("place_of_supply");
-  const { errors: billErrors, submitCount: billSubmitCount } = billForm.formState;
+  const { errors: billErrors } = billForm.formState;
   const hasTaxError = Boolean(
     billErrors.place_of_supply ||
     billErrors.reverse_charge ||
@@ -1087,13 +1087,13 @@ export default function BillPay() {
     (watchCurrency || "AED") !== "AED" ||
     hasTaxError;
 
-  useEffect(() => {
-    if (shouldAutoOpenTax || (hasTaxError && billSubmitCount > 0)) {
-      setTaxDisclosureOpen(true);
-    }
-  }, [shouldAutoOpenTax, hasTaxError, billSubmitCount]);
+  // Derived, not effect-driven: while the bill holds import VAT, a customs number, reverse charge,
+  // a foreign currency, a capture-detected treatment or a tax-field error, the section is forced
+  // open and cannot be collapsed.
+  const taxOpen = taxDisclosureOpen || shouldAutoOpenTax;
 
-  const effectiveEmirate = watchPlaceOfSupply || company?.emirate || "";
+  // Show the emirate only when the bill carries one (the payload sends null otherwise).
+  const effectiveEmirate = watchPlaceOfSupply || "";
   const emirateKey = effectiveEmirate ? `invoices.emirate.${effectiveEmirate}` : "";
   const translatedEmirate = emirateKey ? t[emirateKey] : "";
   const emirateLabel = effectiveEmirate
@@ -1526,7 +1526,7 @@ export default function BillPay() {
             testId="bill-tax-section"
             title={t["forms.section.tax"]}
             description={
-              taxDisclosureOpen ? (
+              taxOpen ? (
                 t["forms.bill.taxDesc"]
               ) : (
                 <span data-testid="bill-tax-summary">{taxSummary}</span>
@@ -1537,23 +1537,24 @@ export default function BillPay() {
                 type="button"
                 variant="outline"
                 size="sm"
-                aria-expanded={taxDisclosureOpen}
-                aria-controls={taxDisclosureOpen ? "bill-tax-fields" : undefined}
+                aria-expanded={taxOpen}
+                aria-controls={taxOpen ? "bill-tax-fields" : undefined}
                 data-testid="button-toggle-tax"
+                disabled={shouldAutoOpenTax}
                 onClick={() => setTaxDisclosureOpen((open) => !open)}
               >
-                {taxDisclosureOpen ? t["purchases.tax.hide"] : t["purchases.tax.change"]}
+                {taxOpen ? t["purchases.tax.hide"] : t["purchases.tax.change"]}
                 <ChevronDown
                   className={cn(
                     "h-4 w-4 transition-transform duration-fast motion-reduce:transition-none",
-                    taxDisclosureOpen && "rotate-180"
+                    taxOpen && "rotate-180"
                   )}
                   aria-hidden
                 />
               </Button>
             }
           >
-            {taxDisclosureOpen && (
+            {taxOpen && (
               <FormGrid id="bill-tax-fields">
                 <FormField
                   control={billForm.control}
