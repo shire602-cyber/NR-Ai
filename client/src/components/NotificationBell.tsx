@@ -1,13 +1,13 @@
 import { useState } from "react";
-import { Bell, CheckCheck, X } from "lucide-react";
+import { Bell, Check, CheckCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { useNotifications, type AppNotification } from "@/hooks/useNotifications";
-import { useLocation } from "wouter";
+import { useNotifications } from "@/hooks/useNotifications";
+import { Link, useLocation } from "wouter";
 import { cn } from "@/lib/utils";
 import { useTranslation } from "@/lib/i18n";
 import { localizeNotification } from "@/lib/notification-display";
@@ -42,14 +42,6 @@ export function NotificationBell() {
   const hasOverdue = notifications.some(
     (n) => !n.isRead && (n.priority === "urgent" || /overdue/i.test(n.type ?? ""))
   );
-
-  function handleClick(n: AppNotification, actionUrl: string | null | undefined) {
-    if (!n.isRead) markAsRead(n.id);
-    if (actionUrl) {
-      navigate(actionUrl);
-      setOpen(false);
-    }
-  }
 
   return (
     <DropdownMenu open={open} onOpenChange={setOpen}>
@@ -117,12 +109,28 @@ export function NotificationBell() {
                 t as Record<string, string>,
                 locale === "ar" ? "ar" : "en"
               );
+              const targetUrl = view.actionUrl ?? n.actionUrl;
+              const rowBody = (
+                <>
+                  <span
+                    dir="auto"
+                    className="block truncate text-start text-small font-medium leading-snug"
+                  >
+                    {view.title}
+                  </span>
+                  <span
+                    dir="auto"
+                    className="mt-0.5 line-clamp-2 text-start text-caption text-muted-foreground"
+                  >
+                    {view.message}
+                  </span>
+                </>
+              );
               return (
                 <div
                   key={n.id}
-                  onClick={() => handleClick(n, view.actionUrl ?? n.actionUrl)}
                   className={cn(
-                    "flex items-start gap-3 px-4 py-3 cursor-pointer hover:bg-muted/60 transition-colors duration-fast border-b border-border last:border-0",
+                    "flex items-start gap-3 px-4 py-3 hover:bg-muted/60 transition-colors duration-fast border-b border-border last:border-0",
                     !n.isRead && "bg-primary/[0.03]"
                   )}
                 >
@@ -133,18 +141,28 @@ export function NotificationBell() {
                     )}
                   />
                   <div className="flex-1 min-w-0">
-                    <p
-                      dir="auto"
-                      className="truncate text-start text-small font-medium leading-snug"
-                    >
-                      {view.title}
-                    </p>
-                    <p
-                      dir="auto"
-                      className="mt-0.5 line-clamp-2 text-start text-caption text-muted-foreground"
-                    >
-                      {view.message}
-                    </p>
+                    {targetUrl ? (
+                      <Link
+                        href={targetUrl}
+                        onClick={() => {
+                          if (!n.isRead) markAsRead(n.id);
+                          setOpen(false);
+                        }}
+                        className="block w-full rounded-sm text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        {rowBody}
+                      </Link>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!n.isRead) markAsRead(n.id);
+                        }}
+                        className="block w-full rounded-sm text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        {rowBody}
+                      </button>
+                    )}
                     {view.setupEmailHref ? (
                       <button
                         type="button"
@@ -175,7 +193,7 @@ export function NotificationBell() {
                         markAsRead(n.id);
                       }}
                     >
-                      <X className="w-3 h-3" />
+                      <Check className="!size-3.5" aria-hidden="true" />
                     </Button>
                   )}
                 </div>
@@ -184,21 +202,19 @@ export function NotificationBell() {
           )}
         </div>
 
-        {notifications.length > 10 && (
-          <div className="px-2 py-2 border-t border-border">
-            <Button
-              variant="ghost"
-              size="sm"
-              className="w-full text-xs"
-              onClick={() => {
-                navigate("/notifications");
-                setOpen(false);
-              }}
-            >
-              {t["components.notificationsViewAll"]}
-            </Button>
-          </div>
-        )}
+        <div className="px-2 py-2 border-t border-border">
+          <Button
+            variant="ghost"
+            size="sm"
+            className="w-full text-xs"
+            onClick={() => {
+              navigate("/notifications");
+              setOpen(false);
+            }}
+          >
+            {t["components.notificationsViewAll"]}
+          </Button>
+        </div>
       </DropdownMenuContent>
     </DropdownMenu>
   );
