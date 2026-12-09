@@ -154,5 +154,7 @@
   "dashboard.clientDueToday": "due today",
   "dashboard.clientTasksIncomplete": "tasks incomplete",
   "dashboard.clientItemsThisWeek": "items this week",
-  "dashboard.modelRetryRequeuedFromDashboard": "{title} was requeued from Dashboard."
+  "dashboard.modelRetryRequeuedFromDashboard": "{title} was requeued from Dashboard.",
+  "dashboard.moreFinancialDetails": "More financial details",
+  "dashboard.moreFinancialDetailsHint": "Period comparison, budget against actual, cash in and out, and top overdue"
 }

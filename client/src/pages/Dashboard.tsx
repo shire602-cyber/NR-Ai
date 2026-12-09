@@ -51,8 +51,8 @@ function CustomerDashboard() {
           <GettingStarted m={m} />
           <DashboardOverview m={m} />
           <DashboardCharts m={m} />
-          <DashboardPlanning m={m} />
           <DashboardRecent m={m} />
+          <DashboardPlanning m={m} />
         </>
       )}
     </div>
