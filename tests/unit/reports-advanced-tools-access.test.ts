@@ -116,5 +116,10 @@ describe("Scheduled delivery shortcut", () => {
     const shown = render({ onShowDelivery: () => {} });
     expect(shown).toContain("button-reports-scheduled-delivery");
     expect(shown).toContain("Scheduled delivery");
+
+    expect(render({})).not.toContain("button-reports-export-pack");
+    const withPack = render({ onExportPack: () => {} });
+    expect(withPack).toContain("button-reports-export-pack");
+    expect(withPack).not.toContain("button-reports-scheduled-delivery");
   }, 120_000);
 });

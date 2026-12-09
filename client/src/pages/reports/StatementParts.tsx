@@ -378,6 +378,8 @@ export function StatementsQuickPanel({
   to,
   onShowAdvanced,
   onShowDelivery,
+  onExportPack,
+  exportPackDisabled,
 }: {
   companyId: string | null | undefined;
   baseCurrency?: string | null;
@@ -387,6 +389,9 @@ export function StatementsQuickPanel({
   onShowAdvanced?: () => void;
   /** Opens the delivery workspace; omitted for roles that cannot manage delivery. */
   onShowDelivery?: () => void;
+  /** Exports the report pack (same handler as the Setup workspace); omitted for roles that cannot. */
+  onExportPack?: () => void;
+  exportPackDisabled?: boolean;
 }) {
   const { t, locale } = useTranslation();
   if (!companyId) return null;
@@ -447,6 +452,19 @@ export function StatementsQuickPanel({
               data-testid="button-reports-scheduled-delivery"
             >
               <T k="reportCenter.scheduledDelivery" />
+            </Button>
+          ) : null}
+          {onExportPack ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={exportPackDisabled}
+              onClick={onExportPack}
+              data-testid="button-reports-export-pack"
+            >
+              <Download className="h-4 w-4" aria-hidden />
+              <T k="reportCenter.exportPack" />
             </Button>
           ) : null}
           {onShowAdvanced ? (
