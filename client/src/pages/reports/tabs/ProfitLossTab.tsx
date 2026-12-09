@@ -2,26 +2,26 @@
 // Split out of Reports.tsx (W5-A, R20-09); state comes from useReportsPage via context.
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { DollarSign, TrendingDown, TrendingUp } from "lucide-react";
-import { ProfitLossSections, StatementDownloads } from "../StatementParts";
+import { ProfitLossSections } from "../StatementParts";
 import { Skeleton } from "@/components/ui/skeleton";
 import { T } from "@/components/layout/T";
 import { Table, TableBody, TableCell, TableRow } from "@/components/ui/table";
-import { format } from "date-fns";
 import { useTranslation } from "@/lib/i18n";
 import { formatDateRange } from "@/lib/format-date";
 import { Money } from "@/components/ui/money";
 import { useReportsPageContext } from "../context";
+import { useReportBaseCurrency } from "../useReportBaseCurrency";
 import { reportQueryState } from "../model/reportQueryState";
 import { ReportBody } from "../ReportQueryNotice";
 
 export default function ProfitLossTab() {
-  const { dateRange, plFetchStatus, profitLoss, reportLoadErrors, selectedCompanyId, t } =
-    useReportsPageContext();
+  const { dateRange, plFetchStatus, profitLoss, reportLoadErrors, t } = useReportsPageContext();
   const { locale } = useTranslation();
+  const baseCurrency = useReportBaseCurrency();
   const state = reportQueryState(profitLoss, plFetchStatus, reportLoadErrors.pl?.error);
   // Totals come only from a response; every other state shows a skeleton or a dash.
   const kpi = (amount: number | undefined) =>
-    state.view === "data" ? <Money amount={amount || 0} currency={"AED"} /> : "—";
+    state.view === "data" ? <Money amount={amount || 0} currency={baseCurrency} /> : "—";
   // SWEEP: Arabic statements showed English account names and dates.
   const accountLabel = (item: { accountName?: string | null; accountNameAr?: string | null }) =>
     (locale === "ar" && item.accountNameAr) || item.accountName || t["screens.unknownAccount"];
@@ -90,21 +90,13 @@ export default function ProfitLossTab() {
       </div>
 
       <Card>
-        <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3">
-          <div className="space-y-1.5">
-            <CardTitle>{t.profitLoss}</CardTitle>
-            <CardDescription>
-              {dateRange.from && dateRange.to
-                ? formatDateRange(dateRange.from, dateRange.to, locale)
-                : t["reportCenter.allTime"]}
-            </CardDescription>
-          </div>
-          <StatementDownloads
-            companyId={selectedCompanyId}
-            kind="profit-loss"
-            from={dateRange.from ? format(dateRange.from, "yyyy-MM-dd") : undefined}
-            to={dateRange.to ? format(dateRange.to, "yyyy-MM-dd") : undefined}
-          />
+        <CardHeader>
+          <CardTitle>{t.profitLoss}</CardTitle>
+          <CardDescription>
+            {dateRange.from && dateRange.to
+              ? formatDateRange(dateRange.from, dateRange.to, locale)
+              : t["reportCenter.allTime"]}
+          </CardDescription>
         </CardHeader>
         <CardContent>
           <ReportBody
@@ -130,7 +122,7 @@ export default function ProfitLossTab() {
                           </TableCell>
                           <TableCell>{accountLabel(item)}</TableCell>
                           <TableCell data-numeric className=" font-medium">
-                            <Money amount={item.amount ?? 0} currency={"AED"} />
+                            <Money amount={item.amount ?? 0} currency={baseCurrency} />
                           </TableCell>
                         </TableRow>
                       ))}
@@ -139,7 +131,7 @@ export default function ProfitLossTab() {
                           <T k="pages.totalRevenue" />
                         </TableCell>
                         <TableCell data-numeric className=" font-semibold">
-                          <Money amount={profitLoss?.totalRevenue || 0} currency={"AED"} />
+                          <Money amount={profitLoss?.totalRevenue || 0} currency={baseCurrency} />
                         </TableCell>
                       </TableRow>
                     </TableBody>
@@ -159,7 +151,7 @@ export default function ProfitLossTab() {
                           </TableCell>
                           <TableCell>{accountLabel(item)}</TableCell>
                           <TableCell data-numeric className=" font-medium">
-                            <Money amount={item.amount ?? 0} currency={"AED"} />
+                            <Money amount={item.amount ?? 0} currency={baseCurrency} />
                           </TableCell>
                         </TableRow>
                       ))}
@@ -168,7 +160,7 @@ export default function ProfitLossTab() {
                           <T k="pages.totalExpenses" />
                         </TableCell>
                         <TableCell data-numeric className=" font-semibold">
-                          <Money amount={profitLoss?.totalExpenses || 0} currency={"AED"} />
+                          <Money amount={profitLoss?.totalExpenses || 0} currency={baseCurrency} />
                         </TableCell>
                       </TableRow>
                     </TableBody>
@@ -183,7 +175,7 @@ export default function ProfitLossTab() {
                     <span
                       className={`tabular-nums ${(profitLoss?.netProfit ?? 0) >= 0 ? "text-success " : "text-destructive "}`}
                     >
-                      <Money amount={profitLoss?.netProfit ?? 0} currency={"AED"} />
+                      <Money amount={profitLoss?.netProfit ?? 0} currency={baseCurrency} />
                     </span>
                   </div>
                 </div>

@@ -73,6 +73,7 @@ import {
   FileText,
   Send,
   Ban,
+  MoreHorizontal,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { isControlAccount } from "@shared/control-accounts";
@@ -85,9 +86,13 @@ import {
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
-  AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
-import { VirtualList } from "@/components/VirtualList";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import {
   blankGridLine,
   fromStoredLines,
@@ -162,6 +167,31 @@ export default function Journal() {
   const [reverseDate, setReverseDate] = useState("");
   const [reverseReason, setReverseReason] = useState("");
   const [controlReason, setControlReason] = useState("");
+  const [expandedRows, setExpandedRows] = useState<Set<string>>(new Set());
+  const [rowDialog, setRowDialog] = useState<{ kind: RowDialogKind; id: string } | null>(null);
+  const toggleRow = (id: string) =>
+    setExpandedRows((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  // One close path: a controlled dialog's onOpenChange does not fire on a programmatic close.
+  const resetReverseFields = () => {
+    setReverseDate("");
+    setReverseReason("");
+  };
+  const closeRowDialog = () => {
+    setRowDialog(null);
+    resetReverseFields();
+  };
+  const openRowDialog = (kind: RowDialogKind, id: string) => {
+    resetReverseFields();
+    setRowDialog({ kind, id });
+  };
+  const onRowDialogOpenChange = (open: boolean) => {
+    if (!open) closeRowDialog();
+  };
 
   const { data: accounts } = useQuery<any[]>({
     queryKey: ["/api/companies", selectedCompanyId, "accounts"],
@@ -959,332 +989,42 @@ export default function Journal() {
           testId="journal-load-error"
         />
       ) : entries && entries.length > 0 ? (
-        <VirtualList
-          items={entries as any[]}
-          estimateSize={220}
-          height={Math.min(900, Math.max(600, (entries as any[]).length * 220))}
-          getKey={(entry) => entry.id}
-          className="space-y-4"
-          renderItem={(entry: any) => {
-            // lifecycleStatus is derived by the API: a reversed or voided
-            // original keeps status "posted" (its reversal offsets it).
-            const lifecycle: string = entry.lifecycleStatus ?? entry.status;
-            const isPosted = lifecycle === "posted";
-            const isDraft = lifecycle === "draft";
-            const isVoid = lifecycle === "void";
-            const isReversalEntry = entry.entryKind === "reversal";
-            const canReverse = isPosted && !isReversalEntry;
-
-            const getStatusBadge = () => {
-              if (lifecycle === "reversed" || lifecycle === "voided") {
-                return (
-                  <StatusBadge tone="danger">
-                    <RotateCcw className="w-3 h-3 me-1" />
-                    {lifecycle === "voided"
-                      ? t["journal.statusVoided"]
-                      : t["journal.statusReversed"]}
-                  </StatusBadge>
-                );
-              }
-              if (isDraft && entry.approvalStatus === "pending") {
-                return (
-                  <StatusBadge tone="warning">
-                    <FileText className="w-3 h-3 me-1" />
-                    {t["journal.statusPendingApproval"]}
-                  </StatusBadge>
-                );
-              }
-              if (isPosted) {
-                return (
-                  <StatusBadge tone="success">
-                    <Lock className="w-3 h-3 me-1" />
-                    <T k="hr.status.posted" />
-                  </StatusBadge>
-                );
-              } else if (isVoid) {
-                return (
-                  <StatusBadge tone="danger">
-                    <XCircle className="w-3 h-3 me-1" />
-                    {t["components.statusVoid"]}
-                  </StatusBadge>
-                );
-              } else {
-                return (
-                  <StatusBadge tone="warning">
-                    <FileText className="w-3 h-3 me-1" />
-                    <T k="banking.statement.draft" />
-                  </StatusBadge>
-                );
-              }
-            };
-
-            const getSourceBadge = () => {
-              if (!entry.source || entry.source === "manual") return null;
-              const sources: Record<string, { label: string; tone: StatusTone }> = {
-                invoice: { label: t["screens.sourceInvoice"], tone: "neutral" },
-                receipt: { label: t["screens.sourceReceipt"], tone: "neutral" },
-                payment: { label: t["screens.sourcePayment"], tone: "neutral" },
-                reversal: { label: t["journal.sourceReversal"], tone: "neutral" },
-                journal_template: { label: t["journal.sourceTemplate"], tone: "neutral" },
-              };
-              const source = sources[entry.source];
-              if (!source) return null;
-              return <StatusBadge tone={source.tone}>{source.label}</StatusBadge>;
-            };
-            const sourceProofHref =
-              entry.source && entry.source !== "manual" && entry.sourceId
-                ? evidenceSourceHref(entry.source, entry.sourceId)
-                : evidenceSourceHref("journal_entry", entry.id, "evidence-audit-trail");
-
-            return (
-              <Card key={entry.id} className={cn("mb-3", isVoid && "opacity-60")}>
-                <CardContent className="p-4 sm:p-5">
-                  <div className="mb-3 flex flex-col gap-x-4 gap-y-2 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between">
-                    <div className="min-w-0 flex-1">
-                      <div className="mb-0.5 flex items-center gap-x-2 text-caption text-muted-foreground">
-                        {entry.entryNumber && (
-                          <Link
-                            href={`/journal/${entry.id}`}
-                            dir="ltr"
-                            className="whitespace-nowrap font-medium tabular-nums text-foreground [unicode-bidi:isolate] hover:underline max-md:inline-flex max-md:min-h-11 max-md:items-center"
-                          >
-                            {entry.entryNumber}
-                          </Link>
-                        )}
-                        <span aria-hidden>·</span>
-                        <span className="whitespace-nowrap">{formatDate(entry.date, locale)}</span>
-                      </div>
-                      {entry.memo && (
-                        <div dir="auto" className="truncate text-sm font-medium text-foreground">
-                          <JournalText
-                            parts={localizeJournalMemoParts(t, entry.memo, locale, entry)}
-                          />
-                        </div>
-                      )}
-                      {entry.reversedByEntry && (
-                        <div
-                          className="text-xs text-muted-foreground"
-                          data-testid={`text-reversed-by-${entry.id}`}
-                        >
-                          <Link
-                            href={`/journal/${entry.reversedByEntry.id}`}
-                            className="max-md:inline-flex max-md:min-h-11 max-md:items-center"
-                          >
-                            {formatMessage(
-                              lifecycle === "voided"
-                                ? t["journal.voidedBy"]
-                                : t["journal.reversedBy"],
-                              { number: entry.reversedByEntry.entryNumber }
-                            )}
-                          </Link>
-                        </div>
-                      )}
-                      {entry.reversalOfEntry && (
-                        <div
-                          className="text-xs text-muted-foreground"
-                          data-testid={`text-reversal-of-${entry.id}`}
-                        >
-                          <Link
-                            href={`/journal/${entry.reversalOfEntry.id}`}
-                            className="max-md:inline-flex max-md:min-h-11 max-md:items-center"
-                          >
-                            {formatMessage(t["journal.reversalOf"], {
-                              number: entry.reversalOfEntry.entryNumber,
-                            })}
-                          </Link>
-                        </div>
-                      )}
-                    </div>
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {getStatusBadge()}
-                      {getSourceBadge()}
-                      <Button
-                        asChild
-                        variant="ghost"
-                        size="icon-sm"
-                        className="text-muted-foreground hover:text-foreground"
-                        aria-label={t["reportCenter.proof"]}
-                        title={t["reportCenter.proof"]}
-                        data-testid={`button-proof-journal-${entry.id}`}
-                      >
-                        <Link href={sourceProofHref}>
-                          <FileText aria-hidden />
-                        </Link>
-                      </Button>
-
-                      {isDraft && (
-                        <>
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() => postMutation.mutate(entry.id)}
-                            disabled={postMutation.isPending}
-                            data-testid={`button-post-journal-${entry.id}`}
-                            {...gate("ledger.post")}
-                          >
-                            <Send aria-hidden />
-                            {t["screens.post"]}
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="icon-sm"
-                            className="text-muted-foreground hover:text-foreground"
-                            aria-label={t.edit}
-                            title={t.edit}
-                            onClick={() => handleEditEntry(entry)}
-                            data-testid={`button-edit-journal-${entry.id}`}
-                            {...gate("ledger.post")}
-                          >
-                            <Edit aria-hidden />
-                          </Button>
-                          <AlertDialog>
-                            <AlertDialogTrigger asChild>
-                              <Button
-                                variant="ghost"
-                                size="icon-sm"
-                                className="text-muted-foreground hover:text-destructive"
-                                aria-label={t.delete}
-                                title={t.delete}
-                                data-testid={`button-delete-journal-${entry.id}`}
-                                {...gate("ledger.post")}
-                              >
-                                <Trash2 aria-hidden />
-                              </Button>
-                            </AlertDialogTrigger>
-                            <AlertDialogContent>
-                              <AlertDialogHeader>
-                                <AlertDialogTitle>
-                                  <T k="pageLabels.deleteDraftEntry" />
-                                </AlertDialogTitle>
-                                <AlertDialogDescription>
-                                  {t["screens.deleteDraftEntryBody"]}
-                                </AlertDialogDescription>
-                              </AlertDialogHeader>
-                              <AlertDialogFooter>
-                                <AlertDialogCancel>
-                                  <T k="pages.cancel" />
-                                </AlertDialogCancel>
-                                <AlertDialogAction
-                                  onClick={() => deleteMutation.mutate(entry.id)}
-                                  className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-                                >
-                                  <T k="hr.delete" />
-                                </AlertDialogAction>
-                              </AlertDialogFooter>
-                            </AlertDialogContent>
-                          </AlertDialog>
-                        </>
-                      )}
-
-                      {canReverse && (
-                        <AlertDialog>
-                          <AlertDialogTrigger asChild>
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              aria-label={t["journal.reverse"]}
-                              data-testid={`button-reverse-journal-${entry.id}`}
-                              {...gate("ledger.post")}
-                            >
-                              <RotateCcw className="w-4 h-4" />
-                              <span className="hidden sm:inline">{t["journal.reverse"]}</span>
-                            </Button>
-                          </AlertDialogTrigger>
-                          <AlertDialogContent>
-                            <AlertDialogHeader>
-                              <AlertDialogTitle>{t["journal.reverseTitle"]}</AlertDialogTitle>
-                              <AlertDialogDescription>
-                                {t["journal.reverseDescription"]}
-                              </AlertDialogDescription>
-                            </AlertDialogHeader>
-                            <div className="space-y-3">
-                              <div className="space-y-1">
-                                <label className="text-sm font-medium">
-                                  {t["journal.reversalDate"]}
-                                </label>
-                                <DatePicker
-                                  value={reverseDate}
-                                  onChange={setReverseDate}
-                                  data-testid={`input-reversal-date-${entry.id}`}
-                                />
-                                <p className="text-xs text-muted-foreground">
-                                  {t["journal.reversalDateHint"]}
-                                </p>
-                              </div>
-                              <div className="space-y-1">
-                                <label className="text-sm font-medium">{t["journal.reason"]}</label>
-                                <Input
-                                  value={reverseReason}
-                                  onChange={(e) => setReverseReason(e.target.value)}
-                                  data-testid={`input-reversal-reason-${entry.id}`}
-                                />
-                              </div>
-                            </div>
-                            <AlertDialogFooter>
-                              <AlertDialogCancel>
-                                <T k="pages.cancel" />
-                              </AlertDialogCancel>
-                              <AlertDialogAction
-                                onClick={() =>
-                                  reverseMutation.mutate({
-                                    id: entry.id,
-                                    reason: reverseReason,
-                                    date: reverseDate,
-                                  })
-                                }
-                              >
-                                {t["journal.confirmReverse"]}
-                              </AlertDialogAction>
-                            </AlertDialogFooter>
-                          </AlertDialogContent>
-                        </AlertDialog>
-                      )}
-                      {canReverse && (
-                        <AlertDialog>
-                          <AlertDialogTrigger asChild>
-                            <Button
-                              variant="ghost"
-                              size="icon-sm"
-                              className="text-muted-foreground hover:text-foreground"
-                              aria-label={t["journal.void"]}
-                              title={t["journal.void"]}
-                              data-testid={`button-void-journal-${entry.id}`}
-                              {...gate("ledger.post")}
-                            >
-                              <Ban aria-hidden />
-                            </Button>
-                          </AlertDialogTrigger>
-                          <AlertDialogContent>
-                            <AlertDialogHeader>
-                              <AlertDialogTitle>{t["journal.voidTitle"]}</AlertDialogTitle>
-                              <AlertDialogDescription>
-                                {t["journal.voidDescription"]}
-                              </AlertDialogDescription>
-                            </AlertDialogHeader>
-                            <AlertDialogFooter>
-                              <AlertDialogCancel>
-                                <T k="pages.cancel" />
-                              </AlertDialogCancel>
-                              <AlertDialogAction
-                                onClick={() =>
-                                  voidMutation.mutate({ id: entry.id, reason: reverseReason })
-                                }
-                                className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-                              >
-                                {t["journal.confirmVoid"]}
-                              </AlertDialogAction>
-                            </AlertDialogFooter>
-                          </AlertDialogContent>
-                        </AlertDialog>
-                      )}
-                    </div>
-                  </div>
-                  <JournalLinesTable lines={entry.lines ?? []} entry={entry} />
-                </CardContent>
-              </Card>
-            );
-          }}
-        />
+        <Card>
+          <CardContent className="p-0">
+            <Table density="compact" className="mobile-fit" data-testid="journal-table">
+              <TableHeader>
+                <TableRow>
+                  <TableHead className="w-10">
+                    <span className="sr-only">{t["journal.colLines"]}</span>
+                  </TableHead>
+                  <TableHead>{t["journal.colEntry"]}</TableHead>
+                  <TableHead className="hidden sm:table-cell">{t["journal.colDate"]}</TableHead>
+                  <TableHead>{t["journal.colStatus"]}</TableHead>
+                  <TableHead data-numeric="" className="hidden sm:table-cell">
+                    {t["journal.colAmount"]}
+                  </TableHead>
+                  <TableHead className="w-24">
+                    <span className="sr-only">{t["pages.moreActions"]}</span>
+                  </TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {(entries as any[]).map((entry) => (
+                  <JournalRow
+                    key={entry.id}
+                    entry={entry}
+                    expanded={expandedRows.has(entry.id)}
+                    onToggle={toggleRow}
+                    onPost={(id) => postMutation.mutate(id)}
+                    postPending={postMutation.isPending}
+                    onEdit={handleEditEntry}
+                    onAction={openRowDialog}
+                  />
+                ))}
+              </TableBody>
+            </Table>
+          </CardContent>
+        </Card>
       ) : entriesLoaded && entries?.length === 0 && !entriesPaused ? (
         <Card>
           <CardContent className="p-0">
@@ -1305,7 +1045,376 @@ export default function Journal() {
           </CardContent>
         </Card>
       ) : null}
+      <AlertDialog open={rowDialog?.kind === "delete"} onOpenChange={onRowDialogOpenChange}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              <T k="pageLabels.deleteDraftEntry" />
+            </AlertDialogTitle>
+            <AlertDialogDescription>{t["screens.deleteDraftEntryBody"]}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>
+              <T k="pages.cancel" />
+            </AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => rowDialog && deleteMutation.mutate(rowDialog.id)}
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+            >
+              <T k="hr.delete" />
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+      <AlertDialog open={rowDialog?.kind === "reverse"} onOpenChange={onRowDialogOpenChange}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t["journal.reverseTitle"]}</AlertDialogTitle>
+            <AlertDialogDescription>{t["journal.reverseDescription"]}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <div className="space-y-3">
+            <div className="space-y-1">
+              <label className="text-sm font-medium">{t["journal.reversalDate"]}</label>
+              <DatePicker
+                value={reverseDate}
+                onChange={setReverseDate}
+                data-testid={`input-reversal-date-${rowDialog?.id}`}
+              />
+              <p className="text-xs text-muted-foreground">{t["journal.reversalDateHint"]}</p>
+            </div>
+            <div className="space-y-1">
+              <label className="text-sm font-medium">{t["journal.reason"]}</label>
+              <Input
+                value={reverseReason}
+                onChange={(e) => setReverseReason(e.target.value)}
+                data-testid={`input-reversal-reason-${rowDialog?.id}`}
+              />
+            </div>
+          </div>
+          <AlertDialogFooter>
+            <AlertDialogCancel>
+              <T k="pages.cancel" />
+            </AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() =>
+                rowDialog &&
+                reverseMutation.mutate({
+                  id: rowDialog.id,
+                  reason: reverseReason,
+                  date: reverseDate,
+                })
+              }
+            >
+              {t["journal.confirmReverse"]}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+      <AlertDialog open={rowDialog?.kind === "void"} onOpenChange={onRowDialogOpenChange}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t["journal.voidTitle"]}</AlertDialogTitle>
+            <AlertDialogDescription>{t["journal.voidDescription"]}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>
+              <T k="pages.cancel" />
+            </AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() =>
+                rowDialog && voidMutation.mutate({ id: rowDialog.id, reason: reverseReason })
+              }
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+            >
+              {t["journal.confirmVoid"]}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
+  );
+}
+
+type RowDialogKind = "reverse" | "void" | "delete";
+
+/**
+ * One journal entry as a compact table row (status, source, amount, a "More" menu) that expands
+ * to show its lines. Reverse, void and delete confirmations are owned by the page (one dialog,
+ * opened from the menu), so the menu items only report which action was chosen.
+ */
+function JournalRow({
+  entry,
+  expanded,
+  onToggle,
+  onPost,
+  postPending,
+  onEdit,
+  onAction,
+}: {
+  entry: any;
+  expanded: boolean;
+  onToggle: (id: string) => void;
+  onPost: (id: string) => void;
+  postPending: boolean;
+  onEdit: (entry: any) => void;
+  onAction: (kind: RowDialogKind, id: string) => void;
+}) {
+  const { t, locale } = useTranslation();
+  const { gate } = useCompanyPermission();
+  // lifecycleStatus is derived by the API: a reversed or voided
+  // original keeps status "posted" (its reversal offsets it).
+  const lifecycle: string = entry.lifecycleStatus ?? entry.status;
+  const isPosted = lifecycle === "posted";
+  const isDraft = lifecycle === "draft";
+  const isVoid = lifecycle === "void";
+  const isReversalEntry = entry.entryKind === "reversal";
+  const canReverse = isPosted && !isReversalEntry;
+  const lines: any[] = entry.lines ?? [];
+  const debit = lines.reduce((sum, l) => sum + Number(l.debit || 0), 0);
+  const credit = lines.reduce((sum, l) => sum + Number(l.credit || 0), 0);
+  const balanced = Math.round(debit * 100) === Math.round(credit * 100);
+
+  const getStatusBadge = () => {
+    if (lifecycle === "reversed" || lifecycle === "voided") {
+      return (
+        <StatusBadge tone="danger">
+          <RotateCcw className="w-3 h-3 me-1" />
+          {lifecycle === "voided" ? t["journal.statusVoided"] : t["journal.statusReversed"]}
+        </StatusBadge>
+      );
+    }
+    if (isDraft && entry.approvalStatus === "pending") {
+      return (
+        <StatusBadge tone="warning">
+          <FileText className="w-3 h-3 me-1" />
+          {t["journal.statusPendingApproval"]}
+        </StatusBadge>
+      );
+    }
+    if (isPosted) {
+      return (
+        <StatusBadge tone="success">
+          <Lock className="w-3 h-3 me-1" />
+          <T k="hr.status.posted" />
+        </StatusBadge>
+      );
+    } else if (isVoid) {
+      return (
+        <StatusBadge tone="danger">
+          <XCircle className="w-3 h-3 me-1" />
+          {t["components.statusVoid"]}
+        </StatusBadge>
+      );
+    }
+    return (
+      <StatusBadge tone="warning">
+        <FileText className="w-3 h-3 me-1" />
+        <T k="banking.statement.draft" />
+      </StatusBadge>
+    );
+  };
+
+  const getSourceBadge = () => {
+    if (!entry.source || entry.source === "manual") return null;
+    const sources: Record<string, { label: string; tone: StatusTone }> = {
+      invoice: { label: t["screens.sourceInvoice"], tone: "neutral" },
+      receipt: { label: t["screens.sourceReceipt"], tone: "neutral" },
+      payment: { label: t["screens.sourcePayment"], tone: "neutral" },
+      reversal: { label: t["journal.sourceReversal"], tone: "neutral" },
+      journal_template: { label: t["journal.sourceTemplate"], tone: "neutral" },
+    };
+    const source = sources[entry.source];
+    if (!source) return null;
+    return <StatusBadge tone={source.tone}>{source.label}</StatusBadge>;
+  };
+  const sourceProofHref =
+    entry.source && entry.source !== "manual" && entry.sourceId
+      ? evidenceSourceHref(entry.source, entry.sourceId)
+      : evidenceSourceHref("journal_entry", entry.id, "evidence-audit-trail");
+
+  return (
+    <>
+      <TableRow
+        className={cn(isVoid && "opacity-60")}
+        data-testid={`journal-row-${entry.id}`}
+        data-state={expanded ? "open" : "closed"}
+      >
+        <TableCell className="w-10">
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            className="text-muted-foreground hover:text-foreground"
+            aria-expanded={expanded}
+            aria-label={expanded ? t["journal.hideLines"] : t["journal.showLines"]}
+            title={expanded ? t["journal.hideLines"] : t["journal.showLines"]}
+            onClick={() => onToggle(entry.id)}
+            data-testid={`button-expand-journal-${entry.id}`}
+          >
+            <DetailsChevron
+              aria-hidden
+              className={cn("transition-transform", expanded && "rotate-180")}
+            />
+          </Button>
+        </TableCell>
+        <TableCell data-truncate="" className="max-w-none">
+          <div className="flex items-center gap-x-2 text-caption text-muted-foreground">
+            {entry.entryNumber && (
+              <Link
+                href={`/journal/${entry.id}`}
+                dir="ltr"
+                className="whitespace-nowrap font-medium tabular-nums text-foreground [unicode-bidi:isolate] hover:underline max-md:inline-flex max-md:min-h-11 max-md:items-center"
+              >
+                {entry.entryNumber}
+              </Link>
+            )}
+            <span className="whitespace-nowrap sm:hidden">{formatDate(entry.date, locale)}</span>
+          </div>
+          {entry.memo && (
+            <div dir="auto" className="truncate text-sm font-medium text-foreground">
+              <JournalText parts={localizeJournalMemoParts(t, entry.memo, locale, entry)} />
+            </div>
+          )}
+          {entry.reversedByEntry && (
+            <div
+              className="text-xs text-muted-foreground"
+              data-testid={`text-reversed-by-${entry.id}`}
+            >
+              <Link
+                href={`/journal/${entry.reversedByEntry.id}`}
+                className="max-md:inline-flex max-md:min-h-11 max-md:items-center"
+              >
+                {formatMessage(
+                  lifecycle === "voided" ? t["journal.voidedBy"] : t["journal.reversedBy"],
+                  { number: entry.reversedByEntry.entryNumber }
+                )}
+              </Link>
+            </div>
+          )}
+          {entry.reversalOfEntry && (
+            <div
+              className="text-xs text-muted-foreground"
+              data-testid={`text-reversal-of-${entry.id}`}
+            >
+              <Link
+                href={`/journal/${entry.reversalOfEntry.id}`}
+                className="max-md:inline-flex max-md:min-h-11 max-md:items-center"
+              >
+                {formatMessage(t["journal.reversalOf"], {
+                  number: entry.reversalOfEntry.entryNumber,
+                })}
+              </Link>
+            </div>
+          )}
+        </TableCell>
+        <TableCell className="hidden whitespace-nowrap sm:table-cell">
+          {formatDate(entry.date, locale)}
+        </TableCell>
+        <TableCell>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {getStatusBadge()}
+            {getSourceBadge()}
+            {!balanced && (
+              <span
+                className="inline-flex items-center gap-1 text-caption font-medium text-danger"
+                data-testid={`journal-unbalanced-${entry.id}`}
+              >
+                <XCircle className="h-3.5 w-3.5" aria-hidden />
+                {t["screens.notBalanced"]}
+              </span>
+            )}
+          </div>
+        </TableCell>
+        <MoneyCell amount={debit} showCurrency={false} className="hidden sm:table-cell" />
+        <TableCell>
+          <div className="flex items-center justify-end gap-1">
+            {isDraft && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => onPost(entry.id)}
+                disabled={postPending}
+                data-testid={`button-post-journal-${entry.id}`}
+                {...gate("ledger.post")}
+              >
+                <Send aria-hidden />
+                {t["screens.post"]}
+              </Button>
+            )}
+            <DropdownMenu modal={false}>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  className="text-muted-foreground hover:text-foreground"
+                  aria-label={t["pages.moreActions"]}
+                  title={t["pages.moreActions"]}
+                  data-testid={`button-more-journal-${entry.id}`}
+                >
+                  <MoreHorizontal aria-hidden />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem asChild data-testid={`button-proof-journal-${entry.id}`}>
+                  <Link href={sourceProofHref}>
+                    <FileText aria-hidden />
+                    {t["reportCenter.proof"]}
+                  </Link>
+                </DropdownMenuItem>
+                {isDraft && (
+                  <>
+                    <DropdownMenuItem
+                      onSelect={() => onEdit(entry)}
+                      data-testid={`button-edit-journal-${entry.id}`}
+                      {...gate("ledger.post")}
+                    >
+                      <Edit aria-hidden />
+                      {t.edit}
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      onSelect={() => onAction("delete", entry.id)}
+                      className="text-destructive focus:text-destructive"
+                      data-testid={`button-delete-journal-${entry.id}`}
+                      {...gate("ledger.post")}
+                    >
+                      <Trash2 aria-hidden />
+                      {t.delete}
+                    </DropdownMenuItem>
+                  </>
+                )}
+                {canReverse && (
+                  <>
+                    <DropdownMenuItem
+                      onSelect={() => onAction("reverse", entry.id)}
+                      data-testid={`button-reverse-journal-${entry.id}`}
+                      {...gate("ledger.post")}
+                    >
+                      <RotateCcw aria-hidden />
+                      {t["journal.reverse"]}
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      onSelect={() => onAction("void", entry.id)}
+                      className="text-destructive focus:text-destructive"
+                      data-testid={`button-void-journal-${entry.id}`}
+                      {...gate("ledger.post")}
+                    >
+                      <Ban aria-hidden />
+                      {t["journal.void"]}
+                    </DropdownMenuItem>
+                  </>
+                )}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+        </TableCell>
+      </TableRow>
+      {expanded && (
+        <TableRow data-testid={`journal-lines-${entry.id}`}>
+          <TableCell colSpan={6} className="p-0">
+            <JournalLinesTable lines={lines} entry={entry} />
+          </TableCell>
+        </TableRow>
+      )}
+    </>
   );
 }
 
@@ -1341,7 +1450,7 @@ function JournalLinesTable({
   const credit = lines.reduce((sum, l) => sum + Number(l.credit || 0), 0);
   const balanced = Math.round(debit * 100) === Math.round(credit * 100);
   return (
-    <div className="-mx-4 -mb-4 mt-3 overflow-hidden rounded-b-xl border-t border-border sm:-mx-5 sm:-mb-5">
+    <div className="overflow-hidden border-t border-border bg-muted/20">
       <Table density="compact" className="mobile-fit table-fixed">
         <TableHeader>
           <TableRow>
@@ -1400,19 +1509,12 @@ function JournalLinesTable({
         <TableFooter>
           <TableRow>
             <TableCell>
-              <span
-                className={cn(
-                  "inline-flex items-center gap-1.5 text-caption font-medium",
-                  balanced ? "text-success" : "text-danger"
-                )}
-              >
-                {balanced ? (
-                  <CheckCircle2 className="h-3.5 w-3.5" aria-hidden />
-                ) : (
+              {!balanced && (
+                <span className="inline-flex items-center gap-1.5 text-caption font-medium text-danger">
                   <XCircle className="h-3.5 w-3.5" aria-hidden />
-                )}
-                {balanced ? t.balanced : t["screens.notBalanced"]}
-              </span>
+                  {t["screens.notBalanced"]}
+                </span>
+              )}
             </TableCell>
             <MoneyCell amount={debit} showCurrency={false} />
             <MoneyCell amount={credit} showCurrency={false} />

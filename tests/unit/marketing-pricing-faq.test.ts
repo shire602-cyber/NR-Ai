@@ -241,6 +241,10 @@ describe.each(["en", "ar"] as const)("%s", (locale) => {
     await render(locale, "/pricing", async () => createElement(PricingPage, sectionProps(locale)));
     const page = container.querySelector('[data-testid="pricing-page"]')!;
     expect(page.querySelectorAll('[data-testid^="card-plan-"]')).toHaveLength(6);
+    // The matrix sits behind "Compare all features", collapsed by default.
+    await act(async () =>
+      page.querySelector<HTMLButtonElement>('[data-testid="toggle-plan-matrix"]')!.click()
+    );
     const matrix = page.querySelector('table[data-testid="plan-matrix"]')!;
     expect(matrix).not.toBeNull();
     expect(matrix.querySelectorAll("thead th[data-plan]")).toHaveLength(5);
@@ -353,6 +357,9 @@ describe.each(["en", "ar"] as const)("%s", (locale) => {
       await import("../../client/src/components/marketing/phase/pages/PricingPage");
     await render(locale, "/pricing", async () => createElement(PricingPage, sectionProps(locale)));
     // Legacy `/pricing#compare` was the plan matrix; `#plan-matrix` is an alias inside it.
+    await act(async () =>
+      container.querySelector<HTMLButtonElement>('[data-testid="toggle-plan-matrix"]')!.click()
+    );
     const legacy = container.querySelector("#compare")!;
     expect(legacy.getAttribute("data-testid")).toBe("section-plan-matrix");
     expect(legacy.querySelector('table[data-testid="plan-matrix"]')).not.toBeNull();

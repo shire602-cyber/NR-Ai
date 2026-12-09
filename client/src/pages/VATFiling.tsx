@@ -1244,7 +1244,7 @@ function CompanyVatFiling({ workspace }: { workspace: ReturnType<typeof useDefau
           </TabsTrigger>
           <TabsTrigger value="workpaper" data-testid="tab-vat-workpaper">
             <FileSpreadsheet className="me-2 h-4 w-4" />
-            {locale === "ar" ? "ورقة العمل" : "Workpaper"}
+            {t["compliance.vatFilingAccountantWorkpaper"]}
           </TabsTrigger>
         </TabsList>
 
@@ -1552,7 +1552,7 @@ function CompanyVatFiling({ workspace }: { workspace: ReturnType<typeof useDefau
         <TabsContent value="workpaper" className="mt-0">
           <div className="mb-4">
             <p className="font-semibold tracking-tight text-foreground">
-              {locale === "ar" ? "ورقة عمل الأدلة الضريبية" : "VAT evidence workpaper"}
+              {t["compliance.vatFilingEvidenceWorkpaper"]}
             </p>
             <p className="mt-0.5 text-small text-muted-foreground">
               {locale === "ar"

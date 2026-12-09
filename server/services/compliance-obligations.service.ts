@@ -539,6 +539,28 @@ function deriveStatus(
   return spec.dueDate < today ? "overdue" : "upcoming";
 }
 
+/**
+ * T-1001: a dismissal ("filed elsewhere") belongs to the period it was made for. When regeneration
+ * rewrites the row's period (a monthly filer switching to quarterly turns `vat:<Mar>` from March
+ * into Jan-Mar), the dismissal is dropped so it never widens to cover periods the user did not
+ * dismiss: the row gets the status a non-dismissed row gets.
+ */
+function statusForRegeneration(
+  spec: ObligationSpec,
+  stored: { status: ObligationStatus; periodStart: string | null; periodEnd: string | null } | null
+): ObligationStatus | null {
+  if (!stored) return null;
+  if (
+    stored.status === "dismissed" &&
+    ((spec.periodStart ?? null) !== stored.periodStart ||
+      (spec.periodEnd ?? null) !== stored.periodEnd) &&
+    (spec.periodStart != null || spec.periodEnd != null)
+  ) {
+    return null;
+  }
+  return stored.status;
+}
+
 /** Obligation types whose stale generated rows are removed on regeneration. */
 const REMOVABLE_TYPES: readonly string[] = [
   "trade_licence_renewal",
@@ -586,18 +608,35 @@ export async function generateObligations(
   const today = uaeToday(now);
   const specs = await buildObligationSpecs(companyId, year);
   const existing = await pool.query(
-    `SELECT obligation_key, status FROM compliance_calendar
+    `SELECT obligation_key, status, period_start::text AS period_start,
+            period_end::text AS period_end
+       FROM compliance_calendar
       WHERE company_id = $1 AND source = 'generated'`,
     [companyId]
   );
-  const statusOf = new Map<string, ObligationStatus>(
-    (existing.rows as Array<{ obligation_key: string; status: ObligationStatus }>).map((r) => [
+  const storedOf = new Map<
+    string,
+    { status: ObligationStatus; periodStart: string | null; periodEnd: string | null }
+  >(
+    (
+      existing.rows as Array<{
+        obligation_key: string;
+        status: ObligationStatus;
+        period_start: string | null;
+        period_end: string | null;
+      }>
+    ).map((r) => [
       r.obligation_key,
-      r.status,
+      { status: r.status, periodStart: r.period_start, periodEnd: r.period_end },
     ])
   );
+  const statusOf = new Map<string, ObligationStatus>([...storedOf].map(([k, v]) => [k, v.status]));
   const upsert = async (spec: ObligationSpec) => {
-    const status = deriveStatus(spec, statusOf.get(spec.key) ?? null, today);
+    const status = deriveStatus(
+      spec,
+      statusForRegeneration(spec, storedOf.get(spec.key) ?? null),
+      today
+    );
     await pool.query(
       `INSERT INTO compliance_calendar
          (company_id, event_type, description, event_date, reminder_days, status, completed_at,
@@ -839,7 +878,15 @@ async function mergeLiveSpecs(
       description: specDescription(spec),
       due: spec.dueDate,
       event_date: spec.dueDate,
-      status: deriveStatus(spec, row.status, today),
+      status: deriveStatus(
+        spec,
+        statusForRegeneration(spec, {
+          status: row.status,
+          periodStart: row.period_start,
+          periodEnd: row.period_end,
+        }),
+        today
+      ),
       obligation_type: spec.type,
       title_ar: spec.titleAr,
       period_start: spec.periodStart ?? null,
@@ -910,6 +957,38 @@ export async function listCalendar(
     .filter((row) => (!opts.from || row.due >= opts.from) && (!opts.to || row.due <= opts.to))
     .sort(compareRows)
     .map((row) => toRow(row, today, opts.includeFirmLinks === true));
+}
+
+/**
+ * T-1001: the VAT periods a user has marked "not applicable / filed elsewhere" on the calendar
+ * (a dismissed `vat_return` row), per company, as `start|end` keys ("YYYY-MM-DD|YYYY-MM-DD", the
+ * VAT autopilot's `lifecycleKey`). Undoing the dismissal moves the row off `dismissed`, so the
+ * period drops out of the set and is due again. Tenant-scoped by `company_id`.
+ */
+export async function loadDismissedVatPeriods(
+  companyIds: string[]
+): Promise<Map<string, Set<string>>> {
+  const out = new Map<string, Set<string>>();
+  if (companyIds.length === 0) return out;
+  const r = await pool.query(
+    `SELECT company_id, period_start::text AS period_start, period_end::text AS period_end
+       FROM compliance_calendar
+      WHERE company_id = ANY($1::uuid[])
+        AND obligation_type = 'vat_return'
+        AND status = 'dismissed'
+        AND period_start IS NOT NULL AND period_end IS NOT NULL`,
+    [companyIds]
+  );
+  for (const row of r.rows as Array<{
+    company_id: string;
+    period_start: string;
+    period_end: string;
+  }>) {
+    const set = out.get(String(row.company_id)) ?? new Set<string>();
+    set.add(`${row.period_start}|${row.period_end}`);
+    out.set(String(row.company_id), set);
+  }
+  return out;
 }
 
 /** A stored generated row by obligation key (used to persist a preview row on write). */

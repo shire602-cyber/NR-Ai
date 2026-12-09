@@ -1,3 +1,4 @@
+import { Fragment } from "react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -39,7 +40,44 @@ const PERMISSION_LABELS: Record<Permission, Bilingual> = {
   "period.lock": { en: "Lock periods", ar: "إقفال الفترات" },
   "period.unlock": { en: "Unlock periods", ar: "فتح الفترات المقفلة" },
   "migration.approve": { en: "Approve data migrations", ar: "اعتماد ترحيل البيانات" },
+  "claims.read_all": {
+    en: "List and summarise all expense claims",
+    ar: "عرض قائمة وملخص جميع مطالبات المصروفات",
+  },
 };
+
+/** The 17 permissions under four headings (display order only; the permission set is unchanged). */
+const PERMISSION_GROUPS: { heading: Bilingual; permissions: Permission[] }[] = [
+  {
+    heading: { en: "Records and documents", ar: "السجلات والمستندات" },
+    permissions: [
+      "reports.read",
+      "documents.write",
+      "documents.approve",
+      "ledger.post",
+      "claims.read_all",
+    ],
+  },
+  {
+    heading: { en: "Money, payroll and tax", ar: "الأموال والرواتب والضرائب" },
+    permissions: [
+      "payments.release",
+      "payroll.manage",
+      "payroll.approve",
+      "tax.submit",
+      "period.lock",
+      "period.unlock",
+    ],
+  },
+  {
+    heading: { en: "Company and team", ar: "الشركة والفريق" },
+    permissions: ["settings.company", "team.manage", "billing.manage", "company.delete"],
+  },
+  {
+    heading: { en: "Data and backups", ar: "البيانات والنسخ الاحتياطي" },
+    permissions: ["backups.manage", "migration.approve"],
+  },
+];
 
 /** Role-by-permission matrix; loaded on demand the first time the dialog is opened. */
 export default function PermissionsMatrixDialog({
@@ -74,19 +112,33 @@ export default function PermissionsMatrixDialog({
               </TableRow>
             </TableHeader>
             <TableBody>
-              {(Object.keys(PERMISSION_LABELS) as Permission[]).map((permission) => (
-                <TableRow key={permission}>
-                  <TableCell className="font-medium">{tr(PERMISSION_LABELS[permission])}</TableCell>
-                  {COMPANY_ROLES.map((role) => (
-                    <TableCell key={role} className="text-center">
-                      {roleHasPermission(role, permission) ? (
-                        <Check className="w-4 h-4 mx-auto text-success" />
-                      ) : (
-                        <X className="w-4 h-4 mx-auto text-muted-foreground" />
-                      )}
+              {PERMISSION_GROUPS.map((group) => (
+                <Fragment key={group.heading.en}>
+                  <TableRow className="bg-muted/40 hover:bg-muted/40">
+                    <TableCell
+                      colSpan={COMPANY_ROLES.length + 1}
+                      className="py-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground"
+                    >
+                      {tr(group.heading)}
                     </TableCell>
+                  </TableRow>
+                  {group.permissions.map((permission) => (
+                    <TableRow key={permission}>
+                      <TableCell className="font-medium">
+                        {tr(PERMISSION_LABELS[permission])}
+                      </TableCell>
+                      {COMPANY_ROLES.map((role) => (
+                        <TableCell key={role} className="text-center">
+                          {roleHasPermission(role, permission) ? (
+                            <Check className="w-4 h-4 mx-auto text-success" />
+                          ) : (
+                            <X className="w-4 h-4 mx-auto text-muted-foreground" />
+                          )}
+                        </TableCell>
+                      ))}
+                    </TableRow>
                   ))}
-                </TableRow>
+                </Fragment>
               ))}
             </TableBody>
           </Table>

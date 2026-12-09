@@ -384,7 +384,7 @@ function docRate(doc: Invoice, baseCurrency: string): string | null {
  * income account. Every credit with a posted entry is in the result, so one that booked no income
  * is an empty map (it must not fall back to a recomputed conversion).
  */
-async function postedRevenue(companyId: string, ids: string[]) {
+export async function postedRevenue(companyId: string, ids: string[]) {
   const out = new Map<string, PostedRevenue>();
   if (!ids.length) return out;
   const res = await pool.query(

@@ -22,9 +22,10 @@ import { vatReturns } from "../../shared/schema";
 import { UAE_VAT_RATE } from "../constants";
 import { DomainError } from "../errors";
 import { uaeToday } from "../../shared/uae-date";
-import { periodContaining } from "../tax/vat-periods";
+import { addDaysIso, periodContaining } from "../tax/vat-periods";
 import { resolveNrClientVatPeriodStartMonth } from "./firm-clients.service";
 import { nrTableEligibleSqlText } from "./firm/nr-table-eligibility";
+import { loadDismissedVatPeriods } from "./compliance-obligations.service";
 import { isFiledReturnStatus, loadVatApplicability, periodApplies } from "./vat-applicability";
 import { computeVat201, type VatComputation } from "../tax/vat-engine";
 import { DERIVED_BOX_KEYS, EMIRATE_BOX_PREFIX, type Vat201Key } from "../tax/vat-boxes";
@@ -156,6 +157,10 @@ export interface VatPeriodSummary {
   deadline: DeadlineStatus;
   /** E3 (J3-r3): the period's VAT return on the Returns tab (the lifecycle's one source). */
   lifecycle: ReturnLifecycle | null;
+  /** T-789: id of the filed return that contains this period (it has no return of its own). */
+  coveredByReturnId: string | null;
+  /** T-1001: the user marked this period "filed elsewhere" on the compliance calendar. */
+  dismissedAsFiledElsewhere: boolean;
 }
 
 export interface DueDateView {
@@ -188,7 +193,19 @@ export interface ReturnLifecycle {
   netVatPayable: number;
 }
 
-/** Period-end date (YYYY-MM-DD, calendar date) -> the period's return, per company. */
+/**
+ * Lifecycle map key of a period: its calendar start and end dates ("YYYY-MM-DD|YYYY-MM-DD").
+ * Start and end both count, so a company that changed frequency can hold a monthly March return and
+ * a quarterly Q1 return with the same end date without one standing in for the other.
+ */
+export function lifecycleKey(start: Date | string, end: Date | string): string {
+  return `${new Date(start).toISOString().slice(0, 10)}|${new Date(end).toISOString().slice(0, 10)}`;
+}
+
+/** The calendar end date inside a `lifecycleKey`. */
+const lifecycleKeyEnd = (key: string) => key.slice(key.indexOf("|") + 1);
+
+/** Period (`lifecycleKey`: start and end dates) -> the period's return, per company. */
 export async function loadReturnLifecycle(
   companyIds: string[]
 ): Promise<Map<string, Map<string, ReturnLifecycle>>> {
@@ -196,11 +213,13 @@ export async function loadReturnLifecycle(
   if (companyIds.length === 0) return out;
   // period_end is stored as the period's last instant in UTC (vat-returns.service toEndTs), so
   // the calendar date is its UTC date part (as in compliance-obligations.service).
+  const periodStart = sql<string>`${vatReturns.periodStart}::date::text`;
   const periodEnd = sql<string>`${vatReturns.periodEnd}::date::text`;
   const rows = await db
-    .selectDistinctOn([vatReturns.companyId, periodEnd], {
+    .selectDistinctOn([vatReturns.companyId, periodStart, periodEnd], {
       id: vatReturns.id,
       companyId: vatReturns.companyId,
+      periodStart,
       periodEnd,
       status: effectiveVatFilingStatus,
       paymentStatus: vatReturns.paymentStatus,
@@ -212,7 +231,7 @@ export async function loadReturnLifecycle(
     })
     .from(vatReturns)
     .where(and(inArray(vatReturns.companyId, companyIds), activeVatReturnFilter))
-    .orderBy(vatReturns.companyId, desc(periodEnd), ...vatFilingVersionOrder);
+    .orderBy(vatReturns.companyId, desc(periodEnd), periodStart, ...vatFilingVersionOrder);
   for (const row of rows) {
     const byEnd = out.get(row.companyId) ?? new Map<string, ReturnLifecycle>();
     out.set(row.companyId, byEnd);
@@ -235,7 +254,7 @@ export async function loadReturnLifecycle(
       inputVat: Number(row.inputVat) || 0,
       netVatPayable: Number(row.netVat) || 0,
     };
-    byEnd.set(row.periodEnd, entry);
+    byEnd.set(`${row.periodStart}|${row.periodEnd}`, entry);
   }
   return out;
 }
@@ -248,6 +267,39 @@ export function isReturnFinalised(lifecycle: ReturnLifecycle): boolean {
 /** The calendar end date of a period (synthetic periods end on the last UTC instant of the day). */
 function periodEndDate(end: Date | string): string {
   return new Date(end).toISOString().slice(0, 10);
+}
+
+/**
+ * T-789/T-795: containment rule shared by the period list and the due-date view. Returns a function
+ * giving the id of the filed return that contains a period (the first of a contiguous run), or
+ * null. A period with a return of its own (`lifecycle`) is never "covered".
+ */
+function makeCoveringReturnId(returns: Map<string, ReturnLifecycle>) {
+  const filedRanges = [...returns.entries()]
+    .filter(([, r]) => r.filed)
+    .map(([key, r]) => ({
+      start: key.slice(0, key.indexOf("|")),
+      end: lifecycleKeyEnd(key),
+      returnId: r.returnId,
+    }))
+    .sort((a, b) => a.start.localeCompare(b.start));
+  return (
+    start: Date | string,
+    end: Date | string,
+    lifecycle: ReturnLifecycle | null
+  ): string | null => {
+    if (lifecycle) return null;
+    const to = periodEndDate(end);
+    let cursor = periodEndDate(start);
+    let first: string | null = null;
+    while (cursor <= to) {
+      const next = filedRanges.find((r) => r.start <= cursor && r.end >= cursor);
+      if (!next) return null;
+      first ??= next.returnId;
+      cursor = addDaysIso(next.end, 1);
+    }
+    return first;
+  };
 }
 
 /** Filed periods are not late, whatever the clock says. */
@@ -821,7 +873,8 @@ export async function listPeriodsForCompany(
       storedByKey.has(periodKey(p.start, p.end))
   );
 
-  const returns = (await loadReturnLifecycle([companyId])).get(companyId) ?? new Map();
+  const returns =
+    (await loadReturnLifecycle([companyId])).get(companyId) ?? new Map<string, ReturnLifecycle>();
   const withLifecycle = (
     lifecycle: ReturnLifecycle | null,
     stored: { output: number; input: number; net: number; calculated: boolean }
@@ -836,11 +889,32 @@ export async function listPeriodsForCompany(
         }
       : { outputVat: stored.output, inputVat: stored.input, netVatPayable: stored.net };
 
+  // T-789: a month inside an already-filed quarter is never shown overdue. The status stays what
+  // the period's own return says: nothing was filed under its own start+end.
+  // Covered means containment: the period's start and end lie inside one filed return's range, or
+  // inside a contiguous run of filed returns (e.g. three filed months for a quarter). A filed
+  // March return does not cover an unfiled January or February.
+  const coveringReturnId = makeCoveringReturnId(returns);
+  // T-1001: periods the user marked "filed elsewhere" on the compliance calendar (a period with
+  // its own return at any stage is not one: the return wins).
+  const dismissed =
+    (await loadDismissedVatPeriods([companyId])).get(companyId) ?? new Set<string>();
+  const isDismissed = (start: string | Date, end: string | Date) =>
+    dismissed.has(lifecycleKey(start, end));
+  const coveredDeadline = (dueDate: Date): DeadlineStatus => ({
+    ...deadlineStatus(dueDate, now),
+    level: "ok",
+    isOverdue: false,
+  });
+
   const summaries: VatPeriodSummary[] = applicable.map((p) => {
     const key = periodKey(p.start, p.end);
     const row = storedByKey.get(key);
     if (row) storedByKey.delete(key);
-    const lifecycle = returns.get(periodEndDate(p.end)) ?? null;
+    const lifecycle = returns.get(lifecycleKey(p.start, p.end)) ?? null;
+    const coveredByReturnId = coveringReturnId(p.start, p.end, lifecycle);
+    const dismissedAsFiledElsewhere = !lifecycle && isDismissed(p.start, p.end);
+    const covered = !!coveredByReturnId || dismissedAsFiledElsewhere;
     return {
       id: row ? String(row.id) : null,
       companyId,
@@ -856,8 +930,10 @@ export async function listPeriodsForCompany(
         calculated: !!row?.calculated_at,
       }),
       calculatedAt: row?.calculated_at ? new Date(row.calculated_at).toISOString() : null,
-      deadline: lifecycleDeadline(p.dueDate, now, lifecycle),
+      deadline: covered ? coveredDeadline(p.dueDate) : lifecycleDeadline(p.dueDate, now, lifecycle),
       lifecycle,
+      coveredByReturnId,
+      dismissedAsFiledElsewhere,
     };
   });
 
@@ -868,7 +944,10 @@ export async function listPeriodsForCompany(
     if (periodEnd.getTime() > oldestSyntheticEnd) continue;
 
     const due = new Date(row.due_date);
-    const lifecycle = returns.get(periodEndDate(periodEnd)) ?? null;
+    const lifecycle = returns.get(lifecycleKey(row.period_start, periodEnd)) ?? null;
+    const coveredByReturnId = coveringReturnId(row.period_start, periodEnd, lifecycle);
+    const dismissedAsFiledElsewhere = !lifecycle && isDismissed(row.period_start, periodEnd);
+    const covered = !!coveredByReturnId || dismissedAsFiledElsewhere;
     summaries.push({
       id: String(row.id),
       companyId,
@@ -884,8 +963,10 @@ export async function listPeriodsForCompany(
         calculated: !!row.calculated_at,
       }),
       calculatedAt: row.calculated_at ? new Date(row.calculated_at).toISOString() : null,
-      deadline: lifecycleDeadline(due, now, lifecycle),
+      deadline: covered ? coveredDeadline(due) : lifecycleDeadline(due, now, lifecycle),
       lifecycle,
+      coveredByReturnId,
+      dismissedAsFiledElsewhere,
     });
   }
 
@@ -1063,6 +1144,7 @@ export async function listDueDates(
 
   const applicability = await loadVatApplicability(companyIds);
   const lifecycle = await loadReturnLifecycle(companyIds);
+  const dismissedByCompany = await loadDismissedVatPeriods(companyIds);
   const out: DueDateView[] = [];
   for (const c of companyRes.rows as Array<Record<string, unknown>>) {
     const cid = String(c.id);
@@ -1080,37 +1162,60 @@ export async function listDueDates(
     // none left, the period in progress is the next filing.
     const applyFrom = applicability.get(cid)?.applyFrom ?? null;
     // E3 (J3-r3): the return lifecycle decides what is still to file. A period whose return was
-    // filed on the Returns tab is done, and so is everything before the latest filed period.
+    // filed on the Returns tab is done, and so is any period the filed returns contain.
     const returns = lifecycle.get(cid) ?? new Map<string, ReturnLifecycle>();
+    // A period is done when its own start+end return is filed, or the filed returns contain it
+    // (T-795: containment, not "ends before the latest filed end", so an unfiled gap stays due).
+    // The own-key lookup keeps a filed monthly March return from standing in for Q1's figures.
+    const coveringReturnId = makeCoveringReturnId(returns);
+    // T-1001: a period the user dismissed as "filed elsewhere" is not still to file, so it is no gap.
+    const dismissed = dismissedByCompany.get(cid) ?? new Set<string>();
+    // The period's own in-app return, at any stage, wins over the dismissal.
+    const stillToFile = (start: Date, end: Date) =>
+      !(dismissed.has(lifecycleKey(start, end)) && !returns.has(lifecycleKey(start, end))) &&
+      !returns.get(lifecycleKey(start, end))?.filed &&
+      !coveringReturnId(start, end, returns.get(lifecycleKey(start, end)) ?? null);
+    const anyFiled = [...returns.values()].some((r) => r.filed);
     const lastFiledEnd = [...returns.entries()]
       .filter(([, r]) => r.filed)
-      .reduce<string | null>((max, [end]) => (max && max > end ? max : end), null);
-    const stillToFile = (end: Date) => {
-      const day = periodEndDate(end);
-      return !returns.get(day)?.filed && (!lastFiledEnd || day > lastFiledEnd);
-    };
+      .reduce<string | null>((max, [key]) => {
+        const end = lifecycleKeyEnd(key);
+        return max && max > end ? max : end;
+      }, null);
+    const dueCandidates = synthetic.filter(
+      (p) =>
+        (!applyFrom || periodApplies(p.end.toISOString().slice(0, 10), applyFrom)) &&
+        stillToFile(p.start, p.end)
+    );
+    // A proven gap (still to file, yet ends before the latest filed return) is the oldest overdue
+    // item and wins over newer periods; otherwise the newest still-to-file period (newest-first).
+    const gapPeriods = dueCandidates.filter(
+      (p) => lastFiledEnd && periodEndDate(p.end) <= lastFiledEnd
+    );
     const scheduled =
-      synthetic.find(
-        (p) =>
-          (!applyFrom || periodApplies(p.end.toISOString().slice(0, 10), applyFrom)) &&
-          stillToFile(p.end)
-      ) ??
-      (applyFrom || lastFiledEnd
+      (gapPeriods.length > 0
+        ? gapPeriods.reduce((oldest, p) => (p.end < oldest.end ? p : oldest))
+        : dueCandidates[0]) ??
+      (applyFrom || anyFiled
         ? detectPeriod(freq, periodStartMonth, now)
         : detectFilingPeriod(freq, periodStartMonth, now));
-    let candidate: { periodEnd: Date; dueDate: Date; status: VatPeriodStatus } = {
-      periodEnd: scheduled.end,
-      dueDate: scheduled.dueDate,
-      status: "draft",
-    };
+    let candidate: { periodStart: Date; periodEnd: Date; dueDate: Date; status: VatPeriodStatus } =
+      {
+        periodStart: scheduled.start,
+        periodEnd: scheduled.end,
+        dueDate: scheduled.dueDate,
+        status: "draft",
+      };
 
     for (const stored of storedByCompany.get(cid) ?? []) {
       const storedPeriodKey = periodKey(stored.period_start ?? scheduled.start, stored.period_end);
       if (!syntheticKeys.has(storedPeriodKey)) continue;
-      if (!stillToFile(new Date(stored.period_end))) continue;
+      const storedStart = new Date(stored.period_start ?? scheduled.start);
+      if (!stillToFile(storedStart, new Date(stored.period_end))) continue;
       const storedDue = new Date(stored.due_date);
       if (storedDue < candidate.dueDate) {
         candidate = {
+          periodStart: storedStart,
           periodEnd: new Date(stored.period_end),
           dueDate: storedDue,
           status: stored.status as VatPeriodStatus,
@@ -1118,8 +1223,8 @@ export async function listDueDates(
       }
     }
 
-    const { periodEnd, dueDate } = candidate;
-    const periodReturn = returns.get(periodEndDate(periodEnd)) ?? null;
+    const { periodStart, periodEnd, dueDate } = candidate;
+    const periodReturn = returns.get(lifecycleKey(periodStart, periodEnd)) ?? null;
     const dl = lifecycleDeadline(dueDate, now, periodReturn);
     out.push({
       companyId: cid,

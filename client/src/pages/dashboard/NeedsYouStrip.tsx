@@ -14,7 +14,7 @@ import { cn } from "@/lib/utils";
 import { useTranslation } from "@/lib/i18n";
 import {
   buildNeedsYouChips,
-  type BankLineLike,
+  type BankReportLike,
   type InvoiceLike,
   type NeedsYouChip,
   type PayrollRunLike,
@@ -60,8 +60,9 @@ export function NeedsYouStrip({
   const fade = useEdgeFade(stripRef);
   const { t } = useTranslation();
   const tt = t as Record<string, string>;
-  const bank = useQuery<BankLineLike[]>({
-    queryKey: ["/api/companies", companyId, "bank-statements", "transactions"],
+  // T-732: the unreconciled count is the SQL aggregate of /report, not a count over every line.
+  const bank = useQuery<BankReportLike>({
+    queryKey: ["/api/companies", companyId, "bank-statements", "report"],
     enabled: !!companyId,
     retry: false,
     staleTime: 60_000,
@@ -128,7 +129,7 @@ export function NeedsYouStrip({
   const chips = buildNeedsYouChips(
     {
       invoices,
-      bankLines: bank.data,
+      bankReport: bank.data,
       payrollRuns: payroll.data,
       vatStatus: compliance?.vatStatus ?? null,
       todayIso: uaeToday(),

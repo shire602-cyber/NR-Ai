@@ -7,9 +7,10 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { DatePicker } from "@/components/ui/date-picker";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { LoadErrorState } from "@/components/ui/load-error-state";
-import { Calculator, FileCheck, Undo2, Wallet } from "lucide-react";
+import { Calculator, FileCheck, Plus, Undo2, Wallet } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { Disclosure } from "@/components/ui/disclosure";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -115,12 +116,13 @@ export function SettlementTab({ companyId }: { companyId: string }) {
   const cashAccounts = accounts.filter((a) => isCashOrBankAccount(a) && !parentIds.has(a.id));
   const accountLabel = (a: (typeof accounts)[number]) =>
     `${a.code} · ${accountDisplayName(a, locale)}`;
+  const [createOpen, setCreateOpen] = useState(false);
   const [payNowAccount, setPayNowAccount] = useState("");
   const [paying, setPaying] = useState<SettlementRow | null>(null);
   const [reversing, setReversing] = useState<SettlementRow | null>(null);
   const [payAccount, setPayAccount] = useState("");
   const [payDate, setPayDate] = useState(uaeToday());
-  const [form, setForm] = useState({
+  const emptyForm = () => ({
     employeeId: "",
     terminationDate: uaeToday(),
     reason: "",
@@ -129,6 +131,7 @@ export function SettlementTab({ companyId }: { companyId: string }) {
     otherAdditions: "0",
     deductions: "0",
   });
+  const [form, setForm] = useState(emptyForm);
   const [preview, setPreview] = useState<Preview | null>(null);
   const fmt = (v: string) => formatCurrency(Number(v), "AED", locale);
   const body = () => ({
@@ -165,6 +168,8 @@ export function SettlementTab({ companyId }: { companyId: string }) {
       queryClient.invalidateQueries({ queryKey: [`/api/companies/${companyId}/employees`] });
       setPreview(null);
       setPayNowAccount("");
+      setForm(emptyForm());
+      setCreateOpen(false);
       toast({ title: tx("hr.settlementPosted") });
     },
     onError: fail,
@@ -203,7 +208,21 @@ export function SettlementTab({ companyId }: { companyId: string }) {
     },
     onError: fail,
   });
+  // Closing the dialog without posting (Cancel, Escape, overlay) drops the draft so a reopened
+  // dialog never shows the previous employee's values.
+  const handleCreateOpenChange = (open: boolean) => {
+    setCreateOpen(open);
+    if (!open) {
+      setForm(emptyForm());
+      setPreview(null);
+      setPayNowAccount("");
+    }
+  };
   const termMonth = form.terminationDate ? Number(form.terminationDate.slice(5, 7)) : 0;
+  const hasAdjustments =
+    (form.noticeDaysInLieu !== "" && form.noticeDaysInLieu !== "0") ||
+    (form.otherAdditions !== "" && form.otherAdditions !== "0") ||
+    (form.deductions !== "" && form.deductions !== "0");
 
   const field = (key: keyof typeof form, label: string, type = "text") => (
     <div className="space-y-1">
@@ -233,132 +252,62 @@ export function SettlementTab({ companyId }: { companyId: string }) {
     </div>
   );
 
+  const hasSettlementActions = (s: SettlementRow) => s.status === "posted" || s.status === "paid";
+
+  /** Reverse and record-payment controls: shared by the phone cards and the desktop table. */
+  const settlementActions = (s: SettlementRow, testIdPrefix = "") => (
+    <>
+      {(s.status === "posted" || s.status === "paid") && (
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={readOnly || reverse.isPending}
+          {...gate("payroll.approve")}
+          data-testid={`${testIdPrefix}settlement-reverse-${s.id}`}
+          onClick={() => setReversing(s)}
+        >
+          <Undo2 className="me-1.5 h-4 w-4" aria-hidden />
+          {tx("hr.reverseSettlement")}
+        </Button>
+      )}
+      {s.status === "posted" && Number(s.net_amount) > 0 && (
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={readOnly}
+          {...gate("payroll.approve")}
+          data-testid={`${testIdPrefix}settlement-pay-${s.id}`}
+          onClick={() => {
+            setPaying(s);
+            setPayAccount("");
+            setPayDate(uaeToday());
+          }}
+        >
+          <Wallet className="me-1.5 h-4 w-4" aria-hidden />
+          {tx("hr.recordPayment")}
+        </Button>
+      )}
+    </>
+  );
+
   return (
     <div className="space-y-4">
       <Card>
-        <CardHeader>
-          <CardTitle>{tx("hr.tab.settlement")}</CardTitle>
-          <CardDescription>{tx("hr.settlementHint")}</CardDescription>
+        <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
+          <div>
+            <CardTitle>{tx("hr.settlements")}</CardTitle>
+            <CardDescription>{tx("hr.settlementHint")}</CardDescription>
+          </div>
+          <Button
+            type="button"
+            onClick={() => setCreateOpen(true)}
+            data-testid="button-new-settlement"
+          >
+            <Plus className="me-2 h-4 w-4" aria-hidden />
+            {tx("hr.newSettlement")}
+          </Button>
         </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-            <div className="space-y-1">
-              <Label>{tx("hr.employee")}</Label>
-              <Select
-                value={form.employeeId || undefined}
-                onValueChange={(v) => {
-                  setForm({ ...form, employeeId: v });
-                  setPreview(null);
-                }}
-              >
-                <SelectTrigger>
-                  <SelectValue placeholder={tx("hr.select")} />
-                </SelectTrigger>
-                <SelectContent>
-                  {employees
-                    .filter((e) => e.status !== "terminated")
-                    .map((e) => (
-                      <SelectItem key={e.id} value={e.id}>
-                        {e.full_name}
-                      </SelectItem>
-                    ))}
-                </SelectContent>
-              </Select>
-            </div>
-            {field("terminationDate", "hr.terminationDate", "date")}
-            {field("reason", "hr.reason")}
-            {field("noticeDaysInLieu", "hr.noticeDaysInLieu")}
-            {field("leaveEncashmentDays", "hr.leaveEncashmentDays")}
-            {field("otherAdditions", "hr.otherAdditions")}
-            {field("deductions", "hr.deductions")}
-          </div>
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-            <div className="space-y-1">
-              <Label htmlFor="set-payNow">{tx("hr.settlementPayFrom")}</Label>
-              <Select value={payNowAccount || "later"} onValueChange={setPayNowAccount}>
-                <SelectTrigger id="set-payNow" data-testid="settlement-pay-now">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="later">{tx("hr.settlementPayLater")}</SelectItem>
-                  {cashAccounts.map((a) => (
-                    <SelectItem key={a.id} value={a.id}>
-                      {accountLabel(a)}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          </div>
-          {termMonth > 0 && (
-            <p className="text-xs text-muted-foreground" data-testid="settlement-final-salary-note">
-              {tx("hr.settlementFinalSalaryNote", {
-                month: monthName(termMonth, locale),
-                year: form.terminationDate.slice(0, 4),
-              })}
-            </p>
-          )}
-          <div className="flex gap-2">
-            <Button
-              variant="outline"
-              disabled={!form.employeeId || !form.reason}
-              onClick={() => previewMut.mutate()}
-            >
-              <Calculator className="me-2 h-4 w-4" />
-              {tx("hr.preview")}
-            </Button>
-            <Button
-              disabled={readOnly || !preview || post.isPending}
-              onClick={() => post.mutate()}
-              {...gate("payroll.approve")}
-            >
-              <FileCheck className="me-2 h-4 w-4" />
-              {tx("hr.postSettlement")}
-            </Button>
-          </div>
-          {preview && (
-            <div className="grid grid-cols-1 gap-2 rounded border p-4 text-sm md:grid-cols-2">
-              <div>
-                {tx("hr.serviceLine", {
-                  years: preview.completedYears,
-                  days: preview.trailingDays,
-                  unpaid: preview.unpaidLeaveDays,
-                })}
-              </div>
-              <div>
-                {tx("hr.gratuity")}: <Money amount={Number(preview.gratuity)} currency="AED" />
-                {preview.isCapped && preview.gratuityCap
-                  ? ` (${tx("hr.capped")} ${fmt(preview.gratuityCap)})`
-                  : ""}
-              </div>
-              <div>
-                {tx("hr.provisionAccrued")}:{" "}
-                <Money amount={Number(preview.provisionAccrued)} currency="AED" />
-              </div>
-              <div>
-                {tx("hr.noticePay")}: <Money amount={Number(preview.noticePay)} currency="AED" />
-              </div>
-              <div>
-                {tx("hr.leaveEncashment")} ({preview.leaveEncashmentDays}):{" "}
-                <Money amount={Number(preview.leaveEncashment)} currency="AED" />
-              </div>
-              <div>
-                {tx("hr.deductions")}: <Money amount={Number(preview.deductions)} currency="AED" />
-              </div>
-              <div className="font-semibold">
-                {tx("hr.net")}: <Money amount={Number(preview.net)} currency="AED" />
-              </div>
-            </div>
-          )}
-          <p className="text-xs text-muted-foreground">{tx("hr.counselReviewNote")}</p>
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader>
-          <CardTitle>{tx("hr.settlements")}</CardTitle>
-        </CardHeader>
-        <CardContent className="overflow-x-auto">
+        <CardContent>
           {settlementsRefreshFailed && (
             <p role="alert" className="mb-3 text-sm text-muted-foreground">
               {tx("hr.refreshFailed")}
@@ -377,72 +326,240 @@ export function SettlementTab({ companyId }: { companyId: string }) {
           ) : settlements.length === 0 ? (
             <EmptyState size="sm" title={tx("hr.noSettlements")} />
           ) : (
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>{tx("hr.employee")}</TableHead>
-                  <TableHead>{tx("hr.terminationDate")}</TableHead>
-                  <TableHead data-numeric>{tx("hr.gratuity")}</TableHead>
-                  <TableHead data-numeric>{tx("hr.net")}</TableHead>
-                  <TableHead>{tx("hr.statusLabel")}</TableHead>
-                  <TableHead>
-                    <span className="sr-only">{tx("hr.actions")}</span>
-                  </TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
+            <>
+              {/* Below 768px: stacked row-cards (line 1 employee + net, line 2 date, gratuity & status, actions). */}
+              <ul className="divide-hairline md:hidden" data-testid="mobile-settlement-list">
                 {settlements.map((s) => (
-                  <TableRow key={s.id}>
-                    <TableCell>{s.employee_name}</TableCell>
-                    <TableCell>{dayOnly(s.termination_date)}</TableCell>
-                    <TableCell data-numeric>
-                      <Money amount={Number(s.gratuity_amount)} currency="AED" />
-                    </TableCell>
-                    <TableCell data-numeric>
-                      <Money amount={Number(s.net_amount)} currency="AED" />
-                    </TableCell>
-                    <TableCell>
+                  <li key={s.id} className="space-y-2 py-3 first:pt-0 last:pb-0">
+                    <div className="flex items-baseline justify-between gap-3">
+                      <p className="min-w-0 truncate text-sm font-medium text-foreground">
+                        {s.employee_name}
+                      </p>
+                      <Money
+                        amount={Number(s.net_amount)}
+                        currency="AED"
+                        className="shrink-0 text-sm font-semibold text-foreground"
+                      />
+                    </div>
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-caption text-muted-foreground">
+                      <span dir="ltr" className="tabular-nums">
+                        {dayOnly(s.termination_date)}
+                      </span>
+                      <span aria-hidden>·</span>
+                      <span>
+                        {tx("hr.gratuity")}:{" "}
+                        <Money amount={Number(s.gratuity_amount)} currency="AED" />
+                      </span>
                       <StatusBadge status={s.status} />
-                    </TableCell>
-                    <TableCell className="space-x-2 rtl:space-x-reverse">
-                      {(s.status === "posted" || s.status === "paid") && (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          disabled={readOnly || reverse.isPending}
-                          {...gate("payroll.approve")}
-                          data-testid={`settlement-reverse-${s.id}`}
-                          onClick={() => setReversing(s)}
-                        >
-                          <Undo2 className="me-1.5 h-4 w-4" aria-hidden />
-                          {tx("hr.reverseSettlement")}
-                        </Button>
-                      )}
-                      {s.status === "posted" && Number(s.net_amount) > 0 && (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          disabled={readOnly}
-                          {...gate("payroll.approve")}
-                          data-testid={`settlement-pay-${s.id}`}
-                          onClick={() => {
-                            setPaying(s);
-                            setPayAccount("");
-                            setPayDate(uaeToday());
-                          }}
-                        >
-                          <Wallet className="me-1.5 h-4 w-4" aria-hidden />
-                          {tx("hr.recordPayment")}
-                        </Button>
-                      )}
-                    </TableCell>
-                  </TableRow>
+                    </div>
+                    {hasSettlementActions(s) && (
+                      <div className="flex flex-wrap items-center justify-end gap-2">
+                        {settlementActions(s, "mobile-")}
+                      </div>
+                    )}
+                  </li>
                 ))}
-              </TableBody>
-            </Table>
+              </ul>
+              <div className="hidden overflow-x-auto md:block">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>{tx("hr.employee")}</TableHead>
+                      <TableHead>{tx("hr.terminationDate")}</TableHead>
+                      <TableHead data-numeric>{tx("hr.gratuity")}</TableHead>
+                      <TableHead data-numeric>{tx("hr.net")}</TableHead>
+                      <TableHead>{tx("hr.statusLabel")}</TableHead>
+                      <TableHead>
+                        <span className="sr-only">{tx("hr.actions")}</span>
+                      </TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {settlements.map((s) => (
+                      <TableRow key={s.id}>
+                        <TableCell>{s.employee_name}</TableCell>
+                        <TableCell>{dayOnly(s.termination_date)}</TableCell>
+                        <TableCell data-numeric>
+                          <Money amount={Number(s.gratuity_amount)} currency="AED" />
+                        </TableCell>
+                        <TableCell data-numeric>
+                          <Money amount={Number(s.net_amount)} currency="AED" />
+                        </TableCell>
+                        <TableCell>
+                          <StatusBadge status={s.status} />
+                        </TableCell>
+                        <TableCell className="space-x-2 rtl:space-x-reverse">
+                          {settlementActions(s)}
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </div>
+            </>
           )}
         </CardContent>
       </Card>
+
+      <Dialog open={createOpen} onOpenChange={handleCreateOpenChange}>
+        <DialogContent size="md" data-testid="dialog-settlement-form">
+          <DialogHeader>
+            <DialogTitle>{tx("hr.newSettlement")}</DialogTitle>
+            <DialogDescription>{tx("hr.settlementHint")}</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="space-y-1">
+                <Label htmlFor="set-employee">{tx("hr.employee")}</Label>
+                <Select
+                  value={form.employeeId || undefined}
+                  onValueChange={(v) => {
+                    setForm({ ...form, employeeId: v });
+                    setPreview(null);
+                  }}
+                >
+                  <SelectTrigger id="set-employee">
+                    <SelectValue placeholder={tx("hr.select")} />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {employees
+                      .filter((e) => e.status !== "terminated")
+                      .map((e) => (
+                        <SelectItem key={e.id} value={e.id}>
+                          {e.full_name}
+                        </SelectItem>
+                      ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              {field("terminationDate", "hr.terminationDate", "date")}
+              {field("reason", "hr.reason")}
+              {field("leaveEncashmentDays", "hr.leaveEncashmentDays")}
+              <div className="space-y-1 sm:col-span-2">
+                <Label htmlFor="set-payNow">{tx("hr.settlementPayFrom")}</Label>
+                <Select value={payNowAccount || "later"} onValueChange={setPayNowAccount}>
+                  <SelectTrigger id="set-payNow" data-testid="settlement-pay-now">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="later">{tx("hr.settlementPayLater")}</SelectItem>
+                    {cashAccounts.map((a) => (
+                      <SelectItem key={a.id} value={a.id}>
+                        {accountLabel(a)}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+
+            <Disclosure
+              title={tx("hr.settlementAdjustments")}
+              forceOpen={hasAdjustments}
+              data-testid="settlement-adjustments"
+            >
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                {field("noticeDaysInLieu", "hr.noticeDaysInLieu")}
+                {field("otherAdditions", "hr.otherAdditions")}
+                {field("deductions", "hr.deductions")}
+              </div>
+            </Disclosure>
+
+            {termMonth > 0 && (
+              <p
+                className="text-xs text-muted-foreground"
+                data-testid="settlement-final-salary-note"
+              >
+                {tx("hr.settlementFinalSalaryNote", {
+                  month: monthName(termMonth, locale),
+                  year: form.terminationDate.slice(0, 4),
+                })}
+              </p>
+            )}
+
+            {preview && (
+              <div
+                className="space-y-3 rounded-lg border border-border p-4 text-sm"
+                data-testid="settlement-preview"
+              >
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <div className="text-muted-foreground sm:col-span-2">
+                    {tx("hr.serviceLine", {
+                      years: preview.completedYears,
+                      days: preview.trailingDays,
+                      unpaid: preview.unpaidLeaveDays,
+                    })}
+                  </div>
+                  <div>
+                    {tx("hr.gratuity")}: <Money amount={Number(preview.gratuity)} currency="AED" />
+                    {preview.isCapped && preview.gratuityCap
+                      ? ` (${tx("hr.capped")} ${fmt(preview.gratuityCap)})`
+                      : ""}
+                  </div>
+                  <div>
+                    {tx("hr.noticePay")}:{" "}
+                    <Money amount={Number(preview.noticePay)} currency="AED" />
+                  </div>
+                  <div>
+                    {tx("hr.leaveEncashment")} ({preview.leaveEncashmentDays}):{" "}
+                    <Money amount={Number(preview.leaveEncashment)} currency="AED" />
+                  </div>
+                  {Number(preview.otherAdditions) !== 0 && (
+                    <div data-testid="settlement-preview-other-additions">
+                      {tx("hr.otherAdditions")}:{" "}
+                      <Money amount={Number(preview.otherAdditions)} currency="AED" />
+                    </div>
+                  )}
+                  <div>
+                    {tx("hr.deductions")}:{" "}
+                    <Money amount={Number(preview.deductions)} currency="AED" />
+                  </div>
+                  <div className="font-semibold sm:col-span-2">
+                    {tx("hr.net")}: <Money amount={Number(preview.net)} currency="AED" />
+                  </div>
+                </div>
+                <Disclosure
+                  title={tx("hr.settlementDetails")}
+                  data-testid="settlement-preview-details"
+                  className="rounded-none border-0 border-t border-border bg-transparent"
+                  triggerClassName="rounded-none pe-0 ps-0 py-2 text-xs text-muted-foreground hover:bg-transparent hover:text-foreground"
+                  contentClassName="border-t-0 pe-0 ps-0 pb-0 pt-1 text-sm"
+                >
+                  <div>
+                    {tx("hr.provisionAccrued")}:{" "}
+                    <Money amount={Number(preview.provisionAccrued)} currency="AED" />
+                  </div>
+                </Disclosure>
+              </div>
+            )}
+
+            <p className="text-xs text-muted-foreground">{tx("hr.counselReviewNote")}</p>
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => handleCreateOpenChange(false)}>
+              {tx("hr.cancel")}
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={!form.employeeId || !form.reason}
+              onClick={() => previewMut.mutate()}
+            >
+              <Calculator className="me-2 h-4 w-4" aria-hidden />
+              {tx("hr.preview")}
+            </Button>
+            <Button
+              type="button"
+              disabled={readOnly || !preview || post.isPending}
+              onClick={() => post.mutate()}
+              {...gate("payroll.approve")}
+            >
+              <FileCheck className="me-2 h-4 w-4" aria-hidden />
+              {tx("hr.postSettlement")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <ReasonDialog
         open={!!reversing}

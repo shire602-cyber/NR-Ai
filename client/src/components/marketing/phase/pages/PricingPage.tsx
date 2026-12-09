@@ -1,6 +1,8 @@
 import { WhenPriced } from "@/components/billing/PricesUnavailable";
 import { useState } from "react";
-import { ArrowRight } from "lucide-react";
+import { ArrowRight, ChevronDown } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import { Segmented } from "../../Segmented";
 import { formatMessage, useTranslation } from "@/lib/i18n";
 import { formatAmountDigits, formatMoneyText } from "@/lib/format-money";
@@ -84,85 +86,124 @@ function MatrixCell({
   return <span>{text(keyOf(cell))}</span>;
 }
 
-/** Plans by feature, from the real entitlements. */
-function FeatureMatrixView({
-  locale,
-  cycle = "monthly",
-}: Pick<LegacySectionProps, "locale"> & { cycle?: BillingCycle }) {
+interface FeatureMatrixProps extends Pick<LegacySectionProps, "locale"> {
+  cycle?: BillingCycle;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+}
+
+/** Plans by feature, from the real entitlements, collapsed behind a toggle by default. */
+function FeatureMatrixView({ locale, cycle = "monthly", open, onOpenChange }: FeatureMatrixProps) {
   const text = useMarketingText(locale);
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
+  const isOpen = open ?? uncontrolledOpen;
+  const setIsOpen = (next: boolean) => {
+    if (open === undefined) setUncontrolledOpen(next);
+    onOpenChange?.(next);
+  };
   return (
     <section
       id="compare"
       data-testid="section-plan-matrix"
-      className="mz-band mz-band--sand mz-price-matrix-band"
+      className={cn("mz-band mz-band--sand mz-price-matrix-band", !isOpen && "mz-band--tight")}
     >
       {/* `/pricing#compare` was always this matrix; `#plan-matrix` is the newer alias for it. */}
       <span id="plan-matrix" className="mz-price-anchor" aria-hidden="true" />
       <div className="phase-wrap">
-        <SectionHead title={text("hxPriceMatrixTitle")} lead={text("hxPriceMatrixLead")} />
-        <div
-          className="mz-price-matrix-scroll"
-          tabIndex={0}
-          role="region"
-          aria-label={text("hxPriceMatrixCaption")}
-        >
-          <table className="mz-price-matrix" data-testid="plan-matrix">
-            <caption>{text("hxPriceMatrixCaption")}</caption>
-            <thead>
-              <tr>
-                <th scope="col">{text("hxPriceMatrixFeature")}</th>
-                {PLANS.map((plan) => (
-                  <th
-                    key={plan.id}
-                    scope="col"
-                    data-plan={plan.id}
-                    data-featured={plan.featured ? "true" : undefined}
-                  >
-                    {text(keyOf(planNameKey(plan.id)))}
-                    <small data-testid={`matrix-price-${plan.id}`}>
-                      {displayPrice(plan, cycle) === null
-                        ? text("pricingCustomQuote")
-                        : text(
-                            displayCycle(plan, cycle) === "yearly"
-                              ? "prPerYearShort"
-                              : "prPerMonthShort",
-                            {
-                              amount: formatMoneyText(
-                                displayPrice(plan, cycle) ?? 0,
-                                "AED",
-                                locale,
-                                { fractionDigits: 0 }
-                              ),
-                            }
-                          )}
-                    </small>
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            {MATRIX_GROUPS.map((group) => (
-              <tbody key={group.key}>
-                <tr className="mz-price-group">
-                  <th scope="rowgroup" colSpan={PLANS.length + 1}>
-                    {text(keyOf(group.key))}
-                  </th>
-                </tr>
-                {group.rows.map((row) => (
-                  <tr key={row.key} data-row={row.key}>
-                    <th scope="row">
-                      {text(keyOf(row.key))}
-                      {row.noteKey ? <small>{text(keyOf(row.noteKey))}</small> : null}
-                    </th>
-                    {PLANS.map((plan) => (
-                      <td key={plan.id} data-featured={plan.featured ? "true" : undefined}>
-                        <MatrixCell cell={row.cells[plan.id]} unit={row.unit} locale={locale} />
-                      </td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
-            ))}
-          </table>
+        <div className="flex justify-center">
+          <Button
+            type="button"
+            variant="outline"
+            className="min-h-11 gap-2 rounded-xl px-5 font-semibold"
+            aria-expanded={isOpen}
+            aria-controls="plan-matrix-panel"
+            data-testid="toggle-plan-matrix"
+            onClick={() => setIsOpen(!isOpen)}
+          >
+            {text("hxPriceCompareAllFeatures")}
+            <ChevronDown
+              aria-hidden="true"
+              className={cn(
+                "h-4 w-4 transition-transform duration-200 motion-reduce:transition-none",
+                isOpen && "rotate-180"
+              )}
+            />
+          </Button>
+        </div>
+        <div id="plan-matrix-panel" hidden={!isOpen} className="mt-8">
+          {isOpen ? (
+            <>
+              <SectionHead title={text("hxPriceMatrixTitle")} lead={text("hxPriceMatrixLead")} />
+              <div
+                className="mz-price-matrix-scroll"
+                tabIndex={0}
+                role="region"
+                aria-label={text("hxPriceMatrixCaption")}
+              >
+                <table className="mz-price-matrix" data-testid="plan-matrix">
+                  <caption>{text("hxPriceMatrixCaption")}</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">{text("hxPriceMatrixFeature")}</th>
+                      {PLANS.map((plan) => (
+                        <th
+                          key={plan.id}
+                          scope="col"
+                          data-plan={plan.id}
+                          data-featured={plan.featured ? "true" : undefined}
+                        >
+                          {text(keyOf(planNameKey(plan.id)))}
+                          <small data-testid={`matrix-price-${plan.id}`}>
+                            {displayPrice(plan, cycle) === null
+                              ? text("pricingCustomQuote")
+                              : text(
+                                  displayCycle(plan, cycle) === "yearly"
+                                    ? "prPerYearShort"
+                                    : "prPerMonthShort",
+                                  {
+                                    amount: formatMoneyText(
+                                      displayPrice(plan, cycle) ?? 0,
+                                      "AED",
+                                      locale,
+                                      { fractionDigits: 0 }
+                                    ),
+                                  }
+                                )}
+                          </small>
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  {MATRIX_GROUPS.map((group) => (
+                    <tbody key={group.key}>
+                      <tr className="mz-price-group">
+                        <th scope="rowgroup" colSpan={PLANS.length + 1}>
+                          {text(keyOf(group.key))}
+                        </th>
+                      </tr>
+                      {group.rows.map((row) => (
+                        <tr key={row.key} data-row={row.key}>
+                          <th scope="row">
+                            {text(keyOf(row.key))}
+                            {row.noteKey ? <small>{text(keyOf(row.noteKey))}</small> : null}
+                          </th>
+                          {PLANS.map((plan) => (
+                            <td key={plan.id} data-featured={plan.featured ? "true" : undefined}>
+                              <MatrixCell
+                                cell={row.cells[plan.id]}
+                                unit={row.unit}
+                                locale={locale}
+                              />
+                            </td>
+                          ))}
+                        </tr>
+                      ))}
+                    </tbody>
+                  ))}
+                </table>
+              </div>
+            </>
+          ) : null}
         </div>
       </div>
     </section>
@@ -170,9 +211,7 @@ function FeatureMatrixView({
 }
 
 /** Prices come from the live price book: until it loads the unavailable state shows instead. */
-export function FeatureMatrix(
-  props: Pick<LegacySectionProps, "locale"> & { cycle?: BillingCycle }
-) {
+export function FeatureMatrix(props: FeatureMatrixProps) {
   return <WhenPriced>{() => <FeatureMatrixView {...props} />}</WhenPriced>;
 }
 
@@ -201,6 +240,11 @@ export function PricingPage({ base, locale, tr }: LegacySectionProps) {
   const text = useMarketingText(locale);
   const { t } = useTranslation();
   const [cycle, setCycle] = useState<BillingCycle>("monthly");
+  const [matrixOpen, setMatrixOpen] = useState(() => {
+    if (typeof window === "undefined") return false;
+    const hash = window.location.hash;
+    return hash === "#compare" || hash === "#plan-matrix";
+  });
   return (
     <div className="mz-price-page" data-testid="pricing-page">
       <section
@@ -238,13 +282,14 @@ export function PricingPage({ base, locale, tr }: LegacySectionProps) {
               className="phase-textlink"
               href={`${base}/pricing#plan-matrix`}
               data-testid="link-price-matrix"
+              onClick={() => setMatrixOpen(true)}
             >
               {text("hxPriceFullComparison")} <ArrowRight aria-hidden="true" />
             </a>
           </p>
         </div>
       </section>
-      <FeatureMatrix locale={locale} cycle={cycle} />
+      <FeatureMatrix locale={locale} cycle={cycle} open={matrixOpen} onOpenChange={setMatrixOpen} />
       <SwitchStrip base={base} locale={locale} />
       <Faq base={base} locale={locale} tr={tr} />
     </div>

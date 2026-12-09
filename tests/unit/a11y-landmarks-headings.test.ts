@@ -126,6 +126,19 @@ describe("landmarks", () => {
     const panel = container.querySelector("aside.mk-auth__panel");
     expect(panel?.parentElement?.closest("main, aside, nav, header, footer, section")).toBeNull();
   });
+
+  it("omits the pitch panel with hidePitch and keeps the form, main and footnote", async () => {
+    const { AuthLayout } = await import("../../client/src/components/auth/AuthLayout");
+    await act(async () => {
+      root.render(
+        createElement(AuthLayout, { variant: "forgot", hidePitch: true }, createElement("form"))
+      );
+    });
+    expect(container.querySelector(".mk-auth__panel")).toBeNull();
+    expect(container.querySelector(".mk-auth--single")).not.toBeNull();
+    expect(container.querySelector("main#main-content form")).not.toBeNull();
+    expect(container.querySelector(".mk-auth__foot")).not.toBeNull();
+  });
 });
 
 describe("heading order", () => {

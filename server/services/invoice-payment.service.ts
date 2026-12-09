@@ -135,6 +135,10 @@ export interface RecordPaymentInput {
   allowCredit?: boolean;
   /** T-646: dedupe key; a repeat for the same company + invoice replays the stored receipt. */
   idempotencyKey?: string | null;
+  /** T-757: payment-account repair re-records under the key it moved: skip the replay lookup. */
+  idempotencyReclass?: boolean;
+  /** T-757: reason appended to the journal memo (the receipt notes hold the key). */
+  journalNote?: string | null;
   /**
    * WQ1: run inside the caller's ledger transaction (one receipt over several invoices, a cash
    * sale). Reads see the caller's uncommitted rows; events fire after the caller commits.
@@ -165,7 +169,7 @@ export async function recordInvoicePayment(input: RecordPaymentInput) {
   if (!input.idempotencyKey) assertNotesNotKeyShaped(input.notes);
   // T-646: a repeat of a keyed request replays before any write-off reinstatement or state check
   // (the invoice may be fully paid by now); storage re-checks under the invoice lock for races.
-  if (input.idempotencyKey) {
+  if (input.idempotencyKey && !input.idempotencyReclass) {
     const replay = await findKeyedPayment(exec, {
       companyId: input.companyId,
       invoiceId: input.invoiceId,
@@ -293,6 +297,8 @@ export async function recordInvoicePayment(input: RecordPaymentInput) {
       createdBy: input.createdBy,
       allowCredit: input.allowCredit === true,
       idempotencyKey: input.idempotencyKey ?? null,
+      idempotencyReclass: input.idempotencyReclass === true,
+      journalNote: input.journalNote ?? null,
       ...(input.tx ? { tx: input.tx } : {}),
     });
   } catch (err) {
@@ -577,6 +583,14 @@ export async function reverseInvoicePayment(
     // bank_transaction_matches.payment_id = payment.id, or by journal_entry_id =
     // payment.journal_entry_id for any target type (applyMatch records journal-target matches with
     // payment_id NULL, T-441).
+    // T-713: lock the payment's journal entry before the claims query. A concurrent journal-target
+    // match locks the same entry, so it either commits before this read (and is seen) or waits
+    // until this reversal commits (and then fails on the reversed entry); no check-then-act gap.
+    if (payment.journalEntryId) {
+      await tx.execute(
+        sql`SELECT id FROM journal_entries WHERE id = ${payment.journalEntryId} AND company_id = ${input.companyId} FOR UPDATE`
+      );
+    }
     const claims = await tx
       .select({
         match: bankTransactionMatches,

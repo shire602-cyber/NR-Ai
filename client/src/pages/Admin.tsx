@@ -5,14 +5,14 @@ import { StatCard } from "@/components/ui/stat-card";
 import { activityActionLabel, activityEntityLabel } from "@/lib/activity-log-labels";
 import { useTranslation, formatMessage } from "@/lib/i18n";
 import { PageHeader } from "@/components/ui/page-header";
-import { Fragment, useState } from "react";
+import { useState } from "react";
+import { Link } from "wouter";
 import { formatDate, formatDateTime } from "@/lib/format-date";
-import { auditDetailEntries } from "@/pages/admin/audit-details";
 import { IntegrationsTab } from "@/pages/admin/IntegrationsTab";
-import { auditExportRows, filterAuditLogs } from "@/pages/admin/audit-export";
 import { useQuery, useMutation, useIsFetching } from "@tanstack/react-query";
 import {
   Users,
+  Building2,
   Shield,
   Plug,
   Edit2,
@@ -21,6 +21,7 @@ import {
   Download,
   BarChart3,
   Loader2,
+  ArrowRight,
 } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -52,7 +53,6 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { ScrollArea } from "@/components/ui/scroll-area";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { exportToExcel } from "@/lib/export";
@@ -66,6 +66,7 @@ export default function Admin() {
   const { toast } = useToast();
   const [activeTab, setActiveTab] = useState("overview");
   const [searchTerm, setSearchTerm] = useState("");
+  const [companySearchTerm, setCompanySearchTerm] = useState("");
   const [editingUser, setEditingUser] = useState<User | null>(null);
   const [editingCompany, setEditingCompany] = useState<Company | null>(null);
 
@@ -77,8 +78,7 @@ export default function Admin() {
     queryKey: ["/api/admin/companies"],
   });
 
-  const [expandedLog, setExpandedLog] = useState<string | null>(null);
-  const { data: auditLogs = [], isLoading: logsLoading } = useQuery<AuditLog[]>({
+  const { data: auditLogs = [] } = useQuery<AuditLog[]>({
     queryKey: ["/api/admin/audit-logs"],
   });
 
@@ -169,32 +169,6 @@ export default function Admin() {
       "admin-export"
     );
 
-  // Audit tab: search, action filter and export all work on the localised rows.
-  const [auditSearch, setAuditSearch] = useState("");
-  const [auditAction, setAuditAction] = useState("all");
-  const shownAuditLogs = filterAuditLogs(t, auditLogs, users, {
-    search: auditSearch,
-    action: auditAction,
-  });
-  const exportAuditLogs = () =>
-    exportToExcel(
-      [
-        {
-          sheetName: t["admin.export.auditSheet"],
-          rtl: locale === "ar",
-          columns: [
-            { header: t["pageLabels.timestamp"], key: "date", width: 22 },
-            { header: t["pages.action"], key: "action", width: 30 },
-            { header: t["pageLabels.resource"], key: "resource", width: 22 },
-            { header: t["settingsPages.auditUser"], key: "user", width: 28 },
-            { header: t["reportCenter.details"], key: "details", width: 50 },
-            { header: t["pageLabels.iPAddress"], key: "ip", width: 16 },
-          ],
-          rows: auditExportRows(t, shownAuditLogs, users, locale),
-        },
-      ],
-      "audit-log"
-    );
   // Visible feedback while the admin queries re-read (STEP1 F6).
   const refreshing =
     useIsFetching({ predicate: (q) => /^\/api\/admin\//.test(String(q.queryKey[0])) }) > 0;
@@ -207,7 +181,7 @@ export default function Admin() {
   );
 
   const filteredCompanies = companies.filter((company) =>
-    company.name.toLowerCase().includes(searchTerm.toLowerCase())
+    company.name.toLowerCase().includes(companySearchTerm.toLowerCase())
   );
 
   return (
@@ -262,6 +236,10 @@ export default function Admin() {
             <Users className="w-4 h-4 me-2" />
             <T k="pages.users" />
           </TabsTrigger>
+          <TabsTrigger value="companies" data-testid="tab-companies">
+            <Building2 className="w-4 h-4 me-2" />
+            <T k="pages.companies" />
+          </TabsTrigger>
           <TabsTrigger value="integrations" data-testid="tab-integrations">
             <Plug className="w-4 h-4 me-2" />
             <T k="pageLabels.integrations" />
@@ -299,7 +277,7 @@ export default function Admin() {
             onOpen={(companyId) => {
               const company = companies.find((c) => c.id === companyId);
               if (!company) return;
-              setActiveTab("users");
+              setActiveTab("companies");
               setEditingCompany(company);
             }}
           />
@@ -497,11 +475,23 @@ export default function Admin() {
               )}
             </DialogContent>
           </Dialog>
+        </TabsContent>
 
-          {/* Companies Table */}
-          <h3 className="text-lg font-semibold mt-8">
-            <T k="pages.companies" />
-          </h3>
+        {/* Companies Tab */}
+        <TabsContent value="companies" className="space-y-6">
+          <div className="flex items-center gap-4">
+            <div className="relative flex-1 max-w-md">
+              <Search className="absolute start-3 top-1/2 transform -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+              <Input
+                placeholder={t["admin.searchCompanies"]}
+                className="ps-10"
+                value={companySearchTerm}
+                onChange={(e) => setCompanySearchTerm(e.target.value)}
+                data-testid="input-search-companies"
+              />
+            </div>
+          </div>
+
           <Card>
             <CardContent className="p-0">
               <Table>
@@ -657,157 +647,22 @@ export default function Admin() {
           <IntegrationsTab />
         </TabsContent>
 
-        {/* Audit Log Tab */}
+        {/* Audit Log Tab (merged into /admin/activity-logs; keep link from old tab) */}
         <TabsContent value="audit" className="space-y-6">
-          <div className="flex flex-wrap items-center gap-3 sm:gap-4">
-            <div className="relative min-w-0 flex-1 basis-56 max-w-md">
-              <Search className="absolute start-3 top-1/2 transform -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-              <Input
-                placeholder={t["admin.searchAuditLogs"]}
-                className="ps-10"
-                value={auditSearch}
-                onChange={(e) => setAuditSearch(e.target.value)}
-                data-testid="input-search-audit"
-              />
-            </div>
-            <Select value={auditAction} onValueChange={setAuditAction}>
-              <SelectTrigger className="w-40" data-testid="select-audit-filter">
-                <SelectValue placeholder={t["admin.filterByAction"]} />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">
-                  <T k="pages.allActions" />
-                </SelectItem>
-                <SelectItem value="create">
-                  <T k="hr.create" />
-                </SelectItem>
-                <SelectItem value="update">
-                  <T k="pages.update" />
-                </SelectItem>
-                <SelectItem value="delete">
-                  <T k="hr.delete" />
-                </SelectItem>
-                <SelectItem value="login">
-                  <T k="pages.login" />
-                </SelectItem>
-              </SelectContent>
-            </Select>
-            <Button
-              variant="outline"
-              onClick={() => void exportAuditLogs()}
-              disabled={shownAuditLogs.length === 0}
-              data-testid="button-export-audit"
-            >
-              <Download className="w-4 h-4 me-2" />
-              <T k="pages.export" />
-            </Button>
-          </div>
-
-          <Card>
-            <CardContent className="p-0">
-              <ScrollArea className="h-[500px]">
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>
-                        <T k="pageLabels.timestamp" />
-                      </TableHead>
-                      <TableHead>
-                        <T k="pages.action" />
-                      </TableHead>
-                      <TableHead>
-                        <T k="pageLabels.resource" />
-                      </TableHead>
-                      <TableHead>{t["settingsPages.auditUser"]}</TableHead>
-                      <TableHead>
-                        <T k="reportCenter.details" />
-                      </TableHead>
-                      <TableHead>
-                        <T k="pageLabels.iPAddress" />
-                      </TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {logsLoading ? (
-                      <TableRow>
-                        <TableCell colSpan={6} className="text-center py-8">
-                          <Loader2 className="w-6 h-6 animate-spin mx-auto" />
-                        </TableCell>
-                      </TableRow>
-                    ) : shownAuditLogs.length === 0 ? (
-                      <TableRow>
-                        <TableCell colSpan={6} className="text-center py-8 text-muted-foreground">
-                          <T k="pageLabels.noAuditLogsFound" />
-                        </TableCell>
-                      </TableRow>
-                    ) : (
-                      shownAuditLogs.map((log) => {
-                        const entries = auditDetailEntries(log.details, t);
-                        const open = expandedLog === log.id;
-                        const actor = log.userId ? users.find((u) => u.id === log.userId) : null;
-                        return (
-                          <Fragment key={log.id}>
-                            <TableRow>
-                              <TableCell className="whitespace-nowrap text-sm tabular-nums">
-                                {formatDateTime(log.createdAt, locale)}
-                              </TableCell>
-                              <TableCell>
-                                <Badge variant="secondary">
-                                  {activityActionLabel(t, log.action)}
-                                </Badge>
-                              </TableCell>
-                              <TableCell>{activityEntityLabel(t, log.resourceType)}</TableCell>
-                              <TableCell dir="auto">
-                                {log.userId
-                                  ? (actor?.name ??
-                                    actor?.email ??
-                                    t["settingsPages.auditUnknownUser"])
-                                  : t["shell.themeSystem"]}
-                              </TableCell>
-                              <TableCell>
-                                {entries.length === 0 ? (
-                                  <span className="text-muted-foreground">—</span>
-                                ) : (
-                                  <Button
-                                    variant="ghost"
-                                    size="sm"
-                                    aria-expanded={open}
-                                    onClick={() => setExpandedLog(open ? null : log.id)}
-                                    data-testid={`button-audit-details-${log.id}`}
-                                  >
-                                    {open
-                                      ? t["settingsPages.auditHide"]
-                                      : t["settingsPages.auditShow"]}
-                                  </Button>
-                                )}
-                              </TableCell>
-                              <TableCell className="text-muted-foreground" dir="ltr">
-                                {log.ipAddress || "—"}
-                              </TableCell>
-                            </TableRow>
-                            {open && (
-                              <TableRow data-testid={`audit-details-${log.id}`}>
-                                <TableCell colSpan={6} className="bg-surface-sunken">
-                                  <dl className="grid grid-cols-[minmax(8rem,auto)_1fr] gap-x-6 gap-y-1 text-small">
-                                    {entries.map((e, i) => (
-                                      <Fragment key={`${e.key}-${i}`}>
-                                        <dt className="text-muted-foreground">{e.key || "—"}</dt>
-                                        <dd className="break-all" dir="auto">
-                                          {e.value}
-                                        </dd>
-                                      </Fragment>
-                                    ))}
-                                  </dl>
-                                </TableCell>
-                              </TableRow>
-                            )}
-                          </Fragment>
-                        );
-                      })
-                    )}
-                  </TableBody>
-                </Table>
-              </ScrollArea>
+          <Card data-testid="card-audit-log-moved">
+            <CardHeader>
+              <CardTitle className="text-base">
+                <T k="pageLabels.auditLog" />
+              </CardTitle>
+              <CardDescription>{t["admin.auditMovedDescription"]}</CardDescription>
+            </CardHeader>
+            <CardContent>
+              <Button asChild variant="outline" data-testid="link-admin-audit-log">
+                <Link href="/admin/activity-logs?tab=audit">
+                  {t["admin.openAuditLog"]}
+                  <ArrowRight className="w-4 h-4 ms-2 rtl:rotate-180" aria-hidden />
+                </Link>
+              </Button>
             </CardContent>
           </Card>
         </TabsContent>

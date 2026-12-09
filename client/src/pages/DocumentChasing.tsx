@@ -6,15 +6,15 @@ import { useTranslation, formatMessage, translateNow } from "@/lib/i18n";
 import { PageHeader } from "@/components/ui/page-header";
 import { useMemo, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
+import { Link } from "wouter";
 import { daysUntilUae } from "@/lib/uae-calendar";
-import { localizeServerText } from "@shared/server-copy";
-import { formatDate, formatEmbeddedDates, parseCalendarDate } from "@/lib/format-date";
-import { CheckCircle2, Plus, Send } from "lucide-react";
+import { formatDate, parseCalendarDate } from "@/lib/format-date";
+import { ArrowUpRight, CalendarDays, CheckCircle2, Plus, Send } from "lucide-react";
 import { SiWhatsapp } from "react-icons/si";
 
 import { apiRequest, refreshAfterWrite } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
-import { useDefaultCompany } from "@/hooks/useDefaultCompany";
+import { useActiveCompany } from "@/components/ActiveCompanyProvider";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -53,7 +53,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { LoadErrorState } from "@/components/ui/load-error-state";
 import { StaleDataNotice } from "@/components/ui/stale-data-notice";
 import { hasReadData, queryReadState } from "@/lib/queryReadState";
-import { DOCUMENT_TYPES, COMPLIANCE_EVENT_TYPES } from "@shared/schema-values";
+import { DOCUMENT_TYPES } from "@shared/schema-values";
 
 // ── Types echoed from server response shape ───────────────────────────
 interface Requirement {
@@ -87,17 +87,6 @@ interface PreparedChase {
   whatsappLink: string | null;
 }
 
-interface ComplianceEvent {
-  id: string;
-  eventType: string;
-  title?: string;
-  titleAr?: string | null;
-  description: string;
-  eventDate: string;
-  reminderDays: string;
-  status: string;
-}
-
 interface Effectiveness {
   totalChased: number;
   totalReceived: number;
@@ -105,24 +94,13 @@ interface Effectiveness {
   avgDaysToUpload: number | null;
 }
 
-/** Catalog label of a document type, calendar event type or chase level (the API sends the id). */
+/** Catalog label of a document type or chase level (the API sends the id). */
 function enumLabel(
   t: Record<string, string>,
-  kind: "docType" | "eventType" | "chaseLevel",
+  kind: "docType" | "chaseLevel",
   value: string
 ): string {
   return t[`firmOps.${kind}_${value}`] ?? value.replace(/_/g, " ");
-}
-
-/** A duration in days, with the number and unit word formatted for the locale. */
-function formatDays(days: number, locale: string): string {
-  return new Intl.NumberFormat(locale === "ar" ? "ar-AE" : "en-AE", {
-    style: "unit",
-    unit: "day",
-    unitDisplay: "long",
-    minimumFractionDigits: 1,
-    maximumFractionDigits: 1,
-  }).format(days);
 }
 
 function levelBadgeColor(level: string) {
@@ -145,15 +123,33 @@ export default function DocumentChasing() {
   const { t, locale } = useTranslation(["documentsEvidence"]);
   const { toast } = useToast();
   const {
+    company,
     companyId,
+    companies,
     companyListState,
     retryCompanyList,
     error: companyError,
-  } = useDefaultCompany();
+    isSwitchingClient,
+    setActiveClientCompany,
+  } = useActiveCompany();
   const [showAddRequirement, setShowAddRequirement] = useState(false);
-  const [showAddEvent, setShowAddEvent] = useState(false);
   const [previewItem, setPreviewItem] = useState<ChaseQueueItem | null>(null);
   const [prepared, setPrepared] = useState<PreparedChase[]>([]);
+
+  const handleSelectClient = async (nextCompanyId: string) => {
+    if (!nextCompanyId || nextCompanyId === companyId) return;
+    setShowAddRequirement(false);
+    setPreviewItem(null);
+    setPrepared([]);
+    try {
+      await setActiveClientCompany(nextCompanyId);
+    } catch {
+      toast({
+        variant: "destructive",
+        title: t["firmOps.chaseSwitchFailed"],
+      });
+    }
+  };
 
   const requirementsQuery = useQuery<Requirement[]>({
     queryKey: ["/api/companies", companyId, "document-requirements"],
@@ -162,11 +158,6 @@ export default function DocumentChasing() {
 
   const queueQuery = useQuery<ChaseQueueItem[]>({
     queryKey: ["/api/companies", companyId, "document-chases", "queue"],
-    enabled: !!companyId,
-  });
-
-  const eventsQuery = useQuery<ComplianceEvent[]>({
-    queryKey: ["/api/companies", companyId, "compliance-calendar"],
     enabled: !!companyId,
   });
 
@@ -244,7 +235,6 @@ export default function DocumentChasing() {
 
   const requirementsState = queryReadState(requirementsQuery);
   const queueState = queryReadState(queueQuery);
-  const eventsState = queryReadState(eventsQuery);
   const effectivenessState = queryReadState(effectivenessQuery);
   const effectiveness = hasReadData(effectivenessState) ? effectivenessQuery.data : undefined;
   const requirements = useMemo(
@@ -255,7 +245,6 @@ export default function DocumentChasing() {
   // Bulk send rebuilds the queue on the server. Keep the action disabled until a refresh succeeds.
   const queuePaused = queueQuery.fetchStatus === "paused";
   const queueCurrent = queueState === "ready" && queueQuery.fetchStatus === "idle";
-  const events = hasReadData(eventsState) ? (eventsQuery.data ?? []) : [];
 
   const missingDocs = useMemo(
     () => requirements.filter((r) => r.status !== "received" && r.status !== "waived"),
@@ -350,6 +339,52 @@ export default function DocumentChasing() {
         }
       />
 
+      {/* Client picker: /firm/document-chasing sits in the firm-wide sidebar, so the active
+          client must be explicit and switchable on screen (T-913). */}
+      <div
+        className="flex flex-wrap items-center gap-3"
+        data-testid="document-chasing-client-picker"
+      >
+        <Label
+          htmlFor="document-chasing-client"
+          className="text-sm font-medium text-muted-foreground shrink-0"
+        >
+          {t["firmOps.chaseClientLabel"]}
+        </Label>
+        <Select
+          value={companyId}
+          onValueChange={(nextId) => void handleSelectClient(nextId)}
+          disabled={isSwitchingClient}
+        >
+          <SelectTrigger
+            id="document-chasing-client"
+            className="w-full sm:w-72 [@media(pointer:coarse)]:min-h-11"
+            data-testid="select-document-chasing-client"
+          >
+            <SelectValue placeholder={t["firmOps.chaseClientPlaceholder"]}>
+              {company ? (
+                <span dir="auto" translate="no">
+                  {company.name}
+                </span>
+              ) : undefined}
+            </SelectValue>
+          </SelectTrigger>
+          <SelectContent>
+            {companies.map((c) => (
+              <SelectItem
+                key={c.id}
+                value={c.id}
+                data-testid={`document-chasing-client-option-${c.id}`}
+              >
+                <span dir="auto" translate="no">
+                  {c.name}
+                </span>
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+
       {/* Top stats. Fable P-g: hidden until something is missing or has been chased, so an
           empty workspace does not open on four zero tiles. */}
       {hasReadData(requirementsState) &&
@@ -376,25 +411,54 @@ export default function DocumentChasing() {
           </div>
         )}
 
+      {(effectiveness || effectivenessState === "error") && (
+        <div className="space-y-2" data-testid="document-chasing-effectiveness-summary">
+          {effectivenessState === "stale" && (
+            <StaleDataNotice
+              onRetry={() => void effectivenessQuery.refetch()}
+              testId="effectiveness-stale"
+            />
+          )}
+          {effectivenessState === "error" ? (
+            <LoadErrorState
+              compact
+              error={effectivenessQuery.error}
+              onRetry={() => void effectivenessQuery.refetch()}
+              testId="effectiveness-error"
+            />
+          ) : effectiveness ? (
+            <p className="text-sm text-muted-foreground tabular-nums">
+              {formatMessage(t["firmOps.chaseEffectivenessSummary"], {
+                chased: effectiveness.totalChased,
+                received: effectiveness.totalReceived,
+              })}
+            </p>
+          ) : null}
+        </div>
+      )}
+
       <Tabs defaultValue="missing" className="w-full">
-        <TabsList>
-          <TabsTrigger value="missing">
-            <T k="pages.missing" />
-          </TabsTrigger>
-          <TabsTrigger value="queue">
-            {hasReadData(queueState) ? (
-              formatMessage(t["documentChasing.chaseQueueCount"], { count: queue.length })
-            ) : (
-              <T k="pages.chaseQueue" />
-            )}
-          </TabsTrigger>
-          <TabsTrigger value="calendar">
-            <T k="pages.complianceCalendar" />
-          </TabsTrigger>
-          <TabsTrigger value="metrics">
-            <T k="pages.effectiveness" />
-          </TabsTrigger>
-        </TabsList>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <TabsList>
+            <TabsTrigger value="missing">
+              <T k="pages.missing" />
+            </TabsTrigger>
+            <TabsTrigger value="queue">
+              {hasReadData(queueState) ? (
+                formatMessage(t["documentChasing.chaseQueueCount"], { count: queue.length })
+              ) : (
+                <T k="pages.chaseQueue" />
+              )}
+            </TabsTrigger>
+          </TabsList>
+          <Button variant="outline" size="sm" asChild data-testid="link-compliance-calendar">
+            <Link href="/compliance-calendar">
+              <CalendarDays aria-hidden />
+              <span>{t["firmOps.chaseOpenComplianceCalendar"]}</span>
+              <ArrowUpRight className="rtl:-scale-x-100" aria-hidden />
+            </Link>
+          </Button>
+        </div>
 
         {/* Missing documents */}
         <TabsContent value="missing">
@@ -576,149 +640,6 @@ export default function DocumentChasing() {
             </CardContent>
           </Card>
         </TabsContent>
-
-        {/* Compliance calendar */}
-        <TabsContent value="calendar">
-          <Card>
-            <CardHeader className="flex flex-row items-start justify-between gap-4">
-              <div>
-                <CardTitle>
-                  <T k="pages.complianceCalendar2" />
-                </CardTitle>
-                <CardDescription>{t["firmOps.chaseCalendarDescription"]}</CardDescription>
-              </div>
-              <Button onClick={() => setShowAddEvent(true)} data-testid="btn-add-event">
-                <Plus className="w-4 h-4 me-2" /> <T k="pages.addDeadline" />
-              </Button>
-            </CardHeader>
-            <CardContent>
-              {eventsState === "stale" && (
-                <div className="mb-3">
-                  <StaleDataNotice
-                    onRetry={() => void eventsQuery.refetch()}
-                    testId="events-stale"
-                  />
-                </div>
-              )}
-              {eventsState === "pending" ? (
-                <Skeleton className="h-24 w-full" data-testid="events-loading" />
-              ) : eventsState === "error" ? (
-                <LoadErrorState
-                  compact
-                  error={eventsQuery.error}
-                  onRetry={() => void eventsQuery.refetch()}
-                  testId="events-error"
-                />
-              ) : events.length === 0 ? (
-                <div className="text-sm text-muted-foreground py-6 text-center">
-                  <T k="pages.noDeadlinesTrackedYet" />
-                </div>
-              ) : (
-                <div className="divide-y">
-                  {events.map((e) => {
-                    const ed = parseCalendarDate(e.eventDate);
-                    const dUntil = daysUntilUae(ed);
-                    return (
-                      <div
-                        key={e.id}
-                        className="py-3 flex items-center gap-4 flex-wrap"
-                        data-testid="row-event"
-                      >
-                        <div className="flex-1 min-w-0">
-                          <div className="font-medium">
-                            {enumLabel(t, "eventType", e.eventType)}
-                          </div>
-                          <div className="text-sm text-muted-foreground line-clamp-1">
-                            {/* P-g: generated deadlines carry ISO dates in their text. */}
-                            {formatEmbeddedDates(
-                              locale === "ar" && e.titleAr
-                                ? e.titleAr
-                                : localizeServerText(e.description, t),
-                              locale
-                            )}
-                          </div>
-                        </div>
-                        <div className="text-sm text-muted-foreground">
-                          {formatDate(ed, locale)}
-                        </div>
-                        {dUntil < 0 ? (
-                          <Badge variant="destructive">
-                            {formatMessage(t["firmOps.chaseDaysOverdue"], { n: Math.abs(dUntil) })}
-                          </Badge>
-                        ) : dUntil <= 30 ? (
-                          <Badge className="bg-warning-subtle text-warning-subtle-foreground">
-                            {formatMessage(t["firmOps.chaseInDays"], { n: dUntil })}
-                          </Badge>
-                        ) : (
-                          <Badge variant="secondary">
-                            {formatMessage(t["firmOps.chaseInDays"], { n: dUntil })}
-                          </Badge>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </CardContent>
-          </Card>
-        </TabsContent>
-
-        {/* Effectiveness */}
-        <TabsContent value="metrics">
-          <Card>
-            <CardHeader>
-              <CardTitle>
-                <T k="pages.effectiveness" />
-              </CardTitle>
-              <CardDescription>
-                <T k="pages.howWellIsTheChasePipelinePerforming" />
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              {effectivenessState === "stale" && (
-                <div className="mb-3">
-                  <StaleDataNotice
-                    onRetry={() => void effectivenessQuery.refetch()}
-                    testId="effectiveness-stale"
-                  />
-                </div>
-              )}
-              {effectivenessState === "error" ? (
-                <LoadErrorState
-                  compact
-                  error={effectivenessQuery.error}
-                  onRetry={() => void effectivenessQuery.refetch()}
-                  testId="effectiveness-error"
-                />
-              ) : !effectiveness ? (
-                <Skeleton className="h-24 w-full" data-testid="effectiveness-loading" />
-              ) : (
-                <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-                  <Metric
-                    label={t["documentChasing.totalChased"]}
-                    value={effectiveness.totalChased}
-                  />
-                  <Metric
-                    label={t["documentChasing.totalReceived"]}
-                    value={effectiveness.totalReceived}
-                  />
-                  <Metric
-                    label={t["documentChasing.responseRate2"]}
-                    value={`${Math.round(effectiveness.responseRate * 100)}%`}
-                  />
-                  <Metric
-                    label={t["documentChasing.avgTimeToUpload"]}
-                    value={
-                      effectiveness.avgDaysToUpload != null
-                        ? formatDays(effectiveness.avgDaysToUpload, locale)
-                        : "—"
-                    }
-                  />
-                </div>
-              )}
-            </CardContent>
-          </Card>
-        </TabsContent>
       </Tabs>
 
       {/* Prepared bulk reminders: opening one sends it through the single-send path and records it. */}
@@ -805,22 +726,6 @@ export default function DocumentChasing() {
         onClose={() => setShowAddRequirement(false)}
         companyId={companyId}
       />
-
-      {/* Add compliance event dialog */}
-      <AddComplianceEventDialog
-        open={showAddEvent}
-        onClose={() => setShowAddEvent(false)}
-        companyId={companyId}
-      />
-    </div>
-  );
-}
-
-function Metric({ label, value }: { label: string; value: React.ReactNode }) {
-  return (
-    <div className="border rounded-md p-4">
-      <div className="text-sm text-muted-foreground">{label}</div>
-      <div className="text-2xl font-bold">{value}</div>
     </div>
   );
 }
@@ -994,108 +899,6 @@ function AddRequirementDialog(props: { open: boolean; onClose: () => void; compa
           <Button
             onClick={() => mutation.mutate(form)}
             disabled={mutation.isPending || !form.dueDate}
-          >
-            {t["firmOps.add"]}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-function AddComplianceEventDialog(props: {
-  open: boolean;
-  onClose: () => void;
-  companyId: string;
-}) {
-  const { t } = useTranslation();
-  const { toast } = useToast();
-  const [form, setForm] = useState({
-    eventType: "trade_license_renewal",
-    description: "",
-    eventDate: uaeToday(),
-  });
-
-  const mutation = useMutation({
-    mutationFn: (data: typeof form) =>
-      apiRequest("POST", `/api/companies/${props.companyId}/compliance-calendar`, {
-        eventType: data.eventType,
-        description: data.description,
-        eventDate: data.eventDate,
-        reminderDays: [30, 14, 7, 0],
-      }),
-    onSuccess: () => {
-      toast({ title: t["documentChasing.deadlineAdded"] });
-      refreshAfterWrite(["/api/companies", props.companyId, "compliance-calendar"]);
-      props.onClose();
-    },
-    onError: (e: Error) =>
-      toast({
-        title: translateNow("toasts.failed"),
-        description: e.message,
-        variant: "destructive",
-      }),
-  });
-
-  return (
-    <Dialog open={props.open} onOpenChange={(o) => !o && props.onClose()}>
-      <DialogContent className="max-w-md">
-        <DialogHeader>
-          <DialogTitle>
-            <T k="pages.newComplianceDeadline" />
-          </DialogTitle>
-          <DialogDescription>
-            <T k="pages.uaeComplianceEventToTrackAndRemindOn" />
-          </DialogDescription>
-        </DialogHeader>
-        <div className="space-y-4">
-          <div>
-            <Label htmlFor="eventType">
-              <T k="pages.eventType" />
-            </Label>
-            <Select
-              value={form.eventType}
-              onValueChange={(v) => setForm((f) => ({ ...f, eventType: v }))}
-            >
-              <SelectTrigger id="eventType">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {COMPLIANCE_EVENT_TYPES.map((type) => (
-                  <SelectItem key={type} value={type}>
-                    {enumLabel(t, "eventType", type)}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-          <div>
-            <Label htmlFor="eventDescription">
-              <T k="pages.description" />
-            </Label>
-            <Input
-              id="eventDescription"
-              value={form.description}
-              onChange={(e) => setForm((f) => ({ ...f, description: e.target.value }))}
-              placeholder={t["documentChasing.tradeLicenceRenewalAtDubai"]}
-            />
-          </div>
-          <div>
-            <Label htmlFor="eventDate">{t["firmOps.date"]}</Label>
-            <DatePicker
-              id="eventDate"
-              value={form.eventDate}
-              onChange={(v) => setForm((f) => ({ ...f, eventDate: v }))}
-            />
-          </div>
-        </div>
-        <DialogFooter>
-          <Button variant="outline" onClick={props.onClose}>
-            <T k="pages.cancel" />
-          </Button>
-          <Button
-            onClick={() => mutation.mutate(form)}
-            disabled={mutation.isPending || !form.description.trim() || !form.eventDate}
           >
             {t["firmOps.add"]}
           </Button>

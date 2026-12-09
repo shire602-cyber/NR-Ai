@@ -30,10 +30,12 @@
   "statements.pageTitle": "Financial statements",
   "statements.pageDesc": "Generate profit & loss, balance sheet, and cash flow statements",
   "statements.colCode": "Code",
+  "statements.totalExpensesExclCostOfSales": "Total expenses (excl. cost of sales)",
   "statements.operatingExpenses": "Operating expenses",
   "statements.tabShortPl": "P&L",
   "statements.retry": "Try again",
   "statements.retryWaitingForConnection": "Waiting for your connection to come back. The statement will reload automatically.",
   "statements.tabShortBs": "Balance",
-  "statements.tabShortCf": "Cash flow"
+  "statements.tabShortCf": "Cash flow",
+  "statements.outOfBalanceBy": "Out of balance by {amount}"
 }

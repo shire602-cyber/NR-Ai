@@ -1,4 +1,4 @@
-# Deploy runbook: integration branch `claude/eloquent-maxwell-kjxxjc` to `main` (migrations 0089 through 0175)
+# Deploy runbook: integration branch `claude/eloquent-maxwell-kjxxjc` to `main` (migrations 0089 through 0179)
 
 Hosting on your own server instead of Railway: see [SELF-HOSTING.md](SELF-HOSTING.md).
 
@@ -6,8 +6,8 @@ A Vercel and UAE PostgreSQL option is described in the [Vercel and UAE PostgreSQ
 
 Owner-run. The former branch `claude/eloquent-maxwell-kjxxjc` is now the integration branch: features merge into it,
 release PRs merge it into `main`, and `main` deploys. It reached `main` once already (#67, #285). The migration journal
-head on the integration branch is 0175 (`0175_stripe_events_status`, 175 journal entries in total; number 0163 is unused).
-The first production deploy applies 87 journal entries (0089 through 0175) that rewrite some production data
+head on the integration branch is 0179 (`0179_employees_status_changed_at`, 179 journal entries in total; number 0163 is unused).
+The first production deploy applies 91 journal entries (0089 through 0179) that rewrite some production data
 (users, roles, FX rates, bank GL links and reconciliation rules, portal tokens, audit chain, subscriptions). Production
 deploy is still gated on sections 1 to 3 being complete and signed off. Doc-derived or external items
 (A-Cube, email, Stripe, WPS, GPSSA, FAF) are listed in section 9 and stay off until proven.
@@ -20,7 +20,7 @@ owner; Platform means whoever runs the Railway project. Sections 1 to 9 below ho
 Ready to verify (Platform unless stated):
 
 - [ ] Verified backup taken and restored to a scratch database: [section 1](#1-pre-deploy-verified-backup), [BACKUP_RESTORE_DRILL.md](../BACKUP_RESTORE_DRILL.md).
-- [ ] Migration rehearsal (0089 through 0175) passed on a restored snapshot and the findings are signed off by the Owner: [section 2](#2-migration-rehearsal-on-a-restored-production-snapshot), [MIGRATION-REHEARSAL.md](MIGRATION-REHEARSAL.md).
+- [ ] Migration rehearsal (0089 through 0179) passed on a restored snapshot and the findings are signed off by the Owner: [section 2](#2-migration-rehearsal-on-a-restored-production-snapshot), [MIGRATION-REHEARSAL.md](MIGRATION-REHEARSAL.md).
 - [ ] Production env set: [section 3](#3-environment-to-set-on-railway-before-the-deploy) (`TRUST_PROXY_HOPS`, `RBAC_ENFORCE=enforce`, `AUTO_MIGRATE_ON_BOOT=false`, `TOKEN_ENCRYPTION_KEY`, Redis, `FRONTEND_URL`, durable storage with `STORAGE_STRICT=true`). With PR #324 a missing `FRONTEND_URL`, or no Redis (`REDIS_URL`, or `UPSTASH_REDIS_REST_URL` plus `UPSTASH_REDIS_REST_TOKEN`), stops production boot (`server/config/env.ts`, `validateEnv`); a missing `AUTH_PUBLIC_URL` only logs a warning, but set it too.
 - [ ] Feature variables for unproven items (`EINVOICE_PROVIDER`, `ACUBE_*`, Stripe, email) are unset: section 9.
 - [ ] Release phase runs `node dist/migrate.js`: check Settings > Deploy against `deploy/railway-service-settings.json`.
@@ -44,7 +44,12 @@ Release state and remaining defects: [RELEASE-REGISTER-2026-11-25.md](RELEASE-RE
 
 ## 1. Pre-deploy: verified backup
 
-1. Confirm Railway Postgres snapshots are enabled; note the retention window.
+1. Confirm Railway Postgres snapshots are enabled; note the retention window. A snapshot
+   restore is in place (it overwrites the live volume), so it is not an isolated test:
+   verify restorability with the dump below, restored into a separate scratch database
+   (`scripts/ops/railway-restore-drill.sh`, see the "Railway restore drill" section of
+   [docs/BACKUP_RESTORE_DRILL.md](../BACKUP_RESTORE_DRILL.md)). `scripts/ops/restore-drill.sh`
+   is for the self-hosted stack only.
 2. Immediately before deploy take a manual dump and verify it restores (see
    [docs/BACKUP_RESTORE_DRILL.md](../BACKUP_RESTORE_DRILL.md)):
    ```
@@ -53,6 +58,14 @@ Release state and remaining defects: [RELEASE-REGISTER-2026-11-25.md](RELEASE-RE
      pg_restore --list "$archive" > archive.list
    ```
    Verify the restore on the disposable cluster using section 2e.
+   **Client version.** `pg_dump` refuses a server newer than itself. The nightly backup
+   (`.github/workflows/nightly-db-backup.yml`), the rehearsal (`backup-rehearsal.yml`) and
+   `scripts/ops/railway-backup.sh` take the client major from one setting: the repository variable
+   `PG_CLIENT_MAJOR` (Settings, Secrets and variables, Actions, Variables), default `16` when unset; the
+   script reads the environment variable of the same name. Before each dump a pre-flight compares
+   `pg_dump --version` with `SHOW server_version_num` and fails naming `PG_CLIENT_MAJOR` if the server is
+   newer. When Railway Postgres is upgraded to a new major, set the variable to that major first, then run
+   the rehearsal workflow. Never put connection strings in the variable or in logs.
 3. Record the dump name, size, checksum and the production row counts for `companies`, `users`,
    `company_users`, `journal_entries`, `invoices`. Keep the dump until the post-deploy smoke passes
    and the findings review (section 3) is signed off. Never commit dumps.
@@ -374,6 +387,33 @@ means no transaction flags, so every existing invoice generates the same XML as 
 second run a no-op. Post-migrate check: `SELECT count(*) FROM invoices WHERE einvoice_transaction IS NOT NULL;` is 0 right
 after the migration. Rehearsal status: not yet rehearsed on a restored snapshot; the Owner rehearsal in section 2 must cover it.
 
+#### Stripe payout account key column (0177)
+
+`0177_bank_accounts_provider_key` adds the nullable `bank_accounts.provider_account_key` and the partial unique index
+`uq_bank_accounts_provider_key (company_id, provider_account_key, currency) WHERE provider_account_key IS NOT NULL`. It
+rewrites rows: every `bank_accounts` row whose `account_number` is exactly `stripe:<uuid>` (the old Stripe payout key) gets
+`provider_account_key = account_number` and `account_number = NULL`, so the key no longer shows on Bank Accounts. The next
+Stripe sync rewrites the mode-less key to `stripe:<integrationId>:<live|test>`. Duplicates of the same key and currency in
+one company (a hand-copied number) are not moved except the oldest, so the index cannot fail. Re-running is a no-op.
+
+Pre-flight, on production before migrating (expected: one row per Stripe integration and currency):
+
+```sql
+SELECT count(*) FROM bank_accounts WHERE account_number ~ '^stripe:[0-9a-fA-F-]{36}$';
+```
+
+Locking: the column add and the row rewrite take brief row and table locks on `bank_accounts` (small table); the migration
+sets `lock_timeout = '5s'`, so it fails fast and can simply be re-run. Post-migrate check: the same query returns 0 and
+`SELECT count(*) FROM bank_accounts WHERE provider_account_key LIKE 'stripe:%'` equals the pre-flight count.
+
+#### Needs-review index on payment gateway events (0178)
+
+`0178_payment_gateway_events_needs_review_idx` creates the partial index `payment_gateway_events_needs_review_idx` on `payment_gateway_events (payment_link_id) WHERE outcome = 'needs_review'` so the Invoices needs-review list (T-782, T-791) does not scan the whole table. It changes no rows. `CREATE INDEX IF NOT EXISTS` makes a second run a no-op; the build briefly blocks writes to `payment_gateway_events`, which is small.
+
+#### Employee status-change timestamp (0179)
+
+`0179_employees_status_changed_at` adds the nullable `employees.status_changed_at timestamp` (T-761). Payroll run approval refuses a run when an employee in it is now inactive or archived and the status changed after the run was calculated. Existing rows stay NULL (unknown) and never block approval; only changes made after the deploy are tracked. `ADD COLUMN IF NOT EXISTS` makes a second run a no-op; adding a nullable column with no default is a metadata-only change.
+
 #### Skipped `uq_employees_*` unique indexes (0118)
 
 Migration `0118_x4_payroll.sql` can skip a partial unique index when it finds duplicate
@@ -485,8 +525,15 @@ boot logs a `TOKEN_ENCRYPTION_KEY is unset` warning and `/health` (authenticated
 with the `SESSION_SECRET` fallback (same cipher, tried second), and new writes use the new key.
 Old ciphertext is **not** re-encrypted automatically (values already prefixed `enc:v1:` are kept as
 they are, and MFA TOTP secrets, webhook secrets, backup snapshots and e-invoice credentials are written
-once). After the key is set, run the re-encrypt script inside the deployed environment (for example
-`railway run npx tsx scripts/ops/reencrypt-vault.ts`) so it sees the same variables as the app. It is
+once). After the key is set, run the re-encrypt script **inside the running Railway service**: `railway ssh`
+into the app service, then `node dist/reencrypt-vault.js` (dry run) and later `node dist/reencrypt-vault.js --apply`.
+`npm run build` bundles the script to `dist/reencrypt-vault.js` (tsx is a devDependency and the image ships
+only `dist`), so no checkout or `npx tsx` is needed there. Inside the service it uses the service's private
+`DATABASE_URL` and its own `TOKEN_ENCRYPTION_KEY`, so it sees exactly what the app sees. Do **not** use
+`railway run` from a laptop: it injects the private `*.railway.internal` `DATABASE_URL`, which does not
+resolve outside Railway (switching to `DATABASE_PUBLIC_URL` would work, but only from a checkout of the exact
+deployed commit, with the production key on a laptop; avoid it). After each deploy that should carry it, run the
+dry run on **staging** first and record the counts (evidence row below), then repeat on production. It is
 read-only by default: it prints the database host and name and which keys are present (booleans
 only), then counts. Run that dry run first and check the mix looks right (some `reencrypted`, and
 `failed=0`), then repeat with `--apply`. `--apply` is refused when neither
@@ -613,6 +660,19 @@ customer's): `BASE_URL=https://<host> PROBE_COMPANY_ID=<id> PROBE_OWNER_EMAIL=..
 (plus the `PROBE_*` account variables listed in its header; credentials are never printed). It
 covers reconciliation roles, duplicate receipts, disabled intake routes and firm-staff access
 (rehearsed in CI by `tests/db/pilot-p04-p06-rehearsal.test.ts`).
+
+### Vault re-encrypt dry run (T-716, staging first)
+
+Needs a deployed commit that contains `dist/reencrypt-vault.js` (T-716) and `TOKEN_ENCRYPTION_KEY` set on the
+service. On the **staging** app service run `railway ssh`, then `node dist/reencrypt-vault.js` (no `--apply`).
+It prints the target host and database name, which keys are present (booleans only) and counts per column,
+never values. Paste the `total:` line into the table, then repeat on production before launch. `--apply` is
+a separate, later step (see section 3); it must be finished before any `SESSION_SECRET` rotation.
+
+| Date | Environment | Commit | scanned | reencrypted (would rewrite) | alreadyPrimary | failed | conflict | By  |
+| ---- | ----------- | ------ | ------- | --------------------------- | -------------- | ------ | -------- | --- |
+| \_   | staging     |        |         |                             |                |        |          |     |
+| \_   | production  |        |         |                             |                |        |          |     |
 
 ### Pilot exclusion probe (P03)
 

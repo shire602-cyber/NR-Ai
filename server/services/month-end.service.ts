@@ -489,7 +489,7 @@ export async function getCloseChecklist(
           ? `${revaluations} revaluation entr${revaluations === 1 ? "y" : "ies"} posted`
           : `${fxAccounts} account(s) hold foreign-currency balances; run the revaluation`,
     requiresSignOff: true,
-    actionHref: "/exchange-rates",
+    actionHref: "/exchange-rates?tab=revaluation",
     actionEndpoint: "POST /api/companies/:companyId/exchange-rates/revalue",
   });
 
@@ -502,6 +502,15 @@ export async function getCloseChecklist(
   const list = broken
     .map((t) => `${t.accountCode ?? t.key.toUpperCase()} (${t.difference.toFixed(2)})`)
     .join(", ");
+  // T-771: informational debit-note VAT drift (engine vs 1050 lines); never changes the status.
+  const driftNotes = (ties.find((t) => t.key === "vat")?.sourceDrift ?? []).map(
+    (d) => d.reference ?? d.sourceId
+  );
+  const driftNote = driftNotes.length
+    ? `. VAT engine vs GL differ on debit note(s): ${driftNotes.slice(0, 10).join(", ")}${
+        driftNotes.length > 10 ? ` and ${driftNotes.length - 10} more` : ""
+      }`
+    : "";
   checklist.push({
     id: 11,
     key: "control_accounts",
@@ -511,10 +520,10 @@ export async function getCloseChecklist(
     status: broken.length === 0 ? "complete" : "incomplete",
     details:
       applicable.length === 0
-        ? "No control-account activity in this period"
+        ? `No control-account activity in this period${driftNote}`
         : broken.length === 0
-          ? `${applicable.length} control account(s) tie to their sub-ledgers`
-          : `${broken.length} control account(s) differ from their sub-ledger: ${list}`,
+          ? `${applicable.length} control account(s) tie to their sub-ledgers${driftNote}`
+          : `${broken.length} control account(s) differ from their sub-ledger: ${list}${driftNote}`,
     actionHref: "/reports",
     ties,
   });
@@ -1270,41 +1279,6 @@ export async function findClosedFiscalYearEndingOn(
      LIMIT 1`);
   const [row] = rowsOf<{ fye: string }>(r);
   return row ? { fiscalYearEnd: row.fye } : null;
-}
-
-/**
- * AI-powered validation of month-end readiness.
- * Runs all checks and generates a human-readable summary.
- */
-export async function aiValidation(
-  companyId: string,
-  periodStart: string,
-  periodEnd: string
-): Promise<{ ready: boolean; summary: string; checklist: ChecklistItem[] }> {
-  const checklist = await getCloseChecklist(companyId, periodStart, periodEnd);
-
-  const incompleteItems = checklist.filter((item) => item.status === "incomplete");
-  const completeCount = checklist.filter((item) => item.status === "complete").length;
-  const totalCount = checklist.length;
-
-  let summary: string;
-  let ready: boolean;
-
-  if (incompleteItems.length === 0) {
-    ready = true;
-    summary = `Ready to close. All ${totalCount} checks passed. You can proceed with generating closing entries and locking the period.`;
-  } else {
-    ready = false;
-    const issues = incompleteItems.map((item) => {
-      const detail = item.details ? ` (${item.details})` : "";
-      return `${item.title}${detail}`;
-    });
-    summary =
-      `Not ready to close: ${completeCount}/${totalCount} checks passed. Outstanding issues:\n` +
-      issues.map((issue) => `- ${issue}`).join("\n");
-  }
-
-  return { ready, summary, checklist };
 }
 
 function isoOf(v: unknown): string {

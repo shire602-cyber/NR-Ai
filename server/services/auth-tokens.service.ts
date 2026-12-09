@@ -49,9 +49,13 @@ function getTokenExpiry(token: string): Date {
  * Blacklist a token. Resolves true only for the caller that actually inserted the row, so a
  * single-use token (T-733) has exactly one winner when two requests race.
  */
-export async function blacklistToken(token: string): Promise<boolean> {
+export async function blacklistToken(
+  token: string,
+  /** Take the expiry from this JWT instead of `token` (for marker rows keyed on a derived string). */
+  expiryOf?: string
+): Promise<boolean> {
   const tokenHash = hashToken(token);
-  const expiresAt = getTokenExpiry(token);
+  const expiresAt = getTokenExpiry(expiryOf ?? token);
   const inserted = await db
     .insert(tokenBlacklist)
     .values({ tokenHash, expiresAt })

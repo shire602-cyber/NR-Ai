@@ -355,6 +355,30 @@ describe("reconciliation rules screen", () => {
       en["banking.rules.matchValuePlaceholder"]
     );
   });
+
+  it("shows a plain placeholder for description/contains and the regex example otherwise", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    // Radix Select (account picker) measures with ResizeObserver, which jsdom lacks.
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      }
+    );
+    expect(ar["banking.rules.matchValuePlaceholderContains"]).not.toBe(
+      en["banking.rules.matchValuePlaceholderContains"]
+    );
+    setFixtures({ [rulesUrl]: [rule] });
+    await renderPage(ReconciliationRulesPanel);
+    await flushUntil(() => !!document.querySelector("tbody"));
+    await click(byTestId("button-add-rule"));
+    const input = () => document.querySelector('input[name="matchValue"]') as HTMLInputElement;
+    await flushUntil(() => !!input());
+    expect(input().placeholder).toBe(ar["banking.rules.matchValuePlaceholderContains"]);
+    expect(input().placeholder).not.toContain("^SALARY");
+  });
 });
 
 describe("matchesRuleSearch", () => {

@@ -555,3 +555,14 @@ export const BALANCE_STRIP_REPORT_IDS = [
   "depreciation-schedule",
   "fixed-asset-register",
 ] as const;
+
+/**
+ * T-855: the reports that show the balances KPI strip on the Balances tab. Narrower than
+ * BALANCE_STRIP_REPORT_IDS (which still decides which reports load the balance figures): AR/AP
+ * KPIs do not belong on the inventory or fixed-asset reports.
+ */
+export const BALANCE_STRIP_VISIBLE_REPORT_IDS = [
+  "customer-balances",
+  "ap-aging",
+  "vendor-balances",
+] as const;

@@ -26,7 +26,7 @@ import { firmReceivablesAed } from "../../services/firm/receivables.service";
 import { companyIdsEligibleForNrTable } from "../../services/firm/nr-vat-group-scope";
 import { db } from "../../db";
 import { aed, ledgerBalanceCheckByCompany } from "../../reporting";
-import { getAccessibleCompanyIds } from "../../middleware/rbac";
+import { firmContextOf, getAccessibleCompanyIds } from "../../middleware/rbac";
 import {
   type BookkeeperPriority,
   STANDARD_VAT_COHORTS,
@@ -48,14 +48,26 @@ import {
 /** GET /firm/bookkeeper-dashboard */
 export const handleGetFirmBookkeeperDashboard = async (req: Request, res: Response) => {
   const { id: userId, firmRole } = req.user!;
-  res.json(await buildBookkeeperDashboard(userId, firmRole ?? "", req.user?.isAdmin === true));
+  res.json(
+    await buildBookkeeperDashboard(
+      userId,
+      firmRole ?? "",
+      req.user?.isAdmin === true,
+      firmContextOf(res).firmId
+    )
+  );
 };
 
 /**
  * The bookkeeper dashboard for the clients this user may see. The firm overview reads its
  * summary (`vatDue28Days`) so the VAT-due count has one definition on every firm screen.
  */
-export async function buildBookkeeperDashboard(userId: string, firmRole: string, isAdmin: boolean) {
+export async function buildBookkeeperDashboard(
+  userId: string,
+  firmRole: string,
+  isAdmin: boolean,
+  firmId: string
+) {
   const accessibleIds = await getAccessibleCompanyIds(userId, firmRole, isAdmin);
 
   type BookkeeperClientRow = {
@@ -104,7 +116,7 @@ export async function buildBookkeeperDashboard(userId: string, firmRole: string,
 
   const clientIds = clientList.map((client) => client.id);
   if (clientIds.length === 0) return emptyBookkeeperDashboard();
-  const servicePlans = await loadActiveServicePlans(clientIds);
+  const servicePlans = await loadActiveServicePlans(clientIds, firmId);
   const nrEligibleCompanyIds = await companyIdsEligibleForNrTable(clientIds);
 
   const now = new Date();

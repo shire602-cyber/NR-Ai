@@ -52,14 +52,14 @@ async function mockStripe(feeFils = 320) {
   });
 }
 
-async function issuedInvoice(t: Tenant) {
+async function issuedInvoice(t: Tenant, date = dubaiToday()) {
   const c = await t.as.post(`/api/companies/${t.company.id}/customer-contacts`, {
     name: "Card Payer LLC",
     email: "payer@card.example",
   });
   const inv = await t.as.post(`/api/companies/${t.company.id}/invoices`, {
     contactId: c.body.id,
-    date: dubaiToday(),
+    date,
     lines: [{ description: "Subscription", quantity: 1, unitPrice: 1000, vatRate: 5 }],
   });
   expect(inv.status, inv.text).toBe(200);
@@ -93,11 +93,11 @@ async function signedEvent(
   return { payload, signature: signStripePayload(payload, SECRET) };
 }
 
-async function setup(feeFils = 0) {
+async function setup(feeFils = 0, invoiceDate?: string) {
   enableStripe();
   await mockStripe(feeFils);
   const t = await h.createTenant();
-  const inv = await issuedInvoice(t);
+  const inv = await issuedInvoice(t, invoiceDate);
   const share = await t.as.post(`/api/invoices/${inv.id}/share`);
   const checkout = await h.anon.post(`/api/portal/public-invoices/${share.body.token}/pay`, {});
   expect(checkout.status, checkout.text).toBe(200);
@@ -251,6 +251,23 @@ describe("T-652 payment gateway event lease", () => {
       [inv.id]
     );
     expect(receiptsAfter.length).toBe(receiptsBefore.length);
+    // T-725: the company's staff are told, once per link and gateway reference.
+    const held = await h.sql(
+      `SELECT user_id, priority, action_url, event_key FROM notifications
+        WHERE company_id = $1 AND event_key LIKE $2`,
+      [t.company.id, `payment.needs_review:${link.id}:%`]
+    );
+    expect(held.length).toBeGreaterThan(0);
+    expect(held.every((n: { priority: string }) => n.priority === "urgent")).toBe(true);
+    expect(held[0].action_url).toBe(`/invoices?open=${inv.id}`);
+    // A second delivery of the same event does not notify again.
+    await crash(link.id, eventId, 30);
+    expect((await post()).body.status).toBe("needs_review");
+    const heldAgain = await h.sql(
+      `SELECT id FROM notifications WHERE company_id = $1 AND event_key LIKE $2`,
+      [t.company.id, `payment.needs_review:${link.id}:%`]
+    );
+    expect(heldAgain.length).toBe(held.length);
   });
 
   it("a stalled run that resumes after its event was reclaimed does not record a second payment", async (ctx) => {
@@ -373,5 +390,46 @@ describe("T-652 payment gateway event lease", () => {
     // Reinstating reverses the bad-debt expense the write-off booked.
     expect(badDebtBefore).toBe(400);
     expect(await glNet(t, "5120")).toBe(0);
+  });
+});
+
+describe("T-727 online payment of a written-off invoice with VAT relief claimed", () => {
+  it("records one payment, reinstates the write-off and reverses the relief after the drain", async () => {
+    const { t, inv, post } = await setup(0, "2026-01-10");
+    const wo = await t.as.post(`/api/companies/${t.company.id}/invoices/${inv.id}/write-off`, {
+      date: "2026-08-18",
+      reason: "Insolvency",
+    });
+    expect(wo.status, wo.text).toBe(201);
+    const claim = await t.as.post(`/api/companies/${t.company.id}/vat/bad-debt-relief`, {
+      invoiceId: inv.id,
+      claimDate: "2026-08-20",
+      writtenOff: true,
+      customerNotified: true,
+      customerNotifiedAt: "2026-08-19",
+    });
+    expect(claim.status, claim.text).toBe(201);
+
+    const res = await post();
+    expect(res.status, res.text).toBe(200);
+    expect(res.body.status).toBe("processed");
+    const { drainDomainEvents } = await import("../../server/platform/domain-events");
+    await drainDomainEvents();
+
+    const rows = await h.sql<{ method: string; amount: string }>(
+      `SELECT method, amount::text FROM invoice_payments WHERE invoice_id = $1 ORDER BY created_at, id`,
+      [inv.id]
+    );
+    // The reinstatement and the online payment share one tx (equal created_at, random id), so
+    // compare order-independently.
+    expect(rows.map((r) => `${r.method}:${Number(r.amount)}`).sort()).toEqual(
+      ["online:1050", "write_off:1050", "write_off_reinstatement:-1050"].sort()
+    );
+    const [claimRow] = await h.sql<{ status: string; reversal_entry_id: string | null }>(
+      `SELECT status, reversal_entry_id FROM bad_debt_relief_claims WHERE id = $1`,
+      [claim.body.id]
+    );
+    expect(claimRow.status).not.toBe("active");
+    expect(claimRow.reversal_entry_id).toBeTruthy();
   });
 });

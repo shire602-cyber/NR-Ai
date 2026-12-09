@@ -21,7 +21,14 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Table, TableBody, TableCell, TableRow } from "@/components/ui/table";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 import { useToast } from "@/hooks/use-toast";
 import { useDefaultCompany } from "@/hooks/useDefaultCompany";
 import { useCompanyPermission } from "@/hooks/useCompanyPermission";
@@ -252,6 +259,8 @@ export default function ImportWizard() {
             : null;
   const historyFailed = historyState === "Error" || historyState === "Stale";
   const historyAlert = historyFailed || historyState === "CompaniesError";
+  const historyRows = history.data ?? [];
+  const showHistoryCard = Boolean(historyState) || historyRows.length > 0;
 
   return (
     <SettingsLayout>
@@ -372,12 +381,14 @@ export default function ImportWizard() {
                   {t["importWizard.template"]}
                 </a>
               </Button>
-              <Button variant="outline" asChild>
-                <a href={apiUrl(`/api/companies/${companyId}/imports/chart-of-accounts/export`)}>
-                  <Download className="me-2 h-4 w-4" />
-                  {t["importWizard.exportCoa"]}
-                </a>
-              </Button>
+              {kind === "chart_of_accounts" && (
+                <Button variant="outline" asChild>
+                  <a href={apiUrl(`/api/companies/${companyId}/imports/chart-of-accounts/export`)}>
+                    <Download className="me-2 h-4 w-4" />
+                    {t["importWizard.exportCoa"]}
+                  </a>
+                </Button>
+              )}
             </div>
           </CardContent>
         </Card>
@@ -393,60 +404,70 @@ export default function ImportWizard() {
           />
         )}
 
-        <Card>
-          <CardHeader>
-            <CardTitle>{t["importWizard.history"]}</CardTitle>
-          </CardHeader>
-          <CardContent>
-            {historyState && (
-              <div
-                className={`flex flex-wrap items-center gap-2 text-sm ${historyAlert ? "text-destructive" : "text-muted-foreground"}`}
-                role={historyAlert ? "alert" : "status"}
-                data-testid={`text-import-history-${historyState.toLowerCase()}`}
-              >
-                <p>{t[`importWizard.history${historyState}`]}</p>
-                {historyFailed && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => void history.refetch()}
-                    disabled={history.isFetching}
-                    data-testid="button-import-history-retry"
-                  >
-                    {t["importWizard.historyRetry"]}
-                  </Button>
-                )}
-              </div>
-            )}
-            {!!companyId && history.data?.length === 0 && (
-              <p className="text-sm text-muted-foreground" data-testid="text-import-history-empty">
-                {t["importWizard.historyEmpty"]}
-              </p>
-            )}
-            <Table>
-              <TableBody>
-                {(history.data ?? []).map((j) => (
-                  <TableRow key={j.id}>
-                    <TableCell>{kindLabel(j.kind)}</TableCell>
-                    <TableCell>
-                      <bdi>{sourceLabel(j.sourceSystem)}</bdi>
-                    </TableCell>
-                    <TableCell>{j.fileName ?? ""}</TableCell>
-                    <TableCell>
-                      <Badge variant={j.status === "committed" ? "default" : "outline"}>
-                        {statusLabel(j.status, t)}
-                      </Badge>
-                    </TableCell>
-                    <TableCell className="text-xs text-muted-foreground">
-                      {new Date(j.createdAt).toLocaleString(locale === "ar" ? "ar-AE" : "en-AE")}
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </CardContent>
-        </Card>
+        {showHistoryCard && (
+          <Card>
+            <CardHeader>
+              <CardTitle>{t["importWizard.history"]}</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              {historyState && (
+                <div
+                  className={`flex flex-wrap items-center gap-2 text-sm ${historyAlert ? "text-destructive" : "text-muted-foreground"}`}
+                  role={historyAlert ? "alert" : "status"}
+                  data-testid={`text-import-history-${historyState.toLowerCase()}`}
+                >
+                  <p>{t[`importWizard.history${historyState}`]}</p>
+                  {historyFailed && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => void history.refetch()}
+                      disabled={history.isFetching}
+                      data-testid="button-import-history-retry"
+                    >
+                      {t["importWizard.historyRetry"]}
+                    </Button>
+                  )}
+                </div>
+              )}
+              {historyRows.length > 0 && (
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>{t["importWizard.historyColData"]}</TableHead>
+                      <TableHead>{t["importWizard.historyColSource"]}</TableHead>
+                      <TableHead>{t["importWizard.historyColFile"]}</TableHead>
+                      <TableHead>{t["importWizard.historyColStatus"]}</TableHead>
+                      <TableHead>{t["importWizard.historyColDate"]}</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {historyRows.map((j) => (
+                      <TableRow key={j.id}>
+                        <TableCell>{kindLabel(j.kind)}</TableCell>
+                        <TableCell>
+                          <bdi>{sourceLabel(j.sourceSystem)}</bdi>
+                        </TableCell>
+                        <TableCell>{j.fileName ?? ""}</TableCell>
+                        <TableCell>
+                          <Badge variant={j.status === "committed" ? "default" : "outline"}>
+                            {statusLabel(j.status, t)}
+                          </Badge>
+                        </TableCell>
+                        <TableCell className="text-xs text-muted-foreground">
+                          {new Date(j.createdAt).toLocaleString(
+                            locale === "ar" ? "ar-AE" : "en-AE"
+                          )}
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              )}
+            </CardContent>
+          </Card>
+        )}
       </div>
     </SettingsLayout>
   );

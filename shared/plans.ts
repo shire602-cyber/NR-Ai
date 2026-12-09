@@ -134,11 +134,35 @@ export interface PlanLimits {
   maxCompanies: number;
   maxInvoicesPerMonth: number;
   maxReceiptsPerMonth: number;
+  /**
+   * AI credits a company may use per month. 0 = AI refused (never unlimited); UNLIMITED (-1) is
+   * not used for AI on any plan (T-719).
+   */
   aiCreditsPerMonth: number;
+  /**
+   * Monthly AI provider cost cap in USD for the company (T-719). Internal: never shown to
+   * customers (publicPlanCatalog strips it). The meter applies it after an ai_usage_limits row and
+   * before the AI_MONTHLY_COST_CAP_USD env. 0 on plans with no AI credits (those are refused
+   * before any cost is read); never UNLIMITED.
+   */
+  aiCostCapUsdPerMonth: number;
   maxStorageMb: number;
 }
 
 export const UNLIMITED = -1;
+
+/**
+ * AI allowance per plan (owner decision, T-719): credits per month and the matching monthly cost
+ * cap in USD. The trial gets 100 credits and the Starter cost cap (no card is taken).
+ */
+export const AI_ALLOWANCE = {
+  starter: { credits: 50, costCapUsd: 2 },
+  professional: { credits: 300, costCapUsd: 6 },
+  enterprise: { credits: 500, costCapUsd: 10 },
+  /** Managed and Practice. */
+  managed: { credits: 1500, costCapUsd: 30 },
+  trial: { credits: 100, costCapUsd: 2 },
+} as const;
 
 export interface PlanDefinition {
   id: PaidPlanId;
@@ -194,7 +218,8 @@ export const PLAN_DEFINITIONS: readonly PlanDefinition[] = [
       maxCompanies: 1,
       maxInvoicesPerMonth: 200,
       maxReceiptsPerMonth: 200,
-      aiCreditsPerMonth: 50,
+      aiCreditsPerMonth: AI_ALLOWANCE.starter.credits,
+      aiCostCapUsdPerMonth: AI_ALLOWANCE.starter.costCapUsd,
       maxStorageMb: 5120,
     },
   },
@@ -210,7 +235,8 @@ export const PLAN_DEFINITIONS: readonly PlanDefinition[] = [
       maxCompanies: 3,
       maxInvoicesPerMonth: UNLIMITED,
       maxReceiptsPerMonth: UNLIMITED,
-      aiCreditsPerMonth: 500,
+      aiCreditsPerMonth: AI_ALLOWANCE.professional.credits,
+      aiCostCapUsdPerMonth: AI_ALLOWANCE.professional.costCapUsd,
       maxStorageMb: 25600,
     },
   },
@@ -225,7 +251,8 @@ export const PLAN_DEFINITIONS: readonly PlanDefinition[] = [
       maxCompanies: UNLIMITED,
       maxInvoicesPerMonth: UNLIMITED,
       maxReceiptsPerMonth: UNLIMITED,
-      aiCreditsPerMonth: UNLIMITED,
+      aiCreditsPerMonth: AI_ALLOWANCE.enterprise.credits,
+      aiCostCapUsdPerMonth: AI_ALLOWANCE.enterprise.costCapUsd,
       maxStorageMb: UNLIMITED,
     },
   },
@@ -237,7 +264,8 @@ export const PRACTICE_LIMITS: PlanLimits = {
   maxCompanies: UNLIMITED,
   maxInvoicesPerMonth: UNLIMITED,
   maxReceiptsPerMonth: UNLIMITED,
-  aiCreditsPerMonth: UNLIMITED,
+  aiCreditsPerMonth: AI_ALLOWANCE.managed.credits,
+  aiCostCapUsdPerMonth: AI_ALLOWANCE.managed.costCapUsd,
   maxStorageMb: UNLIMITED,
 };
 
@@ -263,6 +291,7 @@ export const EINVOICE_LIMITS: PlanLimits = {
   maxInvoicesPerMonth: UNLIMITED,
   maxReceiptsPerMonth: 0,
   aiCreditsPerMonth: 0,
+  aiCostCapUsdPerMonth: 0,
   maxStorageMb: 2048,
 };
 /** Features of the package: e-invoicing and the parties and documents it strictly needs. */
@@ -283,7 +312,8 @@ export const TRIAL_LIMITS: PlanLimits = {
   maxCompanies: 3,
   maxInvoicesPerMonth: UNLIMITED,
   maxReceiptsPerMonth: UNLIMITED,
-  aiCreditsPerMonth: 100,
+  aiCreditsPerMonth: AI_ALLOWANCE.trial.credits,
+  aiCostCapUsdPerMonth: AI_ALLOWANCE.trial.costCapUsd,
   maxStorageMb: 1024,
 };
 
@@ -294,6 +324,7 @@ export const NO_PLAN_LIMITS: PlanLimits = {
   maxInvoicesPerMonth: 0,
   maxReceiptsPerMonth: 0,
   aiCreditsPerMonth: 0,
+  aiCostCapUsdPerMonth: 0,
   maxStorageMb: 0,
 };
 
@@ -457,6 +488,13 @@ export function planWithMoreOf(key: keyof PlanLimits, used: number): PaidPlanId 
  * card with a "from" monthly price. `checkout` says whether it can be bought online.
  * Prices are AED excluding VAT.
  */
+/** Limits for public JSON: the AI cost cap is an internal figure and is never published. */
+export type PublicPlanLimits = Omit<PlanLimits, "aiCostCapUsdPerMonth">;
+export function publicLimits(l: PlanLimits): PublicPlanLimits {
+  const { aiCostCapUsdPerMonth: _internal, ...rest } = l;
+  return rest;
+}
+
 export function publicPlanCatalog() {
   return {
     currency: PLAN_CURRENCY,
@@ -477,7 +515,7 @@ export function publicPlanCatalog() {
         } as { monthly: number | null; yearly: number | null; currency: string } | null,
         priceFrom: false,
         features: planFeatures(p.id),
-        limits: { ...p.limits },
+        limits: publicLimits(p.limits),
       })),
       {
         id: PRACTICE_PLAN_ID as PlanId,
@@ -488,7 +526,7 @@ export function publicPlanCatalog() {
         pricing: null,
         priceFrom: false,
         features: planFeatures(PRACTICE_PLAN_ID),
-        limits: { ...PRACTICE_LIMITS },
+        limits: publicLimits(PRACTICE_LIMITS),
       },
       {
         // Managed: software plus NR's finance team. A contact-us card with a "from" price.
@@ -504,7 +542,7 @@ export function publicPlanCatalog() {
         },
         priceFrom: true,
         features: planFeatures(MANAGED_PLAN_ID),
-        limits: { ...PRACTICE_LIMITS },
+        limits: publicLimits(PRACTICE_LIMITS),
       },
       {
         id: EINVOICE_PLAN_ID as PlanId,
@@ -515,7 +553,7 @@ export function publicPlanCatalog() {
         pricing: { monthly: null, yearly: einvoiceYearlyPrice(), currency: PLAN_CURRENCY },
         priceFrom: false,
         features: planFeatures(EINVOICE_PLAN_ID),
-        limits: { ...EINVOICE_LIMITS },
+        limits: publicLimits(EINVOICE_LIMITS),
       },
     ],
   };

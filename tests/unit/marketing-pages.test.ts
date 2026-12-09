@@ -210,6 +210,7 @@ describe.each(["en", "ar"] as const)("comparison placement (%s)", (locale) => {
     expect(container.querySelector('[data-testid="section-compare"]')).toBeNull();
     expect(container.querySelector('[data-testid="compare-footnote"]')).toBeNull();
     expect(container.querySelector("[data-column]")).toBeNull();
+    expect(container.querySelector('[data-testid="section-savings"]')).toBeNull();
     // The table's competitor prices (excl. VAT) are nowhere in the homepage text.
     for (const row of comparisonRows().filter((r) => r.id === "entry" || r.id === "top")) {
       for (const column of ["wafeq", "zoho"] as const) {
@@ -252,6 +253,13 @@ describe.each(["en", "ar"] as const)("free tools index (%s)", (locale) => {
     )!.textContent!;
     expect(corporate).toContain("500,000.00");
     expect(corporate).toContain("11,250.00");
+    const savings = container.querySelector('[data-testid="section-savings"]');
+    expect(savings).not.toBeNull();
+    const how = savings?.querySelector('[data-testid="savings-how"]');
+    expect(how?.tagName).toBe("DETAILS");
+    const homeCopy = locale === "ar" ? arMarketingHome : enMarketingHome;
+    expect(how?.textContent).toContain(homeCopy["marketing.hxSavHow"]);
+    expect(how?.textContent).toContain(homeCopy["marketing.hxSavTrademark"]);
     expect(container.querySelectorAll("h1")).toHaveLength(1);
     if (locale === "ar") expect(container.textContent).not.toMatch(/[٠-٩]/);
   });

@@ -6,8 +6,14 @@ import { expect, it, vi } from "vitest";
 import { loadLocaleForPath, setPublicBootScope, t, useI18n } from "../../client/src/lib/i18n";
 import DocumentChasing from "../../client/src/pages/DocumentChasing";
 
-vi.mock("@/hooks/useDefaultCompany", () => ({
-  useDefaultCompany: () => ({ companyId: "c-1", companyListState: "ready" }),
+vi.mock("@/components/ActiveCompanyProvider", () => ({
+  useActiveCompany: () => ({
+    companyId: "c-1",
+    companyListState: "ready",
+    companies: [],
+    isSwitchingClient: false,
+    setActiveClientCompany: async () => {},
+  }),
 }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;

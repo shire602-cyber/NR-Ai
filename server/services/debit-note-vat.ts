@@ -14,6 +14,9 @@
  */
 import { allocate } from "../../shared/money";
 
+/** T-696: source of the correcting entry that moves a note's input VAT back to cost. */
+export const DEBIT_NOTE_VAT_FIX_SOURCE = "vendor_debit_note_vat_fix";
+
 export type DebitNoteVatTreatment = "standard" | "reverse_charge" | "import";
 
 export interface DebitNoteBillVat {

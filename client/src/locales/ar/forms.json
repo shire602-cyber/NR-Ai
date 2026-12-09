@@ -54,7 +54,7 @@
   "forms.col.account": "الحساب",
   "forms.col.debit": "مدين",
   "forms.col.credit": "دائن",
-  "forms.removeLine": "حذف البند {n}",
+  "forms.removeLine": "إزالة السطر {n}",
   "forms.lineN": "البند {n}",
   "forms.lineQty": "كمية البند {n}",
   "forms.linePrice": "سعر وحدة البند {n}",
@@ -172,6 +172,8 @@
   "forms.journal.selectAccount": "اختر الحساب",
   "forms.bank.ibanHelp": "23 حرفًا، يبدأ بـ AE.",
   "forms.employee.documents": "الهوية والتأشيرة وبطاقة العمل",
+  "forms.employee.moreDetails": "المزيد من التفاصيل",
+  "forms.employee.openingBalances": "الأرصدة الافتتاحية",
   "forms.budget.newTitle": "إنشاء خطة موازنة",
   "forms.budget.editTitle": "تعديل خطة الموازنة",
   "forms.budget.newDesc": "تغطي الخطة حتى 12 شهرًا. أضف البنود بعد إنشائها.",
@@ -422,6 +424,9 @@
   "forms.contact.building": "المبنى والوحدة",
   "forms.contact.district": "المنطقة أو الحي",
   "forms.contact.postalCode": "صندوق البريد أو الرمز البريدي",
+  "forms.contact.moreDetails": "مزيد من التفاصيل",
+  "forms.contact.additionalRegistrations": "تسجيلات ضريبية إضافية",
+  "forms.contact.accountingDefaults": "الإعدادات المحاسبية الافتراضية",
   "forms.contact.defaultsTitle": "الإعدادات الافتراضية",
   "forms.contact.defaultsDesc": "تبدأ المستندات الجديدة لهذه الجهة بهذه القيم.",
   "forms.contact.vatTreatment": "المعاملة الضريبية",
@@ -504,5 +509,7 @@
   "forms.serverErrors.CHECKOUT_AVAILABLE": "الدفع عبر الإنترنت متاح: فعّل خطتك من هناك.",
   "forms.serverErrors.INVOICE_LIMIT_REACHED": "استخدمت كل الفواتير التي تسمح بها خطتك هذا الشهر. رقِّ خطتك أو انتظر الشهر القادم لإنشاء المزيد.",
   "forms.serverErrors.EINVOICE_ON_HOLD": "تحتاج الفوترة الإلكترونية لديك إلى مراجعة. سيتواصل معك فريقنا.",
-  "forms.serverErrors.NOT_EINVOICE_PACKAGE": "هذه الشركة ليست على باقة الفوترة الإلكترونية."
+  "forms.serverErrors.NOT_EINVOICE_PACKAGE": "هذه الشركة ليست على باقة الفوترة الإلكترونية.",
+  "forms.asset.paidFrom": "مدفوع من",
+  "forms.section.moreDetails": "مزيد من التفاصيل"
 }

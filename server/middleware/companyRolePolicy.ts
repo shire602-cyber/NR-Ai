@@ -252,6 +252,10 @@ export const POLICY_RULES: readonly PolicyRule[] = [
   r("POST", "invoices/*/einvoice/submit", "tax.submit"),
   r("POST", "invoices/*/einvoice/resubmit", "tax.submit"),
   r("POST", "invoices/*/einvoice/confirm-environment", "tax.submit"),
+  // T-746: the operator's exits from needs_link (link the provider's document id, or release the
+  // document for resending). Neither transmits, but both decide what the ASP is believed to hold.
+  r("POST", "invoices/*/einvoice/link", "tax.submit"),
+  r("POST", "invoices/*/einvoice/release", "tax.submit"),
   // T-111: cancelling withdraws a document at the ASP, the same external tax act as submitting.
   r("POST", "invoices/*/einvoice/cancel", "tax.submit"),
   // T-111: return adjustments feed the VAT 201 boxes.
@@ -293,6 +297,10 @@ export const POLICY_RULES: readonly PolicyRule[] = [
   r("POST", "receipts/*/revise", "ledger.post"),
   r("POST", "purchase-orders/*/receive", "ledger.post"),
   r("POST", "companies/*/invoices/*/payment-links", "ledger.post"),
+  // T-782: held-for-review gateway payments are money the gateway captured but the books do not
+  // hold; listing and clearing them is for staff who can post (not viewer/employee).
+  r("READ", "companies/*/payment-links/needs-review", "ledger.post"),
+  r("POST", "companies/*/payment-links/needs-review/*/resolve", "ledger.post"),
   r("POST", "companies/*/payment-links/*/cancel", "ledger.post"),
   r("POST", "companies/*/exchange-rates", "ledger.post"),
   r("DELETE", "companies/*/exchange-rates/*", "ledger.post"),
@@ -367,6 +375,8 @@ export const POLICY_RULES: readonly PolicyRule[] = [
   r("POST", "vat-returns/*/settlement/reverse", "tax.submit"),
   r("PATCH", "vat/autopilot/periods/*/status", "tax.submit"),
   r("POST", "vat/autopilot/adjustments", "tax.submit"),
+  // T-700: saving the calculated snapshot to vat_return_periods (GET is a read-only preview).
+  r("POST", "vat/autopilot/calculate/*", "tax.submit"),
   // T-134: generating or regenerating a return is the checker side of the workpaper flow.
   r("POST", "companies/*/vat-workpapers/*/generate-return", "tax.submit"),
   r("POST", "companies/*/vat-returns/generate", "tax.submit"),

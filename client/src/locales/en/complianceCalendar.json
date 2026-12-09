@@ -17,5 +17,9 @@
   "complianceCalendar.refreshPaused": "Deadline refresh is paused. Deadlines may be incomplete or stale.",
   "complianceCalendar.deadlinesIncomplete": "Deadlines are incomplete.",
   "complianceCalendar.tasksRefreshErrorTitle": "Couldn't refresh tasks. Showing previous data.",
-  "complianceCalendar.obligationsRefreshErrorTitle": "Couldn't refresh filing deadlines. Showing previous data."
+  "complianceCalendar.obligationsRefreshErrorTitle": "Couldn't refresh filing deadlines. Showing previous data.",
+  "complianceCalendar.upcomingTab": "Upcoming",
+  "complianceCalendar.noOverdueDeadlines": "No overdue deadlines",
+  "complianceCalendar.clearDay": "Clear",
+  "complianceCalendar.clearSelectedDay": "Clear selected day"
 }

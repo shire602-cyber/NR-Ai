@@ -7,7 +7,9 @@ import {
   type ComponentProps,
   type ComponentType,
 } from "react";
+import { ArrowLeft } from "lucide-react";
 import { useLightPublicTheme, usePageMeta } from "../hooks";
+import { hasAuthHint } from "@/lib/authHint";
 import { useI18n } from "@/lib/i18n";
 import { loadWithChunkRetry } from "@/lib/lazyWithReload";
 import { Link, useLocation } from "wouter";
@@ -22,6 +24,8 @@ import { audiences } from "./audiences";
 import { Home } from "./home/Home";
 import { FinalCta } from "./home/FinalCta";
 import { SiteFooter } from "./home/SiteFooter";
+import { useMarketingText } from "./home/text";
+import type { SectionProps } from "./home/types";
 import { PricingLead, PricingPage } from "./pages/PricingPage";
 import { Picture, type Translate } from "./shared";
 import { metaText, type MetaKey } from "./meta-text";
@@ -66,6 +70,9 @@ function lazyPage<P extends object>(
 type CompareProps = ComponentProps<typeof import("./pages/ComparePage").CompareTop>;
 const EinvoicingHub = lazyPage("marketing-einvoicing-hub", () => import("./pages/EinvoicingHub"));
 const ToolsIndex = lazyPage("marketing-tools-index", () => import("./pages/ToolsIndex"));
+const SavingsCalculator = lazyPage<SectionProps>("marketing-savings-calculator", () =>
+  import("./home/SavingsCalculator").then((m) => ({ default: m.SavingsCalculator }))
+);
 const SolutionPage = lazyPage("marketing-solution", () => import("./pages/SolutionPage"));
 const CompareTop = lazyPage<CompareProps>("marketing-compare", () =>
   import("./pages/ComparePage").then((m) => ({ default: m.CompareTop }))
@@ -126,6 +133,8 @@ export default function PhaseSite() {
   }, [explicitLocale]);
   const tr: Translate = (content) => content[locale === "ar" ? 1 : 0];
   const nav = (key: MetaKey) => metaText(locale, key);
+  const text = useMarketingText(locale);
+  const signedIn = hasAuthHint();
   const base = `/${locale}`;
   // Alias URLs (/e-invoicing, /free-tools, /compare/zoho-books ...) render their target page; the
   // server gives them the target's canonical URL (see `aliases` in route-content.ts).
@@ -153,30 +162,31 @@ export default function PhaseSite() {
   const vendor =
     editorial === "/compare/wafeq" ? "wafeq" : editorial === "/compare/zoho" ? "zoho" : undefined;
   const rich = hub || toolsIndex || plans || !!audience || !!vendor;
-  const title = tr(
-    home
-      ? homeTitle
-      : hub
-        ? hubTitle
-        : (feature?.title ??
-          audience?.title ??
-          tool?.title ??
-          page?.title ??
-          (booking
-            ? demo
+  const notFound = !home && !feature && !audience && !tool && !page && !booking && !plans;
+  const title = notFound
+    ? text("nfTitle") || nav("hxNavNotFound")
+    : tr(
+        home
+          ? homeTitle
+          : hub
+            ? hubTitle
+            : (feature?.title ??
+              audience?.title ??
+              tool?.title ??
+              page?.title ??
+              (booking ? demo : pricing))
+      );
+  const lead = notFound
+    ? text("nfBody")
+    : tr(
+        home
+          ? homeLead()
+          : hub
+            ? hubLead
             : plans
-              ? pricing
-              : [metaText("en", "hxNavNotFound"), metaText("ar", "hxNavNotFound")]))
-  );
-  const lead = tr(
-    home
-      ? homeLead()
-      : hub
-        ? hubLead
-        : plans
-          ? pricingLead
-          : (feature?.lead ?? audience?.lead ?? page?.lead ?? ["", ""])
-  );
+              ? pricingLead
+              : (feature?.lead ?? audience?.lead ?? page?.lead ?? ["", ""])
+      );
   const meta = marketingMetadata(home ? base : path);
   usePageMeta(
     meta?.title ?? `${title} | ${MARKETING_BRAND.name[locale]}`,
@@ -192,6 +202,44 @@ export default function PhaseSite() {
       <main ref={main} id="phase-main" tabIndex={-1}>
         {home ? (
           <Home base={base} locale={locale} tr={tr} />
+        ) : notFound ? (
+          <section
+            className="mz-band mz-band--light flex min-h-[60vh] items-center"
+            aria-labelledby="phase-nf-title"
+          >
+            <span
+              className="pointer-events-none absolute inset-0 -z-10 bg-ledger-ruling"
+              aria-hidden="true"
+            />
+            <div className="phase-wrap">
+              <p className="mz-eyebrow" dir="ltr">
+                {"404"}
+              </p>
+              <h1 id="phase-nf-title" className="mz-h2" data-testid="public-404">
+                {title}
+              </h1>
+              {lead && <p className="phase-lead">{lead}</p>}
+              <div className="phase-cta-row">
+                <Link
+                  className="phase-button phase-primary"
+                  href={base}
+                  data-testid="button-404-home"
+                >
+                  <ArrowLeft aria-hidden="true" />
+                  {text("nfHome")}
+                </Link>
+                {signedIn && (
+                  <Link
+                    className="phase-button phase-outline"
+                    href="/dashboard"
+                    data-testid="button-404-dashboard"
+                  >
+                    {text("nfDashboard")}
+                  </Link>
+                )}
+              </div>
+            </div>
+          </section>
         ) : (
           <>
             <section
@@ -279,7 +327,12 @@ export default function PhaseSite() {
             </section>
             <Suspense fallback={null}>
               {hub && <EinvoicingHub base={base} locale={locale} tr={tr} />}
-              {toolsIndex && <ToolsIndex base={base} locale={locale} tr={tr} />}
+              {toolsIndex && (
+                <>
+                  <ToolsIndex base={base} locale={locale} tr={tr} />
+                  <SavingsCalculator base={base} locale={locale} />
+                </>
+              )}
               {audience && (
                 <SolutionPage slug={audience.slug} base={base} locale={locale} tr={tr} />
               )}

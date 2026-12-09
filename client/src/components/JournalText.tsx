@@ -11,7 +11,12 @@ export function JournalText({ parts }: { parts: JournalTextPart[] }) {
     <>
       {parts.map((part, i) =>
         part.user ? (
-          <span key={i} translate="no" dir="auto">
+          <span
+            key={i}
+            translate="no"
+            dir="auto"
+            className="inline-block max-w-full truncate align-bottom"
+          >
             {part.text}
           </span>
         ) : (

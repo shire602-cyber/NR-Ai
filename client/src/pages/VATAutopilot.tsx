@@ -42,7 +42,7 @@ import { isVatReconciliationDifference } from "@/lib/vat-reconciliation-error";
 import { Money } from "@/components/ui/money";
 import { ReasonDialog } from "@/components/ReasonDialog";
 import { useCompanyPermission } from "@/hooks/useCompanyPermission";
-import { AlertTriangle, CheckCircle2, Clock, FileText, Send, Loader2, XCircle } from "lucide-react";
+import { AlertTriangle, CheckCircle2, FileText, Send, Loader2, XCircle } from "lucide-react";
 
 // ─── Types matching the server's VAT autopilot service ───────────────────────
 
@@ -68,6 +68,10 @@ interface VatPeriodSummary {
   calculatedAt: string | null;
   deadline: DeadlineStatus;
   lifecycle?: ReturnLifecycle | null;
+  /** The filed return that contains this period (it has no return of its own). */
+  coveredByReturnId?: string | null;
+  /** T-1001: marked "filed elsewhere" on the compliance calendar. */
+  dismissedAsFiledElsewhere?: boolean;
 }
 
 /** E3 (J3-r3): the period's return on the Returns tab (server: vat-autopilot ReturnLifecycle). */
@@ -80,14 +84,17 @@ interface ReturnLifecycle {
 
 interface DueDateView {
   companyId: string;
-  companyName: string;
-  trnVatNumber: string | null;
   periodEnd: string;
   dueDate: string;
-  status: VatPeriodStatus;
   daysUntilDue: number;
-  level: "ok" | "warning" | "critical" | "overdue";
   lifecycle?: ReturnLifecycle | null;
+}
+
+/** "5d" / "12d late", the same words the period list badge uses. */
+function daysText(t: Record<string, string>, daysUntilDue: number): string {
+  return daysUntilDue >= 0
+    ? formatMessage(t["compliance.autopilotDaysLeft"], { n: daysUntilDue })
+    : formatMessage(t["compliance.autopilotDaysLate"], { n: Math.abs(daysUntilDue) });
 }
 
 /** Status label: a filed return reads Filed / Paid (the Returns tab's words), else the stage. */
@@ -230,14 +237,22 @@ function periodLabel(
   return `${formatDate(period.periodStart, locale)} - ${formatDate(period.periodEnd, locale)} (${t[FREQUENCY_KEY[period.frequency]] ?? period.frequency})`;
 }
 
-function calculationPath(companyId: string, period: VatPeriodSummary, readOnly: boolean): string {
-  const params = new URLSearchParams({
+function calculationBody(period: VatPeriodSummary) {
+  return {
     periodStart: period.periodStart,
     periodEnd: period.periodEnd,
     frequency: period.frequency,
-  });
-  if (readOnly) params.set("persist", "false");
-  return `/api/vat/autopilot/calculate/${companyId}?${params.toString()}`;
+  };
+}
+
+/** T-700: GET is a read-only preview; saving the snapshot is the POST. */
+function calculate(companyId: string, period: VatPeriodSummary, readOnly: boolean) {
+  const path = `/api/vat/autopilot/calculate/${companyId}`;
+  if (readOnly) {
+    const params = new URLSearchParams(calculationBody(period));
+    return apiRequest("GET", `${path}?${params.toString()}`);
+  }
+  return apiRequest("POST", path, calculationBody(period));
 }
 
 // ─── Page ───────────────────────────────────────────────────────────────────
@@ -256,7 +271,9 @@ export default function VATAutopilot() {
 
 export function VatPeriodsPanel() {
   const readOnly = useContext(TrialReadOnlyContext);
-  const { gate } = useCompanyPermission();
+  const { gate, can } = useCompanyPermission();
+  // T-700: saving the snapshot needs tax.submit; everyone else (and the read-only trial) previews.
+  const previewOnly = readOnly || !can("tax.submit");
   const { t, locale } = useTranslation();
   const { companyId, isLoading: companyLoading } = useDefaultCompany();
   const { toast } = useToast();
@@ -279,6 +296,16 @@ export function VatPeriodsPanel() {
   });
 
   const periods = useMemo(() => periodsQuery.data || [], [periodsQuery.data]);
+  // The next return that the period list (ended periods only) does not already show.
+  const nextDue = useMemo(() => {
+    const listed = new Set(periods.map((p) => p.periodEnd.slice(0, 10)));
+    return (
+      (dueDatesQuery.data || []).find(
+        (d) =>
+          d.companyId === companyId && !d.lifecycle?.filed && !listed.has(d.periodEnd.slice(0, 10))
+      ) ?? null
+    );
+  }, [dueDatesQuery.data, periods, companyId]);
   // A pick that is no longer among the loaded periods reads as "no selection".
   const selectedPeriodKey =
     pickedPeriodKey &&
@@ -294,13 +321,13 @@ export function VatPeriodsPanel() {
   const calcMutation = useMutation<CalculationResult, Error, VatPeriodSummary>({
     mutationFn: (period) => {
       if (!companyId) throw new Error(t["compliance.autopilotChooseCompanyFirst"]);
-      return apiRequest("GET", calculationPath(companyId, period, readOnly));
+      return calculate(companyId, period, previewOnly);
     },
     onSuccess: (calc) => {
       setSelectedPeriodKey(
         periodKey({ periodStart: calc.period.start, periodEnd: calc.period.end })
       );
-      if (readOnly) return;
+      if (previewOnly) return;
       queryClient.invalidateQueries({ queryKey: ["/api/vat/autopilot/periods", companyId] });
       queryClient.invalidateQueries({ queryKey: ["/api/vat/autopilot/due-dates", companyId] });
       if (calc.snapshotSaved === false) return;
@@ -366,6 +393,7 @@ export function VatPeriodsPanel() {
       setAdjustmentAmount("0");
       setAdjustmentBox("");
       queryClient.invalidateQueries({ queryKey: ["/api/vat/autopilot/periods", companyId] });
+      queryClient.invalidateQueries({ queryKey: ["/api/vat/autopilot/due-dates", companyId] });
     },
     onError: (err: any) => {
       toast({
@@ -414,10 +442,6 @@ export function VatPeriodsPanel() {
       });
     },
   });
-
-  const upcoming = useMemo(() => {
-    return (dueDatesQuery.data || []).filter((d) => d.companyId === companyId).slice(0, 5);
-  }, [dueDatesQuery.data, companyId]);
 
   if (companyLoading) {
     return <Skeleton className="h-96 w-full" />;
@@ -513,20 +537,26 @@ export function VatPeriodsPanel() {
                       <TableCell>
                         <div className="flex items-center gap-2">
                           {formatDate(p.dueDate, locale)}
-                          {p.lifecycle?.filed ? null : (
+                          {p.lifecycle?.filed ||
+                          p.coveredByReturnId ||
+                          p.dismissedAsFiledElsewhere ? null : (
                             <Badge className={LEVEL_BADGE[p.deadline.level].className}>
                               {t[LEVEL_BADGE[p.deadline.level].labelKey]}
+                              {" · "}
+                              {daysText(t, p.deadline.daysUntilDue)}
                             </Badge>
                           )}
                         </div>
                       </TableCell>
                       <TableCell>
-                        <Badge
-                          variant={STATUS_VARIANT[p.status]}
-                          data-testid={`status-vat-period-${p.periodStart.slice(0, 10)}`}
-                        >
-                          {t[statusKeyFor(p.status, p.lifecycle)]}
-                        </Badge>
+                        {p.coveredByReturnId || p.dismissedAsFiledElsewhere ? null : (
+                          <Badge
+                            variant={STATUS_VARIANT[p.status]}
+                            data-testid={`status-vat-period-${p.periodStart.slice(0, 10)}`}
+                          >
+                            {t[statusKeyFor(p.status, p.lifecycle)]}
+                          </Badge>
+                        )}
                       </TableCell>
                       <TableCell data-numeric>
                         <Money amount={p.outputVat} />
@@ -538,25 +568,43 @@ export function VatPeriodsPanel() {
                         <Money amount={p.netVatPayable} />
                       </TableCell>
                       <TableCell className="text-end">
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant={isSelected ? "default" : "outline"}
-                          onClick={() => {
-                            setSelectedPeriodKey(key);
-                            calcMutation.mutate(p);
-                          }}
-                          disabled={calcMutation.isPending}
-                          aria-pressed={isSelected}
-                          data-testid={`button-select-vat-period-${p.periodStart.slice(0, 10)}`}
-                        >
-                          {calcMutation.isPending && isSelected ? (
-                            <Loader2 className="h-4 w-4 me-2 animate-spin" />
-                          ) : null}
-                          {p.status === "draft"
-                            ? t["compliance.periodsPrepare"]
-                            : t["compliance.periodsReview"]}
-                        </Button>
+                        {p.coveredByReturnId ? (
+                          <span
+                            className="text-xs text-muted-foreground"
+                            data-testid={`text-vat-period-covered-${p.periodStart.slice(0, 10)}`}
+                          >
+                            {t["compliance.periodsCovered"]}
+                          </span>
+                        ) : p.dismissedAsFiledElsewhere ? (
+                          <Link
+                            href="/compliance-calendar"
+                            className="text-xs text-muted-foreground underline-offset-2 hover:underline"
+                            title={t["compliance.periodsFiledElsewhereUndo"]}
+                            data-testid={`text-vat-period-filed-elsewhere-${p.periodStart.slice(0, 10)}`}
+                          >
+                            {t["compliance.periodsFiledElsewhere"]}
+                          </Link>
+                        ) : (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant={isSelected ? "default" : "outline"}
+                            onClick={() => {
+                              setSelectedPeriodKey(key);
+                              calcMutation.mutate(p);
+                            }}
+                            disabled={calcMutation.isPending}
+                            aria-pressed={isSelected}
+                            data-testid={`button-select-vat-period-${p.periodStart.slice(0, 10)}`}
+                          >
+                            {calcMutation.isPending && isSelected ? (
+                              <Loader2 className="h-4 w-4 me-2 animate-spin" />
+                            ) : null}
+                            {p.status === "draft"
+                              ? t["compliance.periodsPrepare"]
+                              : t["compliance.periodsReview"]}
+                          </Button>
+                        )}
                       </TableCell>
                     </TableRow>
                   );
@@ -564,6 +612,15 @@ export function VatPeriodsPanel() {
               </TableBody>
             </Table>
           )}
+          {nextDue ? (
+            <p className="mt-3 text-sm text-muted-foreground" data-testid="vat-next-return-due">
+              {formatMessage(t["compliance.autopilotNextReturnDue"], {
+                end: formatDate(nextDue.periodEnd, locale),
+                due: formatDate(nextDue.dueDate, locale),
+                days: daysText(t, nextDue.daysUntilDue),
+              })}
+            </p>
+          ) : null}
         </CardContent>
       </Card>
 
@@ -603,7 +660,7 @@ export function VatPeriodsPanel() {
         </Card>
       )}
 
-      {visibleCalc && !readOnly && visibleCalc.snapshotSaved === false && (
+      {visibleCalc && !previewOnly && visibleCalc.snapshotSaved === false && (
         <Card>
           <CardContent className="p-4 text-sm text-muted-foreground">
             {t["compliance.autopilotLiveFiguresKept"]}
@@ -730,16 +787,16 @@ export function VatPeriodsPanel() {
               {/* E1 (J3-r2): the Periods tab is read-only for filing. Submitting and filing happen on
                   the Returns tab (one state machine), so this links there instead of marking a
                   period submitted in one click. */}
-              {currentPeriodId &&
-                (currentPeriodStatus === "ready" || currentPeriodStatus === "filed") && (
-                  <Button asChild variant="secondary" data-testid="link-open-vat-return">
-                    <Link href="/vat-filing?tab=returns">
-                      <Send className="h-4 w-4 me-2" />
-                      {t["compliance.periodsOpenReturn"]}
-                    </Link>
-                  </Button>
-                )}
-              {currentPeriodId && currentPeriodStatus === "paid" && (
+              {/* No period id is needed: a filed period calculated with no saved snapshot has none. */}
+              {(currentPeriodStatus === "ready" || currentPeriodStatus === "filed") && (
+                <Button asChild variant="secondary" data-testid="link-open-vat-return">
+                  <Link href="/vat-filing?tab=returns">
+                    <Send className="h-4 w-4 me-2" />
+                    {t["compliance.periodsOpenReturn"]}
+                  </Link>
+                </Button>
+              )}
+              {currentPeriodStatus === "paid" && (
                 <Badge variant="secondary" className="text-xs">
                   <CheckCircle2 className="h-3 w-3 me-1" />
                   <T k="compliance.autopilotStagePaid" />
@@ -749,81 +806,6 @@ export function VatPeriodsPanel() {
           </CardContent>
         </Card>
       )}
-
-      {/* Active-company deadlines */}
-      <Card>
-        <CardHeader>
-          <CardTitle>{t["compliance.autopilotDeadlinesTitle"]}</CardTitle>
-          <CardDescription>{t["compliance.autopilotDeadlinesHint"]}</CardDescription>
-        </CardHeader>
-        <CardContent>
-          {dueDatesQuery.isLoading ? (
-            <Skeleton className="h-32" data-testid="due-dates-loading" />
-          ) : dueDatesQuery.isError ? (
-            <div
-              className="flex items-start gap-2 rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive"
-              data-testid="due-dates-error"
-            >
-              <XCircle className="h-4 w-4 mt-0.5" />
-              <div>
-                <p className="font-medium">
-                  <T k="pageLabels.couldNotLoadUpcomingDeadlines" />
-                </p>
-                <p className="text-xs">
-                  {(dueDatesQuery.error as Error)?.message || t["compliance.autopilotTryAgain"]}
-                </p>
-              </div>
-            </div>
-          ) : upcoming.length === 0 ? (
-            <p className="text-sm text-muted-foreground" data-testid="due-dates-empty">
-              <T k="pageLabels.noUpcomingVatDeadlines" />
-            </p>
-          ) : (
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>
-                    <T k="banking.statement.periodEnd" />
-                  </TableHead>
-                  <TableHead>{t["compliance.autopilotColDue"]}</TableHead>
-                  <TableHead>
-                    <T k="banking.common.status" />
-                  </TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {upcoming.map((d) => (
-                  <TableRow key={`${d.companyId}-${d.periodEnd}`} data-testid="row-due-date">
-                    <TableCell>{formatDate(d.periodEnd, locale)}</TableCell>
-                    <TableCell>
-                      <div className="flex items-center gap-2">
-                        {formatDate(d.dueDate, locale)}
-                        {d.lifecycle?.filed ? null : (
-                          <Badge className={LEVEL_BADGE[d.level].className}>
-                            <Clock className="h-3 w-3 me-1" />
-                            {d.daysUntilDue >= 0
-                              ? formatMessage(t["compliance.autopilotDaysLeft"], {
-                                  n: d.daysUntilDue,
-                                })
-                              : formatMessage(t["compliance.autopilotDaysLate"], {
-                                  n: Math.abs(d.daysUntilDue),
-                                })}
-                          </Badge>
-                        )}
-                      </div>
-                    </TableCell>
-                    <TableCell>
-                      <Badge variant={STATUS_VARIANT[d.status]}>
-                        {t[statusKeyFor(d.status, d.lifecycle)]}
-                      </Badge>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          )}
-        </CardContent>
-      </Card>
 
       {/* Adjustment dialog */}
       <Dialog open={adjustmentOpen} onOpenChange={setAdjustmentOpen}>

@@ -4,6 +4,8 @@
  * terminate/archive instead), and a terminate workflow.
  */
 import { DomainError } from "../../errors";
+import { withLedgerTx } from "../../ledger";
+import { findPgError } from "../../ledger/tx";
 import { createLogger } from "../../config/logger";
 import { fromFils, sumFils, toFils } from "../../../shared/money";
 import type { EmployeeCreateBody, EmployeePatchBody } from "../../../shared/validators/payroll";
@@ -303,10 +305,31 @@ export async function updateEmployee(
   for (const k of SALARY_KEYS) merged[k] = body[k] ?? current[EMPLOYEE_COLUMNS[k]];
   params.push(totalSalary(merged));
   sets.push(`"total_salary" = $${params.length}`);
+  // T-761: stamp a real status change so run approval can refuse a stale full-month item. The
+  // write runs under the company payroll lock (as terminateEmployee does, T-594): a calculation
+  // holds it from reading employees until it stamps calculated_at, so a status change either
+  // commits before the calculation reads it or is stamped after calculated_at.
+  // Decided from the request, not the unlocked read: the CASE below stamps only a real change.
+  const statusChange = body.status !== undefined;
+  if (statusChange) {
+    params.push(body.status);
+    sets.push(
+      `"status_changed_at" = CASE WHEN status IS DISTINCT FROM $${params.length} THEN clock_timestamp() ELSE status_changed_at END`
+    );
+  }
   params.push(employeeId, companyId);
-  const updated = await q1<Row>(
-    `UPDATE employees SET ${sets.join(", ")} WHERE id = $${params.length - 1} AND company_id = $${params.length} RETURNING *`,
-    params
+  const updateSql = `UPDATE employees SET ${sets.join(", ")} WHERE id = $${params.length - 1} AND company_id = $${params.length} RETURNING *`;
+  const updated = await (
+    statusChange
+      ? withLedgerTx(async (tx) => {
+          await q(
+            `SELECT pg_advisory_xact_lock(hashtext('payroll-run:' || $1::text))`,
+            [companyId],
+            tx
+          );
+          return q1<Row>(updateSql, params, tx);
+        })
+      : q1<Row>(updateSql, params)
   ).catch(rethrowDuplicate);
   if (salaryChanged) {
     await q(
@@ -339,34 +362,72 @@ export async function updateEmployee(
   return updated!;
 }
 
-export async function employeeHasPayrollHistory(employeeId: string): Promise<boolean> {
+export async function employeeHasPayrollHistory(
+  employeeId: string,
+  tx?: Parameters<typeof q1>[2]
+): Promise<boolean> {
   const row = await q1(
     `SELECT 1 FROM payroll_items WHERE employee_id = $1
      UNION ALL SELECT 1 FROM payroll_settlements WHERE employee_id = $1
      UNION ALL SELECT 1 FROM leave_requests WHERE employee_id = $1 AND status = 'approved'
      LIMIT 1`,
-    [employeeId]
+    [employeeId],
+    tx
   );
   return !!row;
 }
 
-/** Hard delete only for employees with no payroll history; otherwise 409 (R09-05). */
+/** The payroll_items / payroll_settlements / leave_requests FKs onto employees (migration 0098). */
+const EMPLOYEE_HISTORY_FK = /^(payroll_items|payroll_settlements|leave_requests)_employee_id_/;
+
+const HAS_HISTORY_ERROR = () =>
+  new DomainError(
+    "EMPLOYEE_HAS_PAYROLL_HISTORY",
+    409,
+    undefined,
+    "This employee has payroll history and cannot be deleted. Terminate or archive them instead."
+  );
+
+/**
+ * Hard delete only for employees with no payroll history; otherwise 409 (R09-05).
+ * T-1008: the history check and the delete run in one transaction under the company payroll lock
+ * that calculate / approve / settle / terminate take, so a run cannot add payroll_items between
+ * the check and the delete. The payroll_items / settlements / leave FKs are ON DELETE RESTRICT, so
+ * a stray row would fail the delete with 23503; that (or 23001) is mapped to the same 409 as a backstop.
+ */
 export async function deleteEmployee(companyId: string, employeeId: string): Promise<void> {
-  const emp = await q1(`SELECT id FROM employees WHERE id = $1 AND company_id = $2`, [
-    employeeId,
-    companyId,
-  ]);
-  if (!emp) throw new DomainError("EMPLOYEE_NOT_FOUND", 404, undefined, "Employee not found");
-  if (await employeeHasPayrollHistory(employeeId)) {
-    throw new DomainError(
-      "EMPLOYEE_HAS_PAYROLL_HISTORY",
-      409,
-      undefined,
-      "This employee has payroll history and cannot be deleted. Terminate or archive them instead."
-    );
+  try {
+    await withLedgerTx(async (tx) => {
+      await q(
+        `SELECT pg_advisory_xact_lock(hashtext('payroll-run:' || $1::text))`,
+        [companyId],
+        tx
+      );
+      const emp = await q1(
+        `SELECT id FROM employees WHERE id = $1 AND company_id = $2`,
+        [employeeId, companyId],
+        tx
+      );
+      if (!emp) throw new DomainError("EMPLOYEE_NOT_FOUND", 404, undefined, "Employee not found");
+      if (await employeeHasPayrollHistory(employeeId, tx)) throw HAS_HISTORY_ERROR();
+      await q(
+        `DELETE FROM leave_requests WHERE employee_id = $1 AND status <> 'approved'`,
+        [employeeId],
+        tx
+      );
+      await q(
+        `DELETE FROM employees WHERE id = $1 AND company_id = $2`,
+        [employeeId, companyId],
+        tx
+      );
+    });
+  } catch (err) {
+    // 23503 (foreign_key_violation) or 23001 (restrict_violation, reported for ON DELETE RESTRICT
+    // on PostgreSQL 18 / PGlite).
+    const fk = findPgError(err, "23503") ?? findPgError(err, "23001");
+    if (fk?.constraint && EMPLOYEE_HISTORY_FK.test(fk.constraint)) throw HAS_HISTORY_ERROR();
+    throw err;
   }
-  await q(`DELETE FROM leave_requests WHERE employee_id = $1`, [employeeId]);
-  await q(`DELETE FROM employees WHERE id = $1 AND company_id = $2`, [employeeId, companyId]);
 }
 
 /** Terminate without a settlement run (e.g. GCC national, or settled outside the app). */
@@ -376,11 +437,19 @@ export async function terminateEmployee(
   terminationDate: string,
   reason: string
 ): Promise<Row> {
-  const updated = await q1<Row>(
-    `UPDATE employees SET status = 'terminated', termination_date = $3::date, termination_reason = $4
-      WHERE id = $1 AND company_id = $2 AND status <> 'terminated' RETURNING *`,
-    [employeeId, companyId, terminationDate, reason]
-  );
+  // T-594: under the company payroll lock (calculate / approve / settle take it too) and stamped
+  // with clock_timestamp(), so approval can tell the termination came after a calculation.
+  const updated = await withLedgerTx(async (tx) => {
+    await q(`SELECT pg_advisory_xact_lock(hashtext('payroll-run:' || $1::text))`, [companyId], tx);
+    return q1<Row>(
+      `UPDATE employees SET status = 'terminated', termination_date = $3::date,
+              termination_reason = $4, terminated_at = clock_timestamp(),
+              status_changed_at = clock_timestamp()
+        WHERE id = $1 AND company_id = $2 AND status <> 'terminated' RETURNING *`,
+      [employeeId, companyId, terminationDate, reason],
+      tx
+    );
+  });
   if (!updated) {
     const exists = await q1(`SELECT status FROM employees WHERE id = $1 AND company_id = $2`, [
       employeeId,
@@ -399,12 +468,21 @@ export async function terminateEmployee(
 
 /** Archive hides the record from active lists; history stays (R09-05). */
 export async function archiveEmployee(companyId: string, employeeId: string): Promise<Row> {
-  const updated = await q1<Row>(
-    `UPDATE employees SET archived_at = COALESCE(archived_at, NOW()),
-            status = CASE WHEN status = 'terminated' THEN status ELSE 'inactive' END
-      WHERE id = $1 AND company_id = $2 RETURNING *`,
-    [employeeId, companyId]
-  );
+  // T-761: under the company payroll lock like terminateEmployee (T-594), so a calculation in
+  // progress cannot read the old status and still stamp calculated_at after this change.
+  const updated = await withLedgerTx(async (tx) => {
+    await q(`SELECT pg_advisory_xact_lock(hashtext('payroll-run:' || $1::text))`, [companyId], tx);
+    return q1<Row>(
+      `UPDATE employees SET archived_at = COALESCE(archived_at, NOW()),
+              status_changed_at = CASE WHEN status = 'terminated' THEN status_changed_at
+                                       WHEN archived_at IS NULL OR status <> 'inactive'
+                                         THEN clock_timestamp() ELSE status_changed_at END,
+              status = CASE WHEN status = 'terminated' THEN status ELSE 'inactive' END
+        WHERE id = $1 AND company_id = $2 RETURNING *`,
+      [employeeId, companyId],
+      tx
+    );
+  });
   if (!updated) throw new DomainError("EMPLOYEE_NOT_FOUND", 404, undefined, "Employee not found");
   return updated;
 }

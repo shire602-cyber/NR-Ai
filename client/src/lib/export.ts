@@ -12,6 +12,7 @@ import {
   parseCalendarDate,
 } from "./format-date";
 import { formatMessage, t as catalogs, translateNow } from "./i18n";
+import { mergeBalanceSheetRows, priorSectionLines } from "./balance-sheet-comparison";
 import { currentExportLocale, localizeExportSheets } from "./export-localize";
 import { localizeServerText } from "@shared/server-copy";
 import { EXCEL_EXPORT_LIMITS, supportsExcelWorkbookSize } from "@shared/excel-export";
@@ -349,7 +350,61 @@ function amountHeader(report: any): string {
   return code ? `Amount (${code.toUpperCase()})` : "Amount";
 }
 
+/**
+ * T-993: the sectioned P&L, row for row as the screen shows it: revenue, cost of sales, gross
+ * profit, other income, operating expenses, other expenses, income tax, net profit. Every figure is
+ * the server's (section totals, `grossProfit`, `netProfit`); nothing is summed here. A figure the
+ * payload lacks is left blank, never computed.
+ */
+function sectionedProfitLossRows(profitLoss: any): any[] {
+  const rows: any[] = [];
+  const sections = profitLoss.sections;
+  const text = (value: unknown) => (typeof value === "number" ? value.toFixed(2) : "");
+  const blank = () => rows.push({ account: "", code: "", amount: "" });
+  const section = (title: string, totalLabel: string, data: any, alwaysShow: boolean) => {
+    const lines: any[] = Array.isArray(data?.lines) ? data.lines : [];
+    if (!alwaysShow && lines.length === 0 && !data?.total) return;
+    if (rows.length > 0) blank();
+    rows.push({ account: title, code: "", amount: "" });
+    lines.forEach((item) =>
+      rows.push({
+        account: exportAccountName(item),
+        code: item.accountCode || "",
+        amount: text(item.amount) || "0.00",
+      })
+    );
+    rows.push({ account: totalLabel, code: "", amount: text(data?.total) });
+  };
+  const result = (label: string, value: unknown) => {
+    rows.push({ account: label, code: "", amount: text(value) });
+  };
+
+  section("REVENUE", "Total Revenue", sections.revenue, true);
+  section("COST OF SALES", "Total Cost of Sales", sections.costOfSales, false);
+  blank();
+  result("GROSS PROFIT", profitLoss.grossProfit);
+  section("OTHER INCOME", "Total Other Income", sections.otherIncome, false);
+  section("OPERATING EXPENSES", "Total Operating Expenses", sections.operatingExpenses, true);
+  section("OTHER EXPENSES", "Total Other Expenses", sections.otherExpenses, false);
+  section("INCOME TAX", "Total Income Tax", sections.incomeTax, false);
+  blank();
+  result("NET PROFIT", profitLoss.netProfit);
+  return rows;
+}
+
 export function prepareProfitLossForExport(profitLoss: any): ExportData {
+  if (profitLoss?.sections && typeof profitLoss.sections === "object") {
+    return {
+      sheetName: "Profit & Loss",
+      columns: [
+        { header: "Account", key: "account", width: 30 },
+        { header: "Code", key: "code", width: 10 },
+        { header: amountHeader(profitLoss), key: "amount", width: 15 },
+      ],
+      rows: sectionedProfitLossRows(profitLoss),
+    };
+  }
+  // Legacy payload without sections: revenue includes other income, expenses include cost of sales.
   const rows: any[] = [];
 
   rows.push({ account: "REVENUE", code: "", amount: "" });
@@ -453,59 +508,108 @@ export function prepareCostCenterProfitabilityForExport(
   };
 }
 
-export function prepareBalanceSheetForExport(balanceSheet: any): ExportData {
+export function prepareBalanceSheetForExport(
+  balanceSheet: any,
+  options: { asOf?: string } = {}
+): ExportData {
+  const comparison = balanceSheet?.statement?.comparison;
+  const locale = currentExportLocale();
   const rows: any[] = [];
-
-  rows.push({ account: "ASSETS", code: "", amount: "" });
-  balanceSheet?.assets?.forEach((item: any) => {
-    rows.push({
-      account: exportAccountName(item),
-      code: item.accountCode || "",
-      amount: item.amount?.toFixed(2) || "0.00",
+  const row = (account: string, code: string, amount: string, priorAmount = "") => {
+    rows.push(comparison ? { account, code, amount, priorAmount } : { account, code, amount });
+  };
+  const money = (value: number | undefined | null) => value?.toFixed(2) || "0.00";
+  // Current lines plus accounts only present at the prior year end (shown as 0.00 now).
+  const section = (
+    title: string,
+    totalLabel: string,
+    items: any[] | undefined,
+    priorItems: any[] | undefined,
+    total: number | undefined,
+    priorTotal: number | undefined
+  ) => {
+    row(title, "", "");
+    mergeBalanceSheetRows(items ?? [], priorItems).forEach((line) => {
+      row(
+        exportAccountName(line.item),
+        line.item.accountCode || "",
+        money(line.amount),
+        money(line.priorAmount)
+      );
     });
-  });
-  rows.push({
-    account: "Total Assets",
-    code: "",
-    amount: balanceSheet?.totalAssets?.toFixed(2) || "0.00",
-  });
+    row(totalLabel, "", money(total), money(priorTotal));
+  };
 
-  rows.push({ account: "", code: "", amount: "" });
-  rows.push({ account: "LIABILITIES", code: "", amount: "" });
-  balanceSheet?.liabilities?.forEach((item: any) => {
-    rows.push({
-      account: exportAccountName(item),
-      code: item.accountCode || "",
-      amount: item.amount?.toFixed(2) || "0.00",
-    });
-  });
-  rows.push({
-    account: "Total Liabilities",
-    code: "",
-    amount: balanceSheet?.totalLiabilities?.toFixed(2) || "0.00",
-  });
+  if (options.asOf) {
+    row(
+      formatMessage(translateNow("reportCenter.tabs.asOf"), {
+        date: formatDate(options.asOf, locale),
+      }),
+      "",
+      ""
+    );
+    row("", "", "");
+  }
+  section(
+    "ASSETS",
+    "Total Assets",
+    balanceSheet?.assets,
+    priorSectionLines(comparison?.assets),
+    balanceSheet?.totalAssets,
+    comparison?.totalAssets
+  );
+  row("", "", "");
+  section(
+    "LIABILITIES",
+    "Total Liabilities",
+    balanceSheet?.liabilities,
+    priorSectionLines(comparison?.liabilities),
+    balanceSheet?.totalLiabilities,
+    comparison?.totalLiabilities
+  );
+  row("", "", "");
+  section(
+    "EQUITY",
+    "Total Equity",
+    balanceSheet?.equity,
+    comparison?.equity?.lines,
+    balanceSheet?.totalEquity,
+    comparison?.totalEquity
+  );
+  // T-993: the server's own totals, as on the screen; blank when the payload has none.
+  const optional = (value: unknown) => (typeof value === "number" ? value.toFixed(2) : "");
+  if (typeof balanceSheet?.totalLiabilitiesAndEquity === "number") {
+    row(
+      "Total Liabilities and Equity",
+      "",
+      optional(balanceSheet.totalLiabilitiesAndEquity),
+      optional(comparison?.totalLiabilitiesAndEquity)
+    );
+  }
+  if (typeof balanceSheet?.difference === "number") {
+    row("Difference", "", optional(balanceSheet.difference));
+  }
 
-  rows.push({ account: "", code: "", amount: "" });
-  rows.push({ account: "EQUITY", code: "", amount: "" });
-  balanceSheet?.equity?.forEach((item: any) => {
-    rows.push({
-      account: exportAccountName(item),
-      code: item.accountCode || "",
-      amount: item.amount?.toFixed(2) || "0.00",
-    });
-  });
-  rows.push({
-    account: "Total Equity",
-    code: "",
-    amount: balanceSheet?.totalEquity?.toFixed(2) || "0.00",
-  });
-
+  const currencyCode =
+    typeof balanceSheet?.reportCurrency === "string" ? balanceSheet.reportCurrency.trim() : "";
+  const priorColumn = comparison
+    ? [
+        {
+          header: `${formatMessage(translateNow("reportCenter.bsAsOf.priorYearEndColumn"), {
+            date: formatDate(comparison.asOf, locale),
+          })}${currencyCode ? ` (${currencyCode.toUpperCase()})` : ""}`,
+          key: "priorAmount",
+          width: 24,
+        },
+      ]
+    : [];
   return {
     sheetName: "Balance Sheet",
     columns: [
       { header: "Account", key: "account", width: 30 },
       { header: "Code", key: "code", width: 10 },
       { header: amountHeader(balanceSheet), key: "amount", width: 15 },
+      ...priorColumn,
     ],
     rows,
   };

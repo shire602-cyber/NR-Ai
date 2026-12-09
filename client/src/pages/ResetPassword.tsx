@@ -98,7 +98,7 @@ export default function ResetPassword() {
   };
 
   return (
-    <AuthLayout variant="reset">
+    <AuthLayout variant="reset" hidePitch>
       <AuthBackToSignIn>
         <T k="pages.backToSignIn" />
       </AuthBackToSignIn>

@@ -62,7 +62,7 @@ describe("journal memo parts (T-765)", () => {
   it("renders translate=no on the name span only", () => {
     const parts = localizeJournalMemoParts(ar, "Sales Invoice INV-9 - Acme", "ar");
     const html = renderToStaticMarkup(createElement(JournalText, { parts }));
-    expect(html).toContain('<span translate="no" dir="auto">Acme</span>');
+    expect(html).toMatch(/<span translate="no" dir="auto"[^>]*>Acme<\/span>/);
     expect(html.match(/translate="no"/g)).toHaveLength(1);
     expect(html).toContain("فاتورة مبيعات");
   });

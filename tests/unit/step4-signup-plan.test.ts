@@ -152,13 +152,14 @@ describe.each(["en", "ar"] as const)("sign-up plan step (%s)", (locale) => {
     expect(q("signup-plan-includes-starter")!.querySelectorAll("svg")).toHaveLength(5);
   });
 
-  it("states the trial end 14 days out and that AED 0 is due today", async () => {
+  it("states the trial in one line: days, no card, AED 0 today", async () => {
     await mountRegister(locale);
-    const { formatDate } = await import("../../client/src/lib/format-date");
-    const end = formatDate(new Date(Date.now() + 14 * 86_400_000), locale);
-    expect(q("signup-trial-callout")!.textContent).toContain(end);
-    expect(q("signup-due-today")!.textContent).toMatch(/0/);
+    const line = q("signup-due-today")!.textContent ?? "";
+    expect(q("signup-trial-callout")!.textContent).toBe(line);
+    expect(line).toContain("14");
+    expect(line).toMatch(/0/);
     expect(text()).toMatch(locale === "en" ? /No card needed/ : /دون بطاقة/);
+    expect(q("signup-trial-caps")).toBeNull();
   });
 
   it("Continue opens step 2 with the plan summary; Change returns with the choice kept", async () => {

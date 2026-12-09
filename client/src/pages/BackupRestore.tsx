@@ -80,7 +80,6 @@ interface RestorePreview {
   mode: "merge" | "replace";
   tables: TableDiff[];
   totals: { insert: number; update: number; delete: number };
-  warning: string;
 }
 interface BackupSchedule {
   frequency: "daily" | "weekly" | "monthly" | "off";
@@ -96,7 +95,7 @@ const BACKUP_COPY = {
     restoreDescription: "Choose how to restore, review the dry-run changes, then confirm.",
     modeMerge: "Merge: add missing records only",
     modeMergeHelp:
-      "Records that were deleted are added back. Edited records keep their current values; nothing is deleted.",
+      "Records that were deleted are added back. Edited records keep their current values; nothing is deleted. Child rows (such as lines) that were deleted live under a parent that still exists are not re-added.",
     modeReplace: "Replace: make company data match the backup",
     modeReplaceHelp:
       "Records created after the backup are deleted and edited records are reverted. A pre-restore backup is taken first.",
@@ -135,7 +134,8 @@ const BACKUP_COPY = {
     restoreTitle: "الاستعادة من نسخة احتياطية",
     restoreDescription: "اختر طريقة الاستعادة وراجع التغييرات التجريبية ثم أكد.",
     modeMerge: "دمج: إضافة السجلات المفقودة فقط",
-    modeMergeHelp: "تُعاد السجلات المحذوفة. تحتفظ السجلات المعدلة بقيمها الحالية ولا يُحذف شيء.",
+    modeMergeHelp:
+      "تُعاد السجلات المحذوفة. تحتفظ السجلات المعدلة بقيمها الحالية ولا يُحذف شيء. لا تُعاد السجلات الفرعية (مثل البنود) التي حُذفت حاليًا تحت سجل رئيسي ما زال موجودًا.",
     modeReplace: "استبدال: مطابقة بيانات الشركة للنسخة الاحتياطية",
     modeReplaceHelp:
       "تُحذف السجلات المنشأة بعد النسخة وتُعاد السجلات المعدلة. تُؤخذ نسخة قبل الاستعادة أولاً.",

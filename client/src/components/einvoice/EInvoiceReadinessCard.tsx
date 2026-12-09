@@ -1,9 +1,9 @@
 /**
- * X6d: in-app e-invoicing readiness checklist (dashboard and onboarding). One row per area the
+ * X6d: in-app e-invoicing readiness checklist (settings and onboarding). One row per area the
  * PINT AE rules check (scope, supplier identity, buyer details, item codes, provider) with a fix
  * link, plus the mandate go-live countdown. Dates are guidance from the Ministry of Finance
- * timeline and are labelled "confirm for your entity"; the card says plainly that transmission is
- * off until an accredited provider is connected.
+ * timeline and are labelled "confirm for your entity" once; the card states once that
+ * transmission is off until an accredited provider is connected.
  */
 import { Link } from "wouter";
 import { CheckCircle2, Circle, ArrowRight } from "lucide-react";
@@ -91,9 +91,11 @@ export function EInvoiceReadinessCard({
               data-testid="einvoice-readiness-countdown"
             >
               <p className="font-medium text-foreground">{countdown(data)}</p>
-              <p className="mt-1 text-caption text-muted-foreground">
-                {t["launchProof.readinessDateNote"]}
-              </p>
+              {data.mandate.scope !== "none" && (
+                <p className="mt-1 text-caption text-muted-foreground">
+                  {t["launchProof.readinessDateNote"]}
+                </p>
+              )}
             </div>
             {!compact && (
               <ul className="divide-y divide-border" data-testid="einvoice-readiness-list">

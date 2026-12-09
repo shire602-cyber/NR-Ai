@@ -173,19 +173,31 @@ interface ComparisonResponse {
 
 // ─── Helpers ────────────────────────────────────────────────────────────
 
-function ratingColor(rating: ClientHealthRow["rating"]): string {
-  switch (rating) {
-    case "excellent":
-      return "bg-success-subtle text-success-subtle-foreground";
-    case "good":
-      return "bg-success-subtle text-success-subtle-foreground";
-    case "fair":
-      return "bg-warning-subtle text-warning-subtle-foreground";
-    case "poor":
-      return "bg-warning-subtle text-warning-subtle-foreground";
-    case "critical":
-      return "bg-danger-subtle text-danger-subtle-foreground";
-  }
+type HealthState = "healthy" | "attention" | "critical";
+
+const HEALTH_STATE_META: Record<
+  HealthState,
+  { variant: "success" | "warning" | "danger"; labelKey: string }
+> = {
+  healthy: { variant: "success", labelKey: "pages.healthy" },
+  attention: { variant: "warning", labelKey: "pages.needsAttention" },
+  critical: { variant: "danger", labelKey: "pages.critical" },
+};
+
+/** Client-side 3-state mapping of the server's 0-100 health score (formula untouched). */
+function healthStateFromScore(score: number): HealthState {
+  if (score >= 70) return "healthy";
+  if (score >= 30) return "attention";
+  return "critical";
+}
+
+function HealthStateBadge({ state }: { state: HealthState }) {
+  const { variant, labelKey } = HEALTH_STATE_META[state];
+  return (
+    <Badge variant={variant} dot>
+      <T k={labelKey} />
+    </Badge>
+  );
 }
 
 function severityColor(s: Severity): string {
@@ -706,9 +718,6 @@ export default function FirmCommandCenter() {
                     <TableHead>
                       <T k="pages.health" />
                     </TableHead>
-                    <TableHead>
-                      <T k="pages.rating" />
-                    </TableHead>
                     <TableHead data-numeric>
                       <T k="firmCommandCenter.revenueExVat" />
                     </TableHead>
@@ -741,13 +750,13 @@ export default function FirmCommandCenter() {
                         />
                       </TableCell>
                       <TableCell className="font-medium">{c.companyName}</TableCell>
-                      <TableCell className="tabular-nums">{c.score}</TableCell>
                       <TableCell>
-                        <Badge className={ratingColor(c.rating)}>
-                          <T
-                            k={`firm.rating${c.rating.charAt(0).toUpperCase()}${c.rating.slice(1)}`}
-                          />
-                        </Badge>
+                        <div className="flex items-center gap-2">
+                          <HealthStateBadge state={healthStateFromScore(c.score)} />
+                          <span className="text-xs text-muted-foreground tabular-nums">
+                            {c.score}
+                          </span>
+                        </div>
                       </TableCell>
                       <TableCell data-numeric>
                         <Money amount={c.revenue} currency="AED" />
@@ -791,14 +800,14 @@ export default function FirmCommandCenter() {
                   ))}
                   {healthState === "pending" && (
                     <TableRow>
-                      <TableCell colSpan={10}>
+                      <TableCell colSpan={9}>
                         <Skeleton className="h-24 w-full" data-testid="clients-health-loading" />
                       </TableCell>
                     </TableRow>
                   )}
                   {healthState === "error" && (
                     <TableRow>
-                      <TableCell colSpan={10}>
+                      <TableCell colSpan={9}>
                         <LoadErrorState
                           compact
                           error={healthQuery.error}
@@ -810,7 +819,7 @@ export default function FirmCommandCenter() {
                   )}
                   {filteredClients.length === 0 && hasReadData(healthState) && (
                     <TableRow>
-                      <TableCell colSpan={10} className="text-center text-muted-foreground py-8">
+                      <TableCell colSpan={9} className="text-center text-muted-foreground py-8">
                         {search
                           ? t["firmCommandCenter.noClientsMatchYourSearch"]
                           : t["pages.noClientsYet"]}

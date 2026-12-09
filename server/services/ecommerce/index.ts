@@ -26,11 +26,7 @@ import type { Queryable } from "../connectors/pq";
 import { PlatformUnreachableError } from "./http";
 import { PlatformAuthError, PlatformError, type AdapterContext, type SyncCounts } from "./types";
 import { normaliseShopDomain, syncShopify, verifyShopify } from "./shopify";
-import {
-  CURSOR_KEY as STRIPE_CURSOR_KEY,
-  syncStripePayouts,
-  verifyStripeKey,
-} from "./stripe-payouts";
+import { syncStripePayouts, verifyStripeKey, withoutStripeCursors } from "./stripe-payouts";
 
 export { setEcommerceHttpClient } from "./http";
 
@@ -64,16 +60,57 @@ function mapPlatformError(err: unknown): never {
   throw err;
 }
 
-/** `settings` JSON with the Stripe resume cursor (and its saved start time) removed. */
-function withoutStripeCursor(raw: string | null): string | null {
-  if (!raw) return raw;
+/** Same plaintext credential? A vault re-encrypt changes the ciphertext (random IV) but not the key. */
+function samePlaintext(a: string | null, b: string | null): boolean {
   try {
-    const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return raw;
-    delete parsed[STRIPE_CURSOR_KEY];
-    return Object.keys(parsed).length ? JSON.stringify(parsed) : null;
+    return decryptSecret(a) === decryptSecret(b);
   } catch {
-    return raw;
+    return false;
+  }
+}
+
+/**
+ * Write a sync's final state only while the credential is still the one this sync ran
+ * with: a reconnect with a new key mid-sync reset the row (status, lastSyncAt), and this
+ * run's outcome belongs to the old account. The guard is on the ciphertext, which a vault
+ * re-encrypt changes without changing the key, so when it matches nothing the current row
+ * is re-read and, if the decrypted key is unchanged, the write is retried against the
+ * current ciphertext (company-scoped). Never leaves 'syncing' behind on a re-encrypt.
+ */
+async function finishSync(
+  integration: EcommerceIntegration,
+  set: Partial<typeof ecommerceIntegrations.$inferInsert>
+): Promise<void> {
+  let expected = integration.apiKey;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const guard =
+      expected === null
+        ? isNull(ecommerceIntegrations.apiKey)
+        : eq(ecommerceIntegrations.apiKey, expected);
+    const updated = await db
+      .update(ecommerceIntegrations)
+      .set(set)
+      .where(
+        and(
+          eq(ecommerceIntegrations.id, integration.id),
+          eq(ecommerceIntegrations.companyId, integration.companyId),
+          guard
+        )
+      )
+      .returning({ id: ecommerceIntegrations.id });
+    if (updated.length) return;
+    const [current] = await db
+      .select({ apiKey: ecommerceIntegrations.apiKey })
+      .from(ecommerceIntegrations)
+      .where(
+        and(
+          eq(ecommerceIntegrations.id, integration.id),
+          eq(ecommerceIntegrations.companyId, integration.companyId)
+        )
+      );
+    // Row gone, or reconnected with a different key: leave the newer state alone.
+    if (!current || !samePlaintext(current.apiKey, integration.apiKey)) return;
+    expected = current.apiKey;
   }
 }
 
@@ -138,11 +175,27 @@ export async function connectIntegration(
       )
     );
   if (existing) {
+    // After a vault key rotation the old ciphertext may be unreadable: a reconnect is
+    // the recovery path, so an unreadable old key counts as changed.
+    let keyChanged = true;
+    try {
+      keyChanged = decryptSecret(existing.apiKey) !== (input.apiKey ?? null);
+    } catch {
+      keyChanged = true;
+    }
     const [row] = await db
       .update(ecommerceIntegrations)
-      // New credentials may be another Stripe account or mode: a saved resume
-      // cursor from the old key would be rejected on every sync.
-      .set({ ...values, settings: withoutStripeCursor(existing.settings) })
+      .set({
+        ...values,
+        // T-747: a different Stripe key may be another account or mode. Its saved
+        // cursors would be rejected, and the old lastSyncAt would make the new
+        // account import only from the old watermark, so start over (importing is
+        // idempotent by balance-transaction id, so a rescan is safe). The same key
+        // re-entered keeps its position.
+        ...(input.platform === "stripe_payouts" && keyChanged
+          ? { settings: withoutStripeCursors(existing.settings), lastSyncAt: null }
+          : {}),
+      })
       .where(eq(ecommerceIntegrations.id, existing.id))
       .returning();
     return row;
@@ -337,24 +390,29 @@ export async function syncIntegration(
   const startedAt = new Date();
   try {
     const ctx = makeContext(integration, actorUserId);
-    const counts =
+    const { syncedThrough, ...counts } =
       integration.platform === "shopify" ? await syncShopify(ctx) : await syncStripePayouts(ctx);
-    await db
-      .update(ecommerceIntegrations)
-      .set({ syncStatus: "success", lastSyncAt: startedAt, syncError: null, updatedAt: new Date() })
-      .where(eq(ecommerceIntegrations.id, integration.id));
+    // A resumed run that finished an earlier run's head pass is only complete up
+    // to where that head pass began; the next sync re-reads from there.
+    const watermark = syncedThrough && syncedThrough < startedAt ? syncedThrough : startedAt;
+    // Only while the credential is still the one this sync ran with: a reconnect
+    // with a new key mid-sync reset lastSyncAt, and this run's watermark belongs
+    // to the old account.
+    await finishSync(integration, {
+      syncStatus: "success",
+      lastSyncAt: watermark,
+      syncError: null,
+      updatedAt: new Date(),
+    });
     return { ...counts, status: "success" };
   } catch (err) {
     const auth = err instanceof PlatformAuthError;
-    await db
-      .update(ecommerceIntegrations)
-      .set({
-        syncStatus: "failed",
-        syncError: (err as Error).message?.slice(0, 500) ?? "sync failed",
-        ...(auth ? { connectionStatus: "error", isActive: false } : {}),
-        updatedAt: new Date(),
-      })
-      .where(eq(ecommerceIntegrations.id, integration.id));
+    await finishSync(integration, {
+      syncStatus: "failed",
+      syncError: (err as Error).message?.slice(0, 500) ?? "sync failed",
+      ...(auth ? { connectionStatus: "error" as const, isActive: false } : {}),
+      updatedAt: new Date(),
+    });
     log.warn(
       { integrationId: integration.id, err: (err as Error).message },
       "E-commerce sync failed"

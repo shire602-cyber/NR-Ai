@@ -86,9 +86,10 @@ export default function CloseTab() {
       />
       <div
         className={reportSectionClass(
-          ["month-end-close-status", "audit-trail", "consolidated-statements"],
+          ["month-end-close-status"],
           "grid grid-cols-1 gap-6 md:grid-cols-4"
         )}
+        data-testid="close-kpi-strip"
       >
         <Card>
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2 gap-2">

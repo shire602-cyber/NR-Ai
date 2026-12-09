@@ -21,7 +21,7 @@ export function DashboardHero({ m, empty = false }: { m: DashboardModel; empty?:
   const tt = t as Record<string, string>;
   const disabledFeatures = useDisabledFeatures();
   const planCta = useReadOnlyPlanCta();
-  const currency = currencyLabel("AED", locale);
+  const currency = currencyLabel(m.company?.baseCurrency?.trim(), locale);
   const range = stats ? formatDateRange(stats.period.from, stats.period.to, locale) : "";
 
   return (

@@ -13,6 +13,7 @@ import {
   messages,
   newsItems,
   taxReturnArchive,
+  users,
   vatReturns,
   type ActivityLog,
   type AuditLog,
@@ -39,6 +40,7 @@ import {
 } from "@shared/schema";
 import { db, type AppDatabase } from "../db";
 import { databaseUtcNow } from "../config/database-time";
+import { DomainError } from "../errors";
 import { and, desc, eq, getTableColumns, lt, sql, type SQL } from "drizzle-orm";
 import { CT_SMALL_BUSINESS_RELIEF_REVENUE_CAP } from "../../shared/ct-workpaper";
 import { isScopedIdPair, scopedGet } from "../tenancy";
@@ -401,9 +403,33 @@ export class ComplianceStorage extends EngagementStorage {
     return invitation || undefined;
   }
 
-  async createInvitation(insertInvitation: InsertInvitation): Promise<Invitation> {
-    const [invitation] = await db.insert(invitations).values(insertInvitation).returning();
-    return invitation;
+  async createInvitation(
+    insertInvitation: InsertInvitation,
+    /**
+     * T-787: when set, insert only while the inviter's users.token_version still equals the
+     * request token's (same guard as createCompanyInvitation, T-602). The OAuth pre-hijack reset
+     * revokes pending rows of this table too, so an insert that passed auth before the reset must
+     * not land after it.
+     */
+    opts: { requireTokenVersion: number }
+  ): Promise<Invitation> {
+    const expected = opts.requireTokenVersion;
+    const inviterId = insertInvitation.invitedBy;
+    if (!inviterId) {
+      throw new DomainError("TOKEN_REVOKED", 401, undefined, "Token has been revoked");
+    }
+    return await db.transaction(async (tx) => {
+      const [creator] = await tx
+        .select({ id: users.id })
+        .from(users)
+        .where(and(eq(users.id, inviterId), eq(users.tokenVersion, expected)))
+        .for("share");
+      if (!creator) {
+        throw new DomainError("TOKEN_REVOKED", 401, undefined, "Token has been revoked");
+      }
+      const [invitation] = await tx.insert(invitations).values(insertInvitation).returning();
+      return invitation;
+    });
   }
 
   async updateInvitation(id: string, data: Partial<InsertInvitation>): Promise<Invitation> {
@@ -469,13 +495,37 @@ export class ComplianceStorage extends EngagementStorage {
     input: Omit<InsertCompanyInvitation, "expiresAt" | "lastSentAt"> & {
       expiresAt: Date | SQL;
       lastSentAt?: Date | null | SQL;
-    }
+    },
+    /**
+     * T-602: when set, insert only while the inviter's users.token_version still equals the
+     * request token's. The inviter row is share-locked, so an OAuth pre-hijack reset (which holds
+     * the row FOR UPDATE and revokes pending invitations) either runs wholly before this insert
+     * (version mismatch, refused) or after it commits (then revokes the new row).
+     */
+    opts?: { requireTokenVersion?: number }
   ): Promise<CompanyInvitation> {
-    const [row] = await db
-      .insert(companyInvitations)
-      .values({ ...input, email: normalizeEmail(input.email) })
-      .returning();
-    return row;
+    const values = { ...input, email: normalizeEmail(input.email) };
+    if (opts?.requireTokenVersion === undefined) {
+      const [row] = await db.insert(companyInvitations).values(values).returning();
+      return row;
+    }
+    const expected = opts.requireTokenVersion;
+    const inviterId = input.invitedBy;
+    if (!inviterId) {
+      throw new DomainError("TOKEN_REVOKED", 401, undefined, "Token has been revoked");
+    }
+    return await db.transaction(async (tx) => {
+      const [creator] = await tx
+        .select({ id: users.id })
+        .from(users)
+        .where(and(eq(users.id, inviterId), eq(users.tokenVersion, expected)))
+        .for("share");
+      if (!creator) {
+        throw new DomainError("TOKEN_REVOKED", 401, undefined, "Token has been revoked");
+      }
+      const [row] = await tx.insert(companyInvitations).values(values).returning();
+      return row;
+    });
   }
 
   async updateCompanyInvitation(

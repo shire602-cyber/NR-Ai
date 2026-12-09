@@ -387,6 +387,56 @@ describe("budget detail states", () => {
     expect(q("budget-total-net")).not.toBeNull();
   });
 
+  it("variance tab shows the summary table by default and switches to the monthly breakdown", async () => {
+    setDetailFixtures();
+    fixtures[VARIANCE_URL] = {
+      periods: ["2026-01"],
+      varianceLines: [
+        {
+          id: "line",
+          category: "Marketing",
+          description: "انحراف التسويق",
+          accountType: "expense",
+          months: { jan: { budget: 1000, actual: 750, variance: 250, variancePercent: 25 } },
+          totals: { budget: 1000, actual: 750, variance: 250, variancePercent: 25 },
+        },
+      ],
+    };
+    await renderPage();
+    openBudget();
+    await settle();
+    openTab("Variance");
+    await settle();
+
+    const toggle = () => q("toggle-budget-monthly-breakdown") as HTMLElement | null;
+    expect(toggle()?.getAttribute("aria-checked")).toBe("false");
+    expect(q("budget-variance-monthly-table")).toBeNull();
+    const summary = q("budget-variance-summary-table");
+    expect(summary).not.toBeNull();
+    const summaryRows = summary!.querySelectorAll("tbody tr");
+    expect(summaryRows).toHaveLength(1);
+    expect(summaryRows[0].textContent).toContain("انحراف التسويق");
+    expect(summaryRows[0].textContent).toMatch(/750/);
+
+    act(() => toggle()!.click());
+    await settle();
+    expect(toggle()?.getAttribute("aria-checked")).toBe("true");
+    expect(q("budget-variance-summary-table")).toBeNull();
+    const monthly = q("budget-variance-monthly-table");
+    expect(monthly).not.toBeNull();
+    const monthlyRows = monthly!.querySelectorAll("tbody tr");
+    expect(monthlyRows).toHaveLength(1);
+    // Month cell: budget, actual and signed variance; annual cell: variance percent.
+    expect(monthlyRows[0].textContent).toContain("+250");
+    expect(monthlyRows[0].textContent).toContain("+25.0%");
+
+    act(() => toggle()!.click());
+    await settle();
+    expect(toggle()?.getAttribute("aria-checked")).toBe("false");
+    expect(q("budget-variance-monthly-table")).toBeNull();
+    expect(q("budget-variance-summary-table")).not.toBeNull();
+  });
+
   it("retries initial lines and variance errors and shows Arabic headings", async () => {
     setDetailFixtures();
     failing.set(LINES_URL, 500);
@@ -413,7 +463,7 @@ describe("budget detail states", () => {
     await clickRetry("budget-variance-load-error", "أعد المحاولة");
     expect(q("budget-variance-load-error")).toBeNull();
     const headings = container.querySelector("thead")?.textContent;
-    expect(headings).toContain("نسبة الانحراف");
+    expect(headings).toContain("الانحراف");
     expect(headings).not.toContain("Var");
   });
 });

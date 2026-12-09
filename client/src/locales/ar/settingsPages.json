@@ -9,7 +9,17 @@
   "settingsPages.eInvoicePaymentMeans.54": "بطاقة ائتمان",
   "settingsPages.eInvoicePaymentMeans.55": "بطاقة خصم",
   "settingsPages.eInvoicePaymentMeans.68": "خدمة دفع إلكتروني",
+  "settingsPages.eInvoiceTabSetup": "الإعداد",
+  "settingsPages.eInvoiceTabDocuments": "المستندات والأرشيف",
+  "settingsPages.eInvoiceNeedAttention": "{n} فاتورة إلكترونية تحتاج إلى انتباه",
+  "settingsPages.eInvoiceNeedAttentionView": "عرضها",
+  "settingsPages.eInvoiceTechnicalDetails": "التفاصيل التقنية",
   "settingsPages.notAvailableYet": "غير متاح بعد",
+  "settingsPages.digestTitle": "الملخص",
+  "settingsPages.digestOff": "متوقف",
+  "settingsPages.digestDaily": "يومي",
+  "settingsPages.digestWeekly": "أسبوعي",
+  "settingsPages.customiseByEvent": "تخصيص حسب الحدث",
   "settingsPages.emailNotSentYet": "تعذّر إرسال البريد الإلكتروني حتى الآن. حاول لاحقًا.",
   "settingsPages.sessionCount": "{count, plural, one {جلسة واحدة} two {جلستان} few {# جلسات} many {# جلسة} other {# جلسة}}",
   "settingsPages.showAllDevices": "عرض الكل ({count})",
@@ -111,5 +121,7 @@
   "settingsPages.taxRates.empty": "لا توجد نسب ضريبة للعرض",
   "settingsPages.taxRates.emptyHint": "لم يُرجع محرك ضريبة القيمة المضافة أي معاملات ضريبية لهذه الشركة. حاول مرة أخرى لاحقًا.",
   "settingsPages.taxRates.noCompany": "أنشئ شركة أو انضم إلى شركة لعرض نسب الضريبة الخاصة بها.",
-  "settingsPages.taxRates.otherTreatment": "معاملة ضريبية أخرى"
+  "settingsPages.taxRates.otherTreatment": "معاملة ضريبية أخرى",
+  "settingsPages.approvalsCancel": "إلغاء",
+  "settingsPages.approvalsSingleMemberNotice": "الموافقة الذاتية مفعّلة: ما دمت العضو الوحيد يمكنك الموافقة على مستنداتك. راجع «الشركات ذات الشخص الواحد» أدناه."
 }

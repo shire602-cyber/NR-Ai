@@ -1,12 +1,15 @@
 import { T } from "@/components/layout/T";
 import { matchesAccountQuery } from "@/lib/account-search";
 import { useState, useMemo } from "react";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { useLocation } from "wouter";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { PageHeader } from "@/components/ui/page-header";
 import { Badge } from "@/components/ui/badge";
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
+import { Switch } from "@/components/ui/switch";
 import { ListQueryTable } from "@/components/ui/list-query-table";
 import { Money, MoneyCell } from "@/components/ui/money";
 import { CashBalanceCell } from "@/components/ui/cash-balance";
@@ -25,31 +28,8 @@ import { formatMessage, useTranslation } from "@/lib/i18n";
 import { useDefaultCompany } from "@/hooks/useDefaultCompany";
 import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { apiUrl } from "@/lib/api";
-import { apiRequest, refreshAfterWrite } from "@/lib/queryClient";
-import { useToast } from "@/hooks/use-toast";
-import {
-  orderByHierarchy,
-  parentCandidates,
-  parentIds,
-  parentLocked,
-  rollUpTotals,
-} from "@/lib/account-hierarchy";
+import { orderByHierarchy, parentIds, rollUpTotals } from "@/lib/account-hierarchy";
 import { AccountDrawer } from "@/components/accounts/AccountDrawer";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import type { Account } from "@shared/schema";
 import {
   ChevronDown,
@@ -63,7 +43,6 @@ import {
   BookOpen,
   Download,
   Upload,
-  GitBranch,
   Pencil,
 } from "lucide-react";
 import { accountDisplayName, accountNameTranslate } from "@/lib/account-name";
@@ -80,9 +59,6 @@ const ACCOUNT_TYPE_ORDER = ["asset", "liability", "equity", "income", "expense"]
 /** WQ3 (9.1): the level toggle shows accounts down to this depth (1 = top level only). */
 const LEVELS = [1, 2, 3, 4] as const;
 type Level = (typeof LEVELS)[number] | "all";
-
-/** Select value for "no parent" (Radix Select items cannot use an empty string). */
-const NO_PARENT = "__none__";
 
 const ACCOUNT_TYPE_CONFIG: Record<
   string,
@@ -138,14 +114,12 @@ export default function ChartOfAccounts() {
   const { companyId: selectedCompanyId } = useDefaultCompany();
   const [searchQuery, setSearchQuery] = useState("");
   const [expandedTypes, setExpandedTypes] = useState<Set<string>>(new Set(ACCOUNT_TYPE_ORDER));
-  const { toast } = useToast();
-  const [parentFor, setParentFor] = useState<Account | null>(null);
-  const [parentChoice, setParentChoice] = useState<string>(NO_PARENT);
   // WQ3 (9.3): the account drawer (create when `drawerAccount` is null).
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerAccount, setDrawerAccount] = useState<Account | null>(null);
   const [drawerKey, setDrawerKey] = useState(0);
   const [level, setLevel] = useState<Level>("all");
+  const [showDebitCredit, setShowDebitCredit] = useState(false);
 
   const accountsQuery = useQuery<AccountWithBalance[]>({
     queryKey: ["/api/companies", selectedCompanyId, "accounts-with-balances"],
@@ -184,6 +158,8 @@ export default function ChartOfAccounts() {
     () => parentIds((accountsWithBalances ?? []).map((i) => i.account)),
     [accountsWithBalances]
   );
+  const hasParents = headers.size > 0;
+  const effectiveLevel: Level = hasParents ? level : "all";
 
   const typeTotals = useMemo(() => {
     const totals: Record<string, number> = {};
@@ -211,34 +187,6 @@ export default function ChartOfAccounts() {
     () => (accountsWithBalances ?? []).map((item) => item.account),
     [accountsWithBalances]
   );
-  const candidates = useMemo(
-    () => (parentFor ? parentCandidates(allAccounts, parentFor.id) : []),
-    [allAccounts, parentFor]
-  );
-
-  const openParentDialog = (account: Account) => {
-    setParentFor(account);
-    setParentChoice(account.parentId ?? NO_PARENT);
-  };
-
-  const saveParent = useMutation({
-    mutationFn: () =>
-      apiRequest("PUT", `/api/accounts/${parentFor!.id}`, {
-        parentId: parentChoice === NO_PARENT ? null : parentChoice,
-      }),
-    onSuccess: () => {
-      refreshAfterWrite(["/api/companies", selectedCompanyId, "accounts-with-balances"]);
-      refreshAfterWrite(["/api/companies", selectedCompanyId, "accounts"]);
-      toast({ title: t["journal.coaParentSaved"] });
-      setParentFor(null);
-    },
-    onError: (e: unknown) =>
-      toast({
-        title: t["journal.coaParentFailed"],
-        description: (e as Error)?.message,
-        variant: "destructive",
-      }),
-  });
 
   if (!selectedCompanyId) {
     return (
@@ -263,9 +211,9 @@ export default function ChartOfAccounts() {
         eyebrow={t["shell.nav.accounting"]}
         title={t.chartOfAccounts}
         description={t.chartOfAccountsDescription}
-        actions={
+        overflow={
           <>
-            <Button variant="outline" asChild data-testid="button-export-coa-csv">
+            <DropdownMenuItem asChild data-testid="button-export-coa-csv">
               <a
                 href={apiUrl(
                   `/api/companies/${selectedCompanyId}/imports/chart-of-accounts/export`
@@ -274,29 +222,30 @@ export default function ChartOfAccounts() {
                 <Download aria-hidden />
                 <T k="journal.coaExportCsv" />
               </a>
-            </Button>
-            <Button
-              variant="outline"
+            </DropdownMenuItem>
+            <DropdownMenuItem
               data-testid="button-import-coa-csv"
-              onClick={() => navigate("/import?kind=chart_of_accounts")}
+              onSelect={() => navigate("/import?kind=chart_of_accounts")}
               {...gate("ledger.post")}
             >
               <Upload aria-hidden />
               <T k="journal.coaImportCsv" />
-            </Button>
-            <Button
-              data-testid="button-add-account"
-              onClick={() => {
-                setDrawerAccount(null);
-                setDrawerKey((k) => k + 1);
-                setDrawerOpen(true);
-              }}
-              {...gate("ledger.post")}
-            >
-              <Plus aria-hidden />
-              {t.addAccount}
-            </Button>
+            </DropdownMenuItem>
           </>
+        }
+        primaryAction={
+          <Button
+            data-testid="button-add-account"
+            onClick={() => {
+              setDrawerAccount(null);
+              setDrawerKey((k) => k + 1);
+              setDrawerOpen(true);
+            }}
+            {...gate("ledger.post")}
+          >
+            <Plus aria-hidden />
+            {t.addAccount}
+          </Button>
         }
       />
 
@@ -317,32 +266,48 @@ export default function ChartOfAccounts() {
             data-testid="input-search-accounts"
           />
         </div>
-        <div
-          role="group"
-          aria-label={t["journal.coaLevels"]}
-          aria-describedby="coa-levels-help"
-          className="inline-flex w-fit items-center gap-1 rounded-lg bg-surface-sunken p-1"
-          data-testid="coa-level-toggle"
-        >
-          {[...LEVELS, "all" as const].map((l) => (
-            <Button
-              key={l}
-              type="button"
-              size="sm"
-              variant={level === l ? "default" : "ghost"}
-              aria-pressed={level === l}
-              className="h-7 px-2.5"
-              onClick={() => setLevel(l)}
-              data-testid={`button-level-${l}`}
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="inline-flex items-center gap-2">
+            <Switch
+              id="coa-show-debit-credit"
+              checked={showDebitCredit}
+              onCheckedChange={setShowDebitCredit}
+              touchTarget
+              data-testid="toggle-show-debit-credit"
+            />
+            <Label htmlFor="coa-show-debit-credit" className="cursor-pointer">
+              {t["journal.coaShowDebitCredit"]}
+            </Label>
+          </div>
+          {hasParents && (
+            <div
+              role="group"
+              aria-label={t["journal.coaLevels"]}
+              aria-describedby="coa-levels-help"
+              className="inline-flex w-fit items-center gap-1 rounded-lg bg-surface-sunken p-1"
+              data-testid="coa-level-toggle"
             >
-              {l === "all"
-                ? t["journal.coaLevelAll"]
-                : formatMessage(t["journal.coaLevelN"], { n: l })}
-            </Button>
-          ))}
-          <span id="coa-levels-help" className="sr-only">
-            {t["journal.coaLevelsHelp"]}
-          </span>
+              {[...LEVELS, "all" as const].map((l) => (
+                <Button
+                  key={l}
+                  type="button"
+                  size="sm"
+                  variant={level === l ? "default" : "ghost"}
+                  aria-pressed={level === l}
+                  className="h-7 px-2.5"
+                  onClick={() => setLevel(l)}
+                  data-testid={`button-level-${l}`}
+                >
+                  {l === "all"
+                    ? t["journal.coaLevelAll"]
+                    : formatMessage(t["journal.coaLevelN"], { n: l })}
+                </Button>
+              ))}
+              <span id="coa-levels-help" className="sr-only">
+                {t["journal.coaLevelsHelp"]}
+              </span>
+            </div>
+          )}
         </div>
       </div>
 
@@ -362,8 +327,12 @@ export default function ChartOfAccounts() {
             <TableRow>
               <TableHead>{t["screens.code"]}</TableHead>
               <TableHead className="w-full">{t["screens.account"]}</TableHead>
-              <TableHead data-numeric="">{t["screens.debit"]}</TableHead>
-              <TableHead data-numeric="">{t["screens.credit"]}</TableHead>
+              {showDebitCredit && (
+                <>
+                  <TableHead data-numeric="">{t["screens.debit"]}</TableHead>
+                  <TableHead data-numeric="">{t["screens.credit"]}</TableHead>
+                </>
+              )}
               <TableHead data-numeric="">{t["screens.balance"]}</TableHead>
               <TableHead>
                 <span className="sr-only">{t.actions}</span>
@@ -379,7 +348,7 @@ export default function ChartOfAccounts() {
             return (
               <TableBody key={type}>
                 <TableRow className="bg-surface-sunken/70 hover:bg-surface-sunken">
-                  <TableCell colSpan={6} className="p-0">
+                  <TableCell colSpan={showDebitCredit ? 6 : 4} className="p-0">
                     <button
                       type="button"
                       onClick={() => toggleType(type)}
@@ -414,7 +383,7 @@ export default function ChartOfAccounts() {
                 </TableRow>
                 {isExpanded &&
                   accounts
-                    .filter((item) => level === "all" || item.depth < level)
+                    .filter((item) => effectiveLevel === "all" || item.depth < effectiveLevel)
                     .map((item) => {
                       const figures = rolled.get(item.account.id) ?? item;
                       const isHeader = headers.has(item.account.id);
@@ -459,16 +428,20 @@ export default function ChartOfAccounts() {
                               </span>
                             )}
                           </TableCell>
-                          <MoneyCell
-                            amount={figures.debitTotal}
-                            showCurrency={false}
-                            className="text-muted-foreground"
-                          />
-                          <MoneyCell
-                            amount={figures.creditTotal}
-                            showCurrency={false}
-                            className="text-muted-foreground"
-                          />
+                          {showDebitCredit && (
+                            <>
+                              <MoneyCell
+                                amount={figures.debitTotal}
+                                showCurrency={false}
+                                className="text-muted-foreground"
+                              />
+                              <MoneyCell
+                                amount={figures.creditTotal}
+                                showCurrency={false}
+                                className="text-muted-foreground"
+                              />
+                            </>
+                          )}
                           {isCashOrBankAccount(item.account) ? (
                             // P2: an overdrawn cash or bank account keeps its sign and says so.
                             <CashBalanceCell
@@ -500,20 +473,6 @@ export default function ChartOfAccounts() {
                                   setDrawerOpen(true);
                                 }}
                               />
-                              <RowActionButton
-                                label={
-                                  parentLocked(item.account, allAccounts)
-                                    ? t["journal.coaParentLocked"]
-                                    : t["journal.coaSetParent"]
-                                }
-                                icon={GitBranch}
-                                disabled={parentLocked(item.account, allAccounts)}
-                                data-testid={`button-set-parent-${item.account.id}`}
-                                onClick={(event) => {
-                                  event.stopPropagation();
-                                  openParentDialog(item.account);
-                                }}
-                              />
                             </RowActions>
                           </TableCell>
                         </TableRow>
@@ -533,50 +492,6 @@ export default function ChartOfAccounts() {
         accounts={allAccounts}
         account={drawerAccount}
       />
-
-      <Dialog open={!!parentFor} onOpenChange={(open) => !open && setParentFor(null)}>
-        <DialogContent data-testid="dialog-set-parent">
-          <DialogHeader>
-            <DialogTitle>
-              <T k="journal.coaSetParent" />
-            </DialogTitle>
-            <DialogDescription>
-              {parentFor ? `${parentFor.code} · ${accountDisplayName(parentFor, locale)}` : null}
-            </DialogDescription>
-          </DialogHeader>
-          <p className="text-sm text-muted-foreground">
-            <T k="journal.coaParentHelp" />
-          </p>
-          <Select value={parentChoice} onValueChange={setParentChoice}>
-            <SelectTrigger data-testid="select-parent-account">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value={NO_PARENT}>
-                <T k="journal.coaNoParent" />
-              </SelectItem>
-              {candidates.map((a) => (
-                <SelectItem key={a.id} value={a.id}>
-                  {a.code} ·{" "}
-                  <span translate={accountNameTranslate(a)}>{accountDisplayName(a, locale)}</span>
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setParentFor(null)}>
-              <T k="pages.cancel" />
-            </Button>
-            <Button
-              data-testid="button-save-parent"
-              disabled={saveParent.isPending}
-              onClick={() => saveParent.mutate()}
-            >
-              <T k="journal.coaSaveParent" />
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
     </div>
   );
 }

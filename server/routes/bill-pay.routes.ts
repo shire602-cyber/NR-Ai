@@ -340,7 +340,10 @@ export function registerBillPayRoutes(app: Express) {
         );
         // T-629: a rejected bill gave its PO quantity back; resubmitting takes it again.
         if (moved) {
-          await recomputePoBilledForBill(tx, bill.company_id, bill.id, { enforce: true });
+          await recomputePoBilledForBill(tx, bill.company_id, bill.id, {
+            enforce: true,
+            refuseCancelled: true,
+          });
         }
         return moved;
       });

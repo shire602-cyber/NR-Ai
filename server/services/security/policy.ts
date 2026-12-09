@@ -123,6 +123,7 @@ export const VERIFIED_EMAIL_RULES: readonly PathRule[] = [
   rule("POST", "invoices/*/einvoice/submit"),
   rule("POST", "invoices/*/einvoice/resubmit"),
   rule("POST", "invoices/*/einvoice/confirm-environment"),
+  rule("POST", "invoices/*/einvoice/link"),
   rule("POST", "credit-notes/*/issue"),
   rule("POST", "companies/*/invoices/*/send-email"),
   // T-355: every other route that emails a caller-supplied address in the company's name.

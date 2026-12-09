@@ -787,7 +787,10 @@ export interface IStorage {
   getInvitationsByCompany(companyId: string): Promise<Invitation[]>;
   getInvitationByToken(token: string): Promise<Invitation | undefined>;
   getInvitationByEmail(email: string): Promise<Invitation | undefined>;
-  createInvitation(invitation: InsertInvitation): Promise<Invitation>;
+  createInvitation(
+    invitation: InsertInvitation,
+    opts: { requireTokenVersion: number }
+  ): Promise<Invitation>;
   updateInvitation(id: string, data: Partial<InsertInvitation>): Promise<Invitation>;
   deleteInvitation(id: string): Promise<void>;
 
@@ -937,6 +940,10 @@ export interface IStorage {
     createdBy: string;
     /** T-646: dedupe key (kept in notes); a repeat under the invoice lock replays the receipt. */
     idempotencyKey?: string | null;
+    /** T-757: payment-account repair re-records under the key it moved: skip the replay lookup. */
+    idempotencyReclass?: boolean;
+    /** T-757: reason appended to the journal memo (the receipt notes hold the key). */
+    journalNote?: string | null;
   }): Promise<{
     payment: InvoicePayment;
     invoice: Invoice;

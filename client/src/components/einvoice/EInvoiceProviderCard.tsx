@@ -9,6 +9,7 @@
 import type { ComponentType } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
+import { Disclosure } from "@/components/ui/disclosure";
 import { SectionCard } from "@/components/ui/section-card";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { apiRequest } from "@/lib/queryClient";
@@ -62,16 +63,6 @@ function NotConnectedCard({ info }: { info: ProviderInfoView | undefined }) {
       }
     >
       <div className="space-y-6">
-        <section aria-labelledby="provider-model-title" className="space-y-3">
-          <h3 id="provider-model-title" className="text-small font-semibold text-foreground">
-            {t["einvoicing.modelTitle"]}
-          </h3>
-          <FiveCorners
-            prefix="provider"
-            corner2Title={t["einvoicing.corner2TitleNeutral"]}
-            corner5Body={t["einvoicing.corner5BodyNeutral"]}
-          />
-        </section>
         <RequestConnection
           testId="einvoice-provider-not-connected"
           buttonTestId="einvoice-provider-request-connection"
@@ -80,20 +71,38 @@ function NotConnectedCard({ info }: { info: ProviderInfoView | undefined }) {
           subject={t["einvoicing.requestConnectionSubjectNeutral"]}
         />
         {info && (
-          <>
-            <ProviderFacts
+          <ProviderFacts
+            prefix="provider"
+            goLiveDate={info.goLive.goLiveDate}
+            registerUrl={info.registerUrl}
+          />
+        )}
+        <Disclosure
+          title={t["einvoicing.guideTitle"]}
+          defaultOpen={false}
+          data-testid="provider-guide-disclosure"
+          triggerClassName="min-h-11 sm:min-h-control"
+          contentClassName="space-y-6 pt-4"
+        >
+          <section aria-labelledby="provider-model-title" className="space-y-3">
+            <h3 id="provider-model-title" className="text-small font-semibold text-foreground">
+              {t["einvoicing.modelTitle"]}
+            </h3>
+            <FiveCorners
               prefix="provider"
-              goLiveDate={info.goLive.goLiveDate}
-              registerUrl={info.registerUrl}
+              corner2Title={t["einvoicing.corner2TitleNeutral"]}
+              corner5Body={t["einvoicing.corner5BodyNeutral"]}
             />
+          </section>
+          {info && (
             <MandateTimeline
               prefix="provider"
               goLive={info.goLive}
               reportWindowText={t["einvoicing.reportWindowAssumptionNeutral"]}
             />
-          </>
-        )}
-        <ScopeNotes prefix="provider" />
+          )}
+          <ScopeNotes prefix="provider" />
+        </Disclosure>
       </div>
     </SectionCard>
   );

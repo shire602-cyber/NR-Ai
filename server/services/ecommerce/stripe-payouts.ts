@@ -7,6 +7,7 @@
  * Idempotent by balance-transaction id.
  */
 import { pq, type Queryable } from "../connectors/pq";
+import { decryptSecret } from "../secret-vault";
 import { ecommerceHttp } from "./http";
 import { PlatformAuthError, PlatformError, type AdapterContext, type SyncCounts } from "./types";
 
@@ -98,14 +99,48 @@ async function stripeGet(key: string, path: string) {
   return res;
 }
 
-export async function verifyStripeKey(key: string): Promise<{ name: string }> {
-  if (!/^(sk|rk)_(live|test)_[A-Za-z0-9]{8,}$/.test(key)) {
-    throw new PlatformAuthError("Not a Stripe secret or restricted key");
-  }
+/** Whether the key addresses live or test data, as reported by Stripe's /balance (not guessed from the key prefix). */
+async function fetchLivemode(key: string): Promise<boolean> {
   const res = await stripeGet(key, "/balance");
   const livemode = (res.body as { livemode?: boolean })?.livemode;
   if (typeof livemode !== "boolean") throw new PlatformError("Unexpected Stripe balance response");
-  return { name: livemode ? "Stripe (live)" : "Stripe (test mode)" };
+  return livemode;
+}
+
+/**
+ * The connected Stripe account id (acct_...) from /v1/account (T-784).
+ * null only for a DEFINITE "this key cannot read it" answer (401/403, or another
+ * client error other than 408/429): the caller then falls back to the id stored
+ * on the integration, or the mode-only key. A transient failure (5xx, 429, 408,
+ * network) is rethrown so the sync fails and retries instead of silently
+ * switching bank account keys and splitting history.
+ */
+async function fetchAccountId(key: string): Promise<string | null> {
+  try {
+    const res = await stripeGet(key, "/account");
+    const id = (res.body as { id?: unknown })?.id;
+    return typeof id === "string" && /^acct_[A-Za-z0-9]+$/.test(id) ? id : null;
+  } catch (err) {
+    if (err instanceof PlatformAuthError) return null;
+    if (
+      err instanceof StripeHttpError &&
+      err.status >= 400 &&
+      err.status < 500 &&
+      err.status !== 408 &&
+      err.status !== 429
+    ) {
+      return null;
+    }
+    throw err;
+  }
+}
+
+export async function verifyStripeKey(key: string): Promise<{ name: string; livemode: boolean }> {
+  if (!/^(sk|rk)_(live|test)_[A-Za-z0-9]{8,}$/.test(key)) {
+    throw new PlatformAuthError("Not a Stripe secret or restricted key");
+  }
+  const livemode = await fetchLivemode(key);
+  return { name: livemode ? "Stripe (live)" : "Stripe (test mode)", livemode };
 }
 
 interface BalanceTransaction {
@@ -123,37 +158,83 @@ interface BalanceTransaction {
 
 /**
  * The Stripe balance bank account of THIS integration and currency (T-655).
- * Keyed on the integration id, stored in bank_accounts.account_number as
- * `stripe:<integrationId>`, so a bank account the user created and named
- * "Stripe" is never adopted. (Test and live keys share one integration row
- * when a company reconnects, so they share this account too.) Tenant-scoped
- * on company_id.
+ * Keyed on the integration id, the Stripe mode and (when /v1/account is
+ * readable, T-784) the connected Stripe account id, stored in the dedicated
+ * bank_accounts.provider_account_key as `stripe:<integrationId>:<live|test>[:<acct_id>]`
+ * (T-743; never in the user-editable account_number), so a bank account the
+ * user created and named "Stripe" is never adopted and test and live keys on
+ * one integration row (a reconnect) get separate accounts. Tenant-scoped on
+ * company_id; a partial unique index (company, key, currency) backs it.
  *
- * Accounts created before the key existed (account_number NULL, bank_name
- * 'Stripe') are adopted once, and only when one of this integration's own
- * imported lines sits on them; they are stamped with the key in the same
- * advisory-locked transaction so balances do not split.
+ * Adoption order: the exact mode key; the legacy mode-less key
+ * `stripe:<integrationId>` (written by the earlier version, rewritten to the
+ * mode key of the current sync); accounts created before any key existed
+ * (account_number NULL, bank_name 'Stripe'), adopted only when one of this
+ * integration's own imported lines sits on them. Each adoption is stamped in
+ * the same advisory-locked transaction so balances do not split.
  */
 export async function stripeBankAccount(
   tx: Queryable,
   companyId: string,
   integrationId: string,
   currency: string,
-  label: string
+  label: string,
+  livemode: boolean,
+  stripeAccountId: string | null = null,
+  allowModeKeyAdoption = true
 ): Promise<string> {
-  const key = `stripe:${integrationId}`;
-  // Serialise concurrent creators for the same integration + currency.
-  await pq(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`${key}:${currency}`], tx);
+  const legacyKey = `stripe:${integrationId}`;
+  const modeKey = `${legacyKey}:${livemode ? "live" : "test"}`;
+  // T-784: when the connected Stripe account is known the key includes it, so
+  // reconnecting the integration to another Stripe account starts a new bank
+  // account. The first sync of an account adopts the mode-only key (below).
+  const key = stripeAccountId ? `${modeKey}:${stripeAccountId}` : modeKey;
+  // Serialise concurrent creators (and the legacy rewrite) for the same integration + currency.
+  await pq(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`${legacyKey}:${currency}`], tx);
   const found = await pq<{ id: string }>(
-    `SELECT id FROM bank_accounts WHERE company_id = $1 AND account_number = $2 AND currency = $3 LIMIT 1`,
+    `SELECT id FROM bank_accounts WHERE company_id = $1 AND provider_account_key = $2 AND currency = $3 LIMIT 1`,
     [companyId, key, currency],
     tx
   );
   if (found.rows[0]) return found.rows[0].id;
+  // Adopt the mode-only account only with provenance: no account-keyed row exists
+  // yet for this integration/mode/currency, and the integration was not
+  // reconnected (allowModeKeyAdoption false) since the mode-only lines were imported.
+  // The two older adoption steps (legacy mode-less key, unkeyed "Stripe" account)
+  // follow the same gate.
+  const keyed = await pq<{ id: string }>(
+    `SELECT id FROM bank_accounts WHERE company_id = $1 AND currency = $2
+        AND provider_account_key LIKE $3 LIMIT 1`,
+    [companyId, currency, `${modeKey}:acct\\_%`],
+    tx
+  );
+  const mayAdopt = allowModeKeyAdoption && !keyed.rows[0];
+  if (stripeAccountId && mayAdopt) {
+    const modeKeyed = await pq<{ id: string }>(
+      `UPDATE bank_accounts SET provider_account_key = $1, updated_at = now()
+        WHERE company_id = $2 AND provider_account_key = $3 AND currency = $4
+        RETURNING id`,
+      [key, companyId, modeKey, currency],
+      tx
+    );
+    if (modeKeyed.rows[0]) return modeKeyed.rows[0].id;
+  }
+  const legacyKeyed = mayAdopt
+    ? await pq<{ id: string }>(
+        `UPDATE bank_accounts SET provider_account_key = $1, updated_at = now()
+          WHERE company_id = $2 AND provider_account_key = $3 AND currency = $4
+          RETURNING id`,
+        [key, companyId, legacyKey, currency],
+        tx
+      )
+    : null;
+  if (legacyKeyed?.rows[0]) return legacyKeyed.rows[0].id;
   const legacy = await pq<{ id: string }>(
     `SELECT ba.id FROM bank_accounts ba
-      WHERE ba.company_id = $1 AND ba.account_number IS NULL AND ba.bank_name = 'Stripe'
+      WHERE ba.company_id = $1 AND ba.account_number IS NULL AND ba.provider_account_key IS NULL
+        AND ba.bank_name = 'Stripe'
         AND ba.currency = $2
+        AND $4::boolean
         AND EXISTS (
           SELECT 1 FROM bank_transactions bt
             JOIN ecommerce_transactions et ON et.bank_transaction_id = bt.id
@@ -161,25 +242,33 @@ export async function stripeBankAccount(
              AND bt.import_source = 'stripe'
              AND et.integration_id = $3 AND et.company_id = $1)
       ORDER BY ba.created_at LIMIT 1`,
-    [companyId, currency, integrationId],
+    [companyId, currency, integrationId, mayAdopt],
     tx
   );
   if (legacy.rows[0]) {
     await pq(
-      `UPDATE bank_accounts SET account_number = $1, updated_at = now()
-        WHERE id = $2 AND company_id = $3 AND account_number IS NULL`,
+      `UPDATE bank_accounts SET provider_account_key = $1, updated_at = now()
+        WHERE id = $2 AND company_id = $3 AND provider_account_key IS NULL`,
       [key, legacy.rows[0].id, companyId],
       tx
     );
     return legacy.rows[0].id;
   }
   const created = await pq<{ id: string }>(
-    `INSERT INTO bank_accounts (company_id, name_en, bank_name, account_number, currency, is_active, opening_balance)
-          VALUES ($1, $2, 'Stripe', $3, $4, true, 0) RETURNING id`,
+    `INSERT INTO bank_accounts (company_id, name_en, bank_name, provider_account_key, currency, is_active, opening_balance)
+          VALUES ($1, $2, 'Stripe', $3, $4, true, 0)
+     ON CONFLICT DO NOTHING RETURNING id`,
     [companyId, `${label} balance (${currency})`, key, currency],
     tx
   );
-  return created.rows[0].id;
+  if (created.rows[0]) return created.rows[0].id;
+  // A concurrent creator won the unique index: use its row.
+  const raced = await pq<{ id: string }>(
+    `SELECT id FROM bank_accounts WHERE company_id = $1 AND provider_account_key = $2 AND currency = $3 LIMIT 1`,
+    [companyId, key, currency],
+    tx
+  );
+  return raced.rows[0].id;
 }
 
 async function insertBankLine(
@@ -203,16 +292,44 @@ async function insertBankLine(
 }
 
 /**
- * Resume cursor (T-605), kept in integration.settings. Stripe lists newest
- * first, so a resumed run only reads the older tail; `startedAt` is when the
- * interrupted run began, and a head pass from there (created[gte]) picks up
- * everything that arrived since.
+ * Resume state (T-605, T-747), kept in integration.settings. Stripe lists
+ * newest first, so an interrupted run leaves two pieces of work:
+ *
+ *  - tail cursor `stripeSyncCursor` { after, startedAt }: the older part still
+ *    to read, from `after` down; `startedAt` is when the interrupted run began.
+ *  - head cursor `stripeHeadCursor` { after, gteUnix, startedAt, watermark }:
+ *    everything that arrived since that run began (created[gte] = gteUnix),
+ *    read newest to oldest and resumable on its own, so a head pass longer
+ *    than one run's page cap is never re-read from the top. `startedAt` stays
+ *    the original interrupted run's start; `watermark` is when the head pass
+ *    first started.
+ *
+ * Invariant: every transaction created since the oldest unsynced point is
+ * eventually read (tail: older than the interrupted run; head: from
+ * startedAt-1h up to the moment the head pass started), and lastSyncAt only
+ * advances when both cursors are clear. When a head pass spans several runs,
+ * the run that finishes it reports `syncedThrough` = watermark (not its own
+ * start), because anything created after the head pass began is newer than
+ * its first page and is picked up by the next sync's lastSyncAt window.
  */
 export const CURSOR_KEY = "stripeSyncCursor";
+export const HEAD_CURSOR_KEY = "stripeHeadCursor";
+/** Connected Stripe account id resolved from /v1/account (T-784); cleared when the key changes. */
+export const ACCOUNT_ID_KEY = "stripeAccountId";
+/** Set when the key changed: mode-only bank accounts then belong to the old key and are never adopted. */
+export const NO_ADOPT_KEY = "stripeNoModeKeyAdoption";
 
 interface ResumeCursor {
   after: string;
   startedAt: number;
+}
+
+interface HeadCursor {
+  /** null until the first head page has been read. */
+  after: string | null;
+  gteUnix: number;
+  startedAt: number;
+  watermark: number;
 }
 
 function parseSettings(raw: string | null | undefined): Record<string, unknown> {
@@ -232,18 +349,99 @@ function readCursor(raw: string | null | undefined): ResumeCursor | null {
     : null;
 }
 
-/** Re-read the settings row under a lock and change only the cursor key. */
-async function saveCursor(ctx: AdapterContext, cursor: ResumeCursor | null): Promise<void> {
+function readHeadCursor(raw: string | null | undefined): HeadCursor | null {
+  const v = parseSettings(raw)[HEAD_CURSOR_KEY] as Partial<HeadCursor> | undefined;
+  if (!v || !Number.isFinite(v.gteUnix) || !Number.isFinite(v.startedAt)) return null;
+  if (v.after !== null && (typeof v.after !== "string" || !v.after)) return null;
+  return {
+    after: v.after ?? null,
+    gteUnix: v.gteUnix as number,
+    startedAt: v.startedAt as number,
+    watermark: Number.isFinite(v.watermark) ? (v.watermark as number) : (v.startedAt as number),
+  };
+}
+
+/** `settings` JSON with both Stripe cursors removed (new credentials: the old position means nothing). */
+export function withoutStripeCursors(raw: string | null | undefined): string | null {
+  const parsed = parseSettings(raw);
+  delete parsed[CURSOR_KEY];
+  delete parsed[HEAD_CURSOR_KEY];
+  delete parsed[ACCOUNT_ID_KEY];
+  parsed[NO_ADOPT_KEY] = true;
+  return Object.keys(parsed).length ? JSON.stringify(parsed) : null;
+}
+
+/**
+ * The connected account id for this sync: the live /v1/account answer, persisted
+ * on the integration (so a later transient failure reuses it), else the stored id
+ * when the key is definitely unreadable, else null.
+ */
+async function resolveAccountId(ctx: AdapterContext, key: string): Promise<string | null> {
+  const stored = parseSettings(ctx.integration.settings)[ACCOUNT_ID_KEY];
+  const storedId = typeof stored === "string" ? stored : null;
+  let fresh: string | null;
+  try {
+    fresh = await fetchAccountId(key);
+  } catch (err) {
+    if (storedId) return storedId; // transient failure: keep the known account
+    throw err; // no known account: fail the sync so it retries
+  }
+  if (!fresh) return storedId;
+  if (fresh !== storedId) {
+    await ctx.transaction(async (tx) => {
+      const cur = await pq<{ settings: string | null; api_key?: string | null }>(
+        `SELECT settings, api_key FROM ecommerce_integrations WHERE id = $1 AND company_id = $2 FOR UPDATE`,
+        [ctx.integration.id, ctx.companyId],
+        tx
+      );
+      if (!cur.rows[0]) return;
+      // Key replaced since this sync started: the id belongs to the old key.
+      if ((cur.rows[0].api_key ?? null) !== (ctx.integration.apiKey ?? null)) return;
+      const settings = parseSettings(cur.rows[0].settings);
+      settings[ACCOUNT_ID_KEY] = fresh;
+      await pq(
+        `UPDATE ecommerce_integrations SET settings = $1 WHERE id = $2 AND company_id = $3`,
+        [JSON.stringify(settings), ctx.integration.id, ctx.companyId],
+        tx
+      );
+    });
+  }
+  return fresh;
+}
+
+interface SyncState {
+  tail: ResumeCursor | null;
+  head: HeadCursor | null;
+}
+
+/** Re-read the settings row under a lock and change only the two cursor keys. */
+async function saveState(ctx: AdapterContext, next: SyncState): Promise<void> {
   await ctx.transaction(async (tx) => {
-    const cur = await pq<{ settings: string | null }>(
-      `SELECT settings FROM ecommerce_integrations WHERE id = $1 AND company_id = $2 FOR UPDATE`,
+    const cur = await pq<{ settings: string | null; api_key?: string | null }>(
+      `SELECT settings, api_key FROM ecommerce_integrations WHERE id = $1 AND company_id = $2 FOR UPDATE`,
       [ctx.integration.id, ctx.companyId],
       tx
     );
     if (!cur.rows[0]) return;
+    // The key was replaced since this sync started (a reconnect reset the cursors for
+    // the new account): this run's position belongs to the old one, so do not write it.
+    // Same ciphertext, or (after a vault re-encrypt, which only changes the random IV)
+    // the same decrypted key, means no reconnect happened.
+    const storedKey = cur.rows[0].api_key ?? null;
+    if (storedKey !== (ctx.integration.apiKey ?? null)) {
+      let sameKey = false;
+      try {
+        sameKey = decryptSecret(storedKey) === (ctx.credentials.apiKey ?? null);
+      } catch {
+        sameKey = false;
+      }
+      if (!sameKey) return;
+    }
     const settings = parseSettings(cur.rows[0].settings);
-    if (cursor) settings[CURSOR_KEY] = cursor;
+    if (next.tail) settings[CURSOR_KEY] = next.tail;
     else delete settings[CURSOR_KEY];
+    if (next.head) settings[HEAD_CURSOR_KEY] = next.head;
+    else delete settings[HEAD_CURSOR_KEY];
     await pq(
       `UPDATE ecommerce_integrations SET settings = $1 WHERE id = $2 AND company_id = $3`,
       [
@@ -262,11 +460,21 @@ export const MAX_SYNC_PAGES = 500;
 /** The saved resume cursor was rejected by Stripe (another account, mode or a deleted object). */
 class StaleCursorError extends Error {}
 
-async function importOne(
-  ctx: AdapterContext,
-  bt: BalanceTransaction,
-  label: string
-): Promise<boolean> {
+interface RunEnv {
+  ctx: AdapterContext;
+  key: string;
+  label: string;
+  livemode: boolean;
+  /** Connected Stripe account id, null when the key cannot read /account. */
+  stripeAccountId: string | null;
+  /** False after a reconnect: older mode-only accounts belong to the previous key. */
+  allowModeKeyAdoption: boolean;
+  state: { pages: number };
+  counts: SyncCounts;
+}
+
+async function importOne(env: RunEnv, bt: BalanceTransaction): Promise<boolean> {
+  const { ctx, label, livemode, stripeAccountId, allowModeKeyAdoption } = env;
   const currency = bt.currency.toUpperCase();
   const date = new Date(bt.created * 1000);
   // Ecommerce row, bank account, bank line(s) and the link commit together
@@ -293,7 +501,10 @@ async function importOne(
       ctx.companyId,
       ctx.integration.id,
       currency,
-      label
+      label,
+      livemode,
+      stripeAccountId,
+      allowModeKeyAdoption
     );
     const lineId = await insertBankLine(
       tx,
@@ -323,20 +534,17 @@ async function importOne(
 
 /** Page through balance transactions newest to oldest from `startAfter`, importing each once. */
 async function pagePass(
-  ctx: AdapterContext,
-  key: string,
+  env: RunEnv,
   query: string,
   startAfter: string | null,
-  state: { pages: number },
-  counts: SyncCounts,
-  label: string,
   onProgress?: (lastId: string) => Promise<void>
 ): Promise<void> {
+  const { ctx, key, state, counts } = env;
   let after = startAfter;
   for (;;) {
     if (state.pages >= MAX_SYNC_PAGES) {
-      // The cursor of the last finished page is already saved, so the next
-      // sync resumes there instead of re-reading from the newest transaction.
+      // The cursor of the last finished page is already saved (the tail or the
+      // head cursor, whichever pass this is), so the next sync resumes there.
       throw new PlatformError(
         `Stripe returned more than ${MAX_SYNC_PAGES} pages of balance transactions; progress was saved and the next sync continues where this one stopped.`
       );
@@ -365,7 +573,7 @@ async function pagePass(
     const body = res.body as { data?: BalanceTransaction[]; has_more?: boolean };
     const data = body?.data ?? [];
     for (const bt of data) {
-      if (await importOne(ctx, bt, label)) {
+      if (await importOne(env, bt)) {
         counts.imported++;
         counts.documents++;
       } else {
@@ -384,33 +592,58 @@ export async function syncStripePayouts(ctx: AdapterContext): Promise<SyncCounts
   const since = ctx.integration.lastSyncAt
     ? `&created[gte]=${Math.floor(new Date(ctx.integration.lastSyncAt).getTime() / 1000) - 3600}`
     : "";
-  const label = ctx.integration.externalAccountName || "Stripe";
-  const state = { pages: 0 };
   const runStart = Date.now();
-  const resume = readCursor(ctx.integration.settings);
+  const env: RunEnv = {
+    ctx,
+    key,
+    label: ctx.integration.externalAccountName || "Stripe",
+    // From Stripe itself, so test and live data never share a bank account.
+    livemode: await fetchLivemode(key),
+    stripeAccountId: await resolveAccountId(ctx, key),
+    allowModeKeyAdoption: !parseSettings(ctx.integration.settings)[NO_ADOPT_KEY],
+    state: { pages: 0 },
+    counts,
+  };
+  const tail = readCursor(ctx.integration.settings);
+  const savedHead = readHeadCursor(ctx.integration.settings);
 
-  if (resume) {
+  if (tail || savedHead) {
     try {
-      // Older tail first, from where the interrupted run stopped...
-      await pagePass(ctx, key, since, resume.after, state, counts, label, (last) =>
-        saveCursor(ctx, { after: last, startedAt: resume.startedAt })
+      let head = savedHead;
+      if (tail) {
+        // Older tail first, from where the interrupted run stopped...
+        await pagePass(env, since, tail.after, (last) =>
+          saveState(ctx, { tail: { after: last, startedAt: tail.startedAt }, head })
+        );
+        // ...then hand over to the head pass: the head cursor is saved in the
+        // same write that clears the tail, so no crash window loses either.
+        head ??= {
+          after: null,
+          gteUnix: Math.floor(tail.startedAt / 1000) - 3600,
+          startedAt: tail.startedAt,
+          watermark: runStart,
+        };
+        await saveState(ctx, { tail: null, head });
+      }
+      // Everything that arrived at the head since the interrupted run began,
+      // with its own cursor so a capped or failed head pass continues, not restarts.
+      const h = head!;
+      await pagePass(env, `&created[gte]=${h.gteUnix}`, h.after, (last) =>
+        saveState(ctx, { tail: null, head: { ...h, after: last } })
       );
-      // ...then everything that arrived at the head since that run began.
-      const head = `&created[gte]=${Math.floor(resume.startedAt / 1000) - 3600}`;
-      await pagePass(ctx, key, head, null, state, counts, label);
-      await saveCursor(ctx, null);
-      return counts;
+      await saveState(ctx, { tail: null, head: null });
+      return { ...counts, syncedThrough: new Date(h.watermark) };
     } catch (err) {
       if (!(err instanceof StaleCursorError)) throw err;
-      await saveCursor(ctx, null);
+      await saveState(ctx, { tail: null, head: null });
     }
   }
 
   let cursorSaved = false;
-  await pagePass(ctx, key, since, null, state, counts, label, async (last) => {
+  await pagePass(env, since, null, async (last) => {
     cursorSaved = true;
-    await saveCursor(ctx, { after: last, startedAt: runStart });
+    await saveState(ctx, { tail: { after: last, startedAt: runStart }, head: null });
   });
-  if (cursorSaved) await saveCursor(ctx, null);
+  if (cursorSaved) await saveState(ctx, { tail: null, head: null });
   return counts;
 }

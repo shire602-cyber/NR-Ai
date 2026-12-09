@@ -21,14 +21,16 @@ import {
   verifyMfaPendingToken,
   verifyRefreshToken,
   verifySignedToken,
+  authenticateRequest,
+  getAuthenticatedToken,
   REFRESH_TOKEN_TTL_MS,
 } from "../middleware/auth";
 import {
   ACCESS_TOKEN_TTL_SECONDS,
   accessCookieName,
   clearAuthCookies,
-  getAccessTokenFromRequest,
   getRefreshTokenFromRequest,
+  parseCookieHeader,
   setAuthCookies,
 } from "../services/auth-cookies.service";
 import { authCookieBaseOptions } from "../config/cookies";
@@ -162,17 +164,8 @@ function microsoftBrowserProof(state: string): string {
 }
 
 function readCookie(req: Request, name: string): string | null {
-  for (const part of (req.headers.cookie ?? "").split(";")) {
-    const [k, ...v] = part.trim().split("=");
-    if (k === name && v.length) {
-      try {
-        return decodeURIComponent(v.join("="));
-      } catch {
-        return null;
-      }
-    }
-  }
-  return null;
+  const value = parseCookieHeader(req.headers.cookie)[name];
+  return value ? value : null;
 }
 
 /** Companies (id + policy) whose MFA policy covers this user's role while they lack MFA. */
@@ -863,8 +856,24 @@ export function registerAuthRoutes(app: Express): void {
           code: verdict.code === "MFA_CODE_REUSED" ? "MFA_CODE_REUSED" : "MFA_CODE_INVALID",
         });
       }
+      // T-740: the pending token is single-use. The blacklist insert (token_hash is the PK) is the
+      // gate: only the request that inserts it may issue tokens, so two concurrent verifications
+      // with the same pending token cannot both succeed.
+      if (!(await blacklistToken(mfaToken))) {
+        // T-787: the losing request already consumed a recovery code in verifySecondFactor, so
+        // record that before refusing (the winner records its own use below).
+        if (verdict.method === "recovery_code") {
+          await auditSecurityEvent(req, "mfa.recovery_code_used", user.id, {
+            remaining: verdict.recoveryCodesRemaining,
+            outcome: "pending_token_already_used",
+          });
+        }
+        return res.status(401).json({
+          message: "Your sign-in expired. Enter your password again.",
+          code: "MFA_TOKEN_INVALID",
+        });
+      }
       await mfaLockout.reset(key);
-      await blacklistToken(mfaToken); // the pending token is single-use
       res.clearCookie(mfaPendingCookie(), authCookieBaseOptions());
       if (verdict.method === "recovery_code") {
         await auditSecurityEvent(req, "mfa.recovery_code_used", user.id, {
@@ -1036,6 +1045,11 @@ export function registerAuthRoutes(app: Express): void {
     })
   );
 
+  // T-787: one auth.token_reuse_detected row per legacy token. Blacklist rows carry no reason, so a
+  // marker row keyed on the token (insert wins once, expiry = the token's own) de-duplicates.
+  const markReuseAudited = (refreshToken: string) =>
+    blacklistToken(`reuse-audited:${refreshToken}`, refreshToken);
+
   // Refresh token endpoint. Rotates within the same device session; reusing
   // a superseded refresh token revokes the whole session (theft detection).
   const handleRefreshToken = asyncHandler(async (req: Request, res: Response) => {
@@ -1057,6 +1071,16 @@ export function registerAuthRoutes(app: Express): void {
     }
 
     if (await isTokenBlacklisted(refreshToken)) {
+      if (!payload.sid) {
+        // T-787: a legacy token blacklisted by a normal logout is replayed by stale tabs and
+        // retry loops, which is not theft. blacklist rows carry no reason, so audit once per
+        // token: a marker row keyed on the token (insert wins once) de-duplicates replays.
+        if (await markReuseAudited(refreshToken)) {
+          await auditSecurityEvent(req, "auth.token_reuse_detected", payload.userId, {
+            legacy: true,
+          });
+        }
+      }
       if (payload.sid) {
         const revoked = await revokeRefreshSession(payload.sid, { reuse: true });
         if (revoked) {
@@ -1111,6 +1135,10 @@ export function registerAuthRoutes(app: Express): void {
       // T-733: legacy tokens have no session row to compare-and-set, so the blacklist insert is the
       // single-winner gate. A twin request that lost the insert gets no session and no token pair.
       if (!consumed) {
+        if (await markReuseAudited(refreshToken)) {
+          await auditSecurityEvent(req, "auth.token_reuse_detected", user.id, { legacy: true });
+        }
+        log.warn({ userId: user.id }, "Legacy refresh token replay detected");
         return res
           .status(401)
           .json({ message: "Refresh token has been revoked", code: "TOKEN_REVOKED" });
@@ -1812,10 +1840,10 @@ export function registerAuthRoutes(app: Express): void {
         if (decoded.sid) await revokeRefreshSession(decoded.sid, { userId: decoded.userId });
       };
 
-      const authHeader = req.headers.authorization;
-      const accessToken =
-        getAccessTokenFromRequest(req) ||
-        (authHeader?.startsWith("Bearer ") ? authHeader.substring(7) : undefined);
+      // T-721: revoke the token that authenticates (a junk cookie beside a valid Bearer must not
+      // leave the Bearer live).
+      await authenticateRequest(req);
+      const accessToken = getAuthenticatedToken(req) ?? undefined;
       const bodyToken = (req.body as { refreshToken?: unknown } | undefined)?.refreshToken;
       const refreshToken: string | undefined =
         (typeof bodyToken === "string" && bodyToken) ||

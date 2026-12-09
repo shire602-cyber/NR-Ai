@@ -335,7 +335,7 @@ describe("Public SaaS launch surface", () => {
     expect(trustSource).toContain("Backup and restore proof");
     expect(trustSource).toContain("Incident process");
     expect(trustSource).toContain("Privacy and DPA posture");
-    expect(helpSource).toContain("Support and SLA posture");
+    expect(helpSource).toContain("Formal SLA terms depend on your plan.");
     expect(pricingSource).toContain("Enterprise support terms");
   });
 
@@ -378,7 +378,7 @@ describe("Public SaaS launch surface", () => {
     expect(JSON.stringify(en)).not.toContain("Accounting LLC");
     // The residency line is flag-gated (default off); when on it names no provider and no region.
     expect(en["marketing.trustResidencyBody"]).toContain(
-      "Ticked runs on managed cloud infrastructure."
+      "[[brand]] runs on managed cloud infrastructure."
     );
     expect(en["marketing.trustResidencyBody"]).toContain("data processing terms");
     for (const key of [
@@ -410,8 +410,8 @@ describe("Public SaaS launch surface", () => {
     ]) {
       expect(svcCopy).not.toMatch(banned);
     }
-    expect(en["marketing.trustAuditTitle"]).toBe("Hash-chained audit log");
-    expect(en["marketing.trustControl3Title"]).toBe("Two-factor authentication");
+    expect(en["marketing.trustAuditTitle"]).toBe("Audit history");
+    expect(en["marketing.trustControl3Title"]).toBe("Two-step sign-in");
 
     // Help: customer hero, brand casing.
     expect(helpPage).not.toContain("launchSupportForUAEAccountingTeamsMovingFast");
@@ -460,7 +460,6 @@ describe("Public SaaS launch surface", () => {
       "Switch from Mazeed, Wafeq, Zoho Books, or Excel without losing your audit trail."
     );
     expect(migrationText).toContain("Prior-system report packs from Mazeed, Wafeq, Zoho Books");
-    expect(helpSource).toContain("Migration review covers Mazeed, Wafeq, Zoho Books, and Excel");
   });
 
   it("keeps a public sample-data demo path for launch buyers", () => {

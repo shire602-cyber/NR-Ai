@@ -132,6 +132,18 @@ describe("server copy templates", () => {
       dueDate: "2026-10-01",
     });
     expect(describeNotificationCopy(legacy[3]).messageKey).toBe("notification.taskDue.message");
+    // T-725: the held-for-review alert is stored with its copy keys so the client can localise it.
+    const held = notificationCopy(
+      "notification.paymentNeedsReview.title",
+      "notification.paymentNeedsReview.message",
+      { number: "INV-5", provider: "Stripe" }
+    );
+    expect(held.title).toBe("Online payment held for review: invoice INV-5");
+    expect(describeNotificationCopy(held)).toMatchObject({
+      titleKey: "notification.paymentNeedsReview.title",
+      messageKey: "notification.paymentNeedsReview.message",
+      messageParams: { number: "INV-5", provider: "Stripe" },
+    });
     // Unknown text stays unmapped (shown as stored).
     expect(describeNotificationCopy({ title: "Something custom", message: "x" })).toMatchObject({
       titleKey: null,
@@ -194,6 +206,24 @@ describe("server copy templates", () => {
       title: "Hello",
       message: "World",
     });
+  });
+
+  it("T-756: a stored dunning reminder renders in Arabic from its stored text", () => {
+    const row = notificationCopy(
+      "notification.dunningReminder.title",
+      "notification.dunningReminder.message",
+      { level: 2, number: "INV-7", customer: "Acme LLC" }
+    );
+    const view = localizeNotification({ ...row, copy: withNotificationCopy(row).copy }, ar);
+    expect(view.title).toBe("التذكير 2 بالفاتورة INV-7");
+    expect(view.message).toContain("Acme LLC");
+    expect(view.message).toMatch(/[؀-ۿ]/);
+    expect(localizeNotification(row, en).title).toBe("Reminder 2 for invoice INV-7");
+    const noContact = {
+      title: row.title,
+      message: "Invoice INV-7 has no customer contact; the customer cannot be reminded.",
+    };
+    expect(localizeNotification(noContact, ar).message).toMatch(/[؀-ۿ]/);
   });
 
   it("localises report delivery names and outcomes", () => {

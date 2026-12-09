@@ -3,7 +3,7 @@
 import { ReportWorkspaceTab, reportsWorkspaceHref } from "../shared";
 import { translateNow, formatMessage, useI18n } from "@/lib/i18n";
 import { reportExportBaseName } from "@/lib/export-file-name";
-import { formatDateRange } from "@/lib/format-date";
+import { formatDate, formatDateRange } from "@/lib/format-date";
 import {
   exportToExcel,
   exportToGoogleSheets,
@@ -46,6 +46,7 @@ type UseReportsExportsDeps = Pick<
   | "auditTrailReport"
   | "balanceReport"
   | "balanceSheet"
+  | "balanceSheetAsOf"
   | "buildWorkspaceReportPack"
   | "consolidatedStatementsReport"
   | "reportLoadErrors"
@@ -80,6 +81,7 @@ export function useReportsExports({
   auditTrailReport,
   balanceReport,
   balanceSheet,
+  balanceSheetAsOf,
   buildWorkspaceReportPack,
   consolidatedStatementsReport,
   reportLoadErrors,
@@ -225,10 +227,13 @@ export function useReportsExports({
     }
     setIsExporting(true);
     try {
+      // The balance sheet is a snapshot: its file is named for the as-of date on screen.
       const dateRangeStr =
-        dateRange.from && dateRange.to
-          ? `_${format(dateRange.from, "yyyy-MM-dd")}_to_${format(dateRange.to, "yyyy-MM-dd")}`
-          : "";
+        activeTab === "bs" && balanceSheetAsOf
+          ? `_as_of_${balanceSheetAsOf}`
+          : dateRange.from && dateRange.to
+            ? `_${format(dateRange.from, "yyyy-MM-dd")}_to_${format(dateRange.to, "yyyy-MM-dd")}`
+            : "";
 
       const download = async (sheets: ExportData[], filename: string, descriptionKey: string) => {
         await exportToExcel(sheets, `${filename}${dateRangeStr}`);
@@ -363,9 +368,13 @@ export function useReportsExports({
 
     setIsExporting(true);
     const dateRangeStr =
-      dateRange.from && dateRange.to
-        ? ` (${formatDateRange(dateRange.from, dateRange.to, useI18n.getState().locale, { plain: true })})`
-        : "";
+      activeTab === "bs" && balanceSheetAsOf
+        ? ` (${formatMessage(translateNow("reportCenter.tabs.asOf"), {
+            date: formatDate(balanceSheetAsOf, useI18n.getState().locale),
+          })})`
+        : dateRange.from && dateRange.to
+          ? ` (${formatDateRange(dateRange.from, dateRange.to, useI18n.getState().locale, { plain: true })})`
+          : "";
 
     let result;
     if (activeTab === "pl" && profitLoss) {

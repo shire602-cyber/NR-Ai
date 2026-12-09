@@ -160,74 +160,82 @@ export default function PortalAccount() {
 
       <ChangePasswordCard />
 
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-h3">{t["portal.account.suppliers"]}</CardTitle>
-          <CardDescription>{t["portal.account.suppliersHint"]}</CardDescription>
-        </CardHeader>
-        <CardContent>
-          {accountsNotice ? (
-            <PortalLoadNotice
-              error={accountsRetry.error}
-              paused={isPaused}
-              retrying={isFetching}
-              retryPending={accountsRetry.retryPending}
-              onRetry={accountsRetry.retry}
-              compact={loadedAccounts !== undefined}
-              resource="account"
-            />
-          ) : null}
-          <ul className="divide-y divide-border" data-testid="portal-account-suppliers">
-            {accounts.map((a) => (
-              <li key={a.id} className="flex items-center justify-between gap-3 py-3">
-                <span className="flex min-w-0 items-center gap-3">
-                  <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-primary text-primary-foreground">
-                    <Building2 className="h-4 w-4" aria-hidden />
-                  </span>
-                  <span className="min-w-0">
-                    <span
-                      className="block truncate text-small font-medium"
-                      dir="auto"
-                      translate="no"
-                      title={a.company.name}
-                    >
-                      {a.company.name}
+      {(accounts.length > 1 || (loadedAccounts === undefined && accountsNotice)) && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-h3">{t["portal.account.suppliers"]}</CardTitle>
+            <CardDescription>{t["portal.account.suppliersHint"]}</CardDescription>
+          </CardHeader>
+          <CardContent>
+            {accountsNotice ? (
+              <PortalLoadNotice
+                error={accountsRetry.error}
+                paused={isPaused}
+                retrying={isFetching}
+                retryPending={accountsRetry.retryPending}
+                onRetry={accountsRetry.retry}
+                compact={loadedAccounts !== undefined}
+                resource="account"
+              />
+            ) : null}
+            {accounts.length > 0 && (
+              <ul className="divide-y divide-border" data-testid="portal-account-suppliers">
+                {accounts.map((a) => (
+                  <li key={a.id} className="flex items-center justify-between gap-3 py-3">
+                    <span className="flex min-w-0 items-center gap-3">
+                      <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-primary text-primary-foreground">
+                        <Building2 className="h-4 w-4" aria-hidden />
+                      </span>
+                      <span className="min-w-0">
+                        <span
+                          className="block truncate text-small font-medium"
+                          dir="auto"
+                          translate="no"
+                          title={a.company.name}
+                        >
+                          {a.company.name}
+                        </span>
+                        <span
+                          className="block truncate text-caption text-muted-foreground"
+                          dir="auto"
+                          translate="no"
+                          title={
+                            locale === "ar" && a.customer.nameAr
+                              ? a.customer.nameAr
+                              : a.customer.name
+                          }
+                        >
+                          {locale === "ar" && a.customer.nameAr
+                            ? a.customer.nameAr
+                            : a.customer.name}
+                        </span>
+                      </span>
                     </span>
-                    <span
-                      className="block truncate text-caption text-muted-foreground"
-                      dir="auto"
-                      translate="no"
-                      title={
-                        locale === "ar" && a.customer.nameAr ? a.customer.nameAr : a.customer.name
-                      }
-                    >
-                      {locale === "ar" && a.customer.nameAr ? a.customer.nameAr : a.customer.name}
-                    </span>
-                  </span>
-                </span>
-                {a.id === selected ? (
-                  <span className="flex shrink-0 items-center gap-1 text-caption font-medium text-success">
-                    <Check className="h-4 w-4" aria-hidden />
-                    {t["portal.account.current"]}
-                  </span>
-                ) : (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="min-h-11"
-                    onClick={() => {
-                      setSelectedPortalAccount(a.id);
-                      navigate("/client-portal/dashboard");
-                    }}
-                  >
-                    {t["portal.account.open"]}
-                  </Button>
-                )}
-              </li>
-            ))}
-          </ul>
-        </CardContent>
-      </Card>
+                    {a.id === selected ? (
+                      <span className="flex shrink-0 items-center gap-1 text-caption font-medium text-success">
+                        <Check className="h-4 w-4" aria-hidden />
+                        {t["portal.account.current"]}
+                      </span>
+                    ) : (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="min-h-11"
+                        onClick={() => {
+                          setSelectedPortalAccount(a.id);
+                          navigate("/client-portal/dashboard");
+                        }}
+                      >
+                        {t["portal.account.open"]}
+                      </Button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </CardContent>
+        </Card>
+      )}
 
       <Card>
         <CardHeader>

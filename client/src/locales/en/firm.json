@@ -208,5 +208,6 @@
   "firm.invoiceSent": "Invoice marked as sent",
   "firm.invoicePaid": "Invoice marked as paid",
   "firm.invoiceVoided": "Invoice voided",
-  "firm.invoicesCreatedNotice": "Created: {numbers}"
+  "firm.invoicesCreatedNotice": "Created: {numbers}",
+  "firm.newBulkInvoice": "New bulk invoice"
 }

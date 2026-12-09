@@ -27,6 +27,7 @@ import {
   calculateVatReturn,
   upsertCalculatedPeriod,
   loadReturnLifecycle,
+  lifecycleKey,
   isReturnFinalised,
   listPeriodsForCompany,
   addAdjustment,
@@ -51,7 +52,14 @@ const calculateQuerySchema = z.object({
   periodStart: isoDate.optional(),
   periodEnd: isoDate.optional(),
   frequency: z.enum(["monthly", "quarterly"]).optional(),
+  // Accepted for older callers; GET never persists (T-700).
   persist: z.union([z.literal("true"), z.literal("false")]).optional(),
+});
+
+const calculateBodySchema = z.strictObject({
+  periodStart: isoDate.optional(),
+  periodEnd: isoDate.optional(),
+  frequency: z.enum(["monthly", "quarterly"]).optional(),
 });
 
 // `amount` is bounded to ±1 trillion AED so a malicious or fat-fingered value
@@ -120,41 +128,50 @@ function mapCalculationError(err: unknown): { status: number; code: string; mess
 
 export function registerVATAutopilotRoutes(app: Express) {
   // ─── Auto-calculate the current (or specified) period ─────────────────────
+  // T-700: GET is read-only (a live calculation, nothing stored). Saving the snapshot to
+  // vat_return_periods is the POST below, which carries the tax permission.
+  async function runCalculate(persist: boolean, req: Request, res: Response) {
+    const params = companyIdParamSchema.safeParse(req.params);
+    if (!params.success) return badRequest(res, params.error);
+    const input = calculateQuerySchema.safeParse(persist ? req.body : req.query);
+    if (!input.success) return badRequest(res, input.error);
+
+    const { companyId } = params.data;
+    const uid = userId(req);
+    if (!uid) return res.status(401).json({ message: "Unauthenticated", code: "AUTH_REQUIRED" });
+    await assertCompanyReachable(req.user!, companyId);
+
+    // Optional period override for historical calculations.
+    const period = await parsePeriod(companyId, input.data);
+
+    if (persist) await assertTrialAccess(companyId, req.user!);
+    try {
+      const calc = await calculateVatReturn(companyId, period);
+      let periodId: string | null = null;
+      let snapshotSaved = false;
+      if (persist) {
+        // A filed/submitted period keeps its stored snapshot: the live figures are returned
+        // with snapshotSaved false (T-620).
+        ({ periodId, saved: snapshotSaved } = await upsertCalculatedPeriod(calc));
+      }
+      res.json({ ...calc, periodId, snapshotSaved });
+    } catch (err) {
+      const mapped = mapCalculationError(err);
+      res.status(mapped.status).json({ message: mapped.message, code: mapped.code });
+    }
+  }
+
   app.get(
     "/api/vat/autopilot/calculate/:companyId",
     authMiddleware,
-    asyncHandler(async (req: Request, res: Response) => {
-      const params = companyIdParamSchema.safeParse(req.params);
-      if (!params.success) return badRequest(res, params.error);
-      const query = calculateQuerySchema.safeParse(req.query);
-      if (!query.success) return badRequest(res, query.error);
+    asyncHandler((req: Request, res: Response) => runCalculate(false, req, res))
+  );
 
-      const { companyId } = params.data;
-      const uid = userId(req);
-      if (!uid) return res.status(401).json({ message: "Unauthenticated", code: "AUTH_REQUIRED" });
-      await assertCompanyReachable(req.user!, companyId);
-
-      // Optional period override via query string for historical calculations.
-      const period = await parsePeriod(companyId, query.data);
-
-      // This legacy GET can persist a snapshot unless the caller requests a preview.
-      const persist = query.data.persist !== "false";
-      if (persist) await assertTrialAccess(companyId, req.user!);
-      try {
-        const calc = await calculateVatReturn(companyId, period);
-        let periodId: string | null = null;
-        let snapshotSaved = false;
-        if (persist) {
-          // A filed/submitted period keeps its stored snapshot: the live figures are returned
-          // with snapshotSaved false (T-620).
-          ({ periodId, saved: snapshotSaved } = await upsertCalculatedPeriod(calc));
-        }
-        res.json({ ...calc, periodId, snapshotSaved });
-      } catch (err) {
-        const mapped = mapCalculationError(err);
-        res.status(mapped.status).json({ message: mapped.message, code: mapped.code });
-      }
-    })
+  app.post(
+    "/api/vat/autopilot/calculate/:companyId",
+    authMiddleware,
+    strictBody(calculateBodySchema),
+    asyncHandler((req: Request, res: Response) => runCalculate(true, req, res))
   );
 
   // ─── List all periods (with status, calculation snapshot, deadline) ───────
@@ -202,11 +219,12 @@ export function registerVATAutopilotRoutes(app: Express) {
       const row = result.rows[0];
       const lifecycle = (await loadReturnLifecycle([companyId]))
         .get(companyId)
-        ?.get(new Date(row.period_end).toISOString().slice(0, 10));
+        ?.get(lifecycleKey(row.period_start, row.period_end));
       if (lifecycle && isReturnFinalised(lifecycle)) {
-        row.output_vat = lifecycle.outputVat;
-        row.input_vat = lifecycle.inputVat;
-        row.net_vat_payable = lifecycle.netVatPayable;
+        // Same shape as the stored row (pg numeric strings, two decimals) in both branches.
+        row.output_vat = lifecycle.outputVat.toFixed(2);
+        row.input_vat = lifecycle.inputVat.toFixed(2);
+        row.net_vat_payable = lifecycle.netVatPayable.toFixed(2);
       }
       res.json(row);
     })

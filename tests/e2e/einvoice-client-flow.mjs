@@ -520,12 +520,14 @@ async function booksFlow(ctx, viewport, lang, co, who) {
     errorsOk: true,
     noDupes: false,
     // Server errors are retried (1 s, 2 s, 4 s) before the error state shows.
-    act: (page) =>
-      page
+    act: async (page) => {
+      await page.getByTestId("einvoicing-tab-documents").click();
+      await page
         .locator("[role=alert]")
         .nth(2)
         .waitFor({ timeout: 25000 })
-        .catch(() => undefined),
+        .catch(() => undefined);
+    },
     before: (page) =>
       page.route(/\/einvoicing\/(documents|archive|inbound)(\?|$)/, (r) =>
         r.fulfill({ status: 500, contentType: "application/json", body: '{"message":"boom"}' })

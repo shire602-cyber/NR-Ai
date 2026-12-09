@@ -1226,6 +1226,34 @@
    "when": 1795713720688,
    "tag": "0175_stripe_events_status",
    "breakpoints": false
+  },
+  {
+   "idx": 175,
+   "version": "7",
+   "when": 1795713730688,
+   "tag": "0176_payroll_settlement_reversed_at",
+   "breakpoints": false
+  },
+  {
+   "idx": 176,
+   "version": "7",
+   "when": 1795713740688,
+   "tag": "0177_bank_accounts_provider_key",
+   "breakpoints": false
+  },
+  {
+   "idx": 177,
+   "version": "7",
+   "when": 1795713750688,
+   "tag": "0178_payment_gateway_events_needs_review_idx",
+   "breakpoints": false
+  },
+  {
+   "idx": 178,
+   "version": "7",
+   "when": 1795713760688,
+   "tag": "0179_employees_status_changed_at",
+   "breakpoints": false
   }
  ]
 }

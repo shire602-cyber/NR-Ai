@@ -96,7 +96,6 @@ async function open(page, route, lang, finalRoute = route) {
     if (route.includes("report=")) await page.getByTestId("button-back-to-report-center").waitFor();
     else await page.getByTestId("report-catalogue").waitFor();
   }
-  if (route === "/bill-pay?tab=summary") await page.getByTestId("bill-summary-balances").waitFor();
   if (route === "/financial-statements") await page.getByTestId("pl-total-revenue").waitFor();
   assert.equal(await page.getByTestId("page-not-found").count(), 0);
   const layout = await page.evaluate(() => {
@@ -633,7 +632,6 @@ async function run(browser, lang, device) {
       ["/sales/cash-sale", "cash-sale"],
       ["/bill-pay", "bills"],
       ["/bill-pay?tab=payments", "bill-payments"],
-      ["/bill-pay?tab=summary", "bill-summary"],
       ["/bill-pay/new", "bill-capture"],
       ["/expense-claims", "expense-claims"],
       ["/reports", "reports"],

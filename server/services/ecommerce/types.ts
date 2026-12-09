@@ -22,6 +22,12 @@ export interface SyncCounts {
   skipped: number;
   documents: number;
   pending: number;
+  /**
+   * Everything created before this instant has been read. Set when a resumed run
+   * finishes work that began in an earlier run; lastSyncAt then advances only
+   * this far (never past the run start). Not part of the API response.
+   */
+  syncedThrough?: Date;
 }
 
 export interface RecordTransactionInput {

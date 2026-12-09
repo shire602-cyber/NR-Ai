@@ -1,6 +1,16 @@
 import { MiddleTruncate } from "@/components/ui/middle-truncate";
 import { T } from "@/components/layout/T";
-import { FormErrorSummary } from "@/components/ui/form-layout";
+import {
+  FormErrorSummary,
+  FormGrid,
+  FormSection,
+  FormTotals,
+  LineAmount,
+  LineItem,
+  LineItemList,
+  formSpanFull,
+  lineLabelClass,
+} from "@/components/ui/form-layout";
 import { PageHeader } from "@/components/ui/page-header";
 import { EditorShell } from "@/components/ui/editor-shell";
 import { useEditorRoute } from "@/hooks/useEditorRoute";
@@ -54,7 +64,7 @@ import { useDefaultCompany } from "@/hooks/useDefaultCompany";
 import { useSubscription } from "@/hooks/useSubscription";
 import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { UpgradePrompt } from "@/components/UpgradePrompt";
-import { formatCurrency, formatDate } from "@/lib/format";
+import { formatDate } from "@/lib/format";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { Plus, CalendarIcon, Trash2, Download, FileText, Loader2, Ban } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -87,7 +97,8 @@ const creditNoteSchema = z.object({
   // The server assigns the number when the draft is created; the field only shows it.
   number: z.string().optional(),
   invoiceId: z.string().optional(),
-  customerName: z.string().min(1, "forms.errors.customerNameRequired"),
+  // Display only: the customer comes from the chosen invoice and is not sent on save.
+  customerName: z.string().optional(),
   customerTrn: z.string().optional(),
   date: z.date(),
   reason: z.string().min(1, "forms.errors.reasonRequired"),
@@ -122,6 +133,7 @@ interface Invoice {
   id: string;
   number: string;
   customerName: string;
+  customerTrn?: string | null;
 }
 
 export default function CreditNotes() {
@@ -434,179 +446,189 @@ export default function CreditNotes() {
           className="min-w-0 space-y-6"
         >
           <FormErrorSummary />
-          <div className="grid grid-cols-1 gap-x-6 gap-y-4 sm:grid-cols-2">
-            <FormField
-              control={form.control}
-              name="number"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>
-                    <T k="pages.creditNoteNumber" />
-                  </FormLabel>
-                  <FormControl>
-                    <Input
-                      {...field}
-                      ltr
-                      readOnly
-                      placeholder={t["invoices.numberAssignedOnSave"]}
-                    />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-            <FormField
-              control={form.control}
-              name="invoiceId"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>
-                    <T k="pages.relatedInvoice" />
-                  </FormLabel>
-                  <Select onValueChange={field.onChange} value={field.value || ""}>
+          <FormSection headingLevel={2} title={t["forms.section.document"]}>
+            <FormGrid>
+              <FormField
+                control={form.control}
+                name="number"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>
+                      <T k="pages.creditNoteNumber" />
+                    </FormLabel>
                     <FormControl>
-                      <SelectTrigger>
-                        <SelectValue placeholder={t["screens.selectInvoiceOptional"]} />
-                      </SelectTrigger>
+                      <Input
+                        {...field}
+                        ltr
+                        readOnly
+                        placeholder={t["invoices.numberAssignedOnSave"]}
+                      />
                     </FormControl>
-                    <SelectContent>
-                      {[
-                        ...invoices,
-                        ...(prefilledInvoice && !invoices.some((i) => i.id === prefilledInvoice.id)
-                          ? [prefilledInvoice]
-                          : []),
-                      ].map((inv: Invoice) => (
-                        <SelectItem key={inv.id} value={inv.id}>
-                          {inv.number} - {inv.customerName}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-          </div>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+              <FormField
+                control={form.control}
+                name="invoiceId"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>
+                      <T k="pages.relatedInvoice" />
+                    </FormLabel>
+                    <Select
+                      onValueChange={(val) => {
+                        field.onChange(val);
+                        const picked = invoices.find((i) => i.id === val);
+                        if (picked) {
+                          form.setValue("customerName", picked.customerName ?? "");
+                          form.setValue("customerTrn", picked.customerTrn ?? "");
+                        }
+                      }}
+                      value={field.value || ""}
+                    >
+                      <FormControl>
+                        <SelectTrigger>
+                          <SelectValue placeholder={t["screens.selectInvoiceOptional"]} />
+                        </SelectTrigger>
+                      </FormControl>
+                      <SelectContent>
+                        {[
+                          ...invoices,
+                          ...(prefilledInvoice &&
+                          !invoices.some((i) => i.id === prefilledInvoice.id)
+                            ? [prefilledInvoice]
+                            : []),
+                        ].map((inv: Invoice) => (
+                          <SelectItem key={inv.id} value={inv.id}>
+                            {inv.number} - {inv.customerName}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+              <FormField
+                control={form.control}
+                name="date"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel required>{t.date}</FormLabel>
+                    <Popover>
+                      <PopoverTrigger asChild>
+                        <FormControl>
+                          <Button
+                            variant="outline"
+                            className={cn(
+                              "w-full justify-start text-start font-normal",
+                              !field.value && "text-muted-foreground"
+                            )}
+                          >
+                            <CalendarIcon className="h-4 w-4" />
+                            {field.value ? (
+                              formatDate(field.value, locale)
+                            ) : (
+                              <span>
+                                <T k="pages.pickADate" />
+                              </span>
+                            )}
+                          </Button>
+                        </FormControl>
+                      </PopoverTrigger>
+                      <PopoverContent className="w-auto p-0">
+                        <Calendar
+                          mode="single"
+                          selected={field.value}
+                          onSelect={field.onChange}
+                          initialFocus
+                        />
+                      </PopoverContent>
+                    </Popover>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+              <FormField
+                control={form.control}
+                name="reason"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel required>
+                      <T k="pages.reason" />
+                    </FormLabel>
+                    <FormControl>
+                      <Input {...field} dir="auto" placeholder={t["screens.creditNoteReason"]} />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+              <FormField
+                control={form.control}
+                name="restock"
+                render={({ field }) => (
+                  <FormItem
+                    className={cn(
+                      formSpanFull,
+                      "flex items-center justify-between gap-3 rounded-md border p-3"
+                    )}
+                  >
+                    <div className="space-y-1">
+                      <FormLabel>
+                        <T k="pages.creditNoteRestock" />
+                      </FormLabel>
+                      <p className="text-xs text-muted-foreground">
+                        <T k="pages.creditNoteRestockHint" />
+                      </p>
+                    </div>
+                    <FormControl>
+                      <Switch
+                        checked={field.value !== false}
+                        onCheckedChange={field.onChange}
+                        data-testid="switch-credit-note-restock"
+                      />
+                    </FormControl>
+                  </FormItem>
+                )}
+              />
+            </FormGrid>
+          </FormSection>
 
-          <div className="grid grid-cols-1 gap-x-6 gap-y-4 sm:grid-cols-2">
-            <FormField
-              control={form.control}
-              name="customerName"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>
-                    <T k="pages.customerName" />
-                  </FormLabel>
-                  <FormControl>
-                    <Input {...field} />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-            <FormField
-              control={form.control}
-              name="customerTrn"
-              render={({ field }) => (
+          <FormSection headingLevel={2} title={t["forms.section.customer"]}>
+            <FormGrid>
+              <FormItem>
+                <FormLabel>
+                  <T k="pages.customerName" />
+                </FormLabel>
+                <Input
+                  value={form.watch("customerName") ?? ""}
+                  readOnly
+                  dir="auto"
+                  data-testid="credit-note-customer-name"
+                />
+              </FormItem>
+              {form.watch("customerTrn") ? (
                 <FormItem>
                   <FormLabel>
                     <T k="pages.customerTrn" />
                   </FormLabel>
-                  <FormControl>
-                    <Input {...field} ltr inputMode="numeric" placeholder={t["screens.optional"]} />
-                  </FormControl>
-                  <FormMessage />
+                  <Input
+                    value={form.watch("customerTrn") ?? ""}
+                    readOnly
+                    ltr
+                    data-testid="credit-note-customer-trn"
+                  />
                 </FormItem>
-              )}
-            />
-          </div>
+              ) : null}
+            </FormGrid>
+          </FormSection>
 
-          <div className="grid grid-cols-1 gap-x-6 gap-y-4 sm:grid-cols-2">
-            <FormField
-              control={form.control}
-              name="date"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>{t.date}</FormLabel>
-                  <Popover>
-                    <PopoverTrigger asChild>
-                      <FormControl>
-                        <Button
-                          variant="outline"
-                          className={cn(
-                            "w-full justify-start text-start font-normal",
-                            !field.value && "text-muted-foreground"
-                          )}
-                        >
-                          <CalendarIcon className="h-4 w-4" />
-                          {field.value ? (
-                            formatDate(field.value, locale)
-                          ) : (
-                            <span>
-                              <T k="pages.pickADate" />
-                            </span>
-                          )}
-                        </Button>
-                      </FormControl>
-                    </PopoverTrigger>
-                    <PopoverContent className="w-auto p-0">
-                      <Calendar
-                        mode="single"
-                        selected={field.value}
-                        onSelect={field.onChange}
-                        initialFocus
-                      />
-                    </PopoverContent>
-                  </Popover>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-            <FormField
-              control={form.control}
-              name="reason"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>
-                    <T k="pages.reason" />
-                  </FormLabel>
-                  <FormControl>
-                    <Input {...field} placeholder={t["screens.creditNoteReason"]} />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-            <FormField
-              control={form.control}
-              name="restock"
-              render={({ field }) => (
-                <FormItem className="flex items-center justify-between gap-3 rounded-md border p-3">
-                  <div className="space-y-1">
-                    <FormLabel>
-                      <T k="pages.creditNoteRestock" />
-                    </FormLabel>
-                    <p className="text-xs text-muted-foreground">
-                      <T k="pages.creditNoteRestockHint" />
-                    </p>
-                  </div>
-                  <FormControl>
-                    <Switch
-                      checked={field.value !== false}
-                      onCheckedChange={field.onChange}
-                      data-testid="switch-credit-note-restock"
-                    />
-                  </FormControl>
-                </FormItem>
-              )}
-            />
-          </div>
-
-          <div className="space-y-3">
-            <div className="flex items-center justify-between">
-              <h3 className="font-medium">
-                <T k="pages.lineItems" />
-              </h3>
+          <FormSection
+            headingLevel={2}
+            title={<T k="pages.lineItems" />}
+            actions={
               <Button
                 type="button"
                 variant="outline"
@@ -615,46 +637,54 @@ export default function CreditNotes() {
                   append({ description: "", quantity: 1, unitPrice: 0, vatRate: 0.05 })
                 }
               >
-                <Plus className="w-4 h-4" />
+                <Plus className="h-4 w-4" />
                 <T k="pages.addLine" />
               </Button>
-            </div>
-
-            {fields.map((field, index) => (
-              <div
-                key={field.id}
-                className="grid grid-cols-12 gap-2 items-start p-3 border rounded-md"
-              >
-                <div className="col-span-4">
-                  <FormField
-                    control={form.control}
-                    name={`lines.${index}.description`}
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormControl>
-                          <Input
-                            {...field}
-                            dir="auto"
-                            aria-label={t.description}
-                            placeholder={t.description}
-                          />
-                        </FormControl>
-                      </FormItem>
-                    )}
-                  />
-                </div>
-                <div className="col-span-2">
+            }
+          >
+            <LineItemList>
+              {fields.map((field, index) => (
+                <LineItem
+                  key={field.id}
+                  index={index}
+                  onRemove={fields.length > 1 ? () => remove(index) : undefined}
+                  canRemove={fields.length > 1}
+                  gridClassName="sm:grid-cols-[5.5rem_7.5rem_9.5rem_minmax(0,1fr)]"
+                  main={
+                    <FormField
+                      control={form.control}
+                      name={`lines.${index}.description`}
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormControl>
+                            <Input
+                              {...field}
+                              dir="auto"
+                              aria-label={formatMessage(t["forms.lineDescription"], {
+                                n: index + 1,
+                              })}
+                              placeholder={t.description}
+                            />
+                          </FormControl>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+                  }
+                >
                   <FormField
                     control={form.control}
                     name={`lines.${index}.quantity`}
                     render={({ field }) => (
                       <FormItem>
+                        <FormLabel className={lineLabelClass}>{t["forms.col.qty"]}</FormLabel>
                         <FormControl>
                           <Input
                             type="number"
                             step="0.01"
                             name={field.name}
-                            aria-label={t["screens.qty"]}
+                            ref={field.ref}
+                            onBlur={field.onBlur}
                             placeholder={t["screens.qty"]}
                             value={field.value ?? ""}
                             onChange={(e) =>
@@ -662,22 +692,23 @@ export default function CreditNotes() {
                             }
                           />
                         </FormControl>
+                        <FormMessage />
                       </FormItem>
                     )}
                   />
-                </div>
-                <div className="col-span-2">
                   <FormField
                     control={form.control}
                     name={`lines.${index}.unitPrice`}
                     render={({ field }) => (
                       <FormItem>
+                        <FormLabel className={lineLabelClass}>{t["forms.col.unitPrice"]}</FormLabel>
                         <FormControl>
                           <Input
                             type="number"
                             step="0.01"
                             name={field.name}
-                            aria-label={t["screens.price"]}
+                            ref={field.ref}
+                            onBlur={field.onBlur}
                             placeholder={t["screens.price"]}
                             value={field.value ?? ""}
                             onChange={(e) =>
@@ -685,91 +716,84 @@ export default function CreditNotes() {
                             }
                           />
                         </FormControl>
+                        <FormMessage />
                       </FormItem>
                     )}
                   />
-                </div>
-                <div className="col-span-2">
-                  {/* WQ1 (7.15): VAT per line is the line's supply type (5% standard, 0% otherwise). */}
-                  <Select
-                    value={
-                      watchLines[index]?.vatSupplyType ??
-                      (Number(watchLines[index]?.vatRate) > 0 ? "standard_rated" : "zero_rated")
-                    }
-                    onValueChange={(val) => {
-                      form.setValue(`lines.${index}.vatSupplyType`, val, { shouldDirty: true });
-                      form.setValue(`lines.${index}.vatRate`, val === "standard_rated" ? 0.05 : 0, {
-                        shouldDirty: true,
-                      });
-                    }}
-                  >
-                    <SelectTrigger
-                      aria-label={t["invoices.supplyType"]}
-                      data-testid={`select-credit-line-vat-${index}`}
-                    >
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {(["standard_rated", "zero_rated", "exempt", "out_of_scope"] as const).map(
-                        (st) => (
-                          <SelectItem key={st} value={st}>
-                            {t[`invoices.supply.${st}`]}
-                          </SelectItem>
-                        )
-                      )}
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div className="col-span-1">
-                  <div className="h-10 flex items-center justify-end text-sm">
-                    {formatCurrency(
-                      (watchLines[index]?.quantity || 0) *
-                        (watchLines[index]?.unitPrice || 0) *
-                        (1 + (watchLines[index]?.vatRate || 0)),
-                      documentCurrency,
-                      locale
+                  <FormField
+                    control={form.control}
+                    name={`lines.${index}.vatSupplyType`}
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel className={lineLabelClass}>{t["forms.col.vat"]}</FormLabel>
+                        {/* WQ1 (7.15): VAT per line is the line's supply type (5% standard, 0% otherwise). */}
+                        <Select
+                          value={
+                            field.value ??
+                            (Number(watchLines[index]?.vatRate) > 0
+                              ? "standard_rated"
+                              : "zero_rated")
+                          }
+                          onValueChange={(val) => {
+                            field.onChange(val);
+                            form.setValue(
+                              `lines.${index}.vatRate`,
+                              val === "standard_rated" ? 0.05 : 0,
+                              { shouldDirty: true }
+                            );
+                          }}
+                        >
+                          <FormControl>
+                            <SelectTrigger
+                              aria-label={t["invoices.supplyType"]}
+                              data-testid={`select-credit-line-vat-${index}`}
+                            >
+                              <SelectValue />
+                            </SelectTrigger>
+                          </FormControl>
+                          <SelectContent>
+                            {(
+                              ["standard_rated", "zero_rated", "exempt", "out_of_scope"] as const
+                            ).map((st) => (
+                              <SelectItem key={st} value={st}>
+                                {t[`invoices.supply.${st}`]}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </FormItem>
                     )}
-                  </div>
-                </div>
-                <div className="col-span-1 flex items-center justify-center">
-                  {fields.length > 1 && (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      aria-label={formatMessage(t["pages.removeLine"], { n: index + 1 })}
-                      onClick={() => remove(index)}
-                    >
-                      <Trash2 className="w-4 h-4 text-destructive" />
-                    </Button>
-                  )}
-                </div>
-              </div>
-            ))}
-          </div>
-
-          <div className="border-t pt-4 space-y-2">
-            <div className="flex justify-between text-sm">
-              <span className="text-muted-foreground">
-                <T k="pages.subtotal" />
-              </span>
-              <span className="font-medium">
-                {formatCurrency(subtotal, documentCurrency, locale)}
-              </span>
-            </div>
-            <div className="flex justify-between text-sm">
-              <span className="text-muted-foreground">{t["purchases.vat"]}</span>
-              <span className="font-medium">
-                {formatCurrency(vatAmount, documentCurrency, locale)}
-              </span>
-            </div>
-            <div className="flex justify-between text-lg font-semibold pt-2 border-t">
-              <span>
-                <T k="pages.total2" />
-              </span>
-              <span>{formatCurrency(total, documentCurrency, locale)}</span>
-            </div>
-          </div>
+                  />
+                  <LineAmount label={t["forms.col.amount"]}>
+                    <Money
+                      amount={
+                        (watchLines[index]?.quantity || 0) *
+                        (watchLines[index]?.unitPrice || 0) *
+                        (1 + (watchLines[index]?.vatRate || 0))
+                      }
+                      currency={documentCurrency}
+                    />
+                  </LineAmount>
+                </LineItem>
+              ))}
+            </LineItemList>
+            <FormTotals
+              rows={[
+                {
+                  label: <T k="pages.subtotal" />,
+                  value: <Money amount={subtotal} currency={documentCurrency} />,
+                },
+                {
+                  label: t["forms.col.vat"],
+                  value: <Money amount={vatAmount} currency={documentCurrency} />,
+                },
+              ]}
+              total={{
+                label: <T k="pages.total2" />,
+                value: <Money amount={total} currency={documentCurrency} />,
+              }}
+            />
+          </FormSection>
         </form>
       </Form>
     </EditorShell>
@@ -783,22 +807,27 @@ export default function CreditNotes() {
         eyebrow={t["screens.salesEyebrow"]}
         title={t.creditNotes}
         description={(t as any).creditNotesSubtitle ?? t["creditNotes.viewCreditNotesCreatedFrom"]}
-        actions={
-          <>
-            <Button asChild variant="outline" title={t["screens.creditNoteFromInvoiceHint"]}>
-              <Link href="/invoices">
-                <T k="pages.createFromInvoice" />
-              </Link>
-            </Button>
-            <Button
-              onClick={openNewCreditNote}
-              data-testid="button-new-credit-note"
-              {...gate("documents.write")}
-            >
-              <Plus aria-hidden />
-              {t["screens.newCreditNote"]}
-            </Button>
-          </>
+        secondaryActions={
+          <Button
+            variant="outline"
+            onClick={openNewCreditNote}
+            data-testid="button-new-credit-note"
+            {...gate("documents.write")}
+          >
+            <Plus aria-hidden />
+            {t["screens.newCreditNote"]}
+          </Button>
+        }
+        primaryAction={
+          <Button
+            asChild
+            title={t["screens.creditNoteFromInvoiceHint"]}
+            data-testid="button-create-from-invoice"
+          >
+            <Link href="/invoices">
+              <T k="pages.createFromInvoice" />
+            </Link>
+          </Button>
         }
       />
 

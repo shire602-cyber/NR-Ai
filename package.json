@@ -12,7 +12,7 @@
     "build:client": "cross-env NODE_ENV=production vite build && cross-env NODE_ENV=production FIRM_BUILD=1 vite build",
     "build:vercel": "npm run build:client && esbuild server/vercel.ts --platform=node --target=node22 --packages=external --bundle --format=esm --minify --outfile=dist/vercel.js",
     "vercel-build": "npm run build:vercel",
-    "build": "npm run build:client && node scripts/precompress-assets.mjs && cross-env NODE_ENV=production esbuild server/index.ts --platform=node --target=node20 --packages=external --bundle --format=esm --minify --outdir=dist --define:process.env.NODE_ENV=\\\"production\\\" && cross-env NODE_ENV=production esbuild server/migrate.ts --platform=node --target=node20 --packages=external --bundle --format=esm --minify --outfile=dist/migrate.js --define:process.env.NODE_ENV=\\\"production\\\"",
+    "build": "npm run build:client && node scripts/precompress-assets.mjs && cross-env NODE_ENV=production esbuild server/index.ts --platform=node --target=node20 --packages=external --bundle --format=esm --minify --outdir=dist --define:process.env.NODE_ENV=\\\"production\\\" && cross-env NODE_ENV=production esbuild server/migrate.ts --platform=node --target=node20 --packages=external --bundle --format=esm --minify --outfile=dist/migrate.js --define:process.env.NODE_ENV=\\\"production\\\" && cross-env NODE_ENV=production esbuild scripts/ops/reencrypt-vault.ts --platform=node --target=node20 --packages=external --bundle --format=esm --minify --outfile=dist/reencrypt-vault.js --define:process.env.NODE_ENV=\\\"production\\\"",
     "build:analyze": "cross-env ANALYZE=1 NODE_ENV=production vite build && cross-env NODE_ENV=production esbuild server/index.ts --platform=node --target=node20 --packages=external --bundle --format=esm --minify --outdir=dist --define:process.env.NODE_ENV=\\\"production\\\"",
     "start": "cross-env NODE_ENV=production node dist/index.js",
     "check": "cross-env NODE_OPTIONS=--max-old-space-size=6144 tsc && node scripts/check-money-types.mjs && node scripts/check-migration-journal.mjs && node scripts/check-no-stray-duplicates.mjs && node scripts/check-route-shadowing.mjs && node scripts/check-client-bundle-hygiene.mjs && node scripts/check-route-registration.mjs && node scripts/check-api-contract.mjs && node scripts/run-guards.mjs",
@@ -221,6 +221,7 @@
   "overrides": {
     "esbuild": "$esbuild",
     "ws": "8.23.0",
+    "unzipper": "^0.12.5",
     "uuid": "^11.1.1",
     "dompurify": "^3.5.1",
     "proxy-addr": "^2.0.8",
@@ -236,7 +237,8 @@
     "fast-copy": "^4.3.1",
     "fflate": "^0.8.3",
     "postcss-selector-parser@^6": "^6.1.6",
-    "@vercel/cli-config": "^0.4.0"
+    "@vercel/cli-config": "^0.4.0",
+    "unzipper": "0.12.5"
   },
   "optionalDependencies": {
     "bufferutil": "^4.0.8"

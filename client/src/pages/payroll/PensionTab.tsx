@@ -35,7 +35,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { MoneyCell } from "@/components/ui/money";
+import { Money, MoneyCell } from "@/components/ui/money";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { accountDisplayName } from "@/lib/account-name";
@@ -104,6 +104,7 @@ export function PensionTab({ companyId }: { companyId: string }) {
   const [account, setAccount] = useState("");
   const [date, setDate] = useState(() => uaeToday());
   const [reference, setReference] = useState("");
+  const [reversing, setReversing] = useState<PensionPayment | null>(null);
 
   const refresh = () => {
     queryClient.invalidateQueries({ queryKey: liabilityKey });
@@ -144,10 +145,44 @@ export function PensionTab({ companyId }: { companyId: string }) {
     },
     onSuccess: () => {
       refresh();
+      setReversing(null);
       toast({ title: tx("hr.pension.reversed") });
     },
     onError: fail,
   });
+
+  const renderPayButton = (f: FundBalance, testIdPrefix = "") => (
+    <Button
+      size="sm"
+      variant="outline"
+      disabled={readOnly || !(Number(f.outstanding) > 0)}
+      {...gate("payroll.approve")}
+      onClick={() => {
+        setPaying(f);
+        setAmount(f.outstanding);
+        setDate(uaeToday());
+        setReference("");
+      }}
+      data-testid={`${testIdPrefix}button-pay-pension-${f.fund}`}
+    >
+      <Wallet className="me-2 h-4 w-4" aria-hidden />
+      {tx("hr.pension.pay")}
+    </Button>
+  );
+
+  const renderReverseButton = (p: PensionPayment, testIdPrefix = "") =>
+    p.status === "posted" ? (
+      <Button
+        size="sm"
+        variant="ghost"
+        disabled={readOnly || reverse.isPending}
+        {...gate("payroll.approve")}
+        onClick={() => setReversing(p)}
+        data-testid={`${testIdPrefix}button-reverse-pension-${p.id}`}
+      >
+        {tx("hr.pension.reverse")}
+      </Button>
+    ) : null;
 
   return (
     <Card>
@@ -174,92 +209,181 @@ export function PensionTab({ companyId }: { companyId: string }) {
         ) : liability.funds.length === 0 ? (
           <EmptyState size="sm" title={tx("hr.pension.empty")} />
         ) : (
-          <div className="overflow-x-auto">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>{tx("hr.pension.fund")}</TableHead>
-                  <TableHead data-numeric>{tx("hr.pension.accrued")}</TableHead>
-                  <TableHead data-numeric>{tx("hr.pension.paidCol")}</TableHead>
-                  <TableHead data-numeric>{tx("hr.pension.outstanding")}</TableHead>
-                  <TableHead data-numeric>{tx("hr.actions")}</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {liability.funds.map((f) => (
-                  <TableRow key={f.fund}>
-                    <TableCell className="font-medium">{tx(`hr.pension.fund.${f.fund}`)}</TableCell>
-                    <MoneyCell amount={Number(f.accrued)} currency="AED" />
-                    <MoneyCell amount={Number(f.paid)} currency="AED" />
-                    <MoneyCell amount={Number(f.outstanding)} currency="AED" />
-                    <TableCell data-numeric>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        disabled={readOnly || !(Number(f.outstanding) > 0)}
-                        {...gate("payroll.approve")}
-                        onClick={() => {
-                          setPaying(f);
-                          setAmount(f.outstanding);
-                          setDate(uaeToday());
-                          setReference("");
-                        }}
-                        data-testid={`button-pay-pension-${f.fund}`}
-                      >
-                        <Wallet className="me-2 h-4 w-4" />
-                        {tx("hr.pension.pay")}
-                      </Button>
-                    </TableCell>
+          <>
+            {/* Below 768px: stacked row-cards (line 1 fund + outstanding, line 2 accrued & paid, actions). */}
+            <ul className="divide-hairline md:hidden" data-testid="mobile-pension-liability-list">
+              {liability.funds.map((f) => (
+                <li key={f.fund} className="space-y-2 py-3 first:pt-0 last:pb-0">
+                  <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+                    <p className="min-w-0 text-sm font-medium text-foreground">
+                      {tx(`hr.pension.fund.${f.fund}`)}
+                    </p>
+                    <div className="shrink-0 text-end">
+                      <span className="me-1.5 text-caption text-muted-foreground">
+                        {tx("hr.pension.outstanding")}:
+                      </span>
+                      <Money
+                        amount={Number(f.outstanding)}
+                        currency="AED"
+                        className="text-sm font-semibold text-foreground"
+                      />
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-caption text-muted-foreground">
+                    <span>
+                      {tx("hr.pension.accrued")}:{" "}
+                      <Money amount={Number(f.accrued)} currency="AED" />
+                    </span>
+                    <span>
+                      {tx("hr.pension.paidCol")}: <Money amount={Number(f.paid)} currency="AED" />
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-end">
+                    {renderPayButton(f, "mobile-")}
+                  </div>
+                </li>
+              ))}
+            </ul>
+            <div className="hidden overflow-x-auto md:block">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>{tx("hr.pension.fund")}</TableHead>
+                    <TableHead data-numeric>{tx("hr.pension.accrued")}</TableHead>
+                    <TableHead data-numeric>{tx("hr.pension.paidCol")}</TableHead>
+                    <TableHead data-numeric>{tx("hr.pension.outstanding")}</TableHead>
+                    <TableHead data-numeric>{tx("hr.actions")}</TableHead>
                   </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </div>
+                </TableHeader>
+                <TableBody>
+                  {liability.funds.map((f) => (
+                    <TableRow key={f.fund}>
+                      <TableCell className="font-medium">
+                        {tx(`hr.pension.fund.${f.fund}`)}
+                      </TableCell>
+                      <MoneyCell amount={Number(f.accrued)} currency="AED" />
+                      <MoneyCell amount={Number(f.paid)} currency="AED" />
+                      <MoneyCell amount={Number(f.outstanding)} currency="AED" />
+                      <TableCell data-numeric>{renderPayButton(f)}</TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
+          </>
         )}
 
         {payments.length > 0 && (
-          <div className="overflow-x-auto">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>{tx("hr.paymentDate")}</TableHead>
-                  <TableHead>{tx("hr.pension.fund")}</TableHead>
-                  <TableHead>{tx("hr.pension.reference")}</TableHead>
-                  <TableHead data-numeric>{tx("hr.pension.amount")}</TableHead>
-                  <TableHead>{tx("hr.statusLabel")}</TableHead>
-                  <TableHead data-numeric>{tx("hr.actions")}</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {payments.map((p) => (
-                  <TableRow key={p.id}>
-                    <TableCell data-nowrap>{formatDate(p.payment_date, locale)}</TableCell>
-                    <TableCell>{tx(`hr.pension.fund.${p.fund}`)}</TableCell>
-                    <TableCell dir="auto">{p.reference ?? p.entry_number ?? "—"}</TableCell>
-                    <MoneyCell amount={Number(p.amount)} currency="AED" />
-                    <TableCell>
-                      <StatusBadge status={p.status} />
-                    </TableCell>
-                    <TableCell data-numeric>
-                      {p.status === "posted" && (
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          disabled={readOnly || reverse.isPending}
-                          {...gate("payroll.approve")}
-                          onClick={() => reverse.mutate(p.id)}
-                        >
-                          {tx("hr.pension.reverse")}
-                        </Button>
-                      )}
-                    </TableCell>
+          <div>
+            <h3 className="mb-2 text-sm font-semibold">{tx("hr.pension.history")}</h3>
+            {/* Below 768px: stacked row-cards (line 1 fund + amount, line 2 date, reference & status, actions). */}
+            <ul className="divide-hairline md:hidden" data-testid="mobile-pension-payment-list">
+              {payments.map((p) => (
+                <li key={p.id} className="space-y-2 py-3 first:pt-0 last:pb-0">
+                  <div className="flex items-baseline justify-between gap-3">
+                    <p className="min-w-0 truncate text-sm font-medium text-foreground">
+                      {tx(`hr.pension.fund.${p.fund}`)}
+                    </p>
+                    <Money
+                      amount={Number(p.amount)}
+                      currency="AED"
+                      className="shrink-0 text-sm font-semibold text-foreground"
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-caption text-muted-foreground">
+                    <span className="tabular-nums">{formatDate(p.payment_date, locale)}</span>
+                    {(p.reference ?? p.entry_number) && (
+                      <>
+                        <span aria-hidden>·</span>
+                        <span dir="auto">{p.reference ?? p.entry_number}</span>
+                      </>
+                    )}
+                    <StatusBadge status={p.status} />
+                  </div>
+                  {p.status === "posted" && (
+                    <div className="flex items-center justify-end">
+                      {renderReverseButton(p, "mobile-")}
+                    </div>
+                  )}
+                </li>
+              ))}
+            </ul>
+            <div className="hidden overflow-x-auto md:block">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>{tx("hr.paymentDate")}</TableHead>
+                    <TableHead>{tx("hr.pension.fund")}</TableHead>
+                    <TableHead>{tx("hr.pension.reference")}</TableHead>
+                    <TableHead data-numeric>{tx("hr.pension.amount")}</TableHead>
+                    <TableHead>{tx("hr.statusLabel")}</TableHead>
+                    <TableHead data-numeric>{tx("hr.actions")}</TableHead>
                   </TableRow>
-                ))}
-              </TableBody>
-            </Table>
+                </TableHeader>
+                <TableBody>
+                  {payments.map((p) => (
+                    <TableRow key={p.id}>
+                      <TableCell data-nowrap>{formatDate(p.payment_date, locale)}</TableCell>
+                      <TableCell>{tx(`hr.pension.fund.${p.fund}`)}</TableCell>
+                      <TableCell dir="auto">{p.reference ?? p.entry_number ?? "—"}</TableCell>
+                      <MoneyCell amount={Number(p.amount)} currency="AED" />
+                      <TableCell>
+                        <StatusBadge status={p.status} />
+                      </TableCell>
+                      <TableCell data-numeric>{renderReverseButton(p)}</TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
           </div>
         )}
       </CardContent>
+
+      <Dialog open={!!reversing} onOpenChange={(o) => !o && setReversing(null)}>
+        <DialogContent size="sm">
+          <DialogHeader>
+            <DialogTitle>{tx("hr.pension.reverse")}</DialogTitle>
+            <DialogDescription>{tx("hr.reverseHint")}</DialogDescription>
+          </DialogHeader>
+          {reversing && (
+            <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
+              <dt className="text-muted-foreground">{tx("hr.pension.fund")}</dt>
+              <dd data-testid="reverse-pension-fund">{tx(`hr.pension.fund.${reversing.fund}`)}</dd>
+              <dt className="text-muted-foreground">{tx("hr.paymentDate")}</dt>
+              <dd data-testid="reverse-pension-date">
+                {formatDate(reversing.payment_date, locale)}
+              </dd>
+              <dt className="text-muted-foreground">{tx("hr.pension.amount")}</dt>
+              <dd data-testid="reverse-pension-amount">
+                <Money amount={Number(reversing.amount)} currency="AED" />
+              </dd>
+              {reversing.reference && (
+                <>
+                  <dt className="text-muted-foreground">{tx("hr.pension.reference")}</dt>
+                  <dd dir="auto" data-testid="reverse-pension-reference">
+                    {reversing.reference}
+                  </dd>
+                </>
+              )}
+            </dl>
+          )}
+          <FormActions>
+            <Button type="button" variant="outline" onClick={() => setReversing(null)}>
+              {tx("hr.cancel")}
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={readOnly || !can("payroll.approve") || reverse.isPending}
+              onClick={() => reversing && reverse.mutate(reversing.id)}
+              data-testid="button-confirm-reverse-pension"
+            >
+              {tx("hr.confirm")}
+            </Button>
+          </FormActions>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={!!paying} onOpenChange={(o) => !o && setPaying(null)}>
         <DialogContent size="sm">

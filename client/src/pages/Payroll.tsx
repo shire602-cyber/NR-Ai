@@ -1,6 +1,9 @@
+import { Suspense, lazy, useState } from "react";
+import { useSearch } from "wouter";
 import { T } from "@/components/layout/T";
 import { Banknote, CalendarDays, FileText, Landmark, LogOut, PiggyBank, Users } from "lucide-react";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tabs, TabsContent, TabsTrigger } from "@/components/ui/tabs";
+import { ScrollTabs } from "@/components/ui/scroll-tabs";
 import { PageHeader } from "@/components/ui/page-header";
 import { useDefaultCompany } from "@/hooks/useDefaultCompany";
 import { useCompanyPermission } from "@/hooks/useCompanyPermission";
@@ -11,8 +14,27 @@ import { RunsTab } from "./payroll/RunsTab";
 import { LeaveTab } from "./payroll/LeaveTab";
 import { PayslipsTab } from "./payroll/PayslipsTab";
 import { SettlementTab } from "./payroll/SettlementTab";
-import { WpsTab } from "./payroll/WpsTab";
 import { PensionTab } from "./payroll/PensionTab";
+
+// WPS settings and file generation are rarely opened: keep them out of the Payroll chunk.
+const WpsTab = lazy(() => import("./payroll/WpsTab").then((m) => ({ default: m.WpsTab })));
+
+const PAYROLL_TABS = [
+  { value: "runs", label: "hr.tab.runs", icon: Banknote },
+  { value: "employees", label: "hr.tab.employees", icon: Users },
+  { value: "leave", label: "hr.tab.leave", icon: CalendarDays },
+  { value: "payslips", label: "hr.tab.payslips", icon: FileText },
+  { value: "settlement", label: "hr.tab.settlement", icon: LogOut },
+  { value: "wps", label: "hr.tab.wps", icon: Landmark },
+  { value: "pension", label: "hr.tab.pension", icon: PiggyBank },
+] as const;
+
+type PayrollTab = (typeof PAYROLL_TABS)[number]["value"];
+
+function payrollTabFromSearch(search: string): PayrollTab {
+  const tab = new URLSearchParams(search.startsWith("?") ? search.slice(1) : search).get("tab");
+  return PAYROLL_TABS.some((item) => item.value === tab) ? (tab as PayrollTab) : "runs";
+}
 
 /**
  * Payroll & WPS (W3-D): runs, employees, leave, payslips, end-of-service
@@ -23,6 +45,13 @@ export default function Payroll() {
   const { companyId, isLoading } = useDefaultCompany();
   const { canRead } = useCompanyPermission();
   const { t } = useTranslation();
+  const search = useSearch();
+  const [activeTab, setActiveTab] = useState<PayrollTab>(() => payrollTabFromSearch(search));
+  const [appliedSearch, setAppliedSearch] = useState(search);
+  if (appliedSearch !== search) {
+    setAppliedSearch(search);
+    setActiveTab(payrollTabFromSearch(search));
+  }
 
   if (isLoading) {
     return (
@@ -43,7 +72,11 @@ export default function Payroll() {
   if (!canRead("payroll.manage") && !canRead("payroll.approve")) {
     return (
       <div className="space-y-6">
-        <PageHeader eyebrow="HR & Payroll" title={tx("hr.title")} description={tx("hr.subtitle")} />
+        <PageHeader
+          eyebrow={tx("hr.eyebrow")}
+          title={tx("hr.title")}
+          description={tx("hr.subtitle")}
+        />
         <div
           role="note"
           data-testid="payroll-no-access"
@@ -56,28 +89,34 @@ export default function Payroll() {
     );
   }
 
-  const tabs = [
-    { value: "runs", label: "hr.tab.runs", icon: Banknote },
-    { value: "employees", label: "hr.tab.employees", icon: Users },
-    { value: "leave", label: "hr.tab.leave", icon: CalendarDays },
-    { value: "payslips", label: "hr.tab.payslips", icon: FileText },
-    { value: "settlement", label: "hr.tab.settlement", icon: LogOut },
-    { value: "wps", label: "hr.tab.wps", icon: Landmark },
-    { value: "pension", label: "hr.tab.pension", icon: PiggyBank },
-  ];
-
   return (
     <div className="space-y-6">
-      <PageHeader eyebrow="HR & Payroll" title={tx("hr.title")} description={tx("hr.subtitle")} />
-      <Tabs defaultValue="runs" className="space-y-4">
-        <TabsList>
-          {tabs.map(({ value, label, icon: Icon }) => (
-            <TabsTrigger key={value} value={value}>
-              <Icon aria-hidden />
+      <PageHeader
+        eyebrow={tx("hr.eyebrow")}
+        title={tx("hr.title")}
+        description={tx("hr.subtitle")}
+      />
+      <Tabs
+        value={activeTab}
+        onValueChange={(value) => setActiveTab(value as PayrollTab)}
+        className="space-y-4"
+      >
+        {/* 3 primary tabs (runs, employees, leave) + 1 "More" trigger (4 visible slots). */}
+        <ScrollTabs
+          maxVisible={4}
+          value={activeTab}
+          onValueChange={(value) => setActiveTab(value as PayrollTab)}
+          moreLabel={tx("hr.tab.more")}
+          aria-label={tx("hr.tabsLabel")}
+          data-testid="payroll-tabs"
+        >
+          {PAYROLL_TABS.map(({ value, label, icon: Icon }) => (
+            <TabsTrigger key={value} value={value} data-testid={`payroll-tab-${value}`}>
+              <Icon className="h-3.5 w-3.5" aria-hidden />
               {tx(label)}
             </TabsTrigger>
           ))}
-        </TabsList>
+        </ScrollTabs>
         <TabsContent value="runs">
           <RunsTab companyId={companyId} />
         </TabsContent>
@@ -94,7 +133,9 @@ export default function Payroll() {
           <SettlementTab companyId={companyId} />
         </TabsContent>
         <TabsContent value="wps">
-          <WpsTab companyId={companyId} />
+          <Suspense fallback={null}>
+            <WpsTab companyId={companyId} />
+          </Suspense>
         </TabsContent>
         <TabsContent value="pension">
           <PensionTab companyId={companyId} />

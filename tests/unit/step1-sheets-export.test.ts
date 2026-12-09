@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /**
  * STEP1 R1/R3: Reports > Export offers "Export to Google Sheets" only when Sheets is connected
- * (disabled with a link to Integrations otherwise), the two server errors carry codes with Arabic
+ * (hidden otherwise, T-858), the two server errors carry codes with Arabic
  * copy, and the exported title uses the reader's date-range format.
  */
 import { createElement, act } from "react";
@@ -23,10 +23,13 @@ let status: unknown = {};
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
+// T-858: warm the heavy ReportsHeader import here; a cold import inside the first test overran
+// the default 5s test timeout and left pending renders that broke the next test.
 beforeAll(async () => {
   const { loadLocale } = await import("../../client/src/lib/i18n");
   await Promise.all([loadLocale("en"), loadLocale("ar")]);
-});
+  await import("../../client/src/pages/reports/panels/ReportsHeader");
+}, 120_000);
 
 beforeEach(() => {
   vi.stubGlobal(
@@ -119,21 +122,32 @@ async function openExportMenu() {
   await flush();
 }
 
+// T-858: the Sheets item only renders once the integration status has resolved, so wait for
+// that fetch and let its result settle before asserting presence or absence.
+async function waitForIntegrationStatus() {
+  for (let i = 0; i < 50; i++) {
+    const fetched = vi
+      .mocked(fetch)
+      .mock.calls.some(([input]) => String(input).includes("/api/integrations/status"));
+    if (fetched) break;
+    await flush();
+  }
+  await flush();
+}
+
 describe("STEP1 R1: Export to Google Sheets follows the connection", () => {
-  it("is disabled, with a link to Integrations, when Sheets is not connected", async () => {
+  it("is hidden, with no Integrations hint, when Sheets is not connected", async () => {
     status = { googleSheets: { connected: false } };
     await openExportMenu();
-    const item = document.querySelector('[data-testid="menu-export-sheets"]') as HTMLElement;
-    expect(item).not.toBeNull();
-    expect(item.getAttribute("aria-disabled")).toBe("true");
-    const hint = document.querySelector('[data-testid="menu-export-sheets-connect"]');
-    expect(hint?.getAttribute("href")).toBe("/integrations-hub");
-    expect(hint?.textContent).toContain("Integrations");
+    await waitForIntegrationStatus();
+    expect(document.querySelector('[data-testid="menu-export-sheets"]')).toBeNull();
+    expect(document.querySelector('[data-testid="menu-export-sheets-connect"]')).toBeNull();
   });
 
   it("is enabled, with no hint, when Sheets is connected", async () => {
     status = { googleSheets: { connected: true } };
     await openExportMenu();
+    await waitForIntegrationStatus();
     const item = document.querySelector('[data-testid="menu-export-sheets"]') as HTMLElement;
     expect(item).not.toBeNull();
     expect(item.getAttribute("aria-disabled")).toBeNull();

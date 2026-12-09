@@ -3,7 +3,6 @@ import { useTranslation } from "@/lib/i18n";
 import { T } from "@/components/layout/T";
 import { useMemo, useState } from "react";
 import {
-  LayoutGrid,
   ChevronRight,
   Users,
   Calendar,
@@ -15,11 +14,11 @@ import {
   FileText,
   TrendingUp,
   UserCheck,
-  Target,
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { Disclosure } from "@/components/ui/disclosure";
 import { CLIENT_SERVICE_OPTIONS } from "@shared/client-services";
 import type {
   BookkeeperClient,
@@ -418,51 +417,53 @@ export function BookkeeperCommandCenter({
         </Card>
       </div>
 
-      <Card>
-        <CardHeader className="pb-3">
-          <div className="flex items-center justify-between gap-3">
-            <div>
-              <CardTitle className="text-base flex items-center gap-2">
-                <Target className="w-4 h-4 text-primary" />
-                <T k="pages.clientServiceMatrix" />
-              </CardTitle>
-              <p className="text-xs text-muted-foreground mt-1">
-                {b(
-                  "Scope every client by service before planning VAT, corporate tax, bookkeeping, or accounting work.",
-                  "حدّد نطاق خدمات كل عميل قبل تخطيط أعمال ضريبة القيمة المضافة وضريبة الشركات ومسك الدفاتر والمحاسبة."
-                )}
-              </p>
-            </div>
-            <Badge variant="outline">
-              {dashboard?.summary.totalClients ?? 0} {b("clients", "عملاء")}
-            </Badge>
-          </div>
-        </CardHeader>
-        <CardContent>
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-            {(
-              dashboard?.serviceMatrix ??
-              CLIENT_SERVICE_OPTIONS.map((option) => ({
-                code: option.code,
-                label: option.label,
-                shortLabel: option.shortLabel,
-                clientCount: 0,
-                critical: 0,
-                attention: 0,
-              }))
-            ).map((service) => (
-              <div key={service.code} className="rounded-md border bg-muted/20 p-3">
-                <p className="text-sm font-medium">{fx(service.label)}</p>
-                <p className="text-2xl font-bold mt-1">{service.clientCount}</p>
+      <Disclosure
+        title={<T k="pages.clientServiceMatrix" />}
+        className="overflow-hidden"
+        contentClassName="border-t-0 p-0"
+      >
+        <Card className="rounded-none border-0 shadow-none">
+          <CardHeader className="pb-3">
+            <div className="flex items-center justify-between gap-3">
+              <div>
                 <p className="text-xs text-muted-foreground mt-1">
-                  {service.critical} {b("critical", "حرجة")} · {service.attention}{" "}
-                  {b("attention", "تحتاج انتباهًا")}
+                  {b(
+                    "Scope every client by service before planning VAT, corporate tax, bookkeeping, or accounting work.",
+                    "حدّد نطاق خدمات كل عميل قبل تخطيط أعمال ضريبة القيمة المضافة وضريبة الشركات ومسك الدفاتر والمحاسبة."
+                  )}
                 </p>
               </div>
-            ))}
-          </div>
-        </CardContent>
-      </Card>
+              <Badge variant="outline">
+                {dashboard?.summary.totalClients ?? 0} {b("clients", "عملاء")}
+              </Badge>
+            </div>
+          </CardHeader>
+          <CardContent>
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+              {(
+                dashboard?.serviceMatrix ??
+                CLIENT_SERVICE_OPTIONS.map((option) => ({
+                  code: option.code,
+                  label: option.label,
+                  shortLabel: option.shortLabel,
+                  clientCount: 0,
+                  critical: 0,
+                  attention: 0,
+                }))
+              ).map((service) => (
+                <div key={service.code} className="rounded-md border bg-muted/20 p-3">
+                  <p className="text-sm font-medium">{fx(service.label)}</p>
+                  <p className="text-2xl font-bold mt-1">{service.clientCount}</p>
+                  <p className="text-xs text-muted-foreground mt-1">
+                    {service.critical} {b("critical", "حرجة")} · {service.attention}{" "}
+                    {b("attention", "تحتاج انتباهًا")}
+                  </p>
+                </div>
+              ))}
+            </div>
+          </CardContent>
+        </Card>
+      </Disclosure>
 
       <Card>
         <CardHeader className="pb-3">
@@ -688,372 +689,378 @@ export function BookkeeperCommandCenter({
         </CardContent>
       </Card>
 
-      <Card>
-        <CardHeader className="pb-3">
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-            <div>
-              <CardTitle className="text-base flex items-center gap-2">
-                <Target className="w-4 h-4 text-primary" />
-                <T k="pages.interventionRadar" />
-              </CardTitle>
-              <p className="text-xs text-muted-foreground mt-1">
-                {b(
-                  "Prioritize files by deadline pressure, source-document gaps, owner gaps, and collection exposure.",
-                  "رتّب الملفات حسب ضغط المواعيد وفجوات المستندات المصدرية وفجوات المسؤولين وانكشاف التحصيل."
-                )}
-              </p>
-            </div>
-            <div className="flex gap-2">
-              <Badge
-                variant={
-                  (dashboard?.summary.interventionHigh ?? interventionRadar.high.length) > 0
-                    ? "destructive"
-                    : "outline"
-                }
-              >
-                {dashboard?.summary.interventionHigh ?? interventionRadar.high.length}{" "}
-                {b("high", "مرتفع")}
-              </Badge>
-              <Badge variant="secondary">
-                {dashboard?.summary.interventionMedium ?? interventionRadar.watchlist.length}{" "}
-                {b("watchlist", "قيد المراقبة")}
-              </Badge>
-            </div>
-          </div>
-        </CardHeader>
-        <CardContent>
-          <div className="grid grid-cols-1 xl:grid-cols-3 gap-3">
-            <div className="rounded-md border bg-muted/20 p-3">
-              <div className="flex items-center justify-between">
-                <p className="text-sm font-medium">
-                  <T k="pages.escalateToday" />
+      <Disclosure
+        title={<T k="pages.interventionRadar" />}
+        className="overflow-hidden"
+        contentClassName="border-t-0 p-0"
+      >
+        <Card className="rounded-none border-0 shadow-none">
+          <CardHeader className="pb-3">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+              <div>
+                <p className="text-xs text-muted-foreground mt-1">
+                  {b(
+                    "Prioritize files by deadline pressure, source-document gaps, owner gaps, and collection exposure.",
+                    "رتّب الملفات حسب ضغط المواعيد وفجوات المستندات المصدرية وفجوات المسؤولين وانكشاف التحصيل."
+                  )}
                 </p>
-                <Badge variant={interventionRadar.high.length > 0 ? "destructive" : "outline"}>
-                  {interventionRadar.high.length}
+              </div>
+              <div className="flex gap-2">
+                <Badge
+                  variant={
+                    (dashboard?.summary.interventionHigh ?? interventionRadar.high.length) > 0
+                      ? "destructive"
+                      : "outline"
+                  }
+                >
+                  {dashboard?.summary.interventionHigh ?? interventionRadar.high.length}{" "}
+                  {b("high", "مرتفع")}
+                </Badge>
+                <Badge variant="secondary">
+                  {dashboard?.summary.interventionMedium ?? interventionRadar.watchlist.length}{" "}
+                  {b("watchlist", "قيد المراقبة")}
                 </Badge>
               </div>
-              <div className="mt-3 space-y-2 min-h-[154px]">
-                {interventionRadar.high.length === 0 && (
-                  <div className="rounded-md border border-dashed bg-background/70 px-3 py-6 text-xs text-muted-foreground text-center">
-                    <T k="pages.noHighRiskInterventions" />
+            </div>
+          </CardHeader>
+          <CardContent>
+            <div className="grid grid-cols-1 xl:grid-cols-3 gap-3">
+              <div className="rounded-md border bg-muted/20 p-3">
+                <div className="flex items-center justify-between">
+                  <p className="text-sm font-medium">
+                    <T k="pages.escalateToday" />
+                  </p>
+                  <Badge variant={interventionRadar.high.length > 0 ? "destructive" : "outline"}>
+                    {interventionRadar.high.length}
+                  </Badge>
+                </div>
+                <div className="mt-3 space-y-2 min-h-[154px]">
+                  {interventionRadar.high.length === 0 && (
+                    <div className="rounded-md border border-dashed bg-background/70 px-3 py-6 text-xs text-muted-foreground text-center">
+                      <T k="pages.noHighRiskInterventions" />
+                    </div>
+                  )}
+                  {interventionRadar.high.map((client) => {
+                    const intervention = clientIntervention(client);
+                    return (
+                      <div
+                        key={`intervention-high-${client.companyId}`}
+                        className="rounded-md border bg-background px-3 py-2"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <p dir="auto" className="text-sm font-medium truncate text-start">
+                              {client.companyName}
+                            </p>
+                            <p className="text-xs text-muted-foreground truncate">
+                              {fx(intervention.title)}
+                            </p>
+                          </div>
+                          <Badge className={interventionClass(intervention.level)}>
+                            {intervention.score}
+                          </Badge>
+                        </div>
+                        <p className="text-xs text-muted-foreground mt-2">
+                          {fx(intervention.deadlineLabel)}
+                        </p>
+                        <p className="text-xs font-medium mt-1">{fx(intervention.ownerAction)}</p>
+                        <div className="flex gap-1 mt-2">
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => onOpenBrief(client.companyId)}
+                          >
+                            <T k="pages.brief" />
+                          </Button>
+                          <Button size="sm" onClick={() => onOpenBooks(client.companyId)}>
+                            {b("Open", "فتح")}
+                          </Button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="rounded-md border bg-muted/20 p-3">
+                <div className="flex items-center justify-between">
+                  <p className="text-sm font-medium">
+                    <T k="pages.watchlist" />
+                  </p>
+                  <Badge variant="secondary">{interventionRadar.watchlist.length}</Badge>
+                </div>
+                <div className="mt-3 space-y-2 min-h-[154px]">
+                  {interventionRadar.watchlist.length === 0 && (
+                    <div className="rounded-md border border-dashed bg-background/70 px-3 py-6 text-xs text-muted-foreground text-center">
+                      <T k="pages.noMediumRiskWatchlist" />
+                    </div>
+                  )}
+                  {interventionRadar.watchlist.map((client) => {
+                    const intervention = clientIntervention(client);
+                    return (
+                      <button
+                        key={`intervention-watch-${client.companyId}`}
+                        type="button"
+                        onClick={() => onOpenBrief(client.companyId)}
+                        className="w-full rounded-md border bg-background px-3 py-2 text-start hover:bg-muted/50 transition-colors"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <p dir="auto" className="text-sm font-medium truncate text-start">
+                              {client.companyName}
+                            </p>
+                            <p className="text-xs text-muted-foreground truncate">
+                              {fx(intervention.ownerAction)}
+                            </p>
+                          </div>
+                          <Badge className={interventionClass(intervention.level)}>
+                            {intervention.score}
+                          </Badge>
+                        </div>
+                        <p className="text-xs text-muted-foreground mt-2 truncate">
+                          {intervention.reasons
+                            .slice(0, 2)
+                            .map((reason) => fx(reason))
+                            .join(" · ")}
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="rounded-md border bg-muted/20 p-3">
+                <div className="flex items-center justify-between">
+                  <p className="text-sm font-medium">
+                    <T k="pages.collectionExposure" />
+                  </p>
+                  <Badge variant="outline">{interventionRadar.exposure.length}</Badge>
+                </div>
+                <div className="mt-3 space-y-2 min-h-[154px]">
+                  {interventionRadar.exposure.length === 0 && (
+                    <div className="rounded-md border border-dashed bg-background/70 px-3 py-6 text-xs text-muted-foreground text-center">
+                      <T k="pages.noOpenExposureInRadar" />
+                    </div>
+                  )}
+                  {interventionRadar.exposure.map((client) => {
+                    const intervention = clientIntervention(client);
+                    return (
+                      <div
+                        key={`intervention-exposure-${client.companyId}`}
+                        className="rounded-md border bg-background px-3 py-2"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <p dir="auto" className="text-sm font-medium truncate text-start">
+                              {client.companyName}
+                            </p>
+                            <p className="text-xs text-muted-foreground">
+                              {client.bookkeeping.overdueInvoiceCount}{" "}
+                              {b("overdue invoices", "فواتير متأخرة")}
+                            </p>
+                          </div>
+                          <Badge variant="outline">{formatAed(intervention.exposureAed)}</Badge>
+                        </div>
+                        <p className="text-xs text-muted-foreground mt-2 truncate">
+                          {fx(intervention.ownerAction)}
+                        </p>
+                        <div className="flex gap-1 mt-2">
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => onOpenBrief(client.companyId)}
+                          >
+                            <T k="pages.brief" />
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => onViewProfile(client.companyId)}
+                          >
+                            <T k="pages.profile" />
+                          </Button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+      </Disclosure>
+
+      <Disclosure
+        title={<T k="pages.serviceLaneForecast" />}
+        className="overflow-hidden"
+        contentClassName="border-t-0 p-0"
+      >
+        <Card className="rounded-none border-0 shadow-none">
+          <CardHeader className="pb-3">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <p className="text-xs text-muted-foreground mt-1">
+                  {b(
+                    "One portfolio view for VAT cohorts, corporate tax, bookkeeping close, and accounting review cadence.",
+                    "عرض واحد للمحفظة لمجموعات ضريبة القيمة المضافة وضريبة الشركات وإقفال مسك الدفاتر ووتيرة المراجعة المحاسبية."
+                  )}
+                </p>
+              </div>
+              <Badge variant="outline">
+                {dashboard?.summary.totalClients ?? 0} {b("clients", "عملاء")}
+              </Badge>
+            </div>
+          </CardHeader>
+          <CardContent>
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
+              {serviceLaneForecast.map((lane) => {
+                const Icon = lane.icon;
+                return (
+                  <div key={lane.key} className="rounded-md border bg-muted/20 p-3">
+                    <p className="text-sm font-medium flex items-center gap-2">
+                      <Icon className="w-4 h-4 text-primary" />
+                      {fx(lane.title)}
+                    </p>
+                    <div className="mt-3 space-y-2">
+                      {lane.rows.map((row) => (
+                        <button
+                          key={`${lane.key}-${row.label}`}
+                          type="button"
+                          onClick={() => row.primaryCompanyId && onOpenBrief(row.primaryCompanyId)}
+                          disabled={!row.primaryCompanyId}
+                          className="w-full rounded-md border bg-background px-3 py-2 text-start transition-colors enabled:hover:bg-muted/50 disabled:cursor-default"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <p className="text-sm font-medium truncate">{fx(row.label)}</p>
+                              <p className="text-xs text-muted-foreground truncate">
+                                {fx(row.metric)}
+                              </p>
+                            </div>
+                            <Badge className={priorityClass(row.risk)}>{row.count}</Badge>
+                          </div>
+                          <p className="text-xs font-medium mt-2 truncate">{fx(row.action)}</p>
+                          <p className="text-caption text-muted-foreground mt-1 truncate">
+                            {row.sample || fx("No active clients")}
+                          </p>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </CardContent>
+        </Card>
+      </Disclosure>
+
+      <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,2fr)_minmax(280px,1fr)] gap-3">
+        <Disclosure
+          title={<T k="pages.actionQueues" />}
+          className="overflow-hidden"
+          contentClassName="border-t-0 p-0"
+        >
+          <Card className="rounded-none border-0 shadow-none">
+            <CardHeader className="pb-3">
+              <div className="flex items-center justify-between gap-3">
+                <Badge variant="outline">
+                  {activeQueueItems.length} {b("active", "نشطة")}
+                </Badge>
+              </div>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              <div className="flex flex-wrap gap-2">
+                {(Object.keys(queueConfig) as BookkeeperQueueKey[]).map((key) => {
+                  const Icon = queueConfig[key].icon;
+                  const count = dashboard?.queues?.[key]?.length ?? 0;
+                  return (
+                    <Button
+                      key={key}
+                      type="button"
+                      size="sm"
+                      variant={activeQueue === key ? "secondary" : "outline"}
+                      onClick={() => setActiveQueue(key)}
+                      className="gap-1.5"
+                    >
+                      <Icon className="w-3.5 h-3.5" />
+                      {fx(queueConfig[key].label)}
+                      <span className="text-xs text-muted-foreground">{count}</span>
+                    </Button>
+                  );
+                })}
+              </div>
+
+              <div className="space-y-2">
+                {activeQueueItems.length === 0 && (
+                  <div className="rounded-md border border-dashed bg-muted/20 px-3 py-6 text-center">
+                    <p className="text-sm font-medium">
+                      <T k="pages.noActiveQueueItems" />
+                    </p>
+                    <p className="text-xs text-muted-foreground mt-1">
+                      <T k="pages.thisLaneIsClearForNow" />
+                    </p>
                   </div>
                 )}
-                {interventionRadar.high.map((client) => {
-                  const intervention = clientIntervention(client);
-                  return (
-                    <div
-                      key={`intervention-high-${client.companyId}`}
-                      className="rounded-md border bg-background px-3 py-2"
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <p dir="auto" className="text-sm font-medium truncate text-start">
-                            {client.companyName}
+                {activeQueueItems.slice(0, 6).map((item) => (
+                  <div
+                    key={`${activeQueue}-${item.companyId}`}
+                    className="rounded-md border px-3 py-2.5"
+                  >
+                    <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <p dir="auto" className="font-medium text-sm truncate text-start">
+                            {item.companyName}
                           </p>
-                          <p className="text-xs text-muted-foreground truncate">
-                            {fx(intervention.title)}
-                          </p>
+                          <PriorityBadge priority={item.priority} />
+                          <span className="text-xs text-muted-foreground">{fx(item.metric)}</span>
                         </div>
-                        <Badge className={interventionClass(intervention.level)}>
-                          {intervention.score}
-                        </Badge>
+                        <p className="text-xs text-muted-foreground mt-1 truncate">
+                          {fx(item.action)}
+                        </p>
+                        <div className="flex flex-wrap items-center gap-2 mt-2 text-xs text-muted-foreground">
+                          <span className="inline-flex items-center gap-1">
+                            <UserCheck className="w-3.5 h-3.5" />
+                            {fx(ownerPreview(item.ownerNames))}
+                          </span>
+                          <span>
+                            {fdShort(item.dueDate)} · {fx(formatDays(item.daysTilDue))}
+                          </span>
+                          {item.blockers.length > 1 && (
+                            <span>
+                              {item.blockers.length} {b("blockers", "معوقات")}
+                            </span>
+                          )}
+                        </div>
                       </div>
-                      <p className="text-xs text-muted-foreground mt-2">
-                        {fx(intervention.deadlineLabel)}
-                      </p>
-                      <p className="text-xs font-medium mt-1">{fx(intervention.ownerAction)}</p>
-                      <div className="flex gap-1 mt-2">
+                      <div className="flex gap-1 sm:shrink-0">
                         <Button
                           size="sm"
                           variant="outline"
-                          onClick={() => onOpenBrief(client.companyId)}
+                          onClick={() => onOpenBrief(item.companyId)}
                         >
                           <T k="pages.brief" />
                         </Button>
-                        <Button size="sm" onClick={() => onOpenBooks(client.companyId)}>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => onViewProfile(item.companyId)}
+                        >
+                          <ChevronRight className="w-3.5 h-3.5 me-1" />
+                          <T k="pages.profile" />
+                        </Button>
+                        <Button size="sm" onClick={() => onOpenBooks(item.companyId)}>
+                          <BookOpen className="w-3.5 h-3.5 me-1" />
                           {b("Open", "فتح")}
                         </Button>
                       </div>
                     </div>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div className="rounded-md border bg-muted/20 p-3">
-              <div className="flex items-center justify-between">
-                <p className="text-sm font-medium">
-                  <T k="pages.watchlist" />
-                </p>
-                <Badge variant="secondary">{interventionRadar.watchlist.length}</Badge>
-              </div>
-              <div className="mt-3 space-y-2 min-h-[154px]">
-                {interventionRadar.watchlist.length === 0 && (
-                  <div className="rounded-md border border-dashed bg-background/70 px-3 py-6 text-xs text-muted-foreground text-center">
-                    <T k="pages.noMediumRiskWatchlist" />
                   </div>
-                )}
-                {interventionRadar.watchlist.map((client) => {
-                  const intervention = clientIntervention(client);
-                  return (
-                    <button
-                      key={`intervention-watch-${client.companyId}`}
-                      type="button"
-                      onClick={() => onOpenBrief(client.companyId)}
-                      className="w-full rounded-md border bg-background px-3 py-2 text-start hover:bg-muted/50 transition-colors"
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <p dir="auto" className="text-sm font-medium truncate text-start">
-                            {client.companyName}
-                          </p>
-                          <p className="text-xs text-muted-foreground truncate">
-                            {fx(intervention.ownerAction)}
-                          </p>
-                        </div>
-                        <Badge className={interventionClass(intervention.level)}>
-                          {intervention.score}
-                        </Badge>
-                      </div>
-                      <p className="text-xs text-muted-foreground mt-2 truncate">
-                        {intervention.reasons
-                          .slice(0, 2)
-                          .map((reason) => fx(reason))
-                          .join(" · ")}
-                      </p>
-                    </button>
-                  );
-                })}
+                ))}
               </div>
-            </div>
-
-            <div className="rounded-md border bg-muted/20 p-3">
-              <div className="flex items-center justify-between">
-                <p className="text-sm font-medium">
-                  <T k="pages.collectionExposure" />
-                </p>
-                <Badge variant="outline">{interventionRadar.exposure.length}</Badge>
-              </div>
-              <div className="mt-3 space-y-2 min-h-[154px]">
-                {interventionRadar.exposure.length === 0 && (
-                  <div className="rounded-md border border-dashed bg-background/70 px-3 py-6 text-xs text-muted-foreground text-center">
-                    <T k="pages.noOpenExposureInRadar" />
-                  </div>
-                )}
-                {interventionRadar.exposure.map((client) => {
-                  const intervention = clientIntervention(client);
-                  return (
-                    <div
-                      key={`intervention-exposure-${client.companyId}`}
-                      className="rounded-md border bg-background px-3 py-2"
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <p dir="auto" className="text-sm font-medium truncate text-start">
-                            {client.companyName}
-                          </p>
-                          <p className="text-xs text-muted-foreground">
-                            {client.bookkeeping.overdueInvoiceCount}{" "}
-                            {b("overdue invoices", "فواتير متأخرة")}
-                          </p>
-                        </div>
-                        <Badge variant="outline">{formatAed(intervention.exposureAed)}</Badge>
-                      </div>
-                      <p className="text-xs text-muted-foreground mt-2 truncate">
-                        {fx(intervention.ownerAction)}
-                      </p>
-                      <div className="flex gap-1 mt-2">
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => onOpenBrief(client.companyId)}
-                        >
-                          <T k="pages.brief" />
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => onViewProfile(client.companyId)}
-                        >
-                          <T k="pages.profile" />
-                        </Button>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          </div>
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader className="pb-3">
-          <div className="flex items-center justify-between gap-3">
-            <div>
-              <CardTitle className="text-base flex items-center gap-2">
-                <LayoutGrid className="w-4 h-4 text-primary" />
-                <T k="pages.serviceLaneForecast" />
-              </CardTitle>
-              <p className="text-xs text-muted-foreground mt-1">
-                {b(
-                  "One portfolio view for VAT cohorts, corporate tax, bookkeeping close, and accounting review cadence.",
-                  "عرض واحد للمحفظة لمجموعات ضريبة القيمة المضافة وضريبة الشركات وإقفال مسك الدفاتر ووتيرة المراجعة المحاسبية."
-                )}
-              </p>
-            </div>
-            <Badge variant="outline">
-              {dashboard?.summary.totalClients ?? 0} {b("clients", "عملاء")}
-            </Badge>
-          </div>
-        </CardHeader>
-        <CardContent>
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
-            {serviceLaneForecast.map((lane) => {
-              const Icon = lane.icon;
-              return (
-                <div key={lane.key} className="rounded-md border bg-muted/20 p-3">
-                  <p className="text-sm font-medium flex items-center gap-2">
-                    <Icon className="w-4 h-4 text-primary" />
-                    {fx(lane.title)}
-                  </p>
-                  <div className="mt-3 space-y-2">
-                    {lane.rows.map((row) => (
-                      <button
-                        key={`${lane.key}-${row.label}`}
-                        type="button"
-                        onClick={() => row.primaryCompanyId && onOpenBrief(row.primaryCompanyId)}
-                        disabled={!row.primaryCompanyId}
-                        className="w-full rounded-md border bg-background px-3 py-2 text-start transition-colors enabled:hover:bg-muted/50 disabled:cursor-default"
-                      >
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="min-w-0">
-                            <p className="text-sm font-medium truncate">{fx(row.label)}</p>
-                            <p className="text-xs text-muted-foreground truncate">
-                              {fx(row.metric)}
-                            </p>
-                          </div>
-                          <Badge className={priorityClass(row.risk)}>{row.count}</Badge>
-                        </div>
-                        <p className="text-xs font-medium mt-2 truncate">{fx(row.action)}</p>
-                        <p className="text-caption text-muted-foreground mt-1 truncate">
-                          {row.sample || fx("No active clients")}
-                        </p>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </CardContent>
-      </Card>
-
-      <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,2fr)_minmax(280px,1fr)] gap-3">
-        <Card>
-          <CardHeader className="pb-3">
-            <div className="flex items-center justify-between gap-3">
-              <CardTitle className="text-base flex items-center gap-2">
-                <Target className="w-4 h-4 text-primary" />
-                <T k="pages.actionQueues" />
-              </CardTitle>
-              <Badge variant="outline">
-                {activeQueueItems.length} {b("active", "نشطة")}
-              </Badge>
-            </div>
-          </CardHeader>
-          <CardContent className="space-y-3">
-            <div className="flex flex-wrap gap-2">
-              {(Object.keys(queueConfig) as BookkeeperQueueKey[]).map((key) => {
-                const Icon = queueConfig[key].icon;
-                const count = dashboard?.queues?.[key]?.length ?? 0;
-                return (
-                  <Button
-                    key={key}
-                    type="button"
-                    size="sm"
-                    variant={activeQueue === key ? "secondary" : "outline"}
-                    onClick={() => setActiveQueue(key)}
-                    className="gap-1.5"
-                  >
-                    <Icon className="w-3.5 h-3.5" />
-                    {fx(queueConfig[key].label)}
-                    <span className="text-xs text-muted-foreground">{count}</span>
-                  </Button>
-                );
-              })}
-            </div>
-
-            <div className="space-y-2">
-              {activeQueueItems.length === 0 && (
-                <div className="rounded-md border border-dashed bg-muted/20 px-3 py-6 text-center">
-                  <p className="text-sm font-medium">
-                    <T k="pages.noActiveQueueItems" />
-                  </p>
-                  <p className="text-xs text-muted-foreground mt-1">
-                    <T k="pages.thisLaneIsClearForNow" />
-                  </p>
-                </div>
-              )}
-              {activeQueueItems.slice(0, 6).map((item) => (
-                <div
-                  key={`${activeQueue}-${item.companyId}`}
-                  className="rounded-md border px-3 py-2.5"
-                >
-                  <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <p dir="auto" className="font-medium text-sm truncate text-start">
-                          {item.companyName}
-                        </p>
-                        <PriorityBadge priority={item.priority} />
-                        <span className="text-xs text-muted-foreground">{fx(item.metric)}</span>
-                      </div>
-                      <p className="text-xs text-muted-foreground mt-1 truncate">
-                        {fx(item.action)}
-                      </p>
-                      <div className="flex flex-wrap items-center gap-2 mt-2 text-xs text-muted-foreground">
-                        <span className="inline-flex items-center gap-1">
-                          <UserCheck className="w-3.5 h-3.5" />
-                          {fx(ownerPreview(item.ownerNames))}
-                        </span>
-                        <span>
-                          {fdShort(item.dueDate)} · {fx(formatDays(item.daysTilDue))}
-                        </span>
-                        {item.blockers.length > 1 && (
-                          <span>
-                            {item.blockers.length} {b("blockers", "معوقات")}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                    <div className="flex gap-1 sm:shrink-0">
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() => onOpenBrief(item.companyId)}
-                      >
-                        <T k="pages.brief" />
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() => onViewProfile(item.companyId)}
-                      >
-                        <ChevronRight className="w-3.5 h-3.5 me-1" />
-                        <T k="pages.profile" />
-                      </Button>
-                      <Button size="sm" onClick={() => onOpenBooks(item.companyId)}>
-                        <BookOpen className="w-3.5 h-3.5 me-1" />
-                        {b("Open", "فتح")}
-                      </Button>
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </CardContent>
-        </Card>
+            </CardContent>
+          </Card>
+        </Disclosure>
 
         <Card>
           <CardHeader className="pb-3">
@@ -1196,136 +1203,142 @@ export function BookkeeperCommandCenter({
         </CardContent>
       </Card>
 
-      <div className="grid grid-cols-1 xl:grid-cols-4 gap-3">
-        <Card>
-          <CardHeader className="pb-2">
-            <CardTitle className="text-sm flex items-center gap-2">
-              <AlertTriangle className="w-4 h-4 text-destructive" />
-              <T k="pages.priorityQueue" />
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-2">
-            {priorityClients.length === 0 && (
-              <p className="text-sm text-muted-foreground">
-                <T k="pages.noClientsYet" />
-              </p>
-            )}
-            {priorityClients.map((client) => (
-              <button
-                key={client.companyId}
-                type="button"
-                onClick={() => onOpenBooks(client.companyId)}
-                className="w-full rounded-md border px-3 py-2 text-start hover:bg-muted/50 transition-colors"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <p dir="auto" className="text-sm font-medium truncate text-start">
-                    {client.companyName}
-                  </p>
-                  <PriorityBadge priority={client.priority} />
-                </div>
-                <p className="text-xs text-muted-foreground mt-1 truncate">
-                  {fx(client.nextBestAction)}
+      <Disclosure
+        title={<T k="pages.priorityTaxCloseReview" />}
+        className="overflow-hidden"
+        contentClassName="border-t-0 p-0"
+      >
+        <div className="grid grid-cols-1 xl:grid-cols-4 gap-3">
+          <Card>
+            <CardHeader className="pb-2">
+              <CardTitle className="text-sm flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 text-destructive" />
+                <T k="pages.priorityQueue" />
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-2">
+              {priorityClients.length === 0 && (
+                <p className="text-sm text-muted-foreground">
+                  <T k="pages.noClientsYet" />
                 </p>
-              </button>
-            ))}
-          </CardContent>
-        </Card>
+              )}
+              {priorityClients.map((client) => (
+                <button
+                  key={client.companyId}
+                  type="button"
+                  onClick={() => onOpenBooks(client.companyId)}
+                  className="w-full rounded-md border px-3 py-2 text-start hover:bg-muted/50 transition-colors"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <p dir="auto" className="text-sm font-medium truncate text-start">
+                      {client.companyName}
+                    </p>
+                    <PriorityBadge priority={client.priority} />
+                  </div>
+                  <p className="text-xs text-muted-foreground mt-1 truncate">
+                    {fx(client.nextBestAction)}
+                  </p>
+                </button>
+              ))}
+            </CardContent>
+          </Card>
 
-        <Card>
-          <CardHeader className="pb-2">
-            <CardTitle className="text-sm flex items-center gap-2">
-              <Calculator className="w-4 h-4 text-info" />
-              <T k="pages.corporateTax" />
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-2">
-            {ctClients.length === 0 && (
-              <p className="text-sm text-muted-foreground">
-                <T k="pages.noCtDeadlinesRequiringAction" />
-              </p>
-            )}
-            {ctClients.map((client) => (
-              <div key={client.companyId} className="rounded-md border px-3 py-2">
-                <div className="flex items-center justify-between gap-2">
-                  <p dir="auto" className="text-sm font-medium truncate text-start">
-                    {client.companyName}
-                  </p>
-                  <span className="text-xs text-muted-foreground">
-                    {fx(formatDays(client.corporateTax.daysTilDue))}
-                  </span>
-                </div>
-                <p className="text-xs text-muted-foreground mt-1 truncate">
-                  {fx(blockerPreview(client.corporateTax.blockers))}
+          <Card>
+            <CardHeader className="pb-2">
+              <CardTitle className="text-sm flex items-center gap-2">
+                <Calculator className="w-4 h-4 text-info" />
+                <T k="pages.corporateTax" />
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-2">
+              {ctClients.length === 0 && (
+                <p className="text-sm text-muted-foreground">
+                  <T k="pages.noCtDeadlinesRequiringAction" />
                 </p>
-              </div>
-            ))}
-          </CardContent>
-        </Card>
+              )}
+              {ctClients.map((client) => (
+                <div key={client.companyId} className="rounded-md border px-3 py-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <p dir="auto" className="text-sm font-medium truncate text-start">
+                      {client.companyName}
+                    </p>
+                    <span className="text-xs text-muted-foreground">
+                      {fx(formatDays(client.corporateTax.daysTilDue))}
+                    </span>
+                  </div>
+                  <p className="text-xs text-muted-foreground mt-1 truncate">
+                    {fx(blockerPreview(client.corporateTax.blockers))}
+                  </p>
+                </div>
+              ))}
+            </CardContent>
+          </Card>
 
-        <Card>
-          <CardHeader className="pb-2">
-            <CardTitle className="text-sm flex items-center gap-2">
-              <TrendingUp className="w-4 h-4 text-warning" />
-              <T k="pages.bookkeepingClose" />
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-2">
-            {closeClients.length === 0 && (
-              <p className="text-sm text-muted-foreground">
-                <T k="pages.monthlyCloseIsOnTrack" />
-              </p>
-            )}
-            {closeClients.map((client) => (
-              <div key={client.companyId} className="rounded-md border px-3 py-2">
-                <div className="flex items-center justify-between gap-2">
-                  <p dir="auto" className="text-sm font-medium truncate text-start">
-                    {client.companyName}
-                  </p>
-                  <span className="text-xs font-medium">{client.bookkeeping.closeProgress}%</span>
-                </div>
-                <div className="mt-2 h-1.5 rounded-full bg-muted overflow-hidden">
-                  <div
-                    className="h-full bg-primary"
-                    style={{ width: `${client.bookkeeping.closeProgress}%` }}
-                  />
-                </div>
-                <p className="text-xs text-muted-foreground mt-1 truncate">
-                  {fx(blockerPreview(client.bookkeeping.blockers))}
+          <Card>
+            <CardHeader className="pb-2">
+              <CardTitle className="text-sm flex items-center gap-2">
+                <TrendingUp className="w-4 h-4 text-warning" />
+                <T k="pages.bookkeepingClose" />
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-2">
+              {closeClients.length === 0 && (
+                <p className="text-sm text-muted-foreground">
+                  <T k="pages.monthlyCloseIsOnTrack" />
                 </p>
-              </div>
-            ))}
-          </CardContent>
-        </Card>
+              )}
+              {closeClients.map((client) => (
+                <div key={client.companyId} className="rounded-md border px-3 py-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <p dir="auto" className="text-sm font-medium truncate text-start">
+                      {client.companyName}
+                    </p>
+                    <span className="text-xs font-medium">{client.bookkeeping.closeProgress}%</span>
+                  </div>
+                  <div className="mt-2 h-1.5 rounded-full bg-muted overflow-hidden">
+                    <div
+                      className="h-full bg-primary"
+                      style={{ width: `${client.bookkeeping.closeProgress}%` }}
+                    />
+                  </div>
+                  <p className="text-xs text-muted-foreground mt-1 truncate">
+                    {fx(blockerPreview(client.bookkeeping.blockers))}
+                  </p>
+                </div>
+              ))}
+            </CardContent>
+          </Card>
 
-        <Card>
-          <CardHeader className="pb-2">
-            <CardTitle className="text-sm flex items-center gap-2">
-              <CheckCircle2 className="w-4 h-4 text-success" />
-              <T k="pages.accountingReview" />
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-2">
-            {accountingClients.length === 0 && (
-              <p className="text-sm text-muted-foreground">
-                <T k="pages.trialBalancesAreClean" />
-              </p>
-            )}
-            {accountingClients.map((client) => (
-              <div key={client.companyId} className="rounded-md border px-3 py-2">
-                <div className="flex items-center justify-between gap-2">
-                  <p dir="auto" className="text-sm font-medium truncate text-start">
-                    {client.companyName}
-                  </p>
-                  <PriorityBadge priority={client.accounting.status} />
-                </div>
-                <p className="text-xs text-muted-foreground mt-1 truncate">
-                  {fx(blockerPreview(client.accounting.blockers))}
+          <Card>
+            <CardHeader className="pb-2">
+              <CardTitle className="text-sm flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 text-success" />
+                <T k="pages.accountingReview" />
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-2">
+              {accountingClients.length === 0 && (
+                <p className="text-sm text-muted-foreground">
+                  <T k="pages.trialBalancesAreClean" />
                 </p>
-              </div>
-            ))}
-          </CardContent>
-        </Card>
-      </div>
+              )}
+              {accountingClients.map((client) => (
+                <div key={client.companyId} className="rounded-md border px-3 py-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <p dir="auto" className="text-sm font-medium truncate text-start">
+                      {client.companyName}
+                    </p>
+                    <PriorityBadge priority={client.accounting.status} />
+                  </div>
+                  <p className="text-xs text-muted-foreground mt-1 truncate">
+                    {fx(blockerPreview(client.accounting.blockers))}
+                  </p>
+                </div>
+              ))}
+            </CardContent>
+          </Card>
+        </div>
+      </Disclosure>
     </section>
   );
 }

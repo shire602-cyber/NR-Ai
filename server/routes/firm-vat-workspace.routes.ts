@@ -11,7 +11,12 @@ import { db } from "../db";
 import { eq } from "drizzle-orm";
 import { vatWorkpapers } from "@shared/schema";
 import { denyClientAccess } from "./firm/shared";
-import { assertFirmLinkAllowsWrite, isFirmClient } from "../services/firm/scope";
+import {
+  assertFirmLinkAllowsWrite,
+  type FirmContext,
+  firmLinkAccessLevel,
+  isFirmClient,
+} from "../services/firm/scope";
 import { authMiddleware } from "../middleware/auth";
 import { firmContextOf, requireFirmAdmin } from "../middleware/rbac";
 import { canPrepareFirmWorkpaper, canReviewFirmWorkpaper } from "../../shared/access";
@@ -221,18 +226,90 @@ async function requireWorkpaperAccess(req: Request, res: Response, workpaperId: 
 
 export type WorkpaperSide = "prepare" | "review" | null;
 
+/** "transition": the handler decides the side per status transition (statusSide). */
+export type WorkpaperWriteSide = "prepare" | "review" | "transition";
+
 /**
- * S4 (W5-D follow-up): which side of the maker-checker a workpaper request
- * needs. Building the workpaper (create, rows, pull/import/scan, row status,
- * recalculate) is the maker side; generating the return is the checker side;
- * status changes are decided per transition (statusSide). Reads need neither.
+ * T-699: every write route of this router and the maker-checker side it needs, declared one by
+ * one. A write that is not listed here is refused (fail closed), never defaulted to the maker
+ * side. Building the workpaper (create, rows, pull/import/scan, row status, recalculate) is the
+ * maker side; generating the return is the checker side; status changes are decided per
+ * transition. Reads need neither.
  */
-export function workpaperRequestSide(method: string, path: string): WorkpaperSide {
+export const WORKPAPER_WRITE_ROUTES: ReadonlyArray<{
+  method: "post" | "patch" | "delete";
+  path: string;
+  side: WorkpaperWriteSide;
+}> = [
+  { method: "post", path: "/", side: "prepare" },
+  { method: "post", path: "/:id/rows", side: "prepare" },
+  { method: "patch", path: "/:id/rows/:rowId", side: "prepare" },
+  { method: "delete", path: "/:id/rows/:rowId", side: "prepare" },
+  { method: "post", path: "/:id/rows/:rowId/post", side: "prepare" },
+  { method: "post", path: "/:id/scan", side: "prepare" },
+  { method: "post", path: "/:id/pull-from-books", side: "prepare" },
+  { method: "post", path: "/:id/import-file", side: "prepare" },
+  { method: "post", path: "/:id/rows/bulk", side: "prepare" },
+  { method: "post", path: "/:id/rows/bulk-status", side: "prepare" },
+  { method: "post", path: "/:id/recalculate", side: "prepare" },
+  { method: "post", path: "/:id/generate-return", side: "review" },
+  { method: "patch", path: "/:id/status", side: "transition" },
+];
+
+// Express matching: case-insensitive, optional trailing slash, ":param" is one segment.
+const WORKPAPER_WRITE_PATTERNS = WORKPAPER_WRITE_ROUTES.map((r) => ({
+  ...r,
+  pattern: new RegExp(`^${r.path === "/" ? "" : r.path.replace(/:\w+/g, "[^/]+")}/?$`, "i"),
+}));
+
+/**
+ * The side a request needs: null for reads, "undeclared" for a write route that is not in
+ * WORKPAPER_WRITE_ROUTES (refused), else the declared side ("transition" is decided by the
+ * handler from the status change).
+ */
+export function workpaperRequestSide(
+  method: string,
+  path: string
+): WorkpaperWriteSide | null | "undeclared" {
   const m = method.toUpperCase();
   if (m === "GET" || m === "HEAD" || m === "OPTIONS") return null;
-  if (/^\/[^/]+\/status\/?$/i.test(path)) return null; // decided by the transition
-  if (/^\/[^/]+\/generate-return\/?$/i.test(path)) return "review";
-  return "prepare";
+  const hit = WORKPAPER_WRITE_PATTERNS.find(
+    (r) => r.method.toUpperCase() === m && r.pattern.test(path)
+  );
+  return hit ? hit.side : "undeclared";
+}
+
+/**
+ * T-703: a "view" client link is read-only. Every workpaper write needs the link-capped company
+ * role to hold documents.write, so a view link refuses 403 FIRM_LINK_READ_ONLY (reads stay open).
+ */
+async function assertLinkAllowsWorkpaperWrite(res: Response, companyId: string): Promise<void> {
+  await assertFirmLinkAllowsWrite(firmContextOf(res), [companyId], "documents.write");
+}
+
+/**
+ * T-760: the link recheck run inside a service transaction, with the link rows share-locked.
+ * A downgrade is refused by assertFirmLinkAllowsWrite; a revoked or expired link drops out of its
+ * query, so the client scope is checked too and the company becomes a 404 (as on the read routes).
+ */
+export async function recheckLinkInTx(
+  ctx: FirmContext,
+  companyId: string,
+  permission: Parameters<typeof assertFirmLinkAllowsWrite>[2],
+  tx: unknown
+): Promise<void> {
+  const conn = tx as Parameters<typeof assertFirmLinkAllowsWrite>[3];
+  await assertFirmLinkAllowsWrite(ctx, [companyId], permission, conn, "share");
+  if (!ctx.platformAdmin && !(await isFirmClient(ctx, companyId, conn, "share"))) {
+    throw new NotFoundError("VAT workpaper");
+  }
+}
+
+async function requireWorkpaperWriteAccess(req: Request, res: Response, workpaperId: string) {
+  const detail = await requireWorkpaperAccess(req, res, workpaperId);
+  if (!detail) return null;
+  await assertLinkAllowsWorkpaperWrite(res, detail.workpaper.companyId);
+  return detail;
 }
 
 /** Draft <-> prepared is the maker side; review, send-back, file and lock the checker side. */
@@ -266,7 +343,15 @@ export function registerFirmVatWorkspaceRoutes(app: Express): void {
   // Maker-checker by firm role (shared/access.ts canPrepare/canReviewFirmWorkpaper).
   router.use((req: Request, res: Response, next) => {
     const side = workpaperRequestSide(req.method, req.path);
-    if (side && !hasWorkpaperSide(res, side)) return;
+    if (side === "undeclared") {
+      // T-699: fail closed. A write route must be declared in WORKPAPER_WRITE_ROUTES.
+      res.status(403).json({
+        message: "This VAT workpaper action has no declared access side",
+        code: "FIRM_WORKPAPER_SIDE_UNDECLARED",
+      });
+      return;
+    }
+    if (side && side !== "transition" && !hasWorkpaperSide(res, side)) return;
     next();
   });
 
@@ -287,6 +372,7 @@ export function registerFirmVatWorkspaceRoutes(app: Express): void {
     asyncHandler(async (req: Request, res: Response) => {
       const parsed = createWorkpaperSchema.parse(req.body);
       if (!(await requireCompanyAccess(req, res, parsed.companyId))) return;
+      await assertLinkAllowsWorkpaperWrite(res, parsed.companyId);
 
       const workpaper = await createVatWorkpaper({
         ...parsed,
@@ -331,7 +417,9 @@ export function registerFirmVatWorkspaceRoutes(app: Express): void {
       if (!parsed.success) return res.status(400).json({ message: "Invalid VAT workpaper id" });
       const detail = await requireWorkpaperAccess(req, res, parsed.data.id);
       if (!detail) return;
-      res.json(await withEngineBox14(detail));
+      // T-760: the caller firm's link level, so the client can show a read-only workspace.
+      const accessLevel = await firmLinkAccessLevel(firmContextOf(res), detail.workpaper.companyId);
+      res.json({ ...(await withEngineBox14(detail)), accessLevel });
     })
   );
 
@@ -342,7 +430,7 @@ export function registerFirmVatWorkspaceRoutes(app: Express): void {
       const parsedParams = uuidParamSchema.safeParse(req.params);
       if (!parsedParams.success)
         return res.status(400).json({ message: "Invalid VAT workpaper id" });
-      const detail = await requireWorkpaperAccess(req, res, parsedParams.data.id);
+      const detail = await requireWorkpaperWriteAccess(req, res, parsedParams.data.id);
       if (!detail) return;
 
       const parsed = parsedBody<z.output<typeof vatWorkpaperRowBody>>(req);
@@ -367,7 +455,7 @@ export function registerFirmVatWorkspaceRoutes(app: Express): void {
       const parsedParams = rowParamSchema.safeParse(req.params);
       if (!parsedParams.success)
         return res.status(400).json({ message: "Invalid VAT workpaper row id" });
-      const detail = await requireWorkpaperAccess(req, res, parsedParams.data.id);
+      const detail = await requireWorkpaperWriteAccess(req, res, parsedParams.data.id);
       if (!detail) return;
 
       const parsed = parsedBody<z.output<typeof vatWorkpaperRowPatchBody>>(req);
@@ -396,19 +484,15 @@ export function registerFirmVatWorkspaceRoutes(app: Express): void {
       const parsedParams = rowParamSchema.safeParse(req.params);
       if (!parsedParams.success)
         return res.status(400).json({ message: "Invalid VAT workpaper row id" });
-      const detail = await requireWorkpaperAccess(req, res, parsedParams.data.id);
+      const detail = await requireWorkpaperWriteAccess(req, res, parsedParams.data.id);
       if (!detail) return;
-      // T-617: deleting a posted row reverses its journal, so it needs ledger.post on the link.
-      const target = detail.rows.find((r) => r.id === parsedParams.data.rowId);
-      if (target?.journalEntryId) {
-        await assertFirmLinkAllowsWrite(
-          firmContextOf(res),
-          [detail.workpaper.companyId],
-          "ledger.post"
-        );
-      }
-
-      const result = await deleteVatWorkpaperRow(parsedParams.data.id, parsedParams.data.rowId);
+      // T-617: deleting a posted row reverses its journal, so it needs ledger.post on the link; the service rechecks for every row.
+      // The service checks it on the row it loads, inside its transaction (T-703).
+      const result = await deleteVatWorkpaperRow(
+        parsedParams.data.id,
+        parsedParams.data.rowId,
+        (tx) => recheckLinkInTx(firmContextOf(res), detail.workpaper.companyId, "ledger.post", tx)
+      );
       await recordAudit({
         userId: req.user?.id,
         companyId: detail.workpaper.companyId,
@@ -429,7 +513,7 @@ export function registerFirmVatWorkspaceRoutes(app: Express): void {
       const parsedParams = rowParamSchema.safeParse(req.params);
       if (!parsedParams.success)
         return res.status(400).json({ message: "Invalid VAT workpaper row id" });
-      const detail = await requireWorkpaperAccess(req, res, parsedParams.data.id);
+      const detail = await requireWorkpaperWriteAccess(req, res, parsedParams.data.id);
       if (!detail) return;
       // T-617: posting to the client's ledger needs the client owner's link level to allow it.
       await assertFirmLinkAllowsWrite(
@@ -441,7 +525,9 @@ export function registerFirmVatWorkspaceRoutes(app: Express): void {
       const result = await postVatWorkpaperRowToLedger(
         parsedParams.data.id,
         parsedParams.data.rowId,
-        req.user!.id
+        req.user!.id,
+        // T-760: recheck inside the transaction, with the link row share-locked.
+        (tx) => recheckLinkInTx(firmContextOf(res), detail.workpaper.companyId, "ledger.post", tx)
       );
       await recordAudit({
         userId: req.user?.id,
@@ -496,7 +582,7 @@ export function registerFirmVatWorkspaceRoutes(app: Express): void {
       const parsedParams = uuidParamSchema.safeParse(req.params);
       if (!parsedParams.success)
         return res.status(400).json({ message: "Invalid VAT workpaper id" });
-      const detail = await requireWorkpaperAccess(req, res, parsedParams.data.id);
+      const detail = await requireWorkpaperWriteAccess(req, res, parsedParams.data.id);
       if (!detail) return;
 
       const parsed = parsedBody<z.infer<typeof scanSchema>>(req);
@@ -565,7 +651,7 @@ export function registerFirmVatWorkspaceRoutes(app: Express): void {
     asyncHandler(async (req: Request, res: Response) => {
       const parsed = uuidParamSchema.safeParse(req.params);
       if (!parsed.success) return res.status(400).json({ message: "Invalid VAT workpaper id" });
-      const detail = await requireWorkpaperAccess(req, res, parsed.data.id);
+      const detail = await requireWorkpaperWriteAccess(req, res, parsed.data.id);
       if (!detail) return;
 
       const result = await pullVatWorkpaperRowsFromBooks(parsed.data.id, req.user!.id);
@@ -592,7 +678,7 @@ export function registerFirmVatWorkspaceRoutes(app: Express): void {
       const parsedParams = uuidParamSchema.safeParse(req.params);
       if (!parsedParams.success)
         return res.status(400).json({ message: "Invalid VAT workpaper id" });
-      const detail = await requireWorkpaperAccess(req, res, parsedParams.data.id);
+      const detail = await requireWorkpaperWriteAccess(req, res, parsedParams.data.id);
       if (!detail) return;
 
       const parsed = importFileSchema.parse(req.body);
@@ -681,7 +767,7 @@ export function registerFirmVatWorkspaceRoutes(app: Express): void {
       const parsedParams = uuidParamSchema.safeParse(req.params);
       if (!parsedParams.success)
         return res.status(400).json({ message: "Invalid VAT workpaper id" });
-      const detail = await requireWorkpaperAccess(req, res, parsedParams.data.id);
+      const detail = await requireWorkpaperWriteAccess(req, res, parsedParams.data.id);
       if (!detail) return;
 
       const parsed = parsedBody<z.output<typeof vatWorkpaperBulkRowsBody>>(req);
@@ -710,7 +796,7 @@ export function registerFirmVatWorkspaceRoutes(app: Express): void {
     asyncHandler(async (req: Request, res: Response) => {
       const parsed = uuidParamSchema.safeParse(req.params);
       if (!parsed.success) return res.status(400).json({ message: "Invalid VAT workpaper id" });
-      const detail = await requireWorkpaperAccess(req, res, parsed.data.id);
+      const detail = await requireWorkpaperWriteAccess(req, res, parsed.data.id);
       if (!detail) return;
 
       const body = parsedBody<z.output<typeof vatWorkpaperBulkStatusBody>>(req);
@@ -767,7 +853,7 @@ export function registerFirmVatWorkspaceRoutes(app: Express): void {
     asyncHandler(async (req: Request, res: Response) => {
       const parsed = uuidParamSchema.safeParse(req.params);
       if (!parsed.success) return res.status(400).json({ message: "Invalid VAT workpaper id" });
-      const detail = await requireWorkpaperAccess(req, res, parsed.data.id);
+      const detail = await requireWorkpaperWriteAccess(req, res, parsed.data.id);
       if (!detail) return;
       const result = await recalculateVatWorkpaper(parsed.data.id);
       res.json(result);
@@ -779,7 +865,7 @@ export function registerFirmVatWorkspaceRoutes(app: Express): void {
     asyncHandler(async (req: Request, res: Response) => {
       const parsed = uuidParamSchema.safeParse(req.params);
       if (!parsed.success) return res.status(400).json({ message: "Invalid VAT workpaper id" });
-      const detail = await requireWorkpaperAccess(req, res, parsed.data.id);
+      const detail = await requireWorkpaperWriteAccess(req, res, parsed.data.id);
       if (!detail) return;
       // T-617: writes the client's vat_returns row, like the company route (tax.submit).
       await assertFirmLinkAllowsWrite(
@@ -788,7 +874,12 @@ export function registerFirmVatWorkspaceRoutes(app: Express): void {
         "tax.submit"
       );
 
-      const result = await generateVatReturnFromWorkpaper(parsed.data.id, req.user!.id);
+      const result = await generateVatReturnFromWorkpaper(
+        parsed.data.id,
+        req.user!.id,
+        // T-760: recheck inside the transaction, with the link row share-locked.
+        (tx) => recheckLinkInTx(firmContextOf(res), detail.workpaper.companyId, "tax.submit", tx)
+      );
       await recordAudit({
         userId: req.user?.id,
         companyId: detail.workpaper.companyId,
@@ -812,7 +903,7 @@ export function registerFirmVatWorkspaceRoutes(app: Express): void {
       const parsedParams = uuidParamSchema.safeParse(req.params);
       if (!parsedParams.success)
         return res.status(400).json({ message: "Invalid VAT workpaper id" });
-      const detail = await requireWorkpaperAccess(req, res, parsedParams.data.id);
+      const detail = await requireWorkpaperWriteAccess(req, res, parsedParams.data.id);
       if (!detail) return;
 
       const parsed = parsedBody<z.output<typeof vatWorkpaperStatusBody>>(req);

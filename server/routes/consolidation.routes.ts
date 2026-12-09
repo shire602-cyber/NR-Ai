@@ -13,7 +13,7 @@
  *   DELETE /api/company-groups/:groupId/intercompany-maps/:mapId
  *   POST   /api/company-groups/:groupId/eliminations             manual elimination journal
  *   POST   /api/company-groups/:groupId/eliminations/:journalId/void
- *   GET    /api/company-groups/:groupId/consolidated-statements?from=&to=   (fixed contract)
+ *   GET    /api/company-groups/:groupId/consolidated-statements?from=&to=|asOf=   (fixed contract)
  *   GET    /api/company-groups/:groupId/consolidated-statements/export?from=&to=&format=xlsx|csv
  *   POST   /api/company-groups/:groupId/consolidation-runs       record an audited run
  *   GET    /api/company-groups/:groupId/consolidation-runs
@@ -123,14 +123,20 @@ const userIdOf = (req: Request): string => {
 };
 
 /**
- * from/to query (to defaults to today, from to the start of the parent's fiscal year containing
- * to, the same start the engine uses for current-year earnings).
+ * from/to/asOf query (asOf, when sent, is the `to` date; to defaults to today, from to the start
+ * of the parent's fiscal year containing to, the same start the engine uses for current-year
+ * earnings).
  */
 async function readPeriod(
   req: Request,
   parentCompanyId: string
 ): Promise<{ from: string; to: string }> {
-  const to = parseReportDate(req.query.to ?? req.query.endDate, "to") ?? uaeToday();
+  // `asOf` is the balance sheet date (the consolidated balance sheet is always a snapshot as of
+  // `to`); it takes precedence over to/endDate, read like the company balance-sheet route.
+  const to =
+    parseReportDate(req.query.asOf, "asOf") ??
+    parseReportDate(req.query.to ?? req.query.endDate, "to") ??
+    uaeToday();
   let from = parseReportDate(req.query.from ?? req.query.startDate, "from");
   if (!from) {
     const parent = await loadCompany(parentCompanyId);

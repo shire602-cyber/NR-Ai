@@ -13,6 +13,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
+import { StatCard } from "@/components/ui/stat-card";
 import {
   Select,
   SelectContent,
@@ -55,7 +56,6 @@ import {
   Eye,
   Filter,
   Building2,
-  FileUp,
 } from "lucide-react";
 
 interface Company {
@@ -406,64 +406,33 @@ export default function AdminDocuments() {
 
       {selectedCompanyId && (
         <>
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-            <Card>
-              <CardHeader className="flex flex-row items-center justify-between gap-2 space-y-0 pb-2">
-                <CardTitle className="text-sm font-medium">
-                  <T k="pages.totalDocuments" />
-                </CardTitle>
-                <FolderOpen className="w-4 h-4 text-muted-foreground" />
-              </CardHeader>
-              <CardContent>
-                <div className="text-2xl font-bold">{documents?.length || 0}</div>
-              </CardContent>
-            </Card>
-
-            <Card>
-              <CardHeader className="flex flex-row items-center justify-between gap-2 space-y-0 pb-2">
-                <CardTitle className="text-sm font-medium">
-                  <T k="pages.invoices" />
-                </CardTitle>
-                <FileText className="w-4 h-4 text-info" />
-              </CardHeader>
-              <CardContent>
-                <div className="text-2xl font-bold text-info">
-                  {documents?.filter((d) => d.category === "invoice").length || 0}
-                </div>
-              </CardContent>
-            </Card>
-
-            <Card>
-              <CardHeader className="flex flex-row items-center justify-between gap-2 space-y-0 pb-2">
-                <CardTitle className="text-sm font-medium">
-                  {t["adminConsole.billsExpenses"]}
-                </CardTitle>
-                <FileUp className="w-4 h-4 text-warning" />
-              </CardHeader>
-              <CardContent>
-                <div className="text-2xl font-bold text-warning">
-                  {documents?.filter((d) => d.category === "bill").length || 0}
-                </div>
-              </CardContent>
-            </Card>
-
-            <Card>
-              <CardHeader className="flex flex-row items-center justify-between gap-2 space-y-0 pb-2">
-                <CardTitle className="text-sm font-medium">
-                  <T k="pages.expiringSoon" />
-                </CardTitle>
-                <Clock className="w-4 h-4 text-warning" />
-              </CardHeader>
-              <CardContent>
-                <div className="text-2xl font-bold text-warning">
-                  {documents?.filter((doc) => {
-                    if (!doc.expiryDate || doc.isArchived) return false;
-                    const days = daysUntilUae(parseCalendarDate(doc.expiryDate));
-                    return days >= 0 && days <= 30;
-                  }).length || 0}
-                </div>
-              </CardContent>
-            </Card>
+          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            <StatCard
+              label={<T k="pages.totalDocuments" />}
+              value={documents?.length || 0}
+              testId="stat-total-documents"
+            />
+            <StatCard
+              label={<T k="pages.invoices" />}
+              value={documents?.filter((d) => d.category === "invoice").length || 0}
+              testId="stat-invoice-documents"
+            />
+            <StatCard
+              label={t["adminConsole.billsExpenses"]}
+              value={documents?.filter((d) => d.category === "bill").length || 0}
+              testId="stat-bill-documents"
+            />
+            <StatCard
+              label={<T k="pages.expiringSoon" />}
+              value={
+                documents?.filter((doc) => {
+                  if (!doc.expiryDate || doc.isArchived) return false;
+                  const days = daysUntilUae(parseCalendarDate(doc.expiryDate));
+                  return days >= 0 && days <= 30;
+                }).length || 0
+              }
+              testId="stat-expiring-documents"
+            />
           </div>
 
           <Card>

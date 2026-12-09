@@ -394,10 +394,6 @@ export function registerBackupRoutes(app: Express) {
       res.json({
         backup: { id: backup.id, name: backup.name, createdAt: backup.createdAt },
         ...result,
-        warning:
-          mode === "replace"
-            ? "Replace rolls the accounting tables represented in the backup back to their saved state. A pre-restore backup is taken automatically."
-            : "Merge only adds records that are missing. Edited records keep their current values and nothing is deleted.",
       });
     })
   );

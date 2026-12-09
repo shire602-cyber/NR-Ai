@@ -252,6 +252,25 @@ export interface ComputeVatInput {
   includeGroup?: boolean;
 }
 
+const VAT_PERIOD_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * T-789: `from`/`to` are calendar dates (YYYY-MM-DD). The type says so, but tests are excluded
+ * from tsc, so a Date or ISO timestamp could reach the SQL date comparisons and shift the period.
+ */
+export function assertVatPeriodDates(input: { from: unknown; to: unknown }): void {
+  for (const value of [input.from, input.to]) {
+    if (typeof value !== "string" || !VAT_PERIOD_DATE_RE.test(value)) {
+      throw new DomainError("VAT_PERIOD_DATE_INVALID", 400);
+    }
+    // Real calendar date: 2026-02-30 and 2026-13-01 round-trip to a different day (or NaN).
+    const d = new Date(`${value}T00:00:00.000Z`);
+    if (Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== value) {
+      throw new DomainError("VAT_PERIOD_DATE_INVALID", 400);
+    }
+  }
+}
+
 // ─── Company config ──────────────────────────────────────────────────────
 
 export async function loadVatCompany(companyId: string, tx?: LedgerTx): Promise<VatCompanyConfig> {
@@ -304,7 +323,7 @@ function addDays(iso: string, n: number): string {
   return d.toISOString().slice(0, 10);
 }
 
-const fils = (v: unknown): number =>
+export const fils = (v: unknown): number =>
   v === null || v === undefined || v === "" ? 0 : toFils(String(v), { rounding: "halfUp" });
 
 const isoOf = (v: unknown): string =>
@@ -314,7 +333,7 @@ const isoOf = (v: unknown): string =>
  * The document's rate into the company's functional (base) currency: "1" for a document in the
  * base currency (S1: not hard-coded AED, so a USD company's AED invoice uses its stored rate).
  */
-function rateText(currency: unknown, rate: unknown, base = "AED"): string | null {
+export function rateText(currency: unknown, rate: unknown, base = "AED"): string | null {
   const cur = String(currency || base).toUpperCase();
   if (cur === base) return "1";
   const n = Number(rate);
@@ -342,6 +361,7 @@ export async function computeVat201(
   tx?: LedgerTx,
   filingVatGroup?: VatGroupInfo | null
 ): Promise<VatComputation> {
+  assertVatPeriodDates(input);
   const company = await loadVatCompany(input.companyId, tx);
   if (input.includeGroup !== false) {
     const configured =
@@ -383,6 +403,16 @@ export async function computeVat201(
   if (!input.allowIncomplete && blockingIssues(single.issues).length > 0)
     throwBlocking(blockingIssues(single.issues));
   return single;
+}
+
+/**
+ * T-728: scale a functional-currency treatment amount (fils) to the AED document by
+ * value * cur / book. The multiply comes first so there is a single rounding, which is exact
+ * while value * cur stays below 2^53, as in the bill path. A zero booked amount scales to 0
+ * (the caller falls back to the document figure where it needs one).
+ */
+export function scaleTreatmentFils(value: number, cur: number, book: number): number {
+  return book === 0 ? 0 : Math.round((value * cur) / book);
 }
 
 /** Issues that make a return incomplete (warnings are listed but never block). */
@@ -1429,7 +1459,7 @@ async function collectReceipts(
     [companyId, from, to]
   );
   for (const r of rows) {
-    if (r.supplier_trn && eliminateTrns.has(String(r.supplier_trn).trim())) continue;
+    if (isEliminatedTrn(r.supplier_trn, eliminateTrns)) continue;
     const bookRate = rateText(r.currency, r.exchange_rate, baseCurrency) ?? "1";
     const split: Array<{ amount: unknown; vatAmount?: unknown }> =
       Array.isArray(r.lines) && r.lines.length > 0
@@ -1459,12 +1489,12 @@ async function collectReceipts(
           netBase = fils(r.t_net) || netBase;
         } else {
           // The treatment row is stored in the functional currency: scale it to the AED
-          // document by the same ratio (document amount / booked amount) for T-634.
-          const rv = book.vat === 0 ? 0 : cur.vat / book.vat;
-          const rn = book.net === 0 ? 0 : cur.net / book.net;
-          vatBase = Math.round(fils(r.t_vat) * rv);
-          recoverable = Math.min(vatBase, Math.round(fils(r.t_rec) * rv));
-          netBase = Math.round(fils(r.t_net) * rn) || netBase;
+          // document by the same ratio (document amount / booked amount) for T-634. The multiply
+          // comes first so there is a single rounding, exact while value * cur stays below 2^53
+          // (T-728, like the bill path).
+          vatBase = scaleTreatmentFils(fils(r.t_vat), cur.vat, book.vat);
+          recoverable = Math.min(vatBase, scaleTreatmentFils(fils(r.t_rec), cur.vat, book.vat));
+          netBase = scaleTreatmentFils(fils(r.t_net), cur.net, book.net) || netBase;
         }
         supplyType = r.t_supply || supplyType;
       }
@@ -2327,6 +2357,63 @@ interface LedgerVat {
 
 // ─── VAT groups ──────────────────────────────────────────────────────────
 
+/** The TRNs whose documents a VAT group eliminates: the group TRN and every member's own TRN. */
+export function groupEliminationTrns(
+  group: Pick<VatGroupInfo, "groupTrn">,
+  memberRows: Array<{ trn_vat_number: string | null }>
+): Set<string> {
+  const trns = new Set<string>([group.groupTrn]);
+  for (const r of memberRows) if (r.trn_vat_number) trns.add(String(r.trn_vat_number).trim());
+  return trns;
+}
+
+/** The engine's elimination rule for a document counterparty TRN (receipts, bills, notes). */
+export function isEliminatedTrn(trn: unknown, eliminateTrns: ReadonlySet<string>): boolean {
+  return !!trn && eliminateTrns.has(String(trn).trim());
+}
+
+/**
+ * The VAT 201 scope of a company for read-only audits, as the engine decides it: the TRNs eliminated
+ * when the company is in a configured VAT group (as representative, or as a member of a group whose
+ * representative has member authority), and, for a company outside a group, the registration date
+ * before which documents are not reported (T-555). Today's group, not a filed return's frozen one.
+ */
+export async function loadVatAuditScope(
+  companyId: string,
+  tx?: LedgerTx
+): Promise<{ eliminateTrns: Set<string>; registrationDate: string | null }> {
+  const q = ledgerQueryable(tx);
+  let group = await loadVatGroupForRepresentative(companyId, tx);
+  if (!group) {
+    const {
+      rows: [t],
+    } = await q.query("SELECT to_regclass('public.vat_group_members') AS t");
+    if (t?.t) {
+      const {
+        rows: [m],
+      } = await q.query(
+        `SELECT g.representative_company_id AS rep
+           FROM vat_group_members m JOIN vat_groups g ON g.id = m.group_id
+          WHERE m.company_id = $1 LIMIT 1`,
+        [companyId]
+      );
+      if (m?.rep) group = await loadVatGroupForRepresentative(String(m.rep), tx);
+    }
+  }
+  if (group?.memberAuthority) {
+    const { rows } = await q.query(
+      `SELECT id, trn_vat_number FROM companies WHERE id = ANY($1::uuid[])`,
+      [group.memberIds]
+    );
+    return {
+      eliminateTrns: groupEliminationTrns(group, rows as Array<{ trn_vat_number: string | null }>),
+      registrationDate: null,
+    };
+  }
+  const company = await loadVatCompany(companyId, tx);
+  return { eliminateTrns: new Set(), registrationDate: company.registrationDate };
+}
+
 /** The group path ignores member registration dates: group membership governs the scope (T-555). */
 async function computeGroup(
   input: ComputeVatInput,
@@ -2338,9 +2425,7 @@ async function computeGroup(
     `SELECT id, trn_vat_number FROM companies WHERE id = ANY($1::uuid[])`,
     [group.memberIds]
   );
-  const trns = new Set<string>([group.groupTrn]);
-  for (const r of rows as Array<{ trn_vat_number: string | null }>)
-    if (r.trn_vat_number) trns.add(String(r.trn_vat_number).trim());
+  const trns = groupEliminationTrns(group, rows as Array<{ trn_vat_number: string | null }>);
   const parts: VatComputation[] = [];
   for (const memberId of group.memberIds) {
     const memberCompany = memberId === company.id ? company : await loadVatCompany(memberId, tx);

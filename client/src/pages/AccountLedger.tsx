@@ -59,15 +59,20 @@ import {
   FileSpreadsheet,
   RotateCcw,
   BookOpen,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Download,
   RefreshCw,
-  MoreHorizontal,
   WifiOff,
 } from "lucide-react";
 import { accountDisplayName } from "@/lib/account-name";
-import { parseCalendarDate } from "@/lib/format-date";
-import { buildAccountLedgerCsv, LEDGER_TRUNCATED_NOTE_EN } from "./account-ledger/csv";
+import { buildAccountLedgerCsv } from "./account-ledger/csv";
+import {
+  fetchArabicFontBase64,
+  ledgerPdfNeedsArabic,
+  renderAccountLedgerPdf,
+} from "./account-ledger/pdf";
 import { buildLedgerParams } from "./account-ledger/request";
 
 interface LedgerEntry {
@@ -178,9 +183,8 @@ export default function AccountLedger() {
     },
     onSuccess: () => {
       toast({
-        title: locale === "ar" ? "تم عكس القيد بنجاح" : "Entry reversed successfully",
-        description:
-          locale === "ar" ? "تم إنشاء قيد عكسي جديد" : "A new reversing entry has been created",
+        title: t["journal.ledgerReversalSuccessTitle"],
+        description: t["journal.ledgerReversalSuccessBody"],
       });
       setReversalDialogOpen(false);
       setSelectedEntry(null);
@@ -192,7 +196,7 @@ export default function AccountLedger() {
     },
     onError: (error: any) => {
       toast({
-        title: locale === "ar" ? "فشل عكس القيد" : "Reversal failed",
+        title: t["journal.ledgerReversalFailed"],
         description: error?.message || translateNow("toasts.anErrorOccurred"),
         variant: "destructive",
       });
@@ -283,7 +287,7 @@ export default function AccountLedger() {
 
   const exportFailed = (error: unknown) =>
     toast({
-      title: locale === "ar" ? "فشل التصدير" : "Export failed",
+      title: t["statements.exportFailed"],
       description: error instanceof Error ? error.message : undefined,
       variant: "destructive",
     });
@@ -310,8 +314,8 @@ export default function AccountLedger() {
     link.click();
 
     toast({
-      title: locale === "ar" ? "تم التصدير" : "Export complete",
-      description: locale === "ar" ? "تم تحميل ملف CSV" : "CSV file downloaded",
+      title: t["journal.ledgerExportComplete"],
+      description: t["journal.ledgerCsvDownloaded"],
     });
   };
 
@@ -322,86 +326,36 @@ export default function AccountLedger() {
     try {
       const full = await fetchExportLedger();
       const doc = new jsPDF();
-      const pageWidth = doc.internal.pageSize.getWidth();
-
-      doc.setFontSize(18);
-      doc.text(`Account Ledger: ${ledger.account.nameEn}`, 14, 22);
-
-      doc.setFontSize(10);
-      doc.text(`Generated: ${format(new Date(), "MMM dd, yyyy HH:mm")}`, 14, 30);
-      doc.text(`Opening Balance: AED ${ledger.openingBalance.toFixed(2)}`, 14, 36);
-
-      const dateRangeStr =
-        dateRange.from && dateRange.to
-          ? `Period: ${format(dateRange.from, "MMM dd, yyyy")} - ${format(dateRange.to, "MMM dd, yyyy")}`
-          : "Period: All time";
-      doc.text(dateRangeStr, 14, 42);
-
-      let yPos = 52;
-      const colWidths = [25, 25, 65, 25, 25, 25];
-      const headers = ["Date", "Entry #", "Description", "Debit", "Credit", "Balance"];
-
-      doc.setFillColor(240, 240, 240);
-      doc.rect(14, yPos - 4, pageWidth - 28, 8, "F");
-      doc.setFontSize(9);
-      doc.setFont("helvetica", "bold");
-
-      let xPos = 14;
-      headers.forEach((header, i) => {
-        doc.text(header, xPos, yPos);
-        xPos += colWidths[i];
+      const input = {
+        ...ledger,
+        entries: full.entries,
+        allEntries: full.allEntries,
+        truncated: full.truncated,
+      };
+      // Helvetica has no Arabic glyphs: embed Noto Sans Arabic only when some text needs it.
+      const fontBase64 = ledgerPdfNeedsArabic(input, entryText)
+        ? await fetchArabicFontBase64()
+        : null;
+      renderAccountLedgerPdf(doc, input, entryText, {
+        generatedAt: new Date(),
+        fontBase64,
+        periodLabel:
+          dateRange.from && dateRange.to
+            ? `Period: ${format(dateRange.from, "MMM dd, yyyy")} - ${format(dateRange.to, "MMM dd, yyyy")}`
+            : "Period: All time",
       });
-
-      yPos += 8;
-      doc.setFont("helvetica", "normal");
-      doc.setFontSize(8);
-
-      const exportEntries = full.allEntries || full.entries;
-      exportEntries.forEach((entry) => {
-        if (yPos > 280) {
-          doc.addPage();
-          yPos = 20;
-        }
-
-        xPos = 14;
-        const rowData = [
-          format(parseCalendarDate(entry.date), "MMM dd"),
-          entry.entryNumber.slice(-8),
-          (entry.description || entry.memo || "").slice(0, 40),
-          entry.debit > 0 ? entry.debit.toFixed(2) : "-",
-          entry.credit > 0 ? entry.credit.toFixed(2) : "-",
-          entry.runningBalance.toFixed(2),
-        ];
-
-        rowData.forEach((cell, i) => {
-          doc.text(cell, xPos, yPos);
-          xPos += colWidths[i];
-        });
-
-        yPos += 6;
-      });
-
-      yPos += 8;
-      doc.setFont("helvetica", "bold");
-      doc.text(`Total Debit: AED ${ledger.totalDebit.toFixed(2)}`, 14, yPos);
-      doc.text(`Total Credit: AED ${ledger.totalCredit.toFixed(2)}`, 90, yPos);
-      doc.text(`Closing Balance: AED ${ledger.closingBalance.toFixed(2)}`, 14, yPos + 6);
-      if (full.truncated) {
-        doc.setFont("helvetica", "normal");
-        doc.text(LEDGER_TRUNCATED_NOTE_EN, 14, yPos + 12);
-      }
 
       doc.save(
         `ledger_${ledger.account.nameEn.replace(/\s+/g, "_")}_${format(new Date(), "yyyyMMdd")}.pdf`
       );
 
       toast({
-        title: locale === "ar" ? "تم التصدير" : "Export complete",
-        description: locale === "ar" ? "تم تحميل ملف PDF" : "PDF file downloaded",
+        title: t["journal.ledgerExportComplete"],
+        description: t["journal.ledgerPdfDownloaded"],
       });
     } catch (_error) {
       toast({
-        title: locale === "ar" ? "فشل التصدير" : "Export failed",
+        title: t["statements.exportFailed"],
         description: translateNow("toasts.couldNotGeneratePdf"),
         variant: "destructive",
       });
@@ -440,9 +394,7 @@ export default function AccountLedger() {
 
   const accountName = ledger
     ? accountDisplayName(ledger.account, locale)
-    : locale === "ar"
-      ? "دفتر الأستاذ"
-      : "Account Ledger";
+    : t["journal.accountLedgerTitle"];
   const typeLabel = ledger?.account.type
     ? ((
         {
@@ -460,7 +412,7 @@ export default function AccountLedger() {
       <PageHeader
         backHref="/chart-of-accounts"
         backLabel={t.chartOfAccounts}
-        eyebrow="Accounting"
+        eyebrow={t["journal.pageEyebrow"]}
         title={
           isLoading ? (
             <Skeleton className="h-8 w-48" />
@@ -480,56 +432,50 @@ export default function AccountLedger() {
               {ledger?.account.code ? " · " : null}
               {typeLabel}
               {" · "}
-              {locale === "ar" ? "دفتر الأستاذ" : t["accountLedger.generalLedger"]}
+              {t["accountLedger.generalLedger"]}
             </>
           )
         }
         actions={
-          <>
-            <Button
-              variant="outline"
-              onClick={() => void handleExportExcel()}
-              disabled={!ledger || isExporting || !selectedCompanyId}
-              data-testid="button-export-xlsx"
-            >
-              <FileSpreadsheet aria-hidden />
-              <T k="statements.exportExcel" />
-            </Button>
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  variant="outline"
-                  size="icon"
-                  aria-label={t["components.rowMoreActions"]}
-                  title={t["components.rowMoreActions"]}
-                >
-                  <MoreHorizontal aria-hidden />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                <DropdownMenuItem
-                  onSelect={() => void handleExportCSV()}
-                  disabled={!ledger || isExporting}
-                  data-testid="button-export-csv"
-                >
-                  <FileSpreadsheet aria-hidden />
-                  {t["screens.exportCsv"]}
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  onSelect={() => void handleExportPDF()}
-                  disabled={!ledger || isExporting}
-                  data-testid="button-export-pdf"
-                >
-                  <FileText aria-hidden />
-                  {t["screens.exportPdf"]}
-                </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => refetch()} data-testid="button-refresh">
-                  <RefreshCw aria-hidden />
-                  {t["screens.refresh"]}
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                variant="outline"
+                disabled={!ledger || isExporting}
+                data-testid="button-export-ledger"
+              >
+                <Download aria-hidden />
+                {t.export}
+                <ChevronDown aria-hidden />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem
+                onSelect={() => void handleExportExcel()}
+                disabled={!ledger || isExporting || !selectedCompanyId}
+                data-testid="button-export-xlsx"
+              >
+                <FileSpreadsheet aria-hidden />
+                {t["statements.exportExcel"]}
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onSelect={() => void handleExportPDF()}
+                disabled={!ledger || isExporting}
+                data-testid="button-export-pdf"
+              >
+                <FileText aria-hidden />
+                {t["screens.exportPdf"]}
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onSelect={() => void handleExportCSV()}
+                disabled={!ledger || isExporting}
+                data-testid="button-export-csv"
+              >
+                <FileSpreadsheet aria-hidden />
+                {t["screens.exportCsv"]}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         }
       />
 
@@ -568,7 +514,7 @@ export default function AccountLedger() {
       {(isLoading || ledger) && (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <StatCard
-            label={locale === "ar" ? "الرصيد الافتتاحي" : t["accountLedger.openingBalance"]}
+            label={t["accountLedger.openingBalance"]}
             loading={isLoading}
             value={
               ledger &&
@@ -581,19 +527,19 @@ export default function AccountLedger() {
             testId="text-opening-balance"
           />
           <StatCard
-            label={locale === "ar" ? "إجمالي المدين" : t["accountLedger.totalDebit"]}
+            label={t["accountLedger.totalDebit"]}
             loading={isLoading}
             value={ledger && <Money amount={ledger.totalDebit} />}
             testId="text-total-debit"
           />
           <StatCard
-            label={locale === "ar" ? "إجمالي الدائن" : t["accountLedger.totalCredit"]}
+            label={t["accountLedger.totalCredit"]}
             loading={isLoading}
             value={ledger && <Money amount={ledger.totalCredit} />}
             testId="text-total-credit"
           />
           <StatCard
-            label={locale === "ar" ? "الرصيد الختامي" : t["accountLedger.closingBalance"]}
+            label={t["accountLedger.closingBalance"]}
             loading={isLoading}
             value={
               ledger &&
@@ -620,8 +566,8 @@ export default function AccountLedger() {
           />
           <Input
             ref={searchInput}
-            placeholder={locale === "ar" ? "بحث..." : "Search entries..."}
-            aria-label={locale === "ar" ? "بحث..." : "Search entries..."}
+            placeholder={t["journal.ledgerSearchPlaceholder"]}
+            aria-label={t["journal.ledgerSearchPlaceholder"]}
             value={searchQuery}
             onChange={(e) => {
               setSearchQuery(e.target.value);
@@ -686,7 +632,7 @@ export default function AccountLedger() {
               }
             : {
                 icon: BookOpen,
-                title: locale === "ar" ? "لا توجد قيود" : "No entries found",
+                title: t["journal.ledgerEmptyTitle"],
                 description: t["accountLedger.emptyBody"],
               }
         }
@@ -747,14 +693,12 @@ export default function AccountLedger() {
           <Table className="row-cards">
             <TableHeader>
               <TableRow>
-                <TableHead>{locale === "ar" ? "التاريخ" : "Date"}</TableHead>
-                <TableHead>{locale === "ar" ? "رقم القيد" : "Entry #"}</TableHead>
-                <TableHead className="w-full">
-                  {locale === "ar" ? "الوصف" : "Description"}
-                </TableHead>
-                <TableHead data-numeric="">{locale === "ar" ? "مدين" : "Debit"}</TableHead>
-                <TableHead data-numeric="">{locale === "ar" ? "دائن" : "Credit"}</TableHead>
-                <TableHead data-numeric="">{locale === "ar" ? "الرصيد" : "Balance"}</TableHead>
+                <TableHead>{t.date}</TableHead>
+                <TableHead>{t["journal.ledgerColEntryNumber"]}</TableHead>
+                <TableHead className="w-full">{t.description}</TableHead>
+                <TableHead data-numeric="">{t["screens.debit"]}</TableHead>
+                <TableHead data-numeric="">{t["screens.credit"]}</TableHead>
+                <TableHead data-numeric="">{t["screens.balance"]}</TableHead>
                 <TableHead>
                   <span className="sr-only">{t.actions}</span>
                 </TableHead>
@@ -811,7 +755,7 @@ export default function AccountLedger() {
                   <TableCell data-cell="actions" className="w-px">
                     <RowActions collapseOnMobile>
                       <RowActionButton
-                        label={locale === "ar" ? "عكس القيد" : t["journal.confirmReverse"]}
+                        label={t["journal.confirmReverse"]}
                         icon={RotateCcw}
                         className="md:opacity-0 md:transition-opacity md:group-hover:opacity-100 md:focus-visible:opacity-100"
                         onClick={() => handleReverseEntry(entry)}
@@ -829,14 +773,8 @@ export default function AccountLedger() {
       <Dialog open={reversalDialogOpen} onOpenChange={setReversalDialogOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>
-              {locale === "ar" ? "عكس القيد المحاسبي" : t["accountLedger.reverseJournalEntry"]}
-            </DialogTitle>
-            <DialogDescription>
-              {locale === "ar"
-                ? "سيتم إنشاء قيد عكسي جديد لإلغاء تأثير هذا القيد. هذا الإجراء لا يمكن التراجع عنه."
-                : "This will create a new reversing entry to cancel the effect of this entry. This action cannot be undone."}
-            </DialogDescription>
+            <DialogTitle>{t["accountLedger.reverseJournalEntry"]}</DialogTitle>
+            <DialogDescription>{t["journal.ledgerReversalDescription"]}</DialogDescription>
           </DialogHeader>
 
           {selectedEntry && (
@@ -844,33 +782,25 @@ export default function AccountLedger() {
               <div className="p-4 bg-muted rounded-lg space-y-2">
                 <div className="flex justify-between">
                   <span className="text-sm text-muted-foreground">
-                    {locale === "ar" ? "رقم القيد" : t["accountLedger.entryNumber"]}
+                    {t["accountLedger.entryNumber"]}
                   </span>
                   <span>{selectedEntry.entryNumber}</span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-sm text-muted-foreground">
-                    {locale === "ar" ? "التاريخ" : "Date"}
-                  </span>
+                  <span className="text-sm text-muted-foreground">{t.date}</span>
                   <span>{formatDate(selectedEntry.date, locale)}</span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-sm text-muted-foreground">
-                    {locale === "ar" ? "المبلغ" : "Amount"}
-                  </span>
+                  <span className="text-sm text-muted-foreground">{t.amount}</span>
                   <span>{formatCurrency(selectedEntry.debit || selectedEntry.credit)}</span>
                 </div>
               </div>
 
               <div className="space-y-2">
-                <Label htmlFor="reversal-reason">
-                  {locale === "ar" ? "سبب العكس (اختياري)" : "Reversal reason (optional)"}
-                </Label>
+                <Label htmlFor="reversal-reason">{t["journal.ledgerReversalReasonLabel"]}</Label>
                 <Textarea
                   id="reversal-reason"
-                  placeholder={
-                    locale === "ar" ? "أدخل سبب العكس..." : "Enter reason for reversal..."
-                  }
+                  placeholder={t["journal.ledgerReversalReasonPlaceholder"]}
                   value={reversalReason}
                   onChange={(e) => setReversalReason(e.target.value)}
                   rows={3}
@@ -886,7 +816,7 @@ export default function AccountLedger() {
               onClick={() => setReversalDialogOpen(false)}
               data-testid="button-cancel-reversal"
             >
-              {locale === "ar" ? "إلغاء" : "Cancel"}
+              {t.cancel}
             </Button>
             <Button
               variant="destructive"
@@ -897,12 +827,12 @@ export default function AccountLedger() {
               {reversalMutation.isPending ? (
                 <>
                   <RefreshCw className="h-4 w-4 animate-spin" />
-                  {locale === "ar" ? "جاري العكس..." : "Reversing..."}
+                  {t["journal.ledgerReversing"]}
                 </>
               ) : (
                 <>
                   <RotateCcw className="h-4 w-4" />
-                  {locale === "ar" ? "تأكيد العكس" : t["accountLedger.confirmReversal"]}
+                  {t["accountLedger.confirmReversal"]}
                 </>
               )}
             </Button>
