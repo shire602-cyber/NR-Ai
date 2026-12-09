@@ -26,7 +26,8 @@ import {
 import type { SalesLineInput } from "../../shared/validators/invoices";
 import { prepareSalesLines } from "../services/invoice-lifecycle";
 import { fromFils } from "../../shared/money";
-import type { RecurringInvoice } from "../../shared/schema";
+import { customerContacts, type CustomerContact, type RecurringInvoice } from "../../shared/schema";
+import { scopedGet } from "../tenancy";
 
 const log = createLogger("recurring-invoices");
 
@@ -76,19 +77,22 @@ async function templateForUser(userId: string, id: string): Promise<RecurringInv
   return item;
 }
 
+/** T-990: a stored contactId must belong to the company (another tenant's or a missing one is a 404). */
+async function ownedContact(companyId: string, contactId: string): Promise<CustomerContact> {
+  const contact = await scopedGet(customerContacts, companyId, contactId);
+  if (!contact) throw new DomainError("CONTACT_NOT_FOUND", 404, { contactId });
+  return contact;
+}
+
 async function customerNameFor(
   companyId: string,
   contactId: string | null | undefined,
   name: string | undefined
 ): Promise<string> {
+  // Ownership is checked even when a name is supplied, so the template never keeps a foreign id.
+  const contact = contactId ? await ownedContact(companyId, contactId) : null;
   if (name && name.trim()) return name.trim();
-  if (contactId) {
-    const contact = await storage.getCustomerContact(contactId);
-    if (!contact || contact.companyId !== companyId) {
-      throw new DomainError("CONTACT_NOT_FOUND", 404, { contactId });
-    }
-    return contact.name;
-  }
+  if (contact) return contact.name;
   throw new DomainError(
     "CUSTOMER_REQUIRED",
     400,
@@ -167,13 +171,18 @@ export function registerRecurringInvoiceRoutes(app: Express) {
       await assertCompanyPermission(actorFromRequest(req), existing.companyId, ["ledger.post"]);
       const body = validated<UpdateRecurringInvoiceInput>(req);
       const patch: Partial<RecurringInvoice> = {};
-      if (body.customerName !== undefined || body.contactId !== undefined) {
+      if (body.contactId) {
+        // Another tenant's or a missing contact is a 404 and nothing is stored.
+        const contact = await ownedContact(existing.companyId, body.contactId);
+        patch.customerName = body.customerName?.trim() || contact.name;
+      } else if (body.customerName !== undefined) {
         patch.customerName = await customerNameFor(
           existing.companyId,
-          body.contactId ?? existing.contactId,
+          body.contactId === undefined ? existing.contactId : null,
           body.customerName
         );
       }
+      // null clears the link (the stored customer name stays).
       if (body.contactId !== undefined) patch.contactId = body.contactId;
       if (body.customerTrn !== undefined) patch.customerTrn = body.customerTrn;
       if (body.customerAddress !== undefined) patch.customerAddress = body.customerAddress;
