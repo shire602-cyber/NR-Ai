@@ -30,6 +30,13 @@ export interface PlStatementTotals {
   grossProfit: number;
   otherIncome: number;
   netProfit: number;
+  /** Server figures; present when the payload carries the sectioned statement. */
+  operatingExpenses?: number;
+  otherExpenses?: number;
+  incomeTaxExpense?: number;
+  operatingProfit?: number;
+  profitBeforeTax?: number;
+  sections?: { operatingExpenses?: { total: number } };
 }
 
 export interface PlDisplayTotals {
@@ -39,6 +46,12 @@ export interface PlDisplayTotals {
   otherIncome: number;
   operatingExpenses: number;
   netProfit: number;
+  /**
+   * T-1009: true when `operatingExpenses` is the server's sections.operatingExpenses total.
+   * False means it is the legacy combined figure (operating + other expenses + income tax),
+   * which the screen must label "Total expenses (excl. cost of sales)".
+   */
+  fromServerSections: boolean;
 }
 
 export function plDisplayTotals(
@@ -55,14 +68,17 @@ export function plDisplayTotals(
       otherIncome: 0,
       operatingExpenses: legacyExpenses,
       netProfit: legacyNet,
+      fromServerSections: false,
     };
   }
+  const serverOpex = statement.sections?.operatingExpenses?.total ?? statement.operatingExpenses;
   return {
     revenue: statement.revenue,
     costOfSales: statement.costOfSales,
     grossProfit: statement.grossProfit,
     otherIncome: statement.otherIncome,
-    operatingExpenses: legacyExpenses - statement.costOfSales,
+    operatingExpenses: serverOpex ?? legacyExpenses - statement.costOfSales,
     netProfit: statement.netProfit,
+    fromServerSections: serverOpex !== undefined,
   };
 }
