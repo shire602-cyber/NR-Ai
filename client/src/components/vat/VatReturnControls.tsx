@@ -1,14 +1,12 @@
 import { MARKETING_BRAND } from "@shared/marketing-brand";
 import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
-import { AlertTriangle, CheckCircle2, Download, FilePen, Loader2 } from "lucide-react";
+import { AlertTriangle, CheckCircle2, FilePen, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
-import { apiUrl } from "@/lib/api";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useTranslation } from "@/lib/i18n";
-import { getAuthHeaders } from "@/lib/auth";
 import { VatFxRateWarnings } from "./VatFxRateWarnings";
 import { VatInputTrnWarnings, type VatIssueLike } from "./VatInputTrnWarnings";
 
@@ -29,7 +27,6 @@ const COPY = {
     overrideLabel: "Reason for submitting with an unexplained difference",
     overridePlaceholder: "Explain the difference (this is recorded in the audit log)",
     readyDone: "Return marked ready",
-    exportCsv: "EmaraTax portal CSV",
     amend: "Amend return",
     amendReason: "Reason for the amendment",
     amendDone: "Amended return created as a draft",
@@ -46,7 +43,6 @@ const COPY = {
     overrideLabel: "سبب التقديم مع وجود فرق غير مفسر",
     overridePlaceholder: "اشرح الفرق (يُسجل في سجل التدقيق)",
     readyDone: "تم تحديد الإقرار كجاهز",
-    exportCsv: "ملف CSV لبوابة إمارات تاكس",
     amend: "تعديل الإقرار",
     amendReason: "سبب التعديل",
     amendDone: "تم إنشاء إقرار معدل كمسودة",
@@ -123,24 +119,6 @@ export default function VatReturnControls({
       toast({ variant: "destructive", title: c.failed, description: err?.message }),
   });
 
-  const downloadCsv = async () => {
-    const res = await fetch(apiUrl(`/api/vat-returns/${vatReturn.id}/export?format=csv`), {
-      headers: getAuthHeaders(),
-      credentials: "include",
-    });
-    if (!res.ok) {
-      toast({ variant: "destructive", title: c.failed });
-      return;
-    }
-    const blob = await res.blob();
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `vat201-${vatReturn.id.slice(0, 8)}-fta.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
-  };
-
   const canReady = vatReturn.status === "draft" || vatReturn.status === "pending_review";
   const canAmend = vatReturn.status === "submitted" || vatReturn.status === "filed";
 
@@ -179,18 +157,14 @@ export default function VatReturnControls({
           />
         </div>
       )}
-      <div className="flex flex-wrap gap-2">
-        {canReady && (
+      {canReady && (
+        <div className="flex flex-wrap gap-2">
           <Button size="sm" onClick={() => ready.mutate()} disabled={ready.isPending}>
             {ready.isPending && <Loader2 className="me-2 h-4 w-4 animate-spin" />}
             {c.markReady}
           </Button>
-        )}
-        <Button size="sm" variant="outline" onClick={() => void downloadCsv()}>
-          <Download className="me-2 h-4 w-4" />
-          {c.exportCsv}
-        </Button>
-      </div>
+        </div>
+      )}
       {canAmend && (
         <div className="space-y-1">
           <label className="text-xs font-medium" htmlFor={`amend-${vatReturn.id}`}>

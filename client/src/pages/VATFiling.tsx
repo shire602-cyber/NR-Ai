@@ -51,7 +51,7 @@ import { failedDownloadMessage } from "@/lib/validation-messages";
 import { getAuthHeaders } from "@/lib/auth";
 import { VatLoadFailed, VatRefreshNotice, VatWaiting } from "@/components/vat/VatQueryNotice";
 import VatReturnControls from "@/components/vat/VatReturnControls";
-import VatFilingActions from "@/components/vat/VatFilingActions";
+import VatFilingActions, { VatExportMenu } from "@/components/vat/VatFilingActions";
 import { summariseVatReturns, vatChecklist, vatFilingStage } from "@/lib/vat-filing-stage";
 import { effectiveNetVatDeclared, vatReturnTableRows } from "@shared/vat-effective-returns";
 import { AskNajmaButton } from "@/components/firm/AskNajmaButton";
@@ -62,7 +62,6 @@ import { PageHeader } from "@/components/ui/page-header";
 import { StatCard } from "@/components/ui/stat-card";
 import {
   FileText,
-  Download,
   CheckCircle2,
   Clock,
   AlertTriangle,
@@ -1400,7 +1399,7 @@ function CompanyVatFiling({ workspace }: { workspace: ReturnType<typeof useDefau
                                 data-testid={`mobile-button-edit-vat-${vatReturn.id}`}
                               >
                                 <Edit3 className="w-4 h-4 me-1" />
-                                {t["compliance.vatEdit"]}
+                                {t["compliance.vatNotesAction"]}
                               </Button>
                             )}
                             {companyId && (
@@ -1412,20 +1411,16 @@ function CompanyVatFiling({ workspace }: { workspace: ReturnType<typeof useDefau
                                 />
                               </div>
                             )}
-                            <Button
+                            <VatExportMenu
+                              companyId={companyId}
+                              vatReturn={vatReturn}
                               size="sm"
-                              variant="ghost"
-                              onClick={() => handleExportPDF(vatReturn)}
-                            >
-                              PDF
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              onClick={() => void handleExportExcel(vatReturn)}
-                            >
-                              XLSX
-                            </Button>
+                              onPdf={() => handleExportPDF(vatReturn)}
+                              onXlsx={() => void handleExportExcel(vatReturn)}
+                              triggerTestId={`mobile-button-export-vat-${vatReturn.id}`}
+                              pdfTestId={`mobile-button-export-pdf-${vatReturn.id}`}
+                              xlsxTestId={`mobile-button-export-xlsx-${vatReturn.id}`}
+                            />
                           </div>
                         </CardContent>
                       </Card>
@@ -1501,7 +1496,7 @@ function CompanyVatFiling({ workspace }: { workspace: ReturnType<typeof useDefau
                                     data-testid={`button-edit-${vatReturn.id}`}
                                   >
                                     <Edit3 className="w-4 h-4 me-1" />
-                                    {locale === "ar" ? "تحرير" : "Edit"}
+                                    {t["compliance.vatNotesAction"]}
                                   </Button>
                                 )}
                                 {companyId && (
@@ -1511,24 +1506,16 @@ function CompanyVatFiling({ workspace }: { workspace: ReturnType<typeof useDefau
                                     size="sm"
                                   />
                                 )}
-                                <Button
+                                <VatExportMenu
+                                  companyId={companyId}
+                                  vatReturn={vatReturn}
                                   size="sm"
-                                  variant="ghost"
-                                  onClick={() => handleExportPDF(vatReturn)}
-                                  title={t["compliance.vatFilingDownloadPdf"]}
-                                  data-testid={`button-export-pdf-${vatReturn.id}`}
-                                >
-                                  <Download className="w-4 h-4" />
-                                </Button>
-                                <Button
-                                  size="sm"
-                                  variant="outline"
-                                  onClick={() => void handleExportExcel(vatReturn)}
-                                  title={t["compliance.vatFilingDownloadExcel"]}
-                                  data-testid={`button-export-vat201-excel-${vatReturn.id}`}
-                                >
-                                  XLSX
-                                </Button>
+                                  onPdf={() => handleExportPDF(vatReturn)}
+                                  onXlsx={() => void handleExportExcel(vatReturn)}
+                                  triggerTestId={`button-export-menu-${vatReturn.id}`}
+                                  pdfTestId={`button-export-pdf-${vatReturn.id}`}
+                                  xlsxTestId={`button-export-vat201-excel-${vatReturn.id}`}
+                                />
                               </div>
                             </TableCell>
                           </TableRow>
@@ -1712,16 +1699,15 @@ function CompanyVatFiling({ workspace }: { workspace: ReturnType<typeof useDefau
             <Button variant="outline" onClick={() => setViewDialogOpen(false)}>
               {locale === "ar" ? "إغلاق" : "Close"}
             </Button>
-            <Button onClick={() => selectedReturn && handleExportPDF(selectedReturn)}>
-              <Download className="w-4 h-4 me-2" />
-              {t["compliance.vatFilingDownloadPdf"]}
-            </Button>
-            <Button
-              variant="secondary"
-              onClick={() => selectedReturn && void handleExportExcel(selectedReturn)}
-            >
-              XLSX
-            </Button>
+            {selectedReturn && (
+              <VatExportMenu
+                companyId={companyId}
+                vatReturn={selectedReturn}
+                onPdf={() => handleExportPDF(selectedReturn)}
+                onXlsx={() => void handleExportExcel(selectedReturn)}
+                triggerTestId="button-export-menu-dialog"
+              />
+            )}
           </DialogFooter>
         </DialogContent>
       </Dialog>
