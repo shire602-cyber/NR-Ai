@@ -1,8 +1,8 @@
 import { uaeToday } from "@shared/uae-date";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link, useLocation } from "wouter";
-import { Plus, Trash2 } from "lucide-react";
+import { ChevronDown, Plus, Trash2 } from "lucide-react";
 import { EditorShell } from "@/components/ui/editor-shell";
 import { FormSection } from "@/components/ui/form-layout";
 import { Button } from "@/components/ui/button";
@@ -32,6 +32,7 @@ import {
 } from "@/lib/payment-accounts";
 import { computeInvoiceFormTotals, lineVatRate } from "@/lib/invoice-totals";
 import { isVatRegisteredCompany } from "@/lib/invoice-defaults";
+import { cn } from "@/lib/utils";
 import { UAE_STANDARD_VAT_RATE } from "@shared/vat-classification";
 
 const SUPPLY_TYPES = ["standard_rated", "zero_rated", "exempt", "out_of_scope"] as const;
@@ -117,6 +118,8 @@ export default function CashSale() {
   );
   const [notes, setNotes] = useState("");
   const [reference, setReference] = useState("");
+  const [moreOpen, setMoreOpen] = useState(false);
+  const moreOptionsId = useId();
   const [lines, setLines] = useState<CashLine[]>(() => [blank()]);
 
   const totals = computeInvoiceFormTotals(
@@ -205,7 +208,28 @@ export default function CashSale() {
       backLabel={t["invoices.editor.back"]}
       eyebrow={t["invoices.receive.eyebrow"]}
       title={t["invoices.cashSale.title"]}
-      description={t["invoices.cashSale.desc"]}
+      description={
+        <>
+          <p>{t["invoices.cashSale.desc"]}</p>
+          <p className="mt-1 text-small text-muted-foreground" data-testid="cash-sale-number">
+            {t["invoices.cashSale.number"]}{" "}
+            <span
+              dir="ltr"
+              className="font-medium tabular-nums [unicode-bidi:isolate]"
+              data-testid="cash-sale-next-number"
+            >
+              {nextNumber ?? "—"}
+            </span>
+            {" · "}
+            <Link
+              href="/settings/numbering"
+              className="underline underline-offset-2 hover:text-foreground"
+            >
+              {t["invoices.cashSale.numberSettings"]}
+            </Link>
+          </p>
+        </>
+      }
       footerSummary={
         <span className="flex flex-wrap items-baseline gap-x-2" data-testid="editor-total">
           <span>{t["invoices.editor.total"]}</span>
@@ -242,24 +266,6 @@ export default function CashSale() {
       }
     >
       <FormSection title={t["invoices.cashSale.section.sale"]}>
-        <div className="mb-4 rounded-md border bg-muted/40 p-3" data-testid="cash-sale-number">
-          <p className="text-small">
-            <span className="text-muted-foreground">{t["invoices.cashSale.number"]}</span>{" "}
-            <span
-              dir="ltr"
-              className="font-medium tabular-nums [unicode-bidi:isolate]"
-              data-testid="cash-sale-next-number"
-            >
-              {nextNumber ?? "—"}
-            </span>
-          </p>
-          <p className="mt-1 text-caption text-muted-foreground">
-            {t["invoices.cashSale.numberHint"]}{" "}
-            <Link href="/settings/numbering" className="underline underline-offset-2">
-              {t["invoices.cashSale.numberSettings"]}
-            </Link>
-          </p>
-        </div>
         <div className="grid grid-cols-1 gap-x-6 gap-y-4 sm:grid-cols-2">
           <div className="space-y-2">
             <Label htmlFor="cash-customer">{t["invoices.cashSale.customer"]}</Label>
@@ -364,15 +370,6 @@ export default function CashSale() {
               </SelectContent>
             </Select>
           </div>
-          <div className="space-y-2">
-            <Label htmlFor="cash-reference">{t["invoices.receive.reference"]}</Label>
-            <Input
-              id="cash-reference"
-              dir="auto"
-              value={reference}
-              onChange={(e) => setReference(e.target.value)}
-            />
-          </div>
         </div>
       </FormSection>
 
@@ -472,16 +469,52 @@ export default function CashSale() {
         </div>
       </FormSection>
 
-      <FormSection title={t["invoices.notes.label"]}>
-        <Textarea
-          dir="auto"
-          rows={3}
-          maxLength={4000}
-          aria-label={t["invoices.notes.label"]}
-          value={notes}
-          placeholder={t["invoices.notes.placeholder"]}
-          onChange={(e) => setNotes(e.target.value)}
-        />
+      <FormSection>
+        <button
+          type="button"
+          className="flex min-h-11 w-full items-center justify-between gap-2 rounded-md py-1 text-start text-small font-medium text-foreground transition-colors duration-fast hover:text-foreground/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-9"
+          aria-expanded={moreOpen}
+          aria-controls={moreOptionsId}
+          onClick={() => setMoreOpen((open) => !open)}
+          data-testid="button-cash-sale-more-options"
+        >
+          <span>{t["invoices.cashSale.moreOptions"]}</span>
+          <ChevronDown
+            className={cn(
+              "h-4 w-4 shrink-0 text-muted-foreground transition-transform duration-fast",
+              moreOpen && "rotate-180"
+            )}
+            aria-hidden
+          />
+        </button>
+        <div
+          id={moreOptionsId}
+          hidden={!moreOpen}
+          className={cn("grid grid-cols-1 gap-x-6 gap-y-4 sm:grid-cols-2", !moreOpen && "hidden")}
+          data-testid="cash-sale-more-options"
+        >
+          <div className="space-y-2">
+            <Label htmlFor="cash-reference">{t["invoices.receive.reference"]}</Label>
+            <Input
+              id="cash-reference"
+              dir="auto"
+              value={reference}
+              onChange={(e) => setReference(e.target.value)}
+            />
+          </div>
+          <div className="space-y-2 sm:col-span-2">
+            <Label htmlFor="cash-notes">{t["invoices.notes.label"]}</Label>
+            <Textarea
+              id="cash-notes"
+              dir="auto"
+              rows={3}
+              maxLength={4000}
+              value={notes}
+              placeholder={t["invoices.notes.placeholder"]}
+              onChange={(e) => setNotes(e.target.value)}
+            />
+          </div>
+        </div>
       </FormSection>
     </EditorShell>
   );

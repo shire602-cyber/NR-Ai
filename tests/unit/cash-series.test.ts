@@ -131,13 +131,11 @@ describe.each(["en", "ar"] as const)("CASH-SERIES (%s)", (locale) => {
     await flushUntil(() => byTestId("cash-sale-next-number")?.textContent === "CS-2026-00004");
     const box = byTestId("cash-sale-number")!;
     expect(box.textContent).toContain(t[locale]["invoices.cashSale.number"]);
-    expect(box.textContent).toContain(t[locale]["invoices.cashSale.numberHint"]);
     expect(box.textContent).not.toContain("INV-2026-00042");
     const num = byTestId("cash-sale-next-number")!;
     expect(num.getAttribute("dir")).toBe("ltr");
     if (locale === "ar") {
       expect(t.ar["invoices.cashSale.number"]).toMatch(/[؀-ۿ]/);
-      expect(t.ar["invoices.cashSale.numberHint"]).toMatch(/[؀-ۿ]/);
     }
     expect(box.querySelector('a[href="/settings/numbering"]')).not.toBeNull();
   });
