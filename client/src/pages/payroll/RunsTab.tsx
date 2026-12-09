@@ -772,17 +772,15 @@ function RunDetail({
   );
   const showPension = items.some((i) => hasNonZero(i.pension_employee));
   const showDeductions = items.some((i) => hasNonZero(i.deductions));
-  const runTotals = run as PayrollRun & {
-    total_pension_employee?: string | null;
-    total_pension_employer?: string | null;
-  };
-  const hasPensionContributions =
-    showPension ||
-    items.some((i) =>
-      hasNonZero((i as PayrollItem & { pension_employer?: string | null }).pension_employer)
-    ) ||
-    hasNonZero(runTotals.total_pension_employee) ||
-    hasNonZero(runTotals.total_pension_employer);
+  // Only a fund that has contribution rows in this run gets an export (the server lists one fund
+  // per file; a null pension_fund counts as GPSSA, like the pension liability).
+  const pensionFunds = (["gpssa", "adpf"] as const).filter((fund) =>
+    items.some(
+      (i) =>
+        (i.pension_fund === "adpf" ? "adpf" : "gpssa") === fund &&
+        (hasNonZero(i.pension_employee) || hasNonZero(i.pension_employer))
+    )
+  );
 
   return (
     <Card>
@@ -806,24 +804,30 @@ function RunDetail({
               {tx("hr.downloadSif")}
             </Button>
           )}
-          {["approved", "paid"].includes(run.status) && hasPensionContributions && (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() =>
-                downloadFile(`/api/payroll-runs/${run.id}/gpssa-export`, "gpssa.csv").catch((err) =>
-                  toast({
-                    title: errorHeading(err),
-                    description: errorMessage(err),
-                    variant: "destructive",
-                  })
-                )
-              }
-            >
-              <Download className="me-1 h-4 w-4" />
-              {tx("hr.gpssaExport")}
-            </Button>
-          )}
+          {["approved", "paid"].includes(run.status) &&
+            pensionFunds.map((fund) => (
+              <Button
+                key={fund}
+                variant="outline"
+                size="sm"
+                data-testid={`button-pension-export-${fund}`}
+                onClick={() =>
+                  downloadFile(
+                    `/api/payroll-runs/${run.id}/gpssa-export?fund=${fund}`,
+                    `${fund}.csv`
+                  ).catch((err) =>
+                    toast({
+                      title: errorHeading(err),
+                      description: errorMessage(err),
+                      variant: "destructive",
+                    })
+                  )
+                }
+              >
+                <Download className="me-1 h-4 w-4" />
+                {tx(fund === "adpf" ? "hr.adpfExport" : "hr.gpssaExport")}
+              </Button>
+            ))}
         </div>
       </CardHeader>
       <CardContent className="overflow-x-auto">

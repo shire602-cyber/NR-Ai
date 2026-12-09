@@ -63,6 +63,8 @@ export interface PayrollRun {
   sif_file_name: string | null;
   wps_status: string;
   wps_status_notes: string | null;
+  total_pension_employee?: string | null;
+  total_pension_employer?: string | null;
 }
 
 export interface PayrollItem {
@@ -79,6 +81,9 @@ export interface PayrollItem {
   deductions: string;
   deduction_notes: string | null;
   pension_employee: string;
+  pension_employer?: string | null;
+  /** "gpssa" | "adpf"; null on rows from before the fund was recorded (counted as GPSSA). */
+  pension_fund?: string | null;
   gratuity_accrual: string;
   unpaid_leave_days: string;
   paid_leave_days: string;
