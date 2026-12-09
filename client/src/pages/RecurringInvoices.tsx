@@ -3,6 +3,7 @@ import {
   FormErrorSummary,
   FormGrid,
   FormSection,
+  FormTotals,
   LineAmount,
   LineItem,
   LineItemList,
@@ -159,9 +160,17 @@ export default function RecurringInvoices() {
   });
   const { data: recurringInvoices, isLoading } = recurringQuery;
 
+  const { data: contacts = [] } = useQuery<
+    Array<{ id: string; name: string; trnNumber?: string | null; email?: string | null }>
+  >({
+    queryKey: ["/api/companies", selectedCompanyId, "customer-contacts"],
+    enabled: !!selectedCompanyId,
+  });
+
   const form = useForm<RecurringInvoiceFormData>({
     resolver: zodResolver(recurringInvoiceSchema),
     defaultValues: {
+      contactId: "",
       customerName: "",
       customerTrn: "",
       currency: "AED",
@@ -301,6 +310,7 @@ export default function RecurringInvoices() {
     setEditingItem(null);
     setSeededFrom(null);
     form.reset({
+      contactId: "",
       customerName: "",
       customerTrn: "",
       currency: "AED",
@@ -324,6 +334,7 @@ export default function RecurringInvoices() {
       // keep default
     }
     form.reset({
+      contactId: item.contactId || "",
       customerName: item.customerName,
       customerTrn: item.customerTrn || "",
       currency: item.currency,
@@ -490,6 +501,15 @@ export default function RecurringInvoices() {
   }
 
   // Spec 3.7: a recurring invoice is written on a full page (EditorShell), not in a modal.
+  const cycleSubtotal = watchedLines.reduce(
+    (sum, l) => sum + Number(l?.quantity || 0) * Number(l?.unitPrice || 0),
+    0
+  );
+  const cycleVat = watchedLines.reduce(
+    (sum, l) =>
+      sum + Number(l?.quantity || 0) * Number(l?.unitPrice || 0) * Number(l?.vatRate || 0),
+    0
+  );
   const cycleAmount = watchedLines.reduce(
     (sum, l) =>
       sum + Number(l?.quantity || 0) * Number(l?.unitPrice || 0) * (1 + Number(l?.vatRate || 0)),
@@ -546,8 +566,46 @@ export default function RecurringInvoices() {
           className="min-w-0 space-y-6"
         >
           <FormErrorSummary />
-          <FormSection title={t["forms.section.customer"]}>
+          <FormSection headingLevel={2} title={t["forms.section.customer"]}>
             <FormGrid>
+              <FormField
+                control={form.control}
+                name="contactId"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>{t["invoices.contact"]}</FormLabel>
+                    <Select
+                      value={field.value || "none"}
+                      onValueChange={(val) => {
+                        // Radix fires "" when the saved contact is not in the list yet; ignore it.
+                        if (val === "") return;
+                        const id = val === "none" ? "" : val;
+                        field.onChange(id);
+                        const c = contacts.find((x) => x.id === id);
+                        if (c) {
+                          form.setValue("customerName", c.name, { shouldValidate: true });
+                          form.setValue("customerTrn", c.trnNumber || "");
+                        }
+                      }}
+                    >
+                      <FormControl>
+                        <SelectTrigger data-testid="select-recurring-contact">
+                          <SelectValue placeholder={t["invoices.chooseCustomer"]} />
+                        </SelectTrigger>
+                      </FormControl>
+                      <SelectContent>
+                        <SelectItem value="none">{t["invoices.noContact"]}</SelectItem>
+                        {contacts.map((c) => (
+                          <SelectItem key={c.id} value={c.id}>
+                            {c.name}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
               <FormField
                 control={form.control}
                 name="customerName"
@@ -602,6 +660,7 @@ export default function RecurringInvoices() {
           </FormSection>
 
           <FormSection
+            headingLevel={2}
             title={t["forms.section.schedule"]}
             description={t["forms.section.scheduleDesc"]}
           >
@@ -762,6 +821,7 @@ export default function RecurringInvoices() {
           </FormSection>
 
           <FormSection
+            headingLevel={2}
             title={t["forms.section.lines"]}
             actions={
               <Button
@@ -784,7 +844,7 @@ export default function RecurringInvoices() {
                   index={index}
                   onRemove={() => remove(index)}
                   canRemove={fields.length > 1}
-                  gridClassName="sm:grid-cols-2 lg:grid-cols-[6rem_8rem_7rem_minmax(0,1fr)]"
+                  gridClassName="sm:grid-cols-[6rem_8rem_7rem_minmax(0,1fr)]"
                   main={
                     <FormField
                       control={form.control}
@@ -857,21 +917,35 @@ export default function RecurringInvoices() {
                       </FormItem>
                     )}
                   />
-                  <div className="col-span-2 lg:col-span-1">
-                    <LineAmount label={t["forms.col.amount"]}>
-                      <Money
-                        amount={
-                          Number(watchedLines[index]?.quantity || 0) *
-                          Number(watchedLines[index]?.unitPrice || 0) *
-                          (1 + Number(watchedLines[index]?.vatRate || 0))
-                        }
-                        currency={watchedCurrency || "AED"}
-                      />
-                    </LineAmount>
-                  </div>
+                  <LineAmount label={t["forms.col.amount"]}>
+                    <Money
+                      amount={
+                        Number(watchedLines[index]?.quantity || 0) *
+                        Number(watchedLines[index]?.unitPrice || 0) *
+                        (1 + Number(watchedLines[index]?.vatRate || 0))
+                      }
+                      currency={watchedCurrency || "AED"}
+                    />
+                  </LineAmount>
                 </LineItem>
               ))}
             </LineItemList>
+            <FormTotals
+              rows={[
+                {
+                  label: <T k="pages.subtotal" />,
+                  value: <Money amount={cycleSubtotal} currency={watchedCurrency || "AED"} />,
+                },
+                {
+                  label: t["forms.col.vat"],
+                  value: <Money amount={cycleVat} currency={watchedCurrency || "AED"} />,
+                },
+              ]}
+              total={{
+                label: <T k="pages.total2" />,
+                value: <Money amount={cycleAmount} currency={watchedCurrency || "AED"} />,
+              }}
+            />
           </FormSection>
         </form>
       </Form>
