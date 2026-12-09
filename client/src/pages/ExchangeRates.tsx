@@ -341,10 +341,7 @@ export default function ExchangeRates() {
     );
   }, [rates, rateSearch, t]);
 
-  const showRateType = useMemo(
-    () => filteredRates.some((r) => r.rateType !== "spot"),
-    [filteredRates]
-  );
+  const showRateType = useMemo(() => (rates ?? []).some((r) => r.rateType !== "spot"), [rates]);
 
   const invalidateAll = () => {
     queryClient.invalidateQueries({ queryKey: [ratesKey] });
@@ -847,6 +844,12 @@ export default function ExchangeRates() {
                               ))}
                             </TableBody>
                           </Table>
+                          <p
+                            className="mt-2 text-xs text-muted-foreground"
+                            data-testid="rates-direction-caption"
+                          >
+                            {formatMessage(t["exchangeRates.rateHelp"], { from: "X", to: "Y" })}
+                          </p>
                         </div>
                       )}
                     </>
