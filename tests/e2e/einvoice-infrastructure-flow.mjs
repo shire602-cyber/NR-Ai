@@ -930,6 +930,8 @@ async function verifyCallbackClipboard(browser, persona) {
   await inBrowser(browser, persona, async (page, navigate) => {
     await openBooks(page, navigate, persona, 0);
     await navigate("/settings/einvoicing");
+    // T-824: the developer details live in the "Documents & archive" tab.
+    await page.getByTestId("einvoicing-tab-documents").click();
     const details = page.getByTestId("einvoice-developer-details");
     await details.locator("summary").click();
     const url = `${callbackOrigin}/api/webhooks/einvoice/${providers[0]}/sandbox/${clients[0].id}`;

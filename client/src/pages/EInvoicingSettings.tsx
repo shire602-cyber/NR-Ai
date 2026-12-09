@@ -7,6 +7,8 @@ import { Link } from "wouter";
 import { FileCheck2, Download } from "lucide-react";
 import { PageHeader } from "@/components/ui/page-header";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Disclosure } from "@/components/ui/disclosure";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -457,513 +459,551 @@ function CompanyEInvoicingSettings({
         {/* After the trial the workspace is read-only (edits answer 402): say so up front. */}
         <TrialBanner endedOnly />
 
-        {settings.isError ? (
-          <div className="flex flex-wrap items-center gap-2" role="alert">
-            <p className="text-muted-foreground">{s.loadFailed}</p>
-            <Button variant="link" className="min-h-11" onClick={() => void settings.refetch()}>
-              {s.retry}
-            </Button>
-          </div>
-        ) : !view ? (
-          <p className="text-muted-foreground">{s.loading}</p>
-        ) : (
-          <>
-            {/* WQ5: choose the accredited partner (no default), appoint it, verify it. It comes
+        <Tabs defaultValue="setup">
+          <TabsList className="h-auto">
+            <TabsTrigger
+              value="setup"
+              data-testid="einvoicing-tab-setup"
+              className="h-auto min-h-11 min-w-11 py-2 sm:h-7 sm:min-h-0 sm:py-0 [@media(pointer:coarse)]:h-auto [@media(pointer:coarse)]:min-h-11"
+            >
+              {t["settingsPages.eInvoiceTabSetup"]}
+            </TabsTrigger>
+            <TabsTrigger
+              value="documents"
+              data-testid="einvoicing-tab-documents"
+              className="h-auto min-h-11 min-w-11 py-2 sm:h-7 sm:min-h-0 sm:py-0 [@media(pointer:coarse)]:h-auto [@media(pointer:coarse)]:min-h-11"
+            >
+              {t["settingsPages.eInvoiceTabDocuments"]}
+            </TabsTrigger>
+          </TabsList>
+
+          <TabsContent value="setup" className="mt-6 space-y-6">
+            {settings.isError ? (
+              <div className="flex flex-wrap items-center gap-2" role="alert">
+                <p className="text-muted-foreground">{s.loadFailed}</p>
+                <Button variant="link" className="min-h-11" onClick={() => void settings.refetch()}>
+                  {s.retry}
+                </Button>
+              </div>
+            ) : !view ? (
+              <p className="text-muted-foreground">{s.loading}</p>
+            ) : (
+              <>
+                {/* WQ5: choose the accredited partner (no default), appoint it, verify it. It comes
                 first: it is the self-serve step, and the connection status below follows from it. */}
-            {companyId && (
-              <EInvoicePartnerCard companyId={companyId} companyName={companyName ?? ""} />
-            )}
-
-            {/* E1/E2: the configured accredited provider's guided connection (or "Not connected"). */}
-            {companyId && <EInvoiceProviderCard companyId={companyId} />}
-
-            <Card>
-              <CardHeader>
-                <CardTitle>{s.scopeTitle}</CardTitle>
-              </CardHeader>
-              <CardContent className="grid gap-4 md:grid-cols-3">
-                <div className="space-y-2">
-                  <Label>{s.scope}</Label>
-                  <Select value={form.einvoiceScope} onValueChange={set("einvoiceScope")}>
-                    <SelectTrigger
-                      data-testid="einvoice-scope"
-                      aria-label={s.scope}
-                      disabled={!canEdit}
-                    >
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value={NONE}>—</SelectItem>
-                      <SelectItem value="b2b">{s.scopeB2b}</SelectItem>
-                      <SelectItem value="b2g">{s.scopeB2g}</SelectItem>
-                      <SelectItem value="b2b_b2g">{s.scopeBoth}</SelectItem>
-                      <SelectItem value="none">{s.scopeNone}</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div className="space-y-2">
-                  <Label>{s.band}</Label>
-                  <Select
-                    value={form.einvoiceTurnoverBand}
-                    onValueChange={set("einvoiceTurnoverBand")}
-                  >
-                    <SelectTrigger
-                      data-testid="einvoice-band"
-                      aria-label={s.band}
-                      disabled={!canEdit}
-                    >
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value={NONE}>—</SelectItem>
-                      <SelectItem value="large">{s.bandLarge}</SelectItem>
-                      <SelectItem value="standard">{s.bandStandard}</SelectItem>
-                      <SelectItem value="government">{s.bandGovernment}</SelectItem>
-                    </SelectContent>
-                  </Select>
-                  {!view?.scope.band && view?.scope.suggestedBand ? (
-                    <p className="text-xs text-muted-foreground" data-testid="einvoice-band-hint">
-                      {view.scope.suggestedBand === "large"
-                        ? s.bandSuggestedLarge
-                        : s.bandSuggestedStandard}
-                      . {s.bandSuggested}
-                    </p>
-                  ) : null}
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="golive">{s.goLiveOverride}</Label>
-                  <DatePicker
-                    id="golive"
-                    value={form.einvoiceGoLiveDate}
-                    onChange={(value) => set("einvoiceGoLiveDate")(value)}
-                  />
-                </div>
-                <div className="text-sm md:col-span-3">
-                  <span className="me-4">
-                    {s.goLive}: <strong>{view.scope.goLiveDate ?? "—"}</strong>
-                  </span>
-                  <span className="me-4">
-                    {s.appointBy}: <strong>{view.scope.appointAspBy ?? "—"}</strong>
-                  </span>
-                  <span className="me-4">
-                    {s.daysLeft}: <strong>{view.scope.daysToGoLive ?? "—"}</strong>
-                  </span>
-                  <Badge variant={view.scope.mandatory ? "destructive" : "outline"}>
-                    {view.scope.mandatory ? s.mandatory : s.notMandatory}
-                  </Badge>
-                </div>
-              </CardContent>
-            </Card>
-
-            <Card>
-              <CardHeader>
-                <CardTitle>{s.identityTitle}</CardTitle>
-                <CardDescription>
-                  {s.participantHint} {view.identity.participantIdFallback ?? "—"}
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="grid gap-4 md:grid-cols-2">
-                <div className="space-y-2">
-                  <Label htmlFor="pid">{s.participantId}</Label>
-                  <Input
-                    id="pid"
-                    disabled={!canEdit}
-                    inputMode="numeric"
-                    placeholder={view.identity.participantIdFallback ?? ""}
-                    value={form.peppolParticipantId}
-                    onChange={(e) => set("peppolParticipantId")(e.target.value)}
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="scheme">{s.scheme}</Label>
-                  <Input
-                    id="scheme"
-                    disabled={!canEdit}
-                    value={form.peppolScheme}
-                    onChange={(e) => set("peppolScheme")(e.target.value)}
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="trade-licence">{s.tradeLicence}</Label>
-                  <Input
-                    id="trade-licence"
-                    disabled={!canEdit}
-                    value={form.tradeLicenceNo}
-                    onChange={(e) => set("tradeLicenceNo")(e.target.value)}
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="tla">{s.tradeLicenceAuthority}</Label>
-                  <Input
-                    id="tla"
-                    disabled={!canEdit}
-                    value={form.tradeLicenceAuthority}
-                    onChange={(e) => set("tradeLicenceAuthority")(e.target.value)}
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="iban">{s.iban}</Label>
-                  <Input
-                    id="iban"
-                    disabled={!canEdit}
-                    dir="ltr"
-                    value={form.einvoicePayeeIban}
-                    onChange={(e) => set("einvoicePayeeIban")(e.target.value)}
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label>{s.paymentMeans}</Label>
-                  <Select
-                    value={form.einvoicePaymentMeansCode}
-                    onValueChange={set("einvoicePaymentMeansCode")}
-                    dir={locale === "ar" ? "rtl" : "ltr"}
-                  >
-                    <SelectTrigger aria-label={s.paymentMeans} disabled={!canEdit}>
-                      <SelectValue placeholder={t["settingsPages.eInvoiceChooseCardType"]} />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value={NONE}>—</SelectItem>
-                      {EINVOICE_SETTINGS_PAYMENT_MEANS_CODES.map((code) => (
-                        <SelectItem key={code} value={code}>
-                          {t[`settingsPages.eInvoicePaymentMeans.${code}`]}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div className="md:col-span-2">
-                  <Button
-                    onClick={() => save.mutate()}
-                    disabled={save.isPending || !companyId}
-                    {...gate("settings.company")}
-                  >
-                    {s.save}
-                  </Button>
-                </div>
-              </CardContent>
-            </Card>
-
-            <Card>
-              <CardHeader>
-                <CardTitle>{s.validationTitle}</CardTitle>
-              </CardHeader>
-              <CardContent className="grid gap-2 text-sm sm:grid-cols-3">
-                <div>
-                  {s.xsd}: <strong>{view.validation.xsd ? s.available : s.unavailable}</strong>
-                </div>
-                <div>
-                  {s.schematron} {view.validation.schematronVersion}:{" "}
-                  <strong>{view.validation.schematron ? s.available : s.unavailable}</strong>
-                </div>
-                <div>
-                  {s.rules}: <strong>{s.available}</strong>
-                </div>
-              </CardContent>
-            </Card>
-          </>
-        )}
-
-        <Card>
-          <CardHeader>
-            <CardTitle>{s.documentsTitle}</CardTitle>
-          </CardHeader>
-          <CardContent className="overflow-x-auto">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>{s.invoice}</TableHead>
-                  <TableHead>{s.status}</TableHead>
-                  <TableHead>{s.attempts}</TableHead>
-                  <TableHead>{s.nextRetry}</TableHead>
-                  <TableHead>{s.xsd}</TableHead>
-                  <TableHead>{s.schematron}</TableHead>
-                  <TableHead>{s.rules}</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {documents.isError ? (
-                  <TableRow>
-                    <TableCell colSpan={7} className="text-muted-foreground" role="alert">
-                      {s.loadFailed}{" "}
-                      <Button
-                        variant="link"
-                        size="sm"
-                        className="min-h-11"
-                        onClick={() => void documents.refetch()}
-                      >
-                        {s.retry}
-                      </Button>
-                    </TableCell>
-                  </TableRow>
-                ) : documents.isLoading ? (
-                  <TableRow>
-                    <TableCell colSpan={7} className="text-muted-foreground" role="status">
-                      {s.loading}
-                    </TableCell>
-                  </TableRow>
-                ) : (documents.data?.items ?? []).length === 0 ? (
-                  <TableRow>
-                    <TableCell colSpan={7} className="text-muted-foreground">
-                      {s.none}
-                    </TableCell>
-                  </TableRow>
-                ) : (
-                  (documents.data?.items ?? []).map((d) => (
-                    <TableRow key={d.id}>
-                      <TableCell>
-                        <Link
-                          href="/invoices"
-                          className="inline-flex min-h-11 min-w-11 items-center"
-                        >
-                          <bdi>{d.invoiceNumber ?? d.invoiceId.slice(0, 8)}</bdi>
-                        </Link>
-                      </TableCell>
-                      <TableCell>
-                        <Badge
-                          variant={
-                            d.status === "rejected" || d.status === "failed"
-                              ? "destructive"
-                              : "outline"
-                          }
-                        >
-                          {word(s, "st", d.status)}
-                        </Badge>
-                        {d.lastError ? (
-                          <div className="text-xs text-muted-foreground">{s.problemReported}</div>
-                        ) : null}
-                      </TableCell>
-                      <TableCell>{d.attempts}</TableCell>
-                      <TableCell>
-                        {d.nextRetryAt ? formatDate(d.nextRetryAt, locale) : "—"}
-                      </TableCell>
-                      <TableCell>{layerText(d.validation?.xsd, s)}</TableCell>
-                      <TableCell
-                        title={d.validation?.schematron.errors
-                          .map((e) => `${e.id}: ${e.message}`)
-                          .join("\n")}
-                      >
-                        {layerText(d.validation?.schematron, s)}
-                      </TableCell>
-                      <TableCell
-                        title={d.validation?.rules.errors
-                          .map((e) => `${e.id}: ${e.message}`)
-                          .join("\n")}
-                      >
-                        {layerText(d.validation?.rules, s)}
-                      </TableCell>
-                    </TableRow>
-                  ))
+                {companyId && (
+                  <EInvoicePartnerCard companyId={companyId} companyName={companyName ?? ""} />
                 )}
-              </TableBody>
-            </Table>
-          </CardContent>
-        </Card>
 
-        <Card>
-          <CardHeader>
-            <CardTitle>{s.archiveTitle}</CardTitle>
-          </CardHeader>
-          <CardContent className="overflow-x-auto">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>{s.invoice}</TableHead>
-                  <TableHead>{s.direction}</TableHead>
-                  <TableHead>{s.kind}</TableHead>
-                  <TableHead>{s.hash}</TableHead>
-                  <TableHead>{s.retainUntil}</TableHead>
-                  <TableHead />
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {archive.isError ? (
-                  <TableRow>
-                    <TableCell colSpan={6} className="text-muted-foreground" role="alert">
-                      {s.loadFailed}{" "}
-                      <Button
-                        variant="link"
-                        size="sm"
-                        className="min-h-11"
-                        onClick={() => void archive.refetch()}
-                      >
-                        {s.retry}
-                      </Button>
-                    </TableCell>
-                  </TableRow>
-                ) : archive.isLoading ? (
-                  <TableRow>
-                    <TableCell colSpan={6} className="text-muted-foreground" role="status">
-                      {s.loading}
-                    </TableCell>
-                  </TableRow>
-                ) : (archive.data?.items ?? []).length === 0 ? (
-                  <TableRow>
-                    <TableCell colSpan={6} className="text-muted-foreground">
-                      {s.none}
-                    </TableCell>
-                  </TableRow>
-                ) : (
-                  (archive.data?.items ?? []).map((a) => (
-                    <TableRow key={a.id}>
-                      <TableCell>
-                        <bdi>{a.documentNumber}</bdi>
-                      </TableCell>
-                      <TableCell>{word(s, "dir", a.direction)}</TableCell>
-                      <TableCell>{word(s, "st", a.kind)}</TableCell>
-                      <TableCell className="tabular-nums text-xs" dir="ltr">
-                        {a.sha256.slice(0, 16)}…
-                      </TableCell>
-                      <TableCell>{formatDate(a.retainUntil, locale)}</TableCell>
-                      <TableCell>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          className="h-11 w-11"
-                          aria-label={s.download}
-                          onClick={async () => {
-                            if (companyId && !(await downloadArchive(companyId, a)))
-                              toast({ title: s.downloadFailed, variant: "destructive" });
-                          }}
+                {/* E1/E2: the configured accredited provider's guided connection (or "Not connected"). */}
+                {companyId && <EInvoiceProviderCard companyId={companyId} />}
+
+                <Card>
+                  <CardHeader>
+                    <CardTitle>{s.scopeTitle}</CardTitle>
+                  </CardHeader>
+                  <CardContent className="grid gap-4 md:grid-cols-3">
+                    <div className="space-y-2">
+                      <Label>{s.scope}</Label>
+                      <Select value={form.einvoiceScope} onValueChange={set("einvoiceScope")}>
+                        <SelectTrigger
+                          data-testid="einvoice-scope"
+                          aria-label={s.scope}
+                          disabled={!canEdit}
                         >
-                          <Download className="h-4 w-4" />
-                        </Button>
-                      </TableCell>
-                    </TableRow>
-                  ))
-                )}
-              </TableBody>
-            </Table>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader>
-            <CardTitle>{s.inboundTitle}</CardTitle>
-            <CardDescription>
-              {view?.asp.connected || view?.inbound.enabled ? s.inboundEnabled : s.inboundDisabled}
-            </CardDescription>
-            {/* Spec 3.12: the inbound endpoint is developer detail, collapsed by default. */}
-            {view && (view.inbound.providerCallbackUrl || view.inbound.enabled) ? (
-              <details className="mt-2 text-small" data-testid="einvoice-developer-details">
-                <summary className="cursor-pointer text-muted-foreground">
-                  {s.developerDetails}
-                </summary>
-                {[
-                  { label: s.providerCallback, url: view.inbound.providerCallbackUrl },
-                  {
-                    label: s.directXmlEndpoint,
-                    url: view.inbound.enabled ? view.inbound.endpoint : null,
-                  },
-                ].map(({ label, url }) =>
-                  url ? (
-                    <div key={label} className="mt-2 flex flex-wrap items-center gap-2">
-                      <span className="text-muted-foreground">{label}</span>
-                      <bdi className="break-all font-mono text-xs" translate="no">
-                        {url}
-                      </bdi>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="ghost"
-                        className="h-7"
-                        onClick={async () => {
-                          try {
-                            if (!navigator.clipboard?.writeText)
-                              throw new Error("Clipboard unavailable");
-                            await navigator.clipboard.writeText(url);
-                            toast({ title: s.copied });
-                          } catch {
-                            toast({
-                              title: translateNow("toasts.couldNotCopy"),
-                              description: translateNow("toasts.selectTextCopyManually"),
-                              variant: "destructive",
-                            });
-                          }
-                        }}
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value={NONE}>—</SelectItem>
+                          <SelectItem value="b2b">{s.scopeB2b}</SelectItem>
+                          <SelectItem value="b2g">{s.scopeB2g}</SelectItem>
+                          <SelectItem value="b2b_b2g">{s.scopeBoth}</SelectItem>
+                          <SelectItem value="none">{s.scopeNone}</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div className="space-y-2">
+                      <Label>{s.band}</Label>
+                      <Select
+                        value={form.einvoiceTurnoverBand}
+                        onValueChange={set("einvoiceTurnoverBand")}
                       >
-                        {s.copy}
+                        <SelectTrigger
+                          data-testid="einvoice-band"
+                          aria-label={s.band}
+                          disabled={!canEdit}
+                        >
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value={NONE}>—</SelectItem>
+                          <SelectItem value="large">{s.bandLarge}</SelectItem>
+                          <SelectItem value="standard">{s.bandStandard}</SelectItem>
+                          <SelectItem value="government">{s.bandGovernment}</SelectItem>
+                        </SelectContent>
+                      </Select>
+                      {!view?.scope.band && view?.scope.suggestedBand ? (
+                        <p
+                          className="text-xs text-muted-foreground"
+                          data-testid="einvoice-band-hint"
+                        >
+                          {view.scope.suggestedBand === "large"
+                            ? s.bandSuggestedLarge
+                            : s.bandSuggestedStandard}
+                          . {s.bandSuggested}
+                        </p>
+                      ) : null}
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="golive">{s.goLiveOverride}</Label>
+                      <DatePicker
+                        id="golive"
+                        value={form.einvoiceGoLiveDate}
+                        onChange={(value) => set("einvoiceGoLiveDate")(value)}
+                      />
+                    </div>
+                    <div className="text-sm md:col-span-3">
+                      <span className="me-4">
+                        {s.goLive}: <strong>{view.scope.goLiveDate ?? "—"}</strong>
+                      </span>
+                      <span className="me-4">
+                        {s.appointBy}: <strong>{view.scope.appointAspBy ?? "—"}</strong>
+                      </span>
+                      <span className="me-4">
+                        {s.daysLeft}: <strong>{view.scope.daysToGoLive ?? "—"}</strong>
+                      </span>
+                      <Badge variant={view.scope.mandatory ? "destructive" : "outline"}>
+                        {view.scope.mandatory ? s.mandatory : s.notMandatory}
+                      </Badge>
+                    </div>
+                  </CardContent>
+                </Card>
+
+                <Card>
+                  <CardHeader>
+                    <CardTitle>{s.identityTitle}</CardTitle>
+                    <CardDescription>
+                      {s.participantHint} {view.identity.participantIdFallback ?? "—"}
+                    </CardDescription>
+                  </CardHeader>
+                  <CardContent className="grid gap-4 md:grid-cols-2">
+                    <div className="space-y-2">
+                      <Label htmlFor="pid">{s.participantId}</Label>
+                      <Input
+                        id="pid"
+                        disabled={!canEdit}
+                        inputMode="numeric"
+                        placeholder={view.identity.participantIdFallback ?? ""}
+                        value={form.peppolParticipantId}
+                        onChange={(e) => set("peppolParticipantId")(e.target.value)}
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="scheme">{s.scheme}</Label>
+                      <Input
+                        id="scheme"
+                        disabled={!canEdit}
+                        value={form.peppolScheme}
+                        onChange={(e) => set("peppolScheme")(e.target.value)}
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="trade-licence">{s.tradeLicence}</Label>
+                      <Input
+                        id="trade-licence"
+                        disabled={!canEdit}
+                        value={form.tradeLicenceNo}
+                        onChange={(e) => set("tradeLicenceNo")(e.target.value)}
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="tla">{s.tradeLicenceAuthority}</Label>
+                      <Input
+                        id="tla"
+                        disabled={!canEdit}
+                        value={form.tradeLicenceAuthority}
+                        onChange={(e) => set("tradeLicenceAuthority")(e.target.value)}
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="iban">{s.iban}</Label>
+                      <Input
+                        id="iban"
+                        disabled={!canEdit}
+                        dir="ltr"
+                        value={form.einvoicePayeeIban}
+                        onChange={(e) => set("einvoicePayeeIban")(e.target.value)}
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <Label>{s.paymentMeans}</Label>
+                      <Select
+                        value={form.einvoicePaymentMeansCode}
+                        onValueChange={set("einvoicePaymentMeansCode")}
+                        dir={locale === "ar" ? "rtl" : "ltr"}
+                      >
+                        <SelectTrigger aria-label={s.paymentMeans} disabled={!canEdit}>
+                          <SelectValue placeholder={t["settingsPages.eInvoiceChooseCardType"]} />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value={NONE}>—</SelectItem>
+                          {EINVOICE_SETTINGS_PAYMENT_MEANS_CODES.map((code) => (
+                            <SelectItem key={code} value={code}>
+                              {t[`settingsPages.eInvoicePaymentMeans.${code}`]}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div className="md:col-span-2">
+                      <Button
+                        onClick={() => save.mutate()}
+                        disabled={save.isPending || !companyId}
+                        {...gate("settings.company")}
+                      >
+                        {s.save}
                       </Button>
                     </div>
-                  ) : null
-                )}
-              </details>
-            ) : null}
-          </CardHeader>
-          <CardContent className="overflow-x-auto">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>{s.supplier}</TableHead>
-                  <TableHead>{s.invoice}</TableHead>
-                  <TableHead>{s.status}</TableHead>
-                  <TableHead>{s.bill}</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {inbound.isError ? (
-                  <TableRow>
-                    <TableCell colSpan={4} className="text-muted-foreground" role="alert">
-                      {s.loadFailed}{" "}
-                      <Button
-                        variant="link"
-                        size="sm"
-                        className="min-h-11"
-                        onClick={() => void inbound.refetch()}
-                      >
-                        {s.retry}
-                      </Button>
-                    </TableCell>
-                  </TableRow>
-                ) : inbound.isLoading ? (
-                  <TableRow>
-                    <TableCell colSpan={4} className="text-muted-foreground" role="status">
-                      {s.loading}
-                    </TableCell>
-                  </TableRow>
-                ) : (inbound.data?.items ?? []).length === 0 ? (
-                  <TableRow>
-                    <TableCell colSpan={4} className="text-muted-foreground">
-                      {s.none}
-                    </TableCell>
-                  </TableRow>
-                ) : (
-                  (inbound.data?.items ?? []).map((d) => (
-                    <TableRow key={d.id}>
-                      <TableCell>{d.supplierName ?? "—"}</TableCell>
-                      <TableCell>
-                        <bdi>{d.documentNumber}</bdi>
-                      </TableCell>
-                      <TableCell>
-                        <Badge variant={d.status === "bill_created" ? "default" : "outline"}>
-                          {word(s, "st", d.status)}
-                        </Badge>
-                        {d.error ? (
-                          <div className="text-xs text-muted-foreground">
-                            {d.error === "INBOUND_BILL_QUANTITY_PRECISION"
-                              ? s.inboundQuantityPrecision
-                              : s.problemReported}
-                          </div>
-                        ) : null}
-                      </TableCell>
-                      <TableCell>
-                        {d.billId ? (
-                          <Link
-                            href="/bill-pay"
-                            className="inline-flex min-h-11 min-w-11 items-center"
-                          >
-                            {d.billId.slice(0, 8)}
-                          </Link>
-                        ) : (
-                          "—"
-                        )}
-                      </TableCell>
+                  </CardContent>
+                </Card>
+
+                <Disclosure
+                  title={t["settingsPages.eInvoiceTechnicalDetails"]}
+                  defaultOpen={false}
+                  data-testid="einvoicing-technical-details"
+                  triggerClassName="min-h-11 sm:min-h-control"
+                >
+                  <Card>
+                    <CardHeader>
+                      <CardTitle>{s.validationTitle}</CardTitle>
+                    </CardHeader>
+                    <CardContent className="grid gap-2 text-sm sm:grid-cols-3">
+                      <div>
+                        {s.xsd}:{" "}
+                        <strong>{view.validation.xsd ? s.available : s.unavailable}</strong>
+                      </div>
+                      <div>
+                        {s.schematron} {view.validation.schematronVersion}:{" "}
+                        <strong>{view.validation.schematron ? s.available : s.unavailable}</strong>
+                      </div>
+                      <div>
+                        {s.rules}: <strong>{s.available}</strong>
+                      </div>
+                    </CardContent>
+                  </Card>
+                </Disclosure>
+              </>
+            )}
+          </TabsContent>
+
+          <TabsContent value="documents" className="mt-6 space-y-6">
+            <Card>
+              <CardHeader>
+                <CardTitle>{s.documentsTitle}</CardTitle>
+              </CardHeader>
+              <CardContent className="overflow-x-auto">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>{s.invoice}</TableHead>
+                      <TableHead>{s.status}</TableHead>
+                      <TableHead>{s.attempts}</TableHead>
+                      <TableHead>{s.nextRetry}</TableHead>
+                      <TableHead>{s.xsd}</TableHead>
+                      <TableHead>{s.schematron}</TableHead>
+                      <TableHead>{s.rules}</TableHead>
                     </TableRow>
-                  ))
-                )}
-              </TableBody>
-            </Table>
-          </CardContent>
-        </Card>
+                  </TableHeader>
+                  <TableBody>
+                    {documents.isError ? (
+                      <TableRow>
+                        <TableCell colSpan={7} className="text-muted-foreground" role="alert">
+                          {s.loadFailed}{" "}
+                          <Button
+                            variant="link"
+                            size="sm"
+                            className="min-h-11"
+                            onClick={() => void documents.refetch()}
+                          >
+                            {s.retry}
+                          </Button>
+                        </TableCell>
+                      </TableRow>
+                    ) : documents.isLoading ? (
+                      <TableRow>
+                        <TableCell colSpan={7} className="text-muted-foreground" role="status">
+                          {s.loading}
+                        </TableCell>
+                      </TableRow>
+                    ) : (documents.data?.items ?? []).length === 0 ? (
+                      <TableRow>
+                        <TableCell colSpan={7} className="text-muted-foreground">
+                          {s.none}
+                        </TableCell>
+                      </TableRow>
+                    ) : (
+                      (documents.data?.items ?? []).map((d) => (
+                        <TableRow key={d.id}>
+                          <TableCell>
+                            <Link
+                              href="/invoices"
+                              className="inline-flex min-h-11 min-w-11 items-center"
+                            >
+                              <bdi>{d.invoiceNumber ?? d.invoiceId.slice(0, 8)}</bdi>
+                            </Link>
+                          </TableCell>
+                          <TableCell>
+                            <Badge
+                              variant={
+                                d.status === "rejected" || d.status === "failed"
+                                  ? "destructive"
+                                  : "outline"
+                              }
+                            >
+                              {word(s, "st", d.status)}
+                            </Badge>
+                            {d.lastError ? (
+                              <div className="text-xs text-muted-foreground">
+                                {s.problemReported}
+                              </div>
+                            ) : null}
+                          </TableCell>
+                          <TableCell>{d.attempts}</TableCell>
+                          <TableCell>
+                            {d.nextRetryAt ? formatDate(d.nextRetryAt, locale) : "—"}
+                          </TableCell>
+                          <TableCell>{layerText(d.validation?.xsd, s)}</TableCell>
+                          <TableCell
+                            title={d.validation?.schematron.errors
+                              .map((e) => `${e.id}: ${e.message}`)
+                              .join("\n")}
+                          >
+                            {layerText(d.validation?.schematron, s)}
+                          </TableCell>
+                          <TableCell
+                            title={d.validation?.rules.errors
+                              .map((e) => `${e.id}: ${e.message}`)
+                              .join("\n")}
+                          >
+                            {layerText(d.validation?.rules, s)}
+                          </TableCell>
+                        </TableRow>
+                      ))
+                    )}
+                  </TableBody>
+                </Table>
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardHeader>
+                <CardTitle>{s.archiveTitle}</CardTitle>
+              </CardHeader>
+              <CardContent className="overflow-x-auto">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>{s.invoice}</TableHead>
+                      <TableHead>{s.direction}</TableHead>
+                      <TableHead>{s.kind}</TableHead>
+                      <TableHead>{s.hash}</TableHead>
+                      <TableHead>{s.retainUntil}</TableHead>
+                      <TableHead />
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {archive.isError ? (
+                      <TableRow>
+                        <TableCell colSpan={6} className="text-muted-foreground" role="alert">
+                          {s.loadFailed}{" "}
+                          <Button
+                            variant="link"
+                            size="sm"
+                            className="min-h-11"
+                            onClick={() => void archive.refetch()}
+                          >
+                            {s.retry}
+                          </Button>
+                        </TableCell>
+                      </TableRow>
+                    ) : archive.isLoading ? (
+                      <TableRow>
+                        <TableCell colSpan={6} className="text-muted-foreground" role="status">
+                          {s.loading}
+                        </TableCell>
+                      </TableRow>
+                    ) : (archive.data?.items ?? []).length === 0 ? (
+                      <TableRow>
+                        <TableCell colSpan={6} className="text-muted-foreground">
+                          {s.none}
+                        </TableCell>
+                      </TableRow>
+                    ) : (
+                      (archive.data?.items ?? []).map((a) => (
+                        <TableRow key={a.id}>
+                          <TableCell>
+                            <bdi>{a.documentNumber}</bdi>
+                          </TableCell>
+                          <TableCell>{word(s, "dir", a.direction)}</TableCell>
+                          <TableCell>{word(s, "st", a.kind)}</TableCell>
+                          <TableCell className="tabular-nums text-xs" dir="ltr">
+                            {a.sha256.slice(0, 16)}…
+                          </TableCell>
+                          <TableCell>{formatDate(a.retainUntil, locale)}</TableCell>
+                          <TableCell>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              className="h-11 w-11"
+                              aria-label={s.download}
+                              onClick={async () => {
+                                if (companyId && !(await downloadArchive(companyId, a)))
+                                  toast({ title: s.downloadFailed, variant: "destructive" });
+                              }}
+                            >
+                              <Download className="h-4 w-4" />
+                            </Button>
+                          </TableCell>
+                        </TableRow>
+                      ))
+                    )}
+                  </TableBody>
+                </Table>
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardHeader>
+                <CardTitle>{s.inboundTitle}</CardTitle>
+                <CardDescription>
+                  {view?.asp.connected || view?.inbound.enabled
+                    ? s.inboundEnabled
+                    : s.inboundDisabled}
+                </CardDescription>
+                {/* Spec 3.12: the inbound endpoint is developer detail, collapsed by default. */}
+                {view && (view.inbound.providerCallbackUrl || view.inbound.enabled) ? (
+                  <details className="mt-2 text-small" data-testid="einvoice-developer-details">
+                    <summary className="cursor-pointer text-muted-foreground">
+                      {s.developerDetails}
+                    </summary>
+                    {[
+                      { label: s.providerCallback, url: view.inbound.providerCallbackUrl },
+                      {
+                        label: s.directXmlEndpoint,
+                        url: view.inbound.enabled ? view.inbound.endpoint : null,
+                      },
+                    ].map(({ label, url }) =>
+                      url ? (
+                        <div key={label} className="mt-2 flex flex-wrap items-center gap-2">
+                          <span className="text-muted-foreground">{label}</span>
+                          <bdi className="break-all font-mono text-xs" translate="no">
+                            {url}
+                          </bdi>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            className="h-7"
+                            onClick={async () => {
+                              try {
+                                if (!navigator.clipboard?.writeText)
+                                  throw new Error("Clipboard unavailable");
+                                await navigator.clipboard.writeText(url);
+                                toast({ title: s.copied });
+                              } catch {
+                                toast({
+                                  title: translateNow("toasts.couldNotCopy"),
+                                  description: translateNow("toasts.selectTextCopyManually"),
+                                  variant: "destructive",
+                                });
+                              }
+                            }}
+                          >
+                            {s.copy}
+                          </Button>
+                        </div>
+                      ) : null
+                    )}
+                  </details>
+                ) : null}
+              </CardHeader>
+              <CardContent className="overflow-x-auto">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>{s.supplier}</TableHead>
+                      <TableHead>{s.invoice}</TableHead>
+                      <TableHead>{s.status}</TableHead>
+                      <TableHead>{s.bill}</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {inbound.isError ? (
+                      <TableRow>
+                        <TableCell colSpan={4} className="text-muted-foreground" role="alert">
+                          {s.loadFailed}{" "}
+                          <Button
+                            variant="link"
+                            size="sm"
+                            className="min-h-11"
+                            onClick={() => void inbound.refetch()}
+                          >
+                            {s.retry}
+                          </Button>
+                        </TableCell>
+                      </TableRow>
+                    ) : inbound.isLoading ? (
+                      <TableRow>
+                        <TableCell colSpan={4} className="text-muted-foreground" role="status">
+                          {s.loading}
+                        </TableCell>
+                      </TableRow>
+                    ) : (inbound.data?.items ?? []).length === 0 ? (
+                      <TableRow>
+                        <TableCell colSpan={4} className="text-muted-foreground">
+                          {s.none}
+                        </TableCell>
+                      </TableRow>
+                    ) : (
+                      (inbound.data?.items ?? []).map((d) => (
+                        <TableRow key={d.id}>
+                          <TableCell>{d.supplierName ?? "—"}</TableCell>
+                          <TableCell>
+                            <bdi>{d.documentNumber}</bdi>
+                          </TableCell>
+                          <TableCell>
+                            <Badge variant={d.status === "bill_created" ? "default" : "outline"}>
+                              {word(s, "st", d.status)}
+                            </Badge>
+                            {d.error ? (
+                              <div className="text-xs text-muted-foreground">
+                                {d.error === "INBOUND_BILL_QUANTITY_PRECISION"
+                                  ? s.inboundQuantityPrecision
+                                  : s.problemReported}
+                              </div>
+                            ) : null}
+                          </TableCell>
+                          <TableCell>
+                            {d.billId ? (
+                              <Link
+                                href="/bill-pay"
+                                className="inline-flex min-h-11 min-w-11 items-center"
+                              >
+                                {d.billId.slice(0, 8)}
+                              </Link>
+                            ) : (
+                              "—"
+                            )}
+                          </TableCell>
+                        </TableRow>
+                      ))
+                    )}
+                  </TableBody>
+                </Table>
+              </CardContent>
+            </Card>
+          </TabsContent>
+        </Tabs>
       </div>
     </SettingsLayout>
   );
