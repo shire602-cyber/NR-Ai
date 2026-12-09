@@ -1983,7 +1983,7 @@ export default function BillPay() {
       <PageHeader
         eyebrow="Purchases"
         title={t["purchases.billsTitle"]}
-        description={(t as any).billPaySubtitle ?? "Manage vendor bills, approvals, and payments"}
+        description={(t as any).billPaySubtitle ?? "Manage supplier bills, approvals, and payments"}
         actions={
           <>
             <Button
