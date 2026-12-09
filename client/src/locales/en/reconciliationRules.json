@@ -45,6 +45,8 @@
   "banking.rules.waitingTitle": "Waiting to retry",
   "banking.rules.waitingBody": "Loading will retry when you return to this tab.",
   "banking.rules.invalidPattern": "Pattern not supported, rule is skipped",
+  "banking.rules.whenDescriptionContains": "When the description contains",
+  "banking.rules.advancedOptions": "Advanced options",
   "banking.rules.matchValuePlaceholder": "e.g. RENT or ^SALARY.*",
   "banking.rules.category": "Category (optional)",
   "banking.rules.categoryPlaceholder": "e.g. Rent, Salary, Utilities",
