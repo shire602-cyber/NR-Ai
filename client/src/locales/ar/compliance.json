@@ -37,6 +37,8 @@
   "compliance.taxArchiveWaitingTitle": "في انتظار تحميل الإقرارات الضريبية",
   "compliance.taxArchiveWaitingBody": "يستمر عند الاتصال بالإنترنت وتنشيط هذه النافذة.",
   "compliance.taxArchiveRefreshFailed": "تعذر التحديث. قد تكون البيانات المحملة قديمة.",
+  "compliance.vatFilingAccountantWorkpaper": "ورقة عمل المحاسب",
+  "compliance.vatFilingEvidenceWorkpaper": "ورقة عمل الأدلة الضريبية",
   "compliance.vatFilingBackToReports": "العودة إلى التقارير",
   "compliance.vatFilingRefundSupport": "حزمة دعم الاسترداد",
   "compliance.vatFilingNewVatDraft": "إنشاء مسودة رسمية",
