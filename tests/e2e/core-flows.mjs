@@ -1028,10 +1028,10 @@ const FLOWS = [
   flow("second-company", "Create a second company (plan rules)", async (h) => {
     const owner = await newOwner("co2", h.lang);
     const page = await h.signIn(owner);
-    await h.step("company switcher > New company creates it and opens its onboarding", async () => {
+    await h.step("account menu > New company creates it and opens its onboarding", async () => {
       await goto(page, "/dashboard");
-      await click(page, "button-company-switcher");
-      await click(page, "company-switcher-new-company");
+      await click(page, "button-profile");
+      await click(page, "menu-account-new-company");
       await click(page, "button-save-new-company");
       expect(await visible(page, "dialog-new-company", 2000), "empty name closed the dialog");
       await fill(page, "input-new-company-name", h.ar ? "شركة النخلة الثانية" : "Second Palm LLC");
@@ -1049,8 +1049,8 @@ const FLOWS = [
         });
         expect(third.status < 300, `third company ${third.status}`);
         await goto(page, "/dashboard");
-        await click(page, "button-company-switcher");
-        await click(page, "company-switcher-new-company");
+        await click(page, "button-profile");
+        await click(page, "menu-account-new-company");
         await fill(page, "input-new-company-name", "Fourth Co");
         await click(page, "button-save-new-company");
         expect(
