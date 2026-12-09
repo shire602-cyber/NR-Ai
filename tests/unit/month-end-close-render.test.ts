@@ -35,7 +35,7 @@ async function mountPage(
   locale: "en" | "ar",
   checklist: "failed" | "empty" | "incomplete" | "complete",
   historyQuery = async (): Promise<unknown> => [],
-  options?: { canUnlock?: boolean; checklistQuery?: () => Promise<unknown> }
+  options?: { canLock?: boolean; canUnlock?: boolean; checklistQuery?: () => Promise<unknown> }
 ) {
   const client = new QueryClient({
     defaultOptions: {
@@ -67,7 +67,7 @@ async function mountPage(
               requireChecklistToLock: false,
               lockThroughDate: null,
               permissions: {
-                canLock: true,
+                canLock: options?.canLock ?? true,
                 canUnlock: options?.canUnlock ?? false,
                 canReopenHardClose: false,
               },
@@ -590,3 +590,43 @@ it.each(["online", "offline"] as const)(
     expect(checklistQuery).toHaveBeenCalledTimes(2);
   }
 );
+
+describe("year-end tab gating", () => {
+  const yearEndCard = () => document.querySelector('[data-testid="checkbox-post-year-end-entry"]');
+  const tab = (id: string) => document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+
+  it("shows both tabs to a user who can lock and switches to the year-end card", async () => {
+    await mountPage("en", "complete");
+    expect(document.querySelector('[role="tablist"]')).not.toBeNull();
+    expect(tab("tab-month-end")?.getAttribute("data-state")).toBe("active");
+    expect(tab("tab-year-end")?.getAttribute("data-state")).toBe("inactive");
+    // forceMount keeps the year-end panel mounted while hidden, so assert on tab state.
+    const panel = () =>
+      document.querySelector<HTMLElement>('[role="tabpanel"][id$="content-year-end"]');
+    expect(panel()?.getAttribute("data-state")).toBe("inactive");
+
+    const trigger = tab("tab-year-end")!;
+    await act(async () => {
+      trigger.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }));
+      trigger.focus();
+      trigger.click();
+    });
+    await vi.waitFor(async () => {
+      await act(async () => {
+        await vi.dynamicImportSettled();
+      });
+      expect(tab("tab-year-end")?.getAttribute("data-state")).toBe("active");
+      expect(tab("tab-month-end")?.getAttribute("data-state")).toBe("inactive");
+      expect(panel()?.getAttribute("data-state")).toBe("active");
+      expect(yearEndCard()).not.toBeNull();
+    });
+  });
+
+  it("hides the tab list and the year-end card from a user who cannot lock", async () => {
+    await mountPage("en", "complete", undefined, { canLock: false });
+    expect(document.querySelector('[role="tablist"]')).toBeNull();
+    expect(tab("tab-year-end")).toBeNull();
+    expect(document.querySelector('[role="tabpanel"][id$="content-year-end"]')).toBeNull();
+    expect(yearEndCard()).toBeNull();
+  });
+});

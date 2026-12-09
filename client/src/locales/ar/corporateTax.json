@@ -148,5 +148,9 @@
   "corporateTax.adjUnsaved": "التعديلات غير المحفوظة غير مضمّنة في الملخص بعد.",
   "corporateTax.tabReturnsCalculator": "الإقرارات والحاسبة",
   "corporateTax.tabProfileYearEnd": "الملف ونهاية السنة",
-  "corporateTax.amendShort": "تعديل"
+  "corporateTax.amendShort": "تعديل",
+  "corporateTax.voidConfirmTitle": "إلغاء هذه المسودة؟",
+  "corporateTax.voidConfirmBody": "ستُزال الإقرار من القائمة ولن يمكن تقديمه بعد الآن. لا يمكن التراجع عن ذلك.",
+  "corporateTax.sendBackConfirmTitle": "إعادة الإقرار للتعديل؟",
+  "corporateTax.sendBackConfirmBody": "سيعود الإقرار المراجَع إلى حالة المحتسب ليتم تعديله ومراجعته مرة أخرى."
 }

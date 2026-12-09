@@ -10,6 +10,18 @@ import { DatePicker } from "@/components/ui/date-picker";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { LoadErrorState } from "@/components/ui/load-error-state";
 import { Archive, Edit, Plus, Trash2, UserX } from "lucide-react";
+import { RowActions } from "@/components/ui/row-actions";
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -228,6 +240,11 @@ export function EmployeesTab({ companyId }: { companyId: string }) {
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState<FormState>(toForm(null));
   const [terminating, setTerminating] = useState<Employee | null>(null);
+  // Archive / delete confirmation: one state, one close handler for every close path.
+  const [confirming, setConfirming] = useState<{
+    kind: "archive" | "delete";
+    employee: Employee;
+  } | null>(null);
   // X4 (J3): field messages from the server (bad IBAN, duplicate Emirates ID, ...).
   const [serverErrors, setServerErrors] = useState<FieldMessages>({});
   const formGate = useFormGate([
@@ -306,13 +323,16 @@ export function EmployeesTab({ companyId }: { companyId: string }) {
     onError: fail,
   });
 
-  /** Edit, terminate, archive and delete: shared by the phone list and the table. */
-  const employeeActions = (e: Employee) => (
-    <>
+  /**
+   * Edit button plus a More menu (End employment, Archive, Delete): shared by the phone list
+   * and the table, `prefix` keeps the test ids apart. Archive and Delete ask first.
+   */
+  const employeeActions = (e: Employee, prefix: string) => (
+    <div className="inline-flex items-center justify-end gap-1">
       <Button
-        size="icon"
-        variant="ghost"
-        aria-label={tx("hr.edit")}
+        size="sm"
+        variant="outline"
+        data-testid={`${prefix}-edit-${e.id}`}
         disabled={readOnly || e.status === "terminated"}
         {...gate("payroll.manage")}
         onClick={() => {
@@ -321,43 +341,51 @@ export function EmployeesTab({ companyId }: { companyId: string }) {
           setOpen(true);
         }}
       >
-        <Edit className="h-4 w-4" />
+        <Edit className="h-4 w-4" aria-hidden />
+        {tx("hr.edit")}
       </Button>
-      <Button
-        size="icon"
-        variant="ghost"
-        aria-label={tx("hr.terminate")}
-        disabled={readOnly || e.status === "terminated"}
-        {...gate("payroll.manage")}
-        onClick={() => {
-          setTerminating(e);
-          setTermDate(uaeToday());
-          setTermReason("");
-        }}
-      >
-        <UserX className="h-4 w-4" />
-      </Button>
-      <Button
-        size="icon"
-        variant="ghost"
-        disabled={readOnly}
-        {...gate("payroll.manage")}
-        aria-label={tx("hr.archive")}
-        onClick={() => archive.mutate(e.id)}
-      >
-        <Archive className="h-4 w-4" />
-      </Button>
-      <Button
-        size="icon"
-        variant="ghost"
-        disabled={readOnly}
-        {...gate("payroll.manage")}
-        aria-label={tx("hr.delete")}
-        onClick={() => remove.mutate(e.id)}
-      >
-        <Trash2 className="h-4 w-4" />
-      </Button>
-    </>
+      <RowActions
+        menuModal={false}
+        menuLabel={tx("hr.moreActions")}
+        menuTestId={`${prefix}-more-${e.id}`}
+        menu={
+          <>
+            <DropdownMenuItem
+              data-testid={`${prefix}-end-${e.id}`}
+              disabled={readOnly || e.status === "terminated"}
+              {...gate("payroll.manage")}
+              onSelect={() => {
+                setTerminating(e);
+                setTermDate(uaeToday());
+                setTermReason("");
+              }}
+            >
+              <UserX aria-hidden />
+              {tx("hr.endEmployment")}
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              data-testid={`${prefix}-archive-${e.id}`}
+              disabled={readOnly}
+              {...gate("payroll.manage")}
+              onSelect={() => setConfirming({ kind: "archive", employee: e })}
+            >
+              <Archive aria-hidden />
+              {tx("hr.archive")}
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              data-testid={`${prefix}-delete-${e.id}`}
+              className="text-destructive focus:text-destructive"
+              disabled={readOnly}
+              {...gate("payroll.manage")}
+              onSelect={() => setConfirming({ kind: "delete", employee: e })}
+            >
+              <Trash2 aria-hidden />
+              {tx("hr.delete")}
+            </DropdownMenuItem>
+          </>
+        }
+      />
+    </div>
   );
 
   const filtered = employees.filter((e) => {
@@ -633,7 +661,7 @@ export function EmployeesTab({ companyId }: { companyId: string }) {
                       </span>
                       <StatusBadge status={e.status} />
                     </div>
-                    <div className="-me-2 flex shrink-0 items-center">{employeeActions(e)}</div>
+                    <div className="shrink-0">{employeeActions(e, "mobile-employee")}</div>
                   </div>
                 </li>
               ))}
@@ -671,7 +699,7 @@ export function EmployeesTab({ companyId }: { companyId: string }) {
                         <StatusBadge status={e.status} />
                       </TableCell>
                       <TableCell className="text-end space-x-1 rtl:space-x-reverse">
-                        {employeeActions(e)}
+                        {employeeActions(e, "employee")}
                       </TableCell>
                     </TableRow>
                   ))}
@@ -753,6 +781,40 @@ export function EmployeesTab({ companyId }: { companyId: string }) {
           </form>
         </DialogContent>
       </Dialog>
+
+      <AlertDialog open={!!confirming} onOpenChange={(o) => !o && setConfirming(null)}>
+        <AlertDialogContent data-testid="dialog-employee-confirm">
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {tx(
+                confirming?.kind === "delete" ? "hr.deleteConfirmTitle" : "hr.archiveConfirmTitle"
+              )}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {tx(
+                confirming?.kind === "delete" ? "hr.deleteConfirmBody" : "hr.archiveConfirmBody",
+                { name: confirming?.employee.full_name ?? "" }
+              )}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{tx("hr.cancel")}</AlertDialogCancel>
+            <AlertDialogAction
+              data-testid="button-employee-confirm"
+              disabled={readOnly || archive.isPending || remove.isPending}
+              onClick={() => {
+                const c = confirming;
+                setConfirming(null);
+                if (!c) return;
+                if (c.kind === "delete") remove.mutate(c.employee.id);
+                else archive.mutate(c.employee.id);
+              }}
+            >
+              {tx(confirming?.kind === "delete" ? "hr.delete" : "hr.archive")}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <Dialog open={!!terminating} onOpenChange={(o) => !o && setTerminating(null)}>
         <DialogContent size="sm">

@@ -10,7 +10,6 @@ import { strictBody } from "../http/strict-body";
 import { zText, zUuid } from "../../shared/validators/primitives";
 import {
   CLOSE_STEP_KEYS,
-  aiValidation,
   assertFiscalYearEnd,
   closeFiscalYear,
   createReopenRequest,
@@ -571,20 +570,6 @@ export function registerMonthEndRoutes(app: Express) {
         req,
       });
       res.json({ request: decided, period: unlocked, fiscalYear: reopenedYear });
-    })
-  );
-
-  // GET /api/companies/:companyId/month-end/ai-validation?period=YYYY-MM
-  app.get(
-    "/api/companies/:companyId/month-end/ai-validation",
-    authMiddleware,
-    requireCustomer,
-    asyncHandler(async (req: Request, res: Response) => {
-      const { companyId } = req.params;
-      const { periodStart, periodEnd } = parsePeriod(req.query.period);
-      await requireAccess(req, companyId);
-      const validation = await aiValidation(companyId, periodStart, periodEnd);
-      res.json({ period: req.query.period, ...validation });
     })
   );
 

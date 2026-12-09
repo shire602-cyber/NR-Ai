@@ -15,7 +15,9 @@ vi.mock("@/hooks/useCompanyPermission", () => ({
   useCompanyPermission: () => ({ can: () => true, gate: () => ({}) }),
 }));
 
-const GROUPS = ["arabic", "tin", "sellerId", "addressDistrict", "poBox", "emirate"] as const;
+// Mirrors COMPANY_SETTINGS_TAX_IDENTITY_GROUPS in client/src/pages/CompanySettings.tsx (a
+// non-exported constant of a component module): keep in sync. Emirate is edited in the main form.
+const GROUPS = ["arabic", "tin", "sellerId", "addressDistrict", "poBox"] as const;
 
 const IDENTITY = {
   legalName: "Pearl Trading LLC",
@@ -123,12 +125,12 @@ async function mountCard(groups?: readonly string[]) {
 const $ = (id: string) => container.querySelector(`#company-tax-id-${id}`);
 
 describe("T-829 company tax identity card groups", () => {
-  it("hides legal name, street and city but keeps emirate, district and PO box", async () => {
+  it("hides legal name, street and city but keeps district and PO box", async () => {
     await mountCard(GROUPS);
     expect($("legal-name")).toBeNull();
     expect($("street")).toBeNull();
     expect($("city")).toBeNull();
-    expect($("emirate")).not.toBeNull();
+    expect($("emirate")).toBeNull();
     expect($("district")).not.toBeNull();
     expect($("po-box")).not.toBeNull();
     // missing field is hidden here: pointer to the company form is shown

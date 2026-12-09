@@ -15,6 +15,7 @@
   "vatBadDebtRelief.detailsFor": "Details for invoice {invoice}",
   "vatBadDebtRelief.statusClaimed": "Claimed",
   "vatBadDebtRelief.statusReversed": "Reversed",
+  "vatBadDebtRelief.partlyReversed": "Partly reversed ({count})",
   "vatBadDebtRelief.reverse": "Reverse",
   "vatBadDebtRelief.reversalLine": "Reversed on {date}",
   "vatBadDebtRelief.reversalReason": "Reason: {reason}",

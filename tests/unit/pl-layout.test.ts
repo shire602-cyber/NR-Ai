@@ -58,3 +58,40 @@ describe("P&L expense grouping", () => {
     expect(operatingExpenseLinesOf(exp, undefined)).toHaveLength(3);
   });
 });
+
+// T-1009: with other expenses and income tax the screen's "Operating expenses" must be the
+// server's sections.operatingExpenses.total, not (legacy total expenses - cost of sales).
+describe("P&L operating expenses come from the server sections (T-1009)", () => {
+  const line = (amount: number) => ({ accountId: "x", accountCode: "1", amount });
+  const statement = {
+    revenue: 100_000,
+    costOfSales: 30_000,
+    grossProfit: 70_000,
+    otherIncome: 0,
+    netProfit: 40_000,
+    operatingExpenses: 20_000,
+    otherExpenses: 6_000,
+    incomeTaxExpense: 4_000,
+    sections: {
+      operatingExpenses: { total: 20_000, lines: [line(20_000)] },
+    },
+  };
+  const legacyExpenses = 30_000 + 20_000 + 6_000 + 4_000;
+
+  it("shows sections.operatingExpenses.total, not legacy expenses minus cost of sales", () => {
+    const t = plDisplayTotals(statement, 100_000, legacyExpenses, 40_000);
+    expect(t.operatingExpenses).toBe(statement.sections.operatingExpenses.total);
+    expect(t.fromServerSections).toBe(true);
+  });
+
+  it("keeps the combined total, flagged, when the payload has no sections", () => {
+    const t = plDisplayTotals(
+      { ...statement, sections: undefined, operatingExpenses: undefined },
+      100_000,
+      legacyExpenses,
+      40_000
+    );
+    expect(t.operatingExpenses).toBe(30_000 + 0 + 20_000 + 6_000 + 4_000 - 30_000);
+    expect(t.fromServerSections).toBe(false);
+  });
+});

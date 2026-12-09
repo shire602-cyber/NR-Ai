@@ -5,6 +5,7 @@
  */
 import { DomainError } from "../../errors";
 import { withLedgerTx } from "../../ledger";
+import { findPgError } from "../../ledger/tx";
 import { createLogger } from "../../config/logger";
 import { fromFils, sumFils, toFils } from "../../../shared/money";
 import type { EmployeeCreateBody, EmployeePatchBody } from "../../../shared/validators/payroll";
@@ -361,34 +362,72 @@ export async function updateEmployee(
   return updated!;
 }
 
-export async function employeeHasPayrollHistory(employeeId: string): Promise<boolean> {
+export async function employeeHasPayrollHistory(
+  employeeId: string,
+  tx?: Parameters<typeof q1>[2]
+): Promise<boolean> {
   const row = await q1(
     `SELECT 1 FROM payroll_items WHERE employee_id = $1
      UNION ALL SELECT 1 FROM payroll_settlements WHERE employee_id = $1
      UNION ALL SELECT 1 FROM leave_requests WHERE employee_id = $1 AND status = 'approved'
      LIMIT 1`,
-    [employeeId]
+    [employeeId],
+    tx
   );
   return !!row;
 }
 
-/** Hard delete only for employees with no payroll history; otherwise 409 (R09-05). */
+/** The payroll_items / payroll_settlements / leave_requests FKs onto employees (migration 0098). */
+const EMPLOYEE_HISTORY_FK = /^(payroll_items|payroll_settlements|leave_requests)_employee_id_/;
+
+const HAS_HISTORY_ERROR = () =>
+  new DomainError(
+    "EMPLOYEE_HAS_PAYROLL_HISTORY",
+    409,
+    undefined,
+    "This employee has payroll history and cannot be deleted. Terminate or archive them instead."
+  );
+
+/**
+ * Hard delete only for employees with no payroll history; otherwise 409 (R09-05).
+ * T-1008: the history check and the delete run in one transaction under the company payroll lock
+ * that calculate / approve / settle / terminate take, so a run cannot add payroll_items between
+ * the check and the delete. The payroll_items / settlements / leave FKs are ON DELETE RESTRICT, so
+ * a stray row would fail the delete with 23503; that (or 23001) is mapped to the same 409 as a backstop.
+ */
 export async function deleteEmployee(companyId: string, employeeId: string): Promise<void> {
-  const emp = await q1(`SELECT id FROM employees WHERE id = $1 AND company_id = $2`, [
-    employeeId,
-    companyId,
-  ]);
-  if (!emp) throw new DomainError("EMPLOYEE_NOT_FOUND", 404, undefined, "Employee not found");
-  if (await employeeHasPayrollHistory(employeeId)) {
-    throw new DomainError(
-      "EMPLOYEE_HAS_PAYROLL_HISTORY",
-      409,
-      undefined,
-      "This employee has payroll history and cannot be deleted. Terminate or archive them instead."
-    );
+  try {
+    await withLedgerTx(async (tx) => {
+      await q(
+        `SELECT pg_advisory_xact_lock(hashtext('payroll-run:' || $1::text))`,
+        [companyId],
+        tx
+      );
+      const emp = await q1(
+        `SELECT id FROM employees WHERE id = $1 AND company_id = $2`,
+        [employeeId, companyId],
+        tx
+      );
+      if (!emp) throw new DomainError("EMPLOYEE_NOT_FOUND", 404, undefined, "Employee not found");
+      if (await employeeHasPayrollHistory(employeeId, tx)) throw HAS_HISTORY_ERROR();
+      await q(
+        `DELETE FROM leave_requests WHERE employee_id = $1 AND status <> 'approved'`,
+        [employeeId],
+        tx
+      );
+      await q(
+        `DELETE FROM employees WHERE id = $1 AND company_id = $2`,
+        [employeeId, companyId],
+        tx
+      );
+    });
+  } catch (err) {
+    // 23503 (foreign_key_violation) or 23001 (restrict_violation, reported for ON DELETE RESTRICT
+    // on PostgreSQL 18 / PGlite).
+    const fk = findPgError(err, "23503") ?? findPgError(err, "23001");
+    if (fk?.constraint && EMPLOYEE_HISTORY_FK.test(fk.constraint)) throw HAS_HISTORY_ERROR();
+    throw err;
   }
-  await q(`DELETE FROM leave_requests WHERE employee_id = $1`, [employeeId]);
-  await q(`DELETE FROM employees WHERE id = $1 AND company_id = $2`, [employeeId, companyId]);
 }
 
 /** Terminate without a settlement run (e.g. GCC national, or settled outside the app). */

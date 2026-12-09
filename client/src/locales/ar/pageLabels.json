@@ -1014,6 +1014,7 @@
   "pageLabels.companySettings.preferredCurrency": "العملة المفضلة",
   "pageLabels.companySettings.city": "المدينة",
   "pageLabels.companySettings.emirate": "الإمارة / المنطقة",
+  "pageLabels.companySettings.emiratePlaceholder": "اختر الإمارة",
   "pageLabels.companySettings.arabicOption": "العربية",
   "pageLabels.companySettings.savedTitle": "تم حفظ التفضيلات",
   "pageLabels.companySettings.savedBody": "تم تحديث تفضيلات الشركة.",
