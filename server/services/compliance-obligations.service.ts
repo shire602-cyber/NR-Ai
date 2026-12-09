@@ -691,6 +691,12 @@ async function einvoicingMilestoneSpecsAnyYear(companyId: string): Promise<Oblig
   );
 }
 
+/**
+ * T-2014: $14 is "this run may drop a dismissal" (the T-2004 period-range rule, decided under the
+ * row lock). Without it a stored 'dismissed' status survives the update, so a dismissal made after
+ * generateObligations took its snapshot is never overwritten with upcoming/overdue. A spec that
+ * is completed still wins (the filing is done).
+ */
 const UPSERT_OBLIGATION_SQL = `INSERT INTO compliance_calendar
          (company_id, event_type, description, event_date, reminder_days, status, completed_at,
           source, obligation_key, obligation_type, title_ar, period_start, period_end,
@@ -702,10 +708,16 @@ const UPSERT_OBLIGATION_SQL = `INSERT INTO compliance_calendar
          event_type = EXCLUDED.event_type,
          description = EXCLUDED.description,
          event_date = EXCLUDED.event_date,
-         status = EXCLUDED.status,
+         status = CASE
+           WHEN compliance_calendar.status = 'dismissed' AND EXCLUDED.status <> 'completed'
+                AND NOT $14::boolean
+             THEN compliance_calendar.status
+           ELSE EXCLUDED.status END,
          completed_at = CASE
            WHEN EXCLUDED.status = 'completed'
              THEN COALESCE(compliance_calendar.completed_at, now())
+           WHEN compliance_calendar.status = 'dismissed' AND NOT $14::boolean
+             THEN compliance_calendar.completed_at
            ELSE NULL END,
          obligation_type = EXCLUDED.obligation_type,
          title_ar = EXCLUDED.title_ar,
@@ -770,6 +782,7 @@ export async function generateObligations(
         spec.periodEnd ?? null,
         spec.relatedEntityId ?? null,
         spec.legalSource,
+        dismissalDropped(spec, stored),
       ]);
       return status;
     };
