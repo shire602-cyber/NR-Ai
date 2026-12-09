@@ -133,6 +133,7 @@
   "hr.sifBlockedHint": "Fix these identifiers first:",
   "hr.employer": "Employer",
   "hr.gpssaExport": "GPSSA export",
+  "hr.adpfExport": "ADPF export",
   "hr.allowances": "Allowances",
   "hr.overtime": "Overtime",
   "hr.overtimeHours": "Overtime hours",
