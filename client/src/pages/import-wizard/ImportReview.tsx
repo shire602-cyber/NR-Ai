@@ -1,5 +1,6 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { AlertTriangle, CheckCircle2, XCircle } from "lucide-react";
+import { Link } from "wouter";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -12,9 +13,37 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { useCompanyPermission } from "@/hooks/useCompanyPermission";
-import { useTranslation, type Locale } from "@/lib/i18n";
+import { formatMessage, useTranslation, type Locale } from "@/lib/i18n";
 import type { Issue, Job } from "../ImportWizard";
 import { fixStepKeys, hasNoData, issueText, statusLabel } from "./issues";
+
+const INITIAL_ERROR_LIMIT = 10;
+
+const RESULT_LINKS: Record<Job["kind"], { href: string; key: string }> = {
+  chart_of_accounts: { href: "/chart-of-accounts", key: "importWizard.resultLinkAccounts" },
+  trial_balance: { href: "/chart-of-accounts", key: "importWizard.resultLinkAccounts" },
+  customers: { href: "/contacts", key: "importWizard.resultLinkContacts" },
+  vendors: { href: "/contacts", key: "importWizard.resultLinkContacts" },
+  items: { href: "/inventory", key: "importWizard.resultLinkItems" },
+  open_invoices: { href: "/invoices", key: "importWizard.resultLinkInvoices" },
+  open_bills: { href: "/bill-pay", key: "importWizard.resultLinkBills" },
+};
+
+const asNumber = (value: unknown): number | undefined =>
+  typeof value === "number" && Number.isFinite(value) ? value : undefined;
+
+function resultCounts(
+  result: Record<string, unknown> | null
+): { created: number; skipped: number } | null {
+  if (!result) return null;
+  const created =
+    asNumber(result.created) ??
+    asNumber(result.accountsCreated) ??
+    asNumber(result.documentsCreated);
+  const skipped = asNumber(result.skipped);
+  if (created === undefined && skipped === undefined) return null;
+  return { created: created ?? 0, skipped: skipped ?? 0 };
+}
 
 export default function ImportReview({
   job,
@@ -34,10 +63,16 @@ export default function ImportReview({
   const { t } = useTranslation();
   // Server: every /imports route requires ledger.post (server/routes/import.routes.ts guard).
   const { gate } = useCompanyPermission();
-  const fixSteps = job.status === "committed" ? [] : fixStepKeys(job);
+  const committed = job.status === "committed";
+  const counts = committed ? resultCounts(job.result) : null;
+  const resultLink = committed ? RESULT_LINKS[job.kind] : null;
+  const fixSteps = committed ? [] : fixStepKeys(job);
   const errors = useMemo(() => job.issues.filter((i) => i.level === "error"), [job]);
   const warnings = useMemo(() => job.issues.filter((i) => i.level === "warning"), [job]);
   const columns = job.rows[0] ? Object.keys(job.rows[0]) : [];
+  const mappingEntries = job.summary.mapping ? Object.entries(job.summary.mapping) : [];
+  const unmappedColumns = job.summary.unmappedColumns ?? [];
+  const hasDetails = mappingEntries.length > 0 || unmappedColumns.length > 0 || columns.length > 0;
   const detectedRows = Number(job.summary.detectedRows) || 0;
 
   return (
@@ -49,42 +84,77 @@ export default function ImportReview({
         </CardTitle>
         <CardDescription>
           {job.rowCount} {t["importWizard.rows"]}
-          {job.summary.mapping
-            ? ` · ${t["importWizard.mapped"]}:${Object.entries(job.summary.mapping)
-                .map(([k, v]) => `⁨${v} → ${k}⁩`)
-                .join(", ")}`
-            : ""}
-          {job.summary.unmappedColumns?.length
-            ? ` · ${t["importWizard.unmapped"]}:${job.summary.unmappedColumns.join(", ")}`
-            : ""}
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
-        {columns.length > 0 && (
-          <div className="max-h-80 overflow-auto rounded border">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  {columns.map((col) => (
-                    <TableHead key={col}>{col}</TableHead>
-                  ))}
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {job.rows.slice(0, 50).map((row, i) => (
-                  <TableRow key={i}>
-                    {columns.map((col) => (
-                      <TableCell key={col} className="whitespace-nowrap text-xs">
-                        {row[col] == null ? "" : String(row[col])}
-                      </TableCell>
-                    ))}
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </div>
+        {counts && (
+          <p className="text-sm font-medium" data-testid="text-import-result-summary">
+            {formatMessage(t["importWizard.resultSummary"], {
+              created: counts.created,
+              skipped: counts.skipped,
+            })}
+          </p>
+        )}
+        {resultLink && (
+          <p className="text-sm">
+            <Link
+              href={resultLink.href}
+              className="font-medium text-primary underline underline-offset-4 hover:opacity-80"
+            >
+              {t[resultLink.key]}
+            </Link>
+          </p>
+        )}
+        {hasDetails && (
+          <details className="rounded border p-3">
+            <summary className="cursor-pointer text-sm font-medium text-muted-foreground">
+              {t["importWizard.showDetails"]}
+            </summary>
+            <div className="mt-3 space-y-3">
+              {(mappingEntries.length > 0 || unmappedColumns.length > 0) && (
+                <div className="space-y-1 text-xs text-muted-foreground">
+                  {mappingEntries.length > 0 && (
+                    <p>
+                      {t["importWizard.mapped"]}:{" "}
+                      {mappingEntries.map(([k, v]) => `⁨${v} → ${k}⁩`).join(", ")}
+                    </p>
+                  )}
+                  {unmappedColumns.length > 0 && (
+                    <p>
+                      {t["importWizard.unmapped"]}: {unmappedColumns.join(", ")}
+                    </p>
+                  )}
+                </div>
+              )}
+              {columns.length > 0 && (
+                <div className="max-h-80 overflow-auto rounded border">
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        {columns.map((col) => (
+                          <TableHead key={col}>{col}</TableHead>
+                        ))}
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {job.rows.slice(0, 50).map((row, i) => (
+                        <TableRow key={i}>
+                          {columns.map((col) => (
+                            <TableCell key={col} className="whitespace-nowrap text-xs">
+                              {row[col] == null ? "" : String(row[col])}
+                            </TableCell>
+                          ))}
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
+              )}
+            </div>
+          </details>
         )}
         <IssueList
+          key={job.id}
           title={t["importWizard.errors"]}
           issues={errors}
           tone="error"
@@ -151,9 +221,14 @@ export default function ImportReview({
           </Button>
         </div>
         {job.result && (
-          <pre className="overflow-auto rounded bg-muted p-3 text-xs" dir="ltr">
-            {JSON.stringify(job.result, null, 2)}
-          </pre>
+          <details className="rounded border p-3">
+            <summary className="cursor-pointer text-sm font-medium text-muted-foreground">
+              {t["importWizard.technicalDetails"]}
+            </summary>
+            <pre className="mt-2 overflow-auto rounded bg-muted p-3 text-xs" dir="ltr">
+              {JSON.stringify(job.result, null, 2)}
+            </pre>
+          </details>
         )}
       </CardContent>
     </Card>
@@ -174,15 +249,23 @@ function IssueList({
   detectedRows: number;
 }) {
   const { t } = useTranslation();
+  const [showAll, setShowAll] = useState(false);
   if (!issues.length) return null;
   const Icon = tone === "error" ? XCircle : AlertTriangle;
+  const isCapped = tone === "error" && !showAll && issues.length > INITIAL_ERROR_LIMIT;
+  const visible =
+    tone === "error"
+      ? showAll
+        ? issues
+        : issues.slice(0, INITIAL_ERROR_LIMIT)
+      : issues.slice(0, 100);
   return (
     <div className="space-y-1">
       <p className="text-sm font-medium">
         {title} ({issues.length})
       </p>
       <ul className="space-y-1 text-sm">
-        {issues.slice(0, 100).map((i, idx) => (
+        {visible.map((i, idx) => (
           <li key={idx} className="flex gap-2">
             <Icon
               className={
@@ -196,6 +279,11 @@ function IssueList({
           </li>
         ))}
       </ul>
+      {isCapped && (
+        <Button type="button" variant="outline" size="sm" onClick={() => setShowAll(true)}>
+          {formatMessage(t["importWizard.showAllErrors"], { count: issues.length })}
+        </Button>
+      )}
     </div>
   );
 }

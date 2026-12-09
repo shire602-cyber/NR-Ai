@@ -129,5 +129,16 @@
   "importWizard.issue.V_CUT_OVER_MISMATCH": "استخدم تاريخ انتقال ميزان المراجعة {date}",
   "importWizard.issue.V_NO_OPENING_TB": "إلى أن يُستورد ميزان المراجعة الافتتاحي يبقى المقابل في حقوق ملكية الرصيد الافتتاحي",
   "importWizard.issue.V_STALE_EXCHANGE_RATE": "سعر الصرف المسجل قديم بالنسبة لهذا المستند",
-  "importWizard.issue.V_NO_EXCHANGE_RATE": "لا يوجد سعر صرف بتاريخ المستند"
+  "importWizard.issue.V_NO_EXCHANGE_RATE": "لا يوجد سعر صرف بتاريخ المستند",
+  "importWizard.resultSummary": "تم إنشاء {created}، وتخطي {skipped}.",
+  "importWizard.resultLinkAccounts": "عرض دليل الحسابات",
+  "importWizard.resultLinkContacts": "عرض جهات الاتصال",
+  "importWizard.resultLinkItems": "عرض الأصناف",
+  "importWizard.resultLinkInvoices": "عرض الفواتير",
+  "importWizard.resultLinkBills": "عرض فواتير الموردين",
+  "importWizard.technicalDetails": "التفاصيل التقنية",
+  "importWizard.showDetails": "عرض التفاصيل",
+  "importWizard.showAllErrors": "عرض كل الأخطاء ({count})",
+  "importWizard.glossArAp": "الذمم المدينة هي المبالغ المستحقة لك على العملاء. والذمم الدائنة هي المبالغ المستحقة عليك للموردين.",
+  "importWizard.glossFx": "فروق أسعار الصرف المحققة هي الربح أو الخسارة عند تسوية مبلغ بعملة أجنبية بسعر صرف يختلف عن السعر الذي قُيِّد به."
 }
