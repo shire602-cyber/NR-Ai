@@ -107,7 +107,7 @@ export function AccountDrawer({
   const [draft, setDraft] = useState<DraftState>(() => initialState(account, defaultType));
   const [errors, setErrors] = useState<Partial<Record<keyof DraftState, string>>>({});
   const [codeTouched, setCodeTouched] = useState(editing);
-  const [moreOpen, setMoreOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(locale === "ar");
 
   const locked = account ? roleLocked(account, accounts) : false;
   const keepsParent = account ? parentLocked(account, accounts) : false;
@@ -204,6 +204,10 @@ export function AccountDrawer({
     setErrors(next);
     if (Object.keys(next).length === 0) save.mutate();
   };
+
+  // Arabic name and description stay collapsed until used, but never hide a value or an error.
+  const hasError = !!errors.nameAr || !!errors.description;
+  const moreSectionOpen = moreOpen || !!draft.nameAr || !!draft.description || hasError;
 
   const subTypes = ACCOUNT_SUB_TYPES_BY_TYPE[draft.type] as readonly string[];
 
@@ -336,12 +340,53 @@ export function AccountDrawer({
             </Select>
           </Field>
 
+          <Field
+            id="account-parent"
+            label={t["journal.accountDrawer.parent"]}
+            help={
+              keepsParent
+                ? t["journal.accountDrawer.parentLockedNote"]
+                : t["journal.accountDrawer.parentHelp"]
+            }
+            error={errors.parentId}
+          >
+            <Select
+              value={draft.parentId}
+              disabled={keepsParent}
+              onValueChange={(v) => set("parentId", v)}
+            >
+              <SelectTrigger data-testid="select-account-parent">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={NONE}>{t["journal.coaNoParent"]}</SelectItem>
+                {account?.parentId &&
+                draft.parentId === account.parentId &&
+                !parents.some((p) => p.id === account.parentId)
+                  ? (() => {
+                      const p = accounts.find((a) => a.id === account.parentId);
+                      return p ? (
+                        <SelectItem value={p.id}>
+                          {p.code} · {accountDisplayName(p, locale)}
+                        </SelectItem>
+                      ) : null;
+                    })()
+                  : null}
+                {parents.map((a) => (
+                  <SelectItem key={a.id} value={a.id}>
+                    {a.code} · {accountDisplayName(a, locale)}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </Field>
+
           <div className="border-t border-border pt-2">
             <button
               type="button"
               onClick={() => setMoreOpen((v) => !v)}
-              aria-expanded={moreOpen}
-              aria-controls={moreOpen ? "account-drawer-more-details" : undefined}
+              aria-expanded={moreSectionOpen}
+              aria-controls={moreSectionOpen ? "account-drawer-more-details" : undefined}
               data-testid="button-account-more-details"
               className="flex min-h-11 w-full items-center justify-between gap-2 rounded-md py-2 text-start text-small font-medium text-muted-foreground transition-colors duration-fast hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
@@ -349,55 +394,14 @@ export function AccountDrawer({
               <ChevronDown
                 className={cn(
                   "h-4 w-4 shrink-0 transition-transform duration-fast",
-                  moreOpen && "rotate-180"
+                  moreSectionOpen && "rotate-180"
                 )}
                 aria-hidden
               />
             </button>
 
-            {moreOpen && (
+            {moreSectionOpen && (
               <div id="account-drawer-more-details" className="mt-3 flex flex-col gap-4">
-                <Field
-                  id="account-parent"
-                  label={t["journal.accountDrawer.parent"]}
-                  help={
-                    keepsParent
-                      ? t["journal.accountDrawer.parentLockedNote"]
-                      : t["journal.accountDrawer.parentHelp"]
-                  }
-                  error={errors.parentId}
-                >
-                  <Select
-                    value={draft.parentId}
-                    disabled={keepsParent}
-                    onValueChange={(v) => set("parentId", v)}
-                  >
-                    <SelectTrigger data-testid="select-account-parent">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value={NONE}>{t["journal.coaNoParent"]}</SelectItem>
-                      {account?.parentId &&
-                      draft.parentId === account.parentId &&
-                      !parents.some((p) => p.id === account.parentId)
-                        ? (() => {
-                            const p = accounts.find((a) => a.id === account.parentId);
-                            return p ? (
-                              <SelectItem value={p.id}>
-                                {p.code} · {accountDisplayName(p, locale)}
-                              </SelectItem>
-                            ) : null;
-                          })()
-                        : null}
-                      {parents.map((a) => (
-                        <SelectItem key={a.id} value={a.id}>
-                          {a.code} · {accountDisplayName(a, locale)}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </Field>
-
                 <Field id="account-name-ar" label={t["journal.accountDrawer.nameAr"]}>
                   <Input
                     value={draft.nameAr}
