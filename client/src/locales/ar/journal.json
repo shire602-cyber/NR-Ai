@@ -122,6 +122,7 @@
   "journal.accountDrawer.nameEn": "الاسم بالإنجليزية",
   "journal.accountDrawer.nameAr": "الاسم بالعربية",
   "journal.accountDrawer.description": "الوصف",
+  "journal.accountDrawer.moreDetails": "المزيد من التفاصيل",
   "journal.accountDrawer.lockedNote": "هذا حساب نظام أو حساب مراقبة. يبقى رمزه ونوعه ونوعه الفرعي ثابتة لتظل وحدته مطابقة لدفتر الأستاذ. يمكنك تغيير اسمه.",
   "journal.accountDrawer.parentLockedNote": "ينتمي هذا الحساب الفرعي إلى حساب مراقبة، لذلك يبقى تحت حسابه الرئيسي.",
   "journal.accountDrawer.create": "إنشاء الحساب",

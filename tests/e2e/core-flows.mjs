@@ -1079,6 +1079,7 @@ const FLOWS = [
         .click();
       await fill(page, "input-account-code", code);
       await fill(page, "input-account-name-en", "Sweep Software Subscriptions");
+      await click(page, "button-account-more-details");
       await fill(page, "input-account-name-ar", "اشتراكات البرمجيات");
       await click(page, "button-save-account");
       const list = await accounts(owner);

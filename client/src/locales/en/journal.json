@@ -122,6 +122,7 @@
   "journal.accountDrawer.nameEn": "Name in English",
   "journal.accountDrawer.nameAr": "Name in Arabic",
   "journal.accountDrawer.description": "Description",
+  "journal.accountDrawer.moreDetails": "More details",
   "journal.accountDrawer.lockedNote": "This is a system or control account. Its code, type and sub-type stay fixed so its module keeps tying to the ledger. You can still rename it.",
   "journal.accountDrawer.parentLockedNote": "This sub-account belongs to a control account, so it keeps its parent.",
   "journal.accountDrawer.create": "Create account",
