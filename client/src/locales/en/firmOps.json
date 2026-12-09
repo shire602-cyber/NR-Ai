@@ -315,5 +315,8 @@
   "firmOps.chaseClientPlaceholder": "Select a client",
   "firmOps.chaseSwitchFailed": "Could not switch client",
   "firmOps.chaseEffectivenessSummary": "Total chased: {chased} · Total received: {received}",
-  "firmOps.chaseOpenComplianceCalendar": "Open compliance calendar"
+  "firmOps.chaseOpenComplianceCalendar": "Open compliance calendar",
+  "firmOps.commsAllClients": "All clients",
+  "firmOps.commsAllChannels": "All channels",
+  "firmOps.intakeAdvanced": "Advanced"
 }

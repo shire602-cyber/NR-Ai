@@ -582,6 +582,8 @@ describe("firm list read states", () => {
     const Page = (await import("../../client/src/pages/firm/EmailIntake")).default;
     const { t, useI18n } = await import("../../client/src/lib/i18n");
     const modulePath = "../../client/src/pages/firm/EmailIntakeCompletenessTab";
+    const sources = "/api/firm/email-intake/sources";
+    routes[sources] = { body: { featureEnabled: true, mailboxConfigured: true, sources: [] } };
     vi.doMock(modulePath, () => {
       throw new TypeError("Failed to fetch dynamically imported module");
     });
@@ -591,6 +593,10 @@ describe("firm list read states", () => {
       const error = () => byTestId("email-intake-completeness-error");
       await until(() => error() !== null, "completeness load error");
       expect(error()?.textContent).toContain(t.en["emailIntake.completenessLoadFailed"]);
+      await until(
+        () => document.querySelector('[role="tab"][aria-controls$="-content-tasks"]') !== null,
+        "tasks tab trigger"
+      );
       await openTab("tasks");
       await until(() => byTestId("email-task-boundary") !== null, "tasks tab");
       await openTab("senders");
@@ -615,12 +621,28 @@ describe("firm list read states", () => {
     const Page = (await import("../../client/src/pages/firm/EmailIntake")).default;
     const { t, useI18n } = await import("../../client/src/lib/i18n");
     const modulePath = "../../client/src/pages/firm/EmailIntakeCompletenessTab";
+    const sources = "/api/firm/email-intake/sources";
+    routes[sources] = { body: { featureEnabled: true, mailboxConfigured: true, sources: [] } };
     const rejectImport = vi.fn(() => {
       throw new TypeError("Failed to fetch dynamically imported module");
     });
     const reload = vi.fn();
     // jsdom's Location methods are non-configurable, so substitute window's location for the test.
-    vi.stubGlobal("window", Object.create(window, { location: { value: { reload } } }));
+    vi.stubGlobal(
+      "window",
+      Object.create(window, {
+        location: {
+          value: {
+            href: window.location.href,
+            origin: window.location.origin,
+            protocol: window.location.protocol,
+            host: window.location.host,
+            pathname: window.location.pathname,
+            reload,
+          },
+        },
+      })
+    );
     vi.doMock(modulePath, rejectImport);
     try {
       useI18n.getState().setLocale("ar");
@@ -636,6 +658,10 @@ describe("firm list read states", () => {
       expect(rejectImport).toHaveBeenCalledTimes(2);
       expect(error()?.textContent).toContain(t.ar["emailIntake.completenessLoadFailed"]);
 
+      await until(
+        () => document.querySelector('[role="tab"][aria-controls$="-content-tasks"]') !== null,
+        "tasks tab trigger"
+      );
       await openTab("tasks");
       await until(() => byTestId("email-task-boundary") !== null, "tasks tab");
       await openTab("senders");
