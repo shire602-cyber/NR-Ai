@@ -10,6 +10,7 @@ import {
   COMPANY,
   COMPANY_ID,
   buttonByText,
+  apiCalls,
   byTestId,
   click,
   flush,
@@ -20,6 +21,7 @@ import {
   resetHarness,
   setFixtures,
   setWorkspaceCompany,
+  type,
   unmountPage,
 } from "./helpers/form-harness";
 import { loadLocale, useI18n } from "../../client/src/lib/i18n";
@@ -245,5 +247,41 @@ describe("journal list", { timeout: 60_000 }, () => {
     expect(text).toContain("No draft entries");
     expect(text).not.toContain("No journal entries yet");
     expect(text).not.toContain("Every entry has been posted");
+  });
+
+  it("does not carry a reverse reason typed for one entry into another entry's void request", async () => {
+    const rows = [
+      { id: "ja", status: "posted", lifecycleStatus: "posted", lines: [] },
+      { id: "jb", status: "posted", lifecycleStatus: "posted", lines: [] },
+    ];
+    setFixtures({ [fixtureKey]: rows });
+    const { default: Journal } = await import("../../client/src/pages/Journal");
+    await renderPage(Journal);
+    await flushUntil(() => !!byTestId("journal-row-jb"));
+    const openMenu = async (id: string) => {
+      await act(async () => {
+        byTestId(`button-more-journal-${id}`)!.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })
+        );
+      });
+      await flushUntil(() => !!byTestId(`button-void-journal-${id}`));
+    };
+
+    await openMenu("ja");
+    await click(byTestId("button-reverse-journal-ja"));
+    await flushUntil(() => !!byTestId("input-reversal-reason-ja"));
+    await type(byTestId("input-reversal-reason-ja"), "typo on A");
+    expect((byTestId("input-reversal-reason-ja") as HTMLInputElement).value).toBe("typo on A");
+    await click(buttonByText(/^Cancel$/i, document.body));
+    await flush(5);
+
+    await openMenu("jb");
+    await click(byTestId("button-void-journal-jb"));
+    await flushUntil(() => !!buttonByText(/^Void entry$/i, document.body));
+    await click(buttonByText(/^Void entry$/i, document.body));
+    await flushUntil(() => apiCalls("POST").length > 0);
+    const [call] = apiCalls("POST");
+    expect(call.url).toBe("/api/journal/jb/void");
+    expect(call.body).toEqual({ reason: null });
   });
 });

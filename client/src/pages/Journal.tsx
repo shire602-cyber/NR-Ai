@@ -176,7 +176,18 @@ export default function Journal() {
       return next;
     });
   // One close path: a controlled dialog's onOpenChange does not fire on a programmatic close.
-  const closeRowDialog = () => setRowDialog(null);
+  const resetReverseFields = () => {
+    setReverseDate("");
+    setReverseReason("");
+  };
+  const closeRowDialog = () => {
+    setRowDialog(null);
+    resetReverseFields();
+  };
+  const openRowDialog = (kind: RowDialogKind, id: string) => {
+    resetReverseFields();
+    setRowDialog({ kind, id });
+  };
   const onRowDialogOpenChange = (open: boolean) => {
     if (!open) closeRowDialog();
   };
@@ -1004,7 +1015,7 @@ export default function Journal() {
                     onPost={(id) => postMutation.mutate(id)}
                     postPending={postMutation.isPending}
                     onEdit={handleEditEntry}
-                    onAction={(kind, id) => setRowDialog({ kind, id })}
+                    onAction={openRowDialog}
                   />
                 ))}
               </TableBody>
