@@ -14,7 +14,10 @@ export function useAdvancedReportsAccess(): { known: boolean; allowed: boolean }
     enabled: !!companyId,
     staleTime: 60_000,
   });
-  const company = companies?.find((c) => c.id === companyId);
+  // /api/companies adds `myRole` to each row; WorkspaceCompany does not declare it.
+  const company = companies?.find((c) => c.id === companyId) as
+    | ((typeof companies)[number] & { myRole?: string | null })
+    | undefined;
   const known = !userLoading && (!companyId || (!accessLoading && !!access));
   const allowed = canUseAdvancedReportTools({
     companyRole: access?.role ?? company?.myRole,
