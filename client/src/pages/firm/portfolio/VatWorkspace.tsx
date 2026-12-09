@@ -91,6 +91,8 @@ import {
 } from "./helpers";
 import { translateNow, formatMessage } from "@/lib/i18n";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { LeaveWithoutSavingDialog } from "@/components/invoices/LeaveWithoutSavingDialog";
+import { useUnsavedChangesGuard } from "@/hooks/useUnsavedChangesGuard";
 import { useConfirm } from "@/components/ConfirmDialog";
 import { vatWorkpaperTiles } from "@/lib/vat-workpaper-tiles";
 import { failedDownloadMessage } from "@/lib/validation-messages";
@@ -369,13 +371,14 @@ export function VatWorkspaceView({
   client,
   ops,
   pickedWorkpaperId,
-  onPickWorkpaper: setSelectedWorkpaperId,
+  onPickWorkpaper,
   onBack,
 }: {
   client: ClientWithStats;
   ops: BookkeeperClient | undefined;
   pickedWorkpaperId: string | null;
-  onPickWorkpaper: (id: string) => void;
+  /** `null` drops the picked id from the URL (it was stale and nothing is open). */
+  onPickWorkpaper: (id: string | null) => void;
   onBack: () => void;
 }) {
   const { isAr, vat, fx, fdShort, status: statusWord } = useFirmText();
@@ -425,8 +428,26 @@ export function VatWorkspaceView({
     () => workpapersQuery.data?.workpapers ?? [],
     [workpapersQuery.data?.workpapers]
   );
-  // Default to the first workpaper whenever nothing (or a stale id) is picked.
-  const selectedWorkpaperId = resolveSelectedId(pickedWorkpaperId, workpapers);
+  // A workpaper id from the URL counts only once THIS client's list has loaded and holds it (a
+  // pasted id of another client's workpaper is never fetched or shown). An id this page just
+  // created is trusted until the list refetch lands. Otherwise fall back to the first workpaper.
+  const setSelectedWorkpaperId = onPickWorkpaper;
+  const [createdWorkpaperId, setCreatedWorkpaperId] = useState<string | null>(null);
+  const listLoaded = workpapersQuery.isSuccess;
+  const justCreated = !!createdWorkpaperId && pickedWorkpaperId === createdWorkpaperId;
+  const selectedWorkpaperId = justCreated
+    ? createdWorkpaperId
+    : listLoaded && workpapers.length > 0
+      ? resolveSelectedId(pickedWorkpaperId, workpapers)
+      : null;
+  const pickedIsStale =
+    listLoaded &&
+    !justCreated &&
+    !!pickedWorkpaperId &&
+    !workpapers.some((workpaper) => workpaper.id === pickedWorkpaperId);
+  useEffect(() => {
+    if (pickedIsStale) onPickWorkpaper(selectedWorkpaperId);
+  }, [pickedIsStale, selectedWorkpaperId, onPickWorkpaper]);
 
   const detailQuery = useQuery<VatWorkpaperDetail>({
     queryKey: ["/api/firm/vat-workpapers/detail", selectedWorkpaperId],
@@ -443,6 +464,7 @@ export function VatWorkspaceView({
         dueDate: dueDate || null,
       }),
     onSuccess: (workpaper: VatWorkpaperSummary) => {
+      setCreatedWorkpaperId(workpaper.id);
       setSelectedWorkpaperId(workpaper.id);
       queryClient.invalidateQueries({ queryKey: ["/api/firm/vat-workpapers"] });
       queryClient.invalidateQueries({ queryKey: ["/api/firm/vat-workpapers", client.id] });
@@ -526,26 +548,28 @@ export function VatWorkspaceView({
     }));
   };
 
+  const formFromRow = (row: VatWorkpaperRow) => ({
+    rowCategory: row.rowCategory,
+    vat201Box: row.vat201Box || "box1bDubaiAmount",
+    invoiceNumber: row.invoiceNumber ?? "",
+    documentDate: inputDate(row.documentDate),
+    counterpartyName: row.counterpartyName ?? "",
+    counterpartyTrn: row.counterpartyTrn ?? "",
+    emirate: row.emirate ?? client.emirate ?? "dubai",
+    taxableAmount: String(row.taxableAmount ?? ""),
+    vatAmount: String(row.vatAmount ?? ""),
+    adjustmentAmount: String(row.adjustmentAmount ?? ""),
+    grossAmount: String(row.grossAmount ?? ""),
+    notes: row.notes ?? "",
+    auditReason: row.auditReason ?? "",
+    status: row.status,
+    sourceMethod: row.sourceMethod,
+  });
+
   const editVatRow = (row: VatWorkpaperRow) => {
     setEditingRowId(row.id);
     setWorkspaceTab("grid");
-    setRowForm({
-      rowCategory: row.rowCategory,
-      vat201Box: row.vat201Box || "box1bDubaiAmount",
-      invoiceNumber: row.invoiceNumber ?? "",
-      documentDate: inputDate(row.documentDate),
-      counterpartyName: row.counterpartyName ?? "",
-      counterpartyTrn: row.counterpartyTrn ?? "",
-      emirate: row.emirate ?? client.emirate ?? "dubai",
-      taxableAmount: String(row.taxableAmount ?? ""),
-      vatAmount: String(row.vatAmount ?? ""),
-      adjustmentAmount: String(row.adjustmentAmount ?? ""),
-      grossAmount: String(row.grossAmount ?? ""),
-      notes: row.notes ?? "",
-      auditReason: row.auditReason ?? "",
-      status: row.status,
-      sourceMethod: row.sourceMethod,
-    });
+    setRowForm(formFromRow(row));
   };
 
   const addRowMutation = useMutation({
@@ -783,7 +807,8 @@ export function VatWorkspaceView({
       }),
   });
 
-  const detail = detailQuery.data;
+  // Never show a workpaper that belongs to another client, whatever the id in the URL said.
+  const detail = detailQuery.data?.workpaper.companyId === client.id ? detailQuery.data : undefined;
   // T-760: a view-only client link keeps the workpaper readable; every write is refused by the server.
   // T-779: each control follows the firm role capped at the link level (as the server does).
   const { membership: firmMembership } = useFirmPermissions();
@@ -808,6 +833,31 @@ export function VatWorkspaceView({
   const box14Difference = detail?.box14Difference ?? null;
   const box14Differs = box14Difference !== null && box14Difference !== 0;
   const attachments = detail?.attachments ?? [];
+
+  // Unsaved edits: the row form edited away from what it was loaded with (a blank new row, or the
+  // row being edited), or pasted rows not yet imported. Hydrated defaults (emirate, dates) and a
+  // different query string never count.
+  const editedRow = editingRowId ? rows.find((row) => row.id === editingRowId) : undefined;
+  const TEXT_FIELDS = [
+    "invoiceNumber",
+    "counterpartyName",
+    "counterpartyTrn",
+    "taxableAmount",
+    "vatAmount",
+    "adjustmentAmount",
+    "grossAmount",
+    "notes",
+    "auditReason",
+  ] as const;
+  const loadedForm = editedRow ? formFromRow(editedRow) : null;
+  const rowFormDirty = loadedForm
+    ? [...TEXT_FIELDS, "documentDate", "rowCategory", "vat201Box"].some(
+        (field) =>
+          (rowForm as Record<string, unknown>)[field] !==
+          (loadedForm as Record<string, unknown>)[field]
+      )
+    : TEXT_FIELDS.some((field) => rowForm[field] !== "");
+  const leaveGuard = useUnsavedChangesGuard(rowFormDirty || pastedVatRows.trim() !== "");
   const selectedSummary = workpapers.find((workpaper) => workpaper.id === selectedWorkpaperId);
 
   const downloadAttachment = async (attachment: VatWorkpaperAttachment) => {
@@ -1010,9 +1060,13 @@ export function VatWorkspaceView({
             )}
           </p>
         </div>
-        <Button variant="outline" onClick={onBack} data-testid="button-vat-workpaper-back">
+        <Button
+          variant="outline"
+          onClick={() => leaveGuard.guard(onBack)}
+          data-testid="button-vat-workpaper-back"
+        >
           <ArrowLeft className="w-4 h-4 me-2 rtl:rotate-180" />
-          <T k="pages.backToPortfolio" />
+          <T k="pages.backToServicePlan" />
         </Button>
       </div>
 
@@ -1096,7 +1150,15 @@ export function VatWorkspaceView({
           <>
             <VatWorkpaperReadOnlyNote accessLevel={detail?.accessLevel} />
             <WorkpaperWarnings warnings={detail?.warnings} />
-            <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-2">
+            <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-2">
+              <div className="rounded-md border bg-muted/20 p-3">
+                <p className="text-xs text-muted-foreground">
+                  <T k="pages.status" />
+                </p>
+                <p className="font-semibold">
+                  {statusWord(detail?.workpaper.status ?? selectedSummary?.status)}
+                </p>
+              </div>
               <div className="rounded-md border bg-muted/20 p-3">
                 <p className="text-xs text-muted-foreground">
                   <T k="pages.approvedRows" />
@@ -2085,6 +2147,12 @@ export function VatWorkspaceView({
         )}
       </div>
       {confirmDialog}
+      <LeaveWithoutSavingDialog
+        open={leaveGuard.pending}
+        onStay={leaveGuard.cancel}
+        onLeave={leaveGuard.confirm}
+        body={translateNow("pages.vatWorkpaperLeaveBody")}
+      />
     </div>
   );
 }

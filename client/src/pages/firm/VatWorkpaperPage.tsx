@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useCallback, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useLocation, useParams, useSearch } from "wouter";
 import { AlertCircle } from "lucide-react";
@@ -9,6 +9,8 @@ import { classifyLoadError } from "@/lib/loadError";
 import { useTranslation } from "@/lib/i18n";
 import type { BookkeeperDashboard, ClientWithStats } from "./portfolio/types";
 import { VatWorkspaceView } from "./portfolio/VatWorkspace";
+
+const BACK_PATH = "/firm/command-center?tab=plan";
 
 /**
  * /firm/clients/:companyId/vat-workpaper: the firm VAT workpaper (it used to be a dialog on the
@@ -39,9 +41,18 @@ export default function VatWorkpaperPage() {
     [bookkeeperDashboard, companyId]
   );
 
+  const basePath = location.split("?")[0];
+  const pickWorkpaper = useCallback(
+    (id: string | null) =>
+      navigate(id ? `${basePath}?workpaper=${encodeURIComponent(id)}` : basePath, {
+        replace: true,
+      }),
+    [navigate, basePath]
+  );
+
   const back = (
-    <Button variant="ghost" onClick={() => navigate("/firm/clients")}>
-      <T k="pages.backToPortfolio" />
+    <Button variant="ghost" onClick={() => navigate(BACK_PATH)}>
+      <T k="pages.backToServicePlan" />
     </Button>
   );
 
@@ -86,12 +97,8 @@ export default function VatWorkpaperPage() {
       client={client}
       ops={ops}
       pickedWorkpaperId={workpaperParam}
-      onPickWorkpaper={(id) =>
-        navigate(`${location.split("?")[0]}?workpaper=${encodeURIComponent(id)}`, {
-          replace: true,
-        })
-      }
-      onBack={() => navigate("/firm/clients")}
+      onPickWorkpaper={pickWorkpaper}
+      onBack={() => navigate(BACK_PATH)}
     />
   );
 }

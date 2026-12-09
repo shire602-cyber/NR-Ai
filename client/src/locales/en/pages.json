@@ -74,6 +74,8 @@
   "pages.averageHealthScore": "Average health score",
   "pages.backToPayrollRuns": "Back to payroll runs",
   "pages.backToPortfolio": "Back to portfolio",
+  "pages.backToServicePlan": "Back to service plan",
+  "pages.vatWorkpaperLeaveBody": "Your unsaved changes to this VAT workpaper row or pasted rows will be lost.",
   "pages.backToSignIn": "Back to sign in",
   "pages.balanceSheet": "Balance sheet",
   "pages.bankName": "Bank name",
