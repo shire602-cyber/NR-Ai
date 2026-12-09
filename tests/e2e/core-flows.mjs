@@ -12,7 +12,7 @@
  * claim with receipt), bank reconciliation (import, suggestions, rules, match / unmatch), the VAT
  * return lifecycle, reports, plans/trial, e-invoicing settings and the approver page, and the
  * Assistant. Static truths are checked too: no Saudi ZATCA and no 15% KSA rate anywhere (even for a company with a Saudi address),
- * and the owner prices (AED 55 / 95 / 165 a month, 680 / 950 / 1,950 a year) on /pricing and
+ * and the owner prices (AED 55 / 95 / 165 a month, 660 / 950 / 1,950 a year) on /pricing and
  * GET /api/billing/plans in both languages.
  *
  * A flow fails on a failed assertion, a page error, a console error or a 5xx response. Steps in
@@ -380,17 +380,17 @@ async function signupFlow(h, { phone }) {
       }
     }
   });
-  await h.step("yearly shows 680 / 950 / 1,950", async () => {
+  await h.step("yearly shows 660 / 950 / 1,950", async () => {
     await click(page, "signup-cycle-yearly");
     const body = (await tid(page, "signup-plan-step").innerText()).replace(/[⁦-⁩]/g, "");
-    for (const n of ["680", "950", "1,950"]) expect(body.includes(n), `yearly ${n} missing`);
+    for (const n of ["660", "950", "1,950"]) expect(body.includes(n), `yearly ${n} missing`);
   });
   await h.step("pick Starter, Continue opens step 2 with the plan summary", async () => {
     await tid(page, "signup-plan-starter").click();
     await click(page, "button-signup-continue");
     expect(await visible(page, "signup-plan-summary"), "no summary on step 2");
     const summary = (await tid(page, "signup-plan-summary").innerText()).replace(/[⁦-⁩]/g, "");
-    expect(summary.includes("680"), `summary ${summary}`);
+    expect(summary.includes("660"), `summary ${summary}`);
     if (phone) await noSideScroll("step 2");
   });
   await h.step(`in-page switch to ${other} and back keeps the step and the plan`, async () => {
@@ -1967,11 +1967,11 @@ const FLOWS = [
 
   flow("prices", "Owner prices on /pricing and /api/billing/plans", async (h) => {
     const { page } = h;
-    await h.step("API plans: 55 / 95 / 165 monthly, 680 / 950 / 1,950 yearly", async () => {
+    await h.step("API plans: 55 / 95 / 165 monthly, 660 / 950 / 1,950 yearly", async () => {
       const res = await api("", "GET", "/api/billing/plans");
       const plans = listOf(res.body.plans ?? res.body);
       const nums = JSON.stringify(plans);
-      for (const n of [55, 95, 165, 680, 950, 1950]) {
+      for (const n of [55, 95, 165, 660, 950, 1950]) {
         expect(
           new RegExp(`(?<![0-9])${n}(?![0-9])|${n * 100}`).test(nums),
           `missing ${n} in ${nums.slice(0, 200)}`
@@ -1986,11 +1986,11 @@ const FLOWS = [
       for (const n of ["55", "95", "165"])
         expect(new RegExp(`(?<![0-9,])${n}(?![0-9])`).test(western), `missing ${n}`);
     });
-    await h.step("/pricing yearly shows 680 / 950 / 1,950", async () => {
+    await h.step("/pricing yearly shows 660 / 950 / 1,950", async () => {
       await click(page, "billing-cycle-yearly");
       const text = await page.locator("main").innerText();
       const western = text.replace(/[٠-٩]/g, (d) => "٠١٢٣٤٥٦٧٨٩".indexOf(d)).replace(/٬/g, ",");
-      for (const n of ["680", "950", "1,950"]) expect(western.includes(n), `missing ${n}`);
+      for (const n of ["660", "950", "1,950"]) expect(western.includes(n), `missing ${n}`);
     });
   }),
 ];

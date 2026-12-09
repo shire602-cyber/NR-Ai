@@ -19,15 +19,16 @@ named `shared/billing-plans.ts`; that file does not exist and was not created.
    base already defined for a paid tier (Starter: 200 a month).
 2. **Prices** (AED, **excluding VAT**), `shared/plans.ts`:
 
-   | Plan         | Monthly       | Yearly (explicit total) |
-   | ------------ | ------------- | ----------------------- |
-   | Starter      | 55            | 680                     |
-   | Professional | 95            | 950                     |
-   | Enterprise   | 165           | 1,950                   |
-   | Practice     | Custom quote  | Custom quote (no figure) |
-   | Managed      | from 499      | not offered             |
-   | E-invoicing  | not offered   | 990 per company         |
+   | Plan         | Monthly      | Yearly (explicit total)  |
+   | ------------ | ------------ | ------------------------ |
+   | Starter      | 55           | 680                      |
+   | Professional | 95           | 950                      |
+   | Enterprise   | 165          | 1,950                    |
+   | Practice     | Custom quote | Custom quote (no figure) |
+   | Managed      | from 499     | not offered              |
+   | E-invoicing  | not offered  | 990 per company          |
 
+   **Resolved 2026-12-09: the owner set Starter yearly to 660 (12 x 55); the figures below record the original 680 audit.**
    **Open question for the owner: Starter yearly (680) is AED 20 MORE than twelve monthly payments
    (12 x 55 = 660).** It was implemented as specified and pinned in `tests/unit/a1-entitlement-contract.test.ts`.
    The pricing card for Starter on the yearly cycle states "Billed yearly: AED 680 a year" and claims
@@ -36,6 +37,7 @@ named `shared/billing-plans.ts`; that file does not exist and was not created.
    and the pinned figure; nothing else needs editing.
    The homepage comparison and savings calculator add 5% VAT to Muhasib's figures so they stay
    like-for-like with the competitors' VAT-inclusive prices.
+
 3. **E-invoicing package** (`EINVOICE_PLAN_ID = "einvoice"`): AED 990 per company per year, annual
    only, excl. VAT, for companies that keep their existing accounting software. Marketed as
    **unlimited e-invoices**; no customer-facing surface (page, compare API, copy, email, error,
@@ -149,33 +151,33 @@ reserve-then-release meter for invoices was removed (it was bypassed by every ot
 
 ## Acceptance audit
 
-| Item                                                                  | Status               | Evidence                                                                                                                                                | Gap / follow-up                                                                                  |
-| --------------------------------------------------------------------- | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| Price parity: compare API, homepage, `/pricing`, signed-in page, Stripe map, every tier and cycle incl. E-invoicing and Managed | Pass | `tests/unit/a1-entitlement-contract.test.ts`, `trial-pricing`, `marketing-pricing-faq`, `wq7-stripe-plan-map`, `tests/db/a1-invoice-allowance.test.ts` (API) | Browser check of the six-card layouts on phone and desktop not run here                          |
-| Post-trial read-only lock restored                                    | Pass                 | `tests/db/trial-readonly-writes.test.ts` (base), `a1-invoice-allowance.test.ts` (PLAN_REQUIRED), `billing-enforcement`, `step4-plan-states`            | none                                                                                             |
-| Starter yearly total vs 12 x monthly                                  | **Owner question**   | 680 vs 660, see decision 2                                                                                                                               | Confirm or correct the figure                                                                    |
-| 2,000th outbound document allowed, 2,001st held                       | Pass                 | `tests/db/a1-einvoice-package.test.ts`                                                                                                                  | Concurrency case runs only on real Postgres (CI)                                                 |
-| Retry / resubmission does not double count; duplicate inbound once    | Pass                 | same file                                                                                                                                               | none                                                                                             |
-| Inbound over the cap stored, flagged, admins notified                 | Pass                 | same file                                                                                                                                               | Inbound validation may be unavailable on PGlite; the count happens before validation             |
-| Carry-over to the next year                                           | Pass                 | `a1-einvoice-package.test.ts`, `a1-einvoice-allowance.test.ts` (pure)                                                                                   | A year with no activity before the first count loses its carry unless the anchor was set at activation (admin assignment sets it; a Stripe checkout does not yet call `anchorEInvoiceSubscription`) |
-| Accounting modules refused for the package                            | Pass                 | `a1-einvoice-package.test.ts`, contract test (gate table)                                                                                               | none                                                                                             |
-| No URL / query parameter / purchase grants a plan or access           | Pass                 | contract test (sign-up reader, OAuth path reader), `a1-signup-plan-verify.test.ts` (register, checkout, admin-only assignment, no `company_users` row)  | none                                                                                             |
-| Plan survives email verification                                      | Pass                 | `POST /api/auth/verify-email` returns `chosenPlan`; `tests/db/a1-signup-plan-verify.test.ts`                                                            | not shown if the link is opened where no choice is stored                                        |
-| E-invoicing activation state                                          | Pass                 | `activationFor()` in `server/services/einvoice/readiness.ts`; card block; en+ar                                                                         | none                                                                                             |
+| Item                                                                                                                            | Status             | Evidence                                                                                                                                                     | Gap / follow-up                                                                                                                                                                                     |
+| ------------------------------------------------------------------------------------------------------------------------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Price parity: compare API, homepage, `/pricing`, signed-in page, Stripe map, every tier and cycle incl. E-invoicing and Managed | Pass               | `tests/unit/a1-entitlement-contract.test.ts`, `trial-pricing`, `marketing-pricing-faq`, `wq7-stripe-plan-map`, `tests/db/a1-invoice-allowance.test.ts` (API) | Browser check of the six-card layouts on phone and desktop not run here                                                                                                                             |
+| Post-trial read-only lock restored                                                                                              | Pass               | `tests/db/trial-readonly-writes.test.ts` (base), `a1-invoice-allowance.test.ts` (PLAN_REQUIRED), `billing-enforcement`, `step4-plan-states`                  | none                                                                                                                                                                                                |
+| Starter yearly total vs 12 x monthly                                                                                            | **Owner question** | 680 vs 660, see decision 2                                                                                                                                   | Confirm or correct the figure                                                                                                                                                                       |
+| 2,000th outbound document allowed, 2,001st held                                                                                 | Pass               | `tests/db/a1-einvoice-package.test.ts`                                                                                                                       | Concurrency case runs only on real Postgres (CI)                                                                                                                                                    |
+| Retry / resubmission does not double count; duplicate inbound once                                                              | Pass               | same file                                                                                                                                                    | none                                                                                                                                                                                                |
+| Inbound over the cap stored, flagged, admins notified                                                                           | Pass               | same file                                                                                                                                                    | Inbound validation may be unavailable on PGlite; the count happens before validation                                                                                                                |
+| Carry-over to the next year                                                                                                     | Pass               | `a1-einvoice-package.test.ts`, `a1-einvoice-allowance.test.ts` (pure)                                                                                        | A year with no activity before the first count loses its carry unless the anchor was set at activation (admin assignment sets it; a Stripe checkout does not yet call `anchorEInvoiceSubscription`) |
+| Accounting modules refused for the package                                                                                      | Pass               | `a1-einvoice-package.test.ts`, contract test (gate table)                                                                                                    | none                                                                                                                                                                                                |
+| No URL / query parameter / purchase grants a plan or access                                                                     | Pass               | contract test (sign-up reader, OAuth path reader), `a1-signup-plan-verify.test.ts` (register, checkout, admin-only assignment, no `company_users` row)       | none                                                                                                                                                                                                |
+| Plan survives email verification                                                                                                | Pass               | `POST /api/auth/verify-email` returns `chosenPlan`; `tests/db/a1-signup-plan-verify.test.ts`                                                                 | not shown if the link is opened where no choice is stored                                                                                                                                           |
+| E-invoicing activation state                                                                                                    | Pass               | `activationFor()` in `server/services/einvoice/readiness.ts`; card block; en+ar                                                                              | none                                                                                                                                                                                                |
 
 ## Needs a real Stripe test-mode run (not done here; test mode only, no keys used)
 
 Create these **test-mode** prices (AED, excl. VAT; tax behaviour exclusive) and set the env vars:
 
-| Env var                            | Amount (AED) | Interval |
-| ---------------------------------- | ------------ | -------- |
-| `STRIPE_PRICE_STARTER_MONTHLY`     | 55           | month    |
-| `STRIPE_PRICE_STARTER_YEARLY`      | 680          | year     |
-| `STRIPE_PRICE_PROFESSIONAL_MONTHLY`| 95           | month    |
-| `STRIPE_PRICE_PROFESSIONAL_YEARLY` | 950          | year     |
-| `STRIPE_PRICE_ENTERPRISE_MONTHLY`  | 165          | month    |
-| `STRIPE_PRICE_ENTERPRISE_YEARLY`   | 1950         | year     |
-| `STRIPE_PRICE_EINVOICE_YEARLY`     | 990          | year     |
+| Env var                             | Amount (AED) | Interval |
+| ----------------------------------- | ------------ | -------- |
+| `STRIPE_PRICE_STARTER_MONTHLY`      | 55           | month    |
+| `STRIPE_PRICE_STARTER_YEARLY`       | 680          | year     |
+| `STRIPE_PRICE_PROFESSIONAL_MONTHLY` | 95           | month    |
+| `STRIPE_PRICE_PROFESSIONAL_YEARLY`  | 950          | year     |
+| `STRIPE_PRICE_ENTERPRISE_MONTHLY`   | 165          | month    |
+| `STRIPE_PRICE_ENTERPRISE_YEARLY`    | 1950         | year     |
+| `STRIPE_PRICE_EINVOICE_YEARLY`      | 990          | year     |
 
 Then run checkout, webhook, receipt, renewal and cancel for each, including the E-invoicing package
 (which must also check that the `customer.subscription.created` webhook stores `plan_id = einvoice`,
