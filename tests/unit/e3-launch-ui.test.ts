@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /**
  * E3 launch fixes, rendered (J1-r3 / J2-r3 / J3-r3 / J4-r3):
- *  - VAT Periods tab and the deadlines card read Filed / Paid from the return lifecycle;
+ *  - VAT Periods tab reads Filed / Paid from the return lifecycle;
  *  - a company that is not VAT registered sees "not registered" on /vat-filing, not figures;
  *  - an employee is not offered the expense-claim Review tab;
  *  - the row "Capitalise" asks for the paid-from account and the input VAT and sends it;
@@ -99,8 +99,8 @@ async function render(
   await flush(5);
 }
 
-describe("[E3][J3-r3] VAT Periods and deadlines follow the return lifecycle", () => {
-  it("a filed and paid Q3 reads Paid with its figures; the card shows the next return, not late", async () => {
+describe("[E3][J3-r3] VAT Periods follow the return lifecycle", () => {
+  it("a filed and paid Q3 reads Paid with its figures; it is not shown late", async () => {
     const lifecycle = {
       returnId: "r1",
       returnStatus: "filed",
@@ -129,19 +129,6 @@ describe("[E3][J3-r3] VAT Periods and deadlines follow the return lifecycle", ()
           calculatedAt: null,
           deadline: { daysUntilDue: -21, level: "ok", isOverdue: false },
           lifecycle,
-        },
-      ],
-      [`/api/vat/autopilot/due-dates?companyId=${COMPANY_ID}`]: [
-        {
-          companyId: COMPANY_ID,
-          companyName: "Synthetic",
-          trnVatNumber: "100000000000003",
-          periodEnd: "2026-12-31T23:59:59.999Z",
-          dueDate: "2027-01-28T00:00:00.000Z",
-          status: "draft",
-          daysUntilDue: 71,
-          level: "ok",
-          lifecycle: null,
         },
       ],
     });

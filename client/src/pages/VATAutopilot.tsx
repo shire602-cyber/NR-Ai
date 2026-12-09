@@ -42,7 +42,7 @@ import { isVatReconciliationDifference } from "@/lib/vat-reconciliation-error";
 import { Money } from "@/components/ui/money";
 import { ReasonDialog } from "@/components/ReasonDialog";
 import { useCompanyPermission } from "@/hooks/useCompanyPermission";
-import { AlertTriangle, CheckCircle2, Clock, FileText, Send, Loader2, XCircle } from "lucide-react";
+import { AlertTriangle, CheckCircle2, FileText, Send, Loader2, XCircle } from "lucide-react";
 
 // ─── Types matching the server's VAT autopilot service ───────────────────────
 
@@ -78,18 +78,6 @@ interface ReturnLifecycle {
   stage: "draft" | "ready" | "filed" | "paid";
   filed: boolean;
   paymentDate: string | null;
-}
-
-interface DueDateView {
-  companyId: string;
-  companyName: string;
-  trnVatNumber: string | null;
-  periodEnd: string;
-  dueDate: string;
-  status: VatPeriodStatus;
-  daysUntilDue: number;
-  level: "ok" | "warning" | "critical" | "overdue";
-  lifecycle?: ReturnLifecycle | null;
 }
 
 /** Status label: a filed return reads Filed / Paid (the Returns tab's words), else the stage. */
@@ -284,12 +272,6 @@ export function VatPeriodsPanel() {
     queryFn: () => apiRequest("GET", `/api/vat/autopilot/periods/${companyId}`),
   });
 
-  const dueDatesQuery = useQuery<DueDateView[]>({
-    queryKey: ["/api/vat/autopilot/due-dates", companyId],
-    enabled: !!companyId,
-    queryFn: () => apiRequest("GET", `/api/vat/autopilot/due-dates?companyId=${companyId}`),
-  });
-
   const periods = useMemo(() => periodsQuery.data || [], [periodsQuery.data]);
   // A pick that is no longer among the loaded periods reads as "no selection".
   const selectedPeriodKey =
@@ -314,7 +296,6 @@ export function VatPeriodsPanel() {
       );
       if (previewOnly) return;
       queryClient.invalidateQueries({ queryKey: ["/api/vat/autopilot/periods", companyId] });
-      queryClient.invalidateQueries({ queryKey: ["/api/vat/autopilot/due-dates", companyId] });
       if (calc.snapshotSaved === false) return;
       toast({
         title: t["compliance.autopilotRecalculated"],
@@ -410,7 +391,6 @@ export function VatPeriodsPanel() {
       }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/vat/autopilot/periods", companyId] });
-      queryClient.invalidateQueries({ queryKey: ["/api/vat/autopilot/due-dates", companyId] });
       toast({ title: t["compliance.autopilotStatusUpdated"] });
     },
     onError: (err: Error, vars) => {
@@ -426,10 +406,6 @@ export function VatPeriodsPanel() {
       });
     },
   });
-
-  const upcoming = useMemo(() => {
-    return (dueDatesQuery.data || []).filter((d) => d.companyId === companyId).slice(0, 5);
-  }, [dueDatesQuery.data, companyId]);
 
   if (companyLoading) {
     return <Skeleton className="h-96 w-full" />;
@@ -772,81 +748,6 @@ export function VatPeriodsPanel() {
           </CardContent>
         </Card>
       )}
-
-      {/* Active-company deadlines */}
-      <Card>
-        <CardHeader>
-          <CardTitle>{t["compliance.autopilotDeadlinesTitle"]}</CardTitle>
-          <CardDescription>{t["compliance.autopilotDeadlinesHint"]}</CardDescription>
-        </CardHeader>
-        <CardContent>
-          {dueDatesQuery.isLoading ? (
-            <Skeleton className="h-32" data-testid="due-dates-loading" />
-          ) : dueDatesQuery.isError ? (
-            <div
-              className="flex items-start gap-2 rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive"
-              data-testid="due-dates-error"
-            >
-              <XCircle className="h-4 w-4 mt-0.5" />
-              <div>
-                <p className="font-medium">
-                  <T k="pageLabels.couldNotLoadUpcomingDeadlines" />
-                </p>
-                <p className="text-xs">
-                  {(dueDatesQuery.error as Error)?.message || t["compliance.autopilotTryAgain"]}
-                </p>
-              </div>
-            </div>
-          ) : upcoming.length === 0 ? (
-            <p className="text-sm text-muted-foreground" data-testid="due-dates-empty">
-              <T k="pageLabels.noUpcomingVatDeadlines" />
-            </p>
-          ) : (
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>
-                    <T k="banking.statement.periodEnd" />
-                  </TableHead>
-                  <TableHead>{t["compliance.autopilotColDue"]}</TableHead>
-                  <TableHead>
-                    <T k="banking.common.status" />
-                  </TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {upcoming.map((d) => (
-                  <TableRow key={`${d.companyId}-${d.periodEnd}`} data-testid="row-due-date">
-                    <TableCell>{formatDate(d.periodEnd, locale)}</TableCell>
-                    <TableCell>
-                      <div className="flex items-center gap-2">
-                        {formatDate(d.dueDate, locale)}
-                        {d.lifecycle?.filed ? null : (
-                          <Badge className={LEVEL_BADGE[d.level].className}>
-                            <Clock className="h-3 w-3 me-1" />
-                            {d.daysUntilDue >= 0
-                              ? formatMessage(t["compliance.autopilotDaysLeft"], {
-                                  n: d.daysUntilDue,
-                                })
-                              : formatMessage(t["compliance.autopilotDaysLate"], {
-                                  n: Math.abs(d.daysUntilDue),
-                                })}
-                          </Badge>
-                        )}
-                      </div>
-                    </TableCell>
-                    <TableCell>
-                      <Badge variant={STATUS_VARIANT[d.status]}>
-                        {t[statusKeyFor(d.status, d.lifecycle)]}
-                      </Badge>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          )}
-        </CardContent>
-      </Card>
 
       {/* Adjustment dialog */}
       <Dialog open={adjustmentOpen} onOpenChange={setAdjustmentOpen}>
