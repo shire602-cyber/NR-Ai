@@ -1,6 +1,7 @@
 {
+  "hr.eyebrow": "HR & Payroll",
   "hr.title": "Payroll & WPS",
-  "hr.subtitle": "Employees, payroll runs, leave, payslips, end-of-service and WPS",
+  "hr.subtitle": "Run monthly payroll, manage staff and prepare WPS files.",
   "hr.loading": "Loading…",
   "hr.refreshFailed": "Could not refresh. Showing the last loaded data.",
   "hr.error": "Something went wrong",
