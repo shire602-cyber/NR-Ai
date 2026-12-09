@@ -28,6 +28,7 @@ import { prepareSalesLines } from "../services/invoice-lifecycle";
 import { fromFils } from "../../shared/money";
 import { customerContacts, type CustomerContact, type RecurringInvoice } from "../../shared/schema";
 import { scopedGet } from "../tenancy";
+import { loadBaseCurrency } from "../ledger/currency";
 
 const log = createLogger("recurring-invoices");
 
@@ -139,7 +140,8 @@ export function registerRecurringInvoiceRoutes(app: Express) {
         customerTrn: body.customerTrn ?? null,
         customerAddress: body.customerAddress ?? null,
         contactId: body.contactId ?? null,
-        currency: body.currency ?? "AED",
+        // T-2015: the DB column default (AED) is only a backstop; the route supplies the value.
+        currency: body.currency ?? (await loadBaseCurrency(companyId)),
         frequency: body.frequency,
         startDate: toDate(body.startDate),
         nextRunDate: toDate(body.startDate),

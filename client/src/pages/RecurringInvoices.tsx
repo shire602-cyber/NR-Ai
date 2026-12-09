@@ -141,7 +141,10 @@ export default function RecurringInvoices() {
   // Same namespaces StatusBadge loads, so the search label is the exact badge text.
   const { t: badgeT } = useTranslation(STATUS_NAMESPACES);
   const { toast } = useToast();
-  const { companyId: selectedCompanyId } = useDefaultCompany();
+  const { companyId: selectedCompanyId, company } = useDefaultCompany();
+  // T-2015: a new template defaults to the company base currency, not a literal AED.
+  const baseCurrency: string =
+    (company as { baseCurrency?: string } | undefined)?.baseCurrency || "AED";
   // A template is issued unattended as the owner: every mutation needs ledger.post (server-enforced).
   const { can, gate } = useCompanyPermission();
   const canPostTemplates = can("ledger.post");
@@ -173,7 +176,7 @@ export default function RecurringInvoices() {
       contactId: "",
       customerName: "",
       customerTrn: "",
-      currency: "AED",
+      currency: baseCurrency,
       frequency: "monthly",
       startDate: uaeTodayAsLocalDate(),
       endDate: null,
@@ -188,6 +191,11 @@ export default function RecurringInvoices() {
     control: form.control,
     name: "lines",
   });
+  // The company arrives after first render: until the user picks a currency, follow its base currency.
+  useEffect(() => {
+    if (editingItem || seededFrom || form.formState.dirtyFields.currency) return;
+    form.setValue("currency", baseCurrency);
+  }, [baseCurrency, editingItem, seededFrom, form]);
   const watchedLines = form.watch("lines");
   const watchedCurrency = form.watch("currency");
 
@@ -315,7 +323,7 @@ export default function RecurringInvoices() {
       contactId: "",
       customerName: "",
       customerTrn: "",
-      currency: "AED",
+      currency: baseCurrency,
       frequency: "monthly",
       startDate: uaeTodayAsLocalDate(),
       endDate: null,
@@ -400,7 +408,7 @@ export default function RecurringInvoices() {
         paymentTerms: inv.paymentTerms ?? undefined,
         customerName: inv.customerName ?? "",
         customerTrn: inv.customerTrn ?? "",
-        currency: inv.currency ?? "AED",
+        currency: inv.currency ?? baseCurrency,
         frequency: "monthly",
         startDate: uaeTodayAsLocalDate(),
         endDate: null,
@@ -647,6 +655,9 @@ export default function RecurringInvoices() {
                         </SelectTrigger>
                       </FormControl>
                       <SelectContent>
+                        {!["AED", "USD", "EUR", "GBP", "SAR"].includes(baseCurrency) && (
+                          <SelectItem value={baseCurrency}>{baseCurrency}</SelectItem>
+                        )}
                         <SelectItem value="AED">AED</SelectItem>
                         <SelectItem value="USD">USD</SelectItem>
                         <SelectItem value="EUR">EUR</SelectItem>
