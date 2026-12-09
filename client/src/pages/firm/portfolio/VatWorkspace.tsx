@@ -433,7 +433,8 @@ export function VatWorkspaceView({
   // created is trusted until the list refetch lands. Otherwise fall back to the first workpaper.
   const setSelectedWorkpaperId = onPickWorkpaper;
   const [createdWorkpaperId, setCreatedWorkpaperId] = useState<string | null>(null);
-  const listLoaded = workpapersQuery.isSuccess;
+  // Data, not isSuccess: a failed background refresh must not hide the open workpaper.
+  const listLoaded = workpapersQuery.data !== undefined;
   const justCreated = !!createdWorkpaperId && pickedWorkpaperId === createdWorkpaperId;
   const selectedWorkpaperId = justCreated
     ? createdWorkpaperId
