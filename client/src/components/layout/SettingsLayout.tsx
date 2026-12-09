@@ -2,11 +2,13 @@ import * as React from "react";
 import { Link, useLocation } from "wouter";
 
 import { useActiveIntoView, useEdgeFade } from "@/components/ui/use-scroll-fade";
+import { useSubscription } from "@/hooks/useSubscription";
 import { useTranslation } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import {
   SETTINGS_NAV,
   SETTINGS_NAV_GROUPS,
+  filterSettingsNavByPlan,
   isSettingsNavActive,
   type SettingsNavItem,
 } from "@/components/layout/settings-nav";
@@ -28,10 +30,13 @@ export interface SettingsLayoutProps {
 export function SettingsLayout({ children, hide, items, className }: SettingsLayoutProps) {
   const { t } = useTranslation();
   const [location] = useLocation();
+  const { canWrite } = useSubscription();
   const strip = React.useRef<HTMLDivElement | null>(null);
   const fade = useEdgeFade(strip);
   useActiveIntoView(strip);
-  const nav = (items ?? SETTINGS_NAV).filter((i) => !hide?.includes(i.key));
+  const nav = filterSettingsNavByPlan(items ?? SETTINGS_NAV, canWrite).filter(
+    (i) => !hide?.includes(i.key)
+  );
   const label = (k: string) => (t as Record<string, string>)[k] ?? k;
 
   const renderItem = (item: SettingsNavItem) => {

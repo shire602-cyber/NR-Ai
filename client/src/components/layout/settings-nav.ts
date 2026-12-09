@@ -1,3 +1,5 @@
+import type { PlanFeature } from "@shared/plans";
+
 export type SettingsNavGroupId = "business" | "accountingTax" | "system";
 
 /** Heading order and i18n keys for the grouped settings nav. */
@@ -17,6 +19,7 @@ export interface SettingsNavItem {
   /** Other routes that belong to this section (highlight the item when on them). */
   matches?: string[];
   testId?: string;
+  feature?: PlanFeature;
 }
 
 /**
@@ -95,6 +98,7 @@ export const SETTINGS_NAV: SettingsNavItem[] = [
     group: "system",
     labelKey: "components.ui.settingsNav.developer",
     href: "/developer-settings",
+    feature: "apiAccess",
   },
   {
     key: "einvoicing",
@@ -119,4 +123,11 @@ export const SETTINGS_ROUTES: string[] = SETTINGS_NAV.flatMap((i) => [
 export function isSettingsNavActive(location: string, item: SettingsNavItem) {
   const path = location.split("?")[0];
   return [item.href, ...(item.matches ?? [])].some((r) => path === r || path.startsWith(r + "/"));
+}
+
+export function filterSettingsNavByPlan(
+  items: SettingsNavItem[],
+  canWrite: (feature: string) => boolean
+): SettingsNavItem[] {
+  return items.filter((item) => !item.feature || canWrite(item.feature));
 }
