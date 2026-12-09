@@ -421,7 +421,6 @@
   "toasts.nrAccountingWillRespondShortly": "NR Accounting will respond shortly.",
   "toasts.messageSent": "Message sent",
   "toasts.uploadFailed2": "Upload failed",
-  "toasts.nrAccountingCanNowSeeYourFile": "NR Accounting can now see your file.",
   "toasts.documentUploaded": "Document uploaded",
   "toasts.rowsPulledFromBooks": "{created} rows pulled from books",
   "toasts.booksUpToDate": "Books up to date",

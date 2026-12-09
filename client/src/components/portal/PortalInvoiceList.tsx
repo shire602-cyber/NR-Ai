@@ -115,6 +115,9 @@ export function PortalInvoiceList({
     () => Object.fromEntries(FILTERS.map((f) => [f, invoices.filter((i) => matches(i, f)).length])),
     [invoices]
   );
+  const visibleFilters = FILTERS.filter(
+    (f) => f === "all" || f === filter || !hasData || counts[f] > 0
+  );
   const rows = useMemo(() => {
     const q = search.trim().toLowerCase();
     return invoices.filter((i) => matches(i, filter) && (!q || i.number.toLowerCase().includes(q)));
@@ -158,7 +161,7 @@ export function PortalInvoiceList({
           role="group"
           aria-label={t["portal.list.filters"]}
         >
-          {FILTERS.map((f) => (
+          {visibleFilters.map((f) => (
             <button
               key={f}
               type="button"
