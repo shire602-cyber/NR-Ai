@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, type ReactNode } from "react";
 import {
   LayoutDashboard,
   BarChart3,
@@ -32,6 +32,7 @@ import { useRTL } from "@/components/RTLProvider";
 import { CompanySwitcher } from "@/components/CompanySwitcher";
 import { BrandMark, ProductWordmark } from "@/components/BrandMark";
 import { useCurrentUser } from "@/hooks/useCurrentUser";
+import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { useSubscription } from "@/hooks/useSubscription";
 import { featureForRoute } from "@/lib/plan-routes";
 import { TrialSidebarPill } from "@/components/TrialBanner";
@@ -40,7 +41,9 @@ import {
   getGroupForRoute,
   groupIsActive,
   itemIsActive,
+  splitNavItems,
   type NavGroup,
+  type NavSubItem,
 } from "@/components/layout/nav-config";
 import { useNavGroups } from "@/components/layout/useNavGroups";
 import { useEdgeFadeY } from "@/components/ui/use-scroll-fade";
@@ -73,6 +76,84 @@ const CLIENT_PORTAL_COMPLIANCE_ITEMS: ClientPortalItem[] = [
 
 const SIDEBAR_LS_KEY = "sidebar-expanded-group";
 
+/** Per user and group: whether the "More" disclosure of specialist items is open ("1") or shut ("0"). */
+function sidebarMoreKey(userId: string | undefined, groupKey: string): string {
+  return `sidebar-more:${userId ?? "anon"}:${groupKey}`;
+}
+
+function readMoreState(key: string): boolean | null {
+  try {
+    const v = localStorage.getItem(key);
+    return v === "1" ? true : v === "0" ? false : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Per-group "More" disclosure for specialist items (audit shell-navigation-02). Collapsed by
+ * default; open when the current route is one of its items or the user is an accountant / firm
+ * member (defaultOpen); the user's own choice is remembered in localStorage.
+ */
+function SpecialistMore({
+  storageKey,
+  groupKey,
+  defaultOpen,
+  routeInside,
+  moreLabel,
+  fewerLabel,
+  children,
+}: {
+  storageKey: string;
+  groupKey: string;
+  defaultOpen: boolean;
+  routeInside: boolean;
+  moreLabel: string;
+  fewerLabel: string;
+  children: ReactNode;
+}) {
+  const [open, setOpen] = useState<boolean>(
+    () => routeInside || (readMoreState(storageKey) ?? defaultOpen)
+  );
+  useEffect(() => {
+    // Navigating to a specialist page opens its group's disclosure (not remembered).
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (routeInside) setOpen(true);
+  }, [routeInside]);
+  const toggle = () => {
+    const next = !open;
+    setOpen(next);
+    try {
+      localStorage.setItem(storageKey, next ? "1" : "0");
+    } catch {
+      /* ignore */
+    }
+  };
+  return (
+    <>
+      <SidebarMenuSubItem>
+        <SidebarMenuSubButton
+          asChild
+          className="w-full justify-start text-start text-sidebar-muted"
+          data-testid={`more-${groupKey}`}
+        >
+          <button type="button" onClick={toggle} aria-expanded={open}>
+            <span className="min-w-0 flex-1 truncate">{open ? fewerLabel : moreLabel}</span>
+            <ChevronDown
+              className={cn(
+                "ms-auto h-3.5 w-3.5 transition-transform duration-150",
+                open && "rotate-180"
+              )}
+              aria-hidden
+            />
+          </button>
+        </SidebarMenuSubButton>
+      </SidebarMenuSubItem>
+      {open ? children : null}
+    </>
+  );
+}
+
 // ─── Component ───────────────────────────────────────────────────────────────
 
 export function AppSidebar() {
@@ -91,6 +172,10 @@ export function AppSidebar() {
   const { data: currentUser } = useCurrentUser();
 
   const userType = currentUser?.userType || "customer";
+  // Accountants and firm members work in the specialist screens daily, so "More" opens for them.
+  // Uses signals the shell already has (user record, cached company access); no new request.
+  const { role: companyRole } = useCompanyPermission();
+  const specialistOpenByDefault = Boolean(currentUser?.firmRole) || companyRole === "accountant";
 
   const { allGroups } = useNavGroups();
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -143,6 +228,50 @@ export function AppSidebar() {
 
   // ── Renderers ──────────────────────────────────────────────────────────────
 
+  const renderNavItem = (group: NavGroup) => (item: NavSubItem) => {
+    const isActive = itemIsActive(location, item);
+    const label = item.title ?? (t as Record<string, string>)[item.titleKey] ?? item.titleKey;
+    const description = group.key === "reports" ? undefined : item.description;
+    return (
+      <SidebarMenuSubItem key={item.key ?? item.testId ?? item.url}>
+        <SidebarMenuSubButton
+          asChild
+          isActive={isActive}
+          className={cn(
+            "w-full justify-start text-start",
+            description ? "h-auto min-h-12 py-2" : undefined
+          )}
+          data-testid={`link-${item.testId ?? item.titleKey}`}
+        >
+          <Link
+            href={item.url}
+            title={label}
+            aria-current={isActive ? "page" : undefined}
+            onClick={closeMobileNav}
+          >
+            <span className="min-w-0 flex-1 overflow-hidden">
+              <span className="block truncate">{label}</span>
+              {description ? (
+                <span className="block truncate text-caption font-normal text-sidebar-muted">
+                  {description}
+                </span>
+              ) : null}
+            </span>
+            {lockedRoute(item.url) ? (
+              <span
+                className="shrink-0 text-sidebar-muted"
+                data-testid={`nav-lock-${item.testId ?? item.titleKey}`}
+              >
+                <Lock className="h-3.5 w-3.5" aria-hidden />
+                <span className="sr-only">{t["components.planLockedNavLabel"]}</span>
+              </span>
+            ) : null}
+          </Link>
+        </SidebarMenuSubButton>
+      </SidebarMenuSubItem>
+    );
+  };
+
   const renderNavGroup = (group: NavGroup) => {
     const Icon = group.icon;
     const isExpanded = expandedGroup === group.key;
@@ -150,6 +279,7 @@ export function AppSidebar() {
     const groupTitle = (t as Record<string, string>)[group.titleKey] ?? group.titleKey;
 
     const groupUrl = group.url;
+    const { core, specialist } = splitNavItems(group.items);
 
     if (groupUrl) {
       return (
@@ -203,50 +333,19 @@ export function AppSidebar() {
                     "max-h-[min(34rem,calc(100vh-18rem))] overflow-y-auto pe-1"
                 )}
               >
-                {group.items.map((item) => {
-                  const isActive = itemIsActive(location, item);
-                  const label =
-                    item.title ?? (t as Record<string, string>)[item.titleKey] ?? item.titleKey;
-                  const description = group.key === "reports" ? undefined : item.description;
-                  return (
-                    <SidebarMenuSubItem key={item.key ?? item.testId ?? item.url}>
-                      <SidebarMenuSubButton
-                        asChild
-                        isActive={isActive}
-                        className={cn(
-                          "w-full justify-start text-start",
-                          description ? "h-auto min-h-12 py-2" : undefined
-                        )}
-                        data-testid={`link-${item.testId ?? item.titleKey}`}
-                      >
-                        <Link
-                          href={item.url}
-                          title={label}
-                          aria-current={isActive ? "page" : undefined}
-                          onClick={closeMobileNav}
-                        >
-                          <span className="min-w-0 flex-1 overflow-hidden">
-                            <span className="block truncate">{label}</span>
-                            {description ? (
-                              <span className="block truncate text-caption font-normal text-sidebar-muted">
-                                {description}
-                              </span>
-                            ) : null}
-                          </span>
-                          {lockedRoute(item.url) ? (
-                            <span
-                              className="shrink-0 text-sidebar-muted"
-                              data-testid={`nav-lock-${item.testId ?? item.titleKey}`}
-                            >
-                              <Lock className="h-3.5 w-3.5" aria-hidden />
-                              <span className="sr-only">{t["components.planLockedNavLabel"]}</span>
-                            </span>
-                          ) : null}
-                        </Link>
-                      </SidebarMenuSubButton>
-                    </SidebarMenuSubItem>
-                  );
-                })}
+                {core.map(renderNavItem(group))}
+                {specialist.length > 0 ? (
+                  <SpecialistMore
+                    storageKey={sidebarMoreKey(currentUser?.id, group.key)}
+                    groupKey={group.key}
+                    defaultOpen={specialistOpenByDefault}
+                    routeInside={specialist.some((item) => itemIsActive(location, item))}
+                    moreLabel={t["shell.nav.more"]}
+                    fewerLabel={t["shell.nav.fewer"]}
+                  >
+                    {specialist.map(renderNavItem(group))}
+                  </SpecialistMore>
+                ) : null}
               </SidebarMenuSub>
             </div>
           </div>
@@ -369,10 +468,7 @@ export function AppSidebar() {
             userType must never strand the owner with an empty sidebar. */}
         {userType !== "client" && (
           <>
-            <div className="px-3 pb-2 pt-4 text-caption font-medium text-sidebar-muted">
-              {t["shell.sidebarOverview"]}
-            </div>
-            <SidebarMenu className="px-1.5">
+            <SidebarMenu className="px-1.5 pt-4">
               <SidebarMenuItem>
                 <SidebarMenuButton
                   isActive={location === "/dashboard"}
@@ -391,10 +487,7 @@ export function AppSidebar() {
               </SidebarMenuItem>
             </SidebarMenu>
 
-            <div className="px-3 pb-2 pt-4 text-caption font-medium text-sidebar-muted">
-              {t["shell.sidebarOperations"]}
-            </div>
-            <SidebarMenu className="gap-1.5 px-1.5 pb-6">
+            <SidebarMenu className="gap-1.5 px-1.5 pb-6 pt-1.5">
               {allGroups.map(renderNavGroup)}
             </SidebarMenu>
           </>
