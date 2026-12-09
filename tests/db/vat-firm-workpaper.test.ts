@@ -82,9 +82,16 @@ describe("W4-E firm VAT workpaper", () => {
       row({ rowCategory: "zero_rated_sale", emirate: null, vatAmount: 5 })
     );
     expect(zero.status).toBe(422);
-    const ok = await t.as.post(
+    // T-2010: a free-text reason no longer skips the 5% check; only a listed reason does.
+    const freeText = await t.as.post(
       `${base}/rows`,
       row({ vatAmount: 900, vatOverrideReason: "Customs reassessment agreed with client" })
+    );
+    expect(freeText.status, freeText.text).toBe(422);
+    expect(freeText.body.code).toBe("VAT_RATE_MISMATCH");
+    const ok = await t.as.post(
+      `${base}/rows`,
+      row({ vatAmount: 900, vatOverrideReason: "Customs import VAT" })
     );
     expect(ok.status, ok.text).toBe(201);
     const badTrn = await t.as.post(`${base}/rows`, row({ counterpartyTrn: "12345" }));
@@ -295,7 +302,7 @@ describe("W4-E firm VAT workpaper", () => {
 
   it("[T-633] a posted row's journal VAT line equals the row VAT; a row VAT no rate produces is refused", async () => {
     const { t, base } = await setup();
-    const override = "Partial exemption agreed with client";
+    const override = "Recoverable input VAT as posted";
     for (const vatAmount of [0, 3.33]) {
       const bad = await t.as.post(
         `${base}/rows`,
@@ -334,7 +341,10 @@ describe("W4-E firm VAT workpaper", () => {
         taxableAmount: 200,
         ...over,
       });
-    const bad = await t.as.post(`${base}/rows`, rc({ vatAmount: 7, vatOverrideReason: "Agreed" }));
+    const bad = await t.as.post(
+      `${base}/rows`,
+      rc({ vatAmount: 7, vatOverrideReason: "Recoverable share of reverse-charge VAT" })
+    );
     expect(bad.status, bad.text).toBe(201);
     const refused = await t.as.post(`${base}/rows/${bad.body.id}/post`, {});
     expect(refused.status, refused.text).toBe(422);
@@ -355,7 +365,7 @@ describe("W4-E firm VAT workpaper", () => {
         counterpartyName: "Overseas Supplier",
         taxableAmount: 10000,
         vatAmount: 512.4,
-        vatOverrideReason: "Customs declaration",
+        vatOverrideReason: "Customs import VAT",
       })
     );
     expect(created.status, created.text).toBe(201);

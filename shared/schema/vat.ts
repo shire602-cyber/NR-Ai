@@ -332,7 +332,7 @@ export const vatWorkpaperRows = pgTable(
     companyId: uuid("company_id")
       .notNull()
       .references(() => companies.id, { onDelete: "cascade" }),
-    rowCategory: text("row_category").notNull(), // standard_sale | tourist_refund | reverse_charge_output | zero_rated_sale | exempt_sale | import | import_adjustment | standard_expense | reverse_charge_input | manual_adjustment
+    rowCategory: text("row_category").notNull(), // standard_sale | tourist_refund | reverse_charge_output | zero_rated_sale | exempt_sale | import | import_adjustment | standard_expense | reverse_charge_input | import_recovery | manual_adjustment
     vat201Box: text("vat201_box").notNull(),
     invoiceNumber: text("invoice_number"),
     documentDate: timestamp("document_date"),

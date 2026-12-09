@@ -41,6 +41,7 @@ export const VAT_WORKPAPER_ROW_CATEGORIES = [
   "import_adjustment",
   "standard_expense",
   "reverse_charge_input",
+  "import_recovery",
   "manual_adjustment",
 ] as const;
 

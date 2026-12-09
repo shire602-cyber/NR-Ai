@@ -111,6 +111,58 @@ describe("T-749 Box 13 import mirror", () => {
     expect(detail.body.totals.box13RecoverableTax).toBe(340);
   });
 
+  it("T-2010: an import_recovery row counts in Box 10 and Box 13 with no import mirror on top", async () => {
+    const { t, wpId, base } = await setup();
+    await insertRow(t, wpId, {
+      category: "import",
+      box: "box6ImportsAmount",
+      taxable: 10000,
+      vat: 500,
+      method: "manual",
+    });
+    await insertRow(t, wpId, {
+      category: "import_recovery",
+      box: "box10ReverseChargeAmount",
+      taxable: 6000,
+      vat: 300,
+      method: "manual",
+    });
+    const detail = await t.as.get(base);
+    expect(detail.status, detail.text).toBe(200);
+    expect(detail.body.totals.box10ReverseChargeVat).toBe(300);
+    expect(detail.body.totals.box13RecoverableTax).toBe(300);
+  });
+
+  it("T-2010: import_recovery is accepted by the row API as a partial share, not 5% checked", async () => {
+    const { t, base } = await setup();
+    const created = await t.as.post(`${base}/rows`, {
+      rowCategory: "import_recovery",
+      documentDate: "2026-08-10",
+      taxableAmount: 10000,
+      vatAmount: 300,
+    });
+    expect(created.status, created.text).toBe(201);
+    // A free-text reason does not skip the 5% check on a reverse-charge input row.
+    const bad = await t.as.post(`${base}/rows`, {
+      rowCategory: "reverse_charge_input",
+      documentDate: "2026-08-10",
+      taxableAmount: 1000,
+      vatAmount: 300,
+      vatOverrideReason: "because I said so",
+    });
+    expect(bad.status, bad.text).toBe(422);
+    expect(bad.body.code).toBe("VAT_RATE_MISMATCH");
+    // The legacy reason still works on a reverse_charge_input row.
+    const legacy = await t.as.post(`${base}/rows`, {
+      rowCategory: "reverse_charge_input",
+      documentDate: "2026-08-10",
+      taxableAmount: 1000,
+      vatAmount: 300,
+      vatOverrideReason: IMPORT_RECOVERY_REASON,
+    });
+    expect(legacy.status, legacy.text).toBe(201);
+  });
+
   it("untagged ticket scenario: generated reverse charge no longer absorbs the preparer Box 10 row (Box 13 = 540)", async () => {
     const { t, wpId, base } = await setup();
     const rcBill = randomUUID();

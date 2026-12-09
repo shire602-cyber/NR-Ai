@@ -58,6 +58,7 @@ export const VAT_WORKPAPER_CATEGORIES = [
   "import_adjustment",
   "standard_expense",
   "reverse_charge_input",
+  "import_recovery",
   "manual_adjustment",
 ] as const;
 
@@ -281,6 +282,7 @@ export function mapVatWorkpaperRowToBox(input: {
     case "standard_expense":
       return "box9ExpensesAmount";
     case "reverse_charge_input":
+    case "import_recovery":
       return "box10ReverseChargeAmount";
     default:
       throw new ValidationError("Unsupported VAT workpaper row category");
@@ -289,6 +291,33 @@ export function mapVatWorkpaperRowToBox(input: {
 
 /** T-695: display reason on the Box 10 row that carries the recoverable share of a pulled import. */
 export const IMPORT_RECOVERY_REASON = "Recoverable share of import VAT";
+
+/**
+ * T-2010: the only override reasons that skip the manual 5% / 0% rate check. A free-text reason no
+ * longer does. Engine-written reasons are listed so a re-saved pulled row keeps working. The
+ * import_recovery category is exempt by category (see RATE_CHECKED_5), not by reason.
+ */
+export const KNOWN_VAT_OVERRIDE_REASONS: readonly string[] = [
+  IMPORT_RECOVERY_REASON,
+  "Customs import VAT",
+  "Recoverable share of reverse-charge VAT",
+  "Recoverable input VAT as posted",
+  "Domestic reverse-charge supply: no VAT charged",
+];
+
+/** A Box 10 row that carries the recoverable share of an import: the category, or the legacy reason. */
+export function isImportRecoveryRow(row: {
+  rowCategory: string;
+  sourceMethod?: string | null;
+  vatOverrideReason?: string | null;
+}): boolean {
+  if (row.sourceMethod === "generated") return false;
+  if (row.rowCategory === "import_recovery") return true;
+  return (
+    row.rowCategory === "reverse_charge_input" &&
+    row.vatOverrideReason?.trim() === IMPORT_RECOVERY_REASON
+  );
+}
 
 export function calculateVatWorkpaperTotals(
   rows: Array<
@@ -322,7 +351,8 @@ export function calculateVatWorkpaperTotals(
   for (const row of rows) {
     const key = generatedKey(row);
     if (!key) continue;
-    if (row.rowCategory === "reverse_charge_input") recoveryDocs.add(key);
+    if (row.rowCategory === "reverse_charge_input" || row.rowCategory === "import_recovery")
+      recoveryDocs.add(key);
   }
   let pairedImportVatFils = 0;
   let explicitBox10Rows = 0;
@@ -334,17 +364,12 @@ export function calculateVatWorkpaperTotals(
     const key = generatedKey(row);
     if (category === "import" && key && recoveryDocs.has(key))
       pairedImportVatFils += toWorkpaperFils(row.vatAmount);
-    if (
-      category === "reverse_charge_input" &&
-      !key &&
-      row.sourceMethod !== "generated" &&
-      row.vatOverrideReason?.trim() === IMPORT_RECOVERY_REASON
-    )
-      explicitBox10Rows += 1;
+    if (isImportRecoveryRow(row)) explicitBox10Rows += 1;
     // T-749: the fallback offset uses only rows the preparer entered; generated reverse-charge
     // rows (a pulled RC bill, partly recovered) must not absorb the preparer's Box 10 row.
     if (row.sourceMethod !== "generated") {
-      if (category === "reverse_charge_input") manualBox10Fils += toWorkpaperFils(row.vatAmount);
+      if (category === "reverse_charge_input" || category === "import_recovery")
+        manualBox10Fils += toWorkpaperFils(row.vatAmount);
       if (category === "reverse_charge_output") manualBox3Fils += toWorkpaperFils(row.vatAmount);
     }
     const taxableFils = toWorkpaperFils(row.taxableAmount);
@@ -585,7 +610,8 @@ export function validateVatWorkpaperRow(
     );
   }
   const override = row.vatOverrideReason?.trim();
-  if (override) return;
+  // T-2010: only a listed, known reason skips the rate check; free text does not.
+  if (override && KNOWN_VAT_OVERRIDE_REASONS.includes(override)) return;
   // T-632: the manual 5% / 0% rate check is for typed rows. Engine rows (pull-from-books) carry
   // figures computed from posted ledger lines (rounding gaps, zero-rated, partial exemptions)
   // and must not abort the whole pull. Callers set engineGenerated only on the pull path; a
@@ -601,7 +627,7 @@ export function validateVatWorkpaperRow(
         422,
         { expectedVat: expected / 100, vatAmount: vatFils / 100 },
         `VAT ${(vatFils / 100).toFixed(2)} is not 5% of ${(taxableFils / 100).toFixed(2)} ` +
-          `(expected ${(expected / 100).toFixed(2)}). Give vatOverrideReason if this is intended.`
+          `(expected ${(expected / 100).toFixed(2)}). For a partial import recovery use the import recovery category.`
       );
     }
   } else if (RATE_CHECKED_0.has(row.rowCategory) && vatFils !== 0) {
@@ -609,7 +635,7 @@ export function validateVatWorkpaperRow(
       "VAT_RATE_MISMATCH",
       422,
       { expectedVat: 0, vatAmount: vatFils / 100 },
-      "Zero-rated and exempt rows carry no VAT. Give vatOverrideReason if this is intended."
+      "Zero-rated and exempt rows carry no VAT."
     );
   }
 }

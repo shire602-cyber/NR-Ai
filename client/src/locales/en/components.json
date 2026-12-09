@@ -161,6 +161,7 @@
   "components.vwCategory.import_adjustment": "Import adjustments",
   "components.vwCategory.standard_expense": "Standard expenses",
   "components.vwCategory.reverse_charge_input": "Reverse charge input",
+  "components.vwCategory.import_recovery": "Import recovery",
   "components.vwCategory.manual_adjustment": "Manual adjustment",
   "components.launchPinnedRetry": "Retry recovery",
   "components.launchPinnedReview": "Review guardrails",
