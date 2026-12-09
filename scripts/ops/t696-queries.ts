@@ -26,6 +26,14 @@ const NOT_REGISTERED_SQL = `LOWER(TRIM(COALESCE(c.tax_registration_type, ''))) =
 /** Input VAT accounts exactly as bill-payment.service finds them (is_vat_account + vat_type). */
 const INPUT_VAT_ACCOUNT_SQL = (alias: string) =>
   `${alias}.is_vat_account IS TRUE AND ${alias}.vat_type = 'input'`;
+/**
+ * T-770: a stand-alone note records at posting whether input VAT was recoverable
+ * (vat_registered_at_posting). A snapshot of true is never an error, whatever the company is now;
+ * a snapshot of false is the unregistered case. NULL (legacy rows, or notes linked to a bill) keeps
+ * the old rule, which reads the company's current registration.
+ */
+const SNAPSHOT_NOT_REGISTERED_SQL = `(n.vat_registered_at_posting = FALSE
+  OR (n.vat_registered_at_posting IS NULL AND ${NOT_REGISTERED_SQL}))`;
 const BILL_RECOVERED_SQL = `(b.input_fils > 0 OR b.output_fils > 0)`;
 
 /**
@@ -40,7 +48,7 @@ const BILL_RECOVERED_SQL = `(b.input_fils > 0 OR b.output_fils > 0)`;
 export const AUDIT_SQL = `
 SELECT c.id AS company_id, c.name AS company_name, c.tax_registration_type, c.trn_vat_number,
        n.id AS note_id, n.debit_note_number, n.note_date::text AS note_date, n.status AS note_status,
-       n.bill_id,
+       n.bill_id, n.vat_registered_at_posting,
        je.id AS entry_id, ((je.date + interval '4 hours')::date)::text AS entry_date,
        x.vat_fils, COALESCE(fix.fixed_fils, 0) AS corrected_fils
   FROM vendor_debit_notes n
@@ -80,11 +88,11 @@ SELECT c.id AS company_id, c.name AS company_name, c.tax_registration_type, c.tr
    AND ($1::uuid IS NULL OR n.company_id = $1::uuid)
    AND x.vat_fils > 0
    AND (
-     ($2::text = 'unregistered' AND ${NOT_REGISTERED_SQL}
+     ($2::text = 'unregistered' AND ${SNAPSHOT_NOT_REGISTERED_SQL}
         AND (n.bill_id IS NULL OR b.input_fils IS NULL OR NOT ${BILL_RECOVERED_SQL}))
-     OR ($2::text = 'bill_recovered' AND ${NOT_REGISTERED_SQL}
+     OR ($2::text = 'bill_recovered' AND ${SNAPSHOT_NOT_REGISTERED_SQL}
         AND n.bill_id IS NOT NULL AND b.input_fils IS NOT NULL AND ${BILL_RECOVERED_SQL})
-     OR ($2::text = 'dated' AND NOT (${NOT_REGISTERED_SQL})
+     OR ($2::text = 'dated' AND n.vat_registered_at_posting IS NULL AND NOT (${NOT_REGISTERED_SQL})
          AND c.tax_registration_date IS NOT NULL AND n.note_date < c.tax_registration_date)
    )
  ORDER BY c.id, n.note_date, n.debit_note_number, n.id`;
@@ -206,7 +214,9 @@ export async function findAffectedNotes(
       taxRegistrationType: r.tax_registration_type,
       trnVatNumber: r.trn_vat_number,
     });
-    if (section !== "dated" && registered) continue;
+    // T-770: the posting-time snapshot, when present, decides over the company's current setting.
+    const snapshot = r.vat_registered_at_posting as boolean | null;
+    if (section !== "dated" && (snapshot === null ? registered : snapshot)) continue;
     const vat = await q.query(VAT_LINES_SQL, [r.company_id, r.note_id]);
     const vatLines: VatLine[] = vat.rows.map((l) => ({
       accountId: l.account_id,
