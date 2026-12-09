@@ -98,7 +98,7 @@ const PUBLIC_ROUTES = [
 
 // Bare marketing URLs that 301 to their language-prefixed page (client/src/components/marketing/
 // phase/routes.ts, pinned by tests/unit/marketing-bare-routes.test.ts). Any other final URL fails.
-const PUBLIC_REDIRECTS = { "/pricing": "/en/pricing" };
+const PUBLIC_REDIRECTS = { "/pricing": "/en/pricing", "/trust": "/en/trust" };
 
 const CUSTOMER_ROUTES = [
   "/dashboard",
