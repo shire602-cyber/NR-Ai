@@ -1536,12 +1536,6 @@ async function seedTaxAndClose(companyId, dates) {
       `/api/companies/${companyId}/month-end/checklist?period=${dates.period}`
     )
   );
-  await optional("month-end AI validation", () =>
-    http(
-      "month-end AI validation",
-      `/api/companies/${companyId}/month-end/ai-validation?period=${dates.period}`
-    )
-  );
   // Close history: soft-lock everything up to the end of the month three months back (the
   // checklist for that synthetic month is incomplete, so the lock records an audited override).
   const locked = await optional("lock closed periods", () =>

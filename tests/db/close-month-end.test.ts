@@ -75,8 +75,6 @@ describe("month-end input validation", () => {
     expect(lockMissing.status).toBe(400);
     const checklist = await t.as.get(`${base}/month-end/checklist?period=2025-13`);
     expect(checklist.status).toBe(400);
-    const validation = await t.as.get(`${base}/month-end/ai-validation?period=2025-13`);
-    expect(validation.status).toBe(400);
     const closeGarbage = await t.as.post(`${base}/month-end/generate-closing-entries`, {
       periodStart: "2025-08-01",
       periodEnd: "garbage",
