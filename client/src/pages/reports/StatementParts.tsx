@@ -4,7 +4,7 @@
  *   gross profit, operating expenses, operating profit, other income/expenses, net profit).
  * - BalanceCheck: shows the kernel's `isBalanced` / `difference` flag.
  * - StatementDownloads: server-rendered PDF / Excel for a statement (R11-12).
- * - DataBasisBadge: "Indicator" badge for document/snapshot-based reports (R12-13).
+ * - DataBasisBadge: visible "Live snapshot" / "Estimate" badge for non-ledger reports (R12-13).
  */
 import { useState } from "react";
 import { Download, FileText, ScrollText } from "lucide-react";
@@ -352,14 +352,16 @@ export function StatementDownloads({
   );
 }
 
-/** "Indicator" badge for reports and metrics that are not posted-ledger figures. */
+/** Short visible basis label for reports and metrics that are not posted-ledger figures. */
 export function DataBasisBadge({ basis }: { basis: ReportDataBasis | undefined }) {
   const { t } = useTranslation();
   const hintKey = dataBasisHintKey(basis);
-  if (!hintKey) return null;
+  if (!hintKey || !basis) return null;
+  const labelKey =
+    basis === "documents" ? "reportCenter.basisLiveSnapshot" : "reportCenter.basisEstimate";
   return (
     <Badge variant="neutral" data-testid="data-basis-indicator" title={t[hintKey]}>
-      <T k="reportCenter.indicator" />
+      <T k={labelKey} />
     </Badge>
   );
 }
