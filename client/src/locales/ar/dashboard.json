@@ -154,5 +154,7 @@
   "dashboard.clientDueToday": "يستحق اليوم",
   "dashboard.clientTasksIncomplete": "مهام غير مكتملة",
   "dashboard.clientItemsThisWeek": "عناصر هذا الأسبوع",
-  "dashboard.modelRetryRequeuedFromDashboard": "أُعيدت إضافة {title} إلى الطابور من لوحة المعلومات."
+  "dashboard.modelRetryRequeuedFromDashboard": "أُعيدت إضافة {title} إلى الطابور من لوحة المعلومات.",
+  "dashboard.moreFinancialDetails": "تفاصيل مالية إضافية",
+  "dashboard.moreFinancialDetailsHint": "مقارنة الفترات، الموازنة مقابل الفعلي، النقد الداخل والخارج، وأعلى المبالغ المتأخرة"
 }
