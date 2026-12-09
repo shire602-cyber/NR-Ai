@@ -34,7 +34,7 @@ if a package the change needs is missing from the shared install. Never run `npm
 `npm install` in a worktree or in `<repo>`: it deletes the shared install every
 builder uses. Team lessons are at `<repo>/.claude/team/LEARNINGS.md`; read
 them by that absolute path, because worktrees do not contain them. Before `git worktree remove` on any worktree, remove its
-junction first (`cmd /c rmdir <worktree>\node_modules`): `git worktree remove --force` follows the
+junction first (Windows only: `cmd /c rmdir <worktree>\node_modules`; macOS and Linux have no junction, skip it): `git worktree remove --force` follows the
 junction and empties the shared install. Never kill processes by a name filter; stop only your own task. To continue an existing PR branch,
 add the worktree from `origin/<branch>` without `-b`, then merge `origin/claude/eloquent-maxwell-kjxxjc`
 into it (merge, never rebase or force-push a branch you did not create).
