@@ -794,6 +794,10 @@ export const CASH_FORECAST_TEMPLATES: readonly CopyTemplate[] = [
     "cashForecast.assumeCtNeedsAed",
     "Corporate tax estimates need AED figures; this company's books are in {currency}, so no corporate tax payment is projected."
   ),
+  T(
+    "cashForecast.assumeRecurringNoRate",
+    "Recurring invoices in {currencies} have no exchange rate to AED, so they are not included."
+  ),
   T("cashForecast.assumeCtUnavailable", "Corporate tax estimate unavailable, not included."),
 ];
 
