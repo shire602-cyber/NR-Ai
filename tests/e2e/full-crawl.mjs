@@ -104,7 +104,8 @@ const ROUTES = [
   "/firm/command-center",
   "/firm/clients",
   "/firm/staff",
-  "/firm/health",
+  // T-909: /firm/health redirects to this Command Centre tab.
+  "/firm/command-center?tab=clients",
   "/firm/analytics",
   "/firm/bulk",
   "/firm/comms",

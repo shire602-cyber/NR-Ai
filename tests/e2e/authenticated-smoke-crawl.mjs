@@ -59,7 +59,6 @@ const CUSTOMER_ROUTES = [
 const FIRM_ROUTES = [
   "/firm/command-center",
   "/firm/clients",
-  "/firm/health",
   "/firm/value-ops",
   "/firm/comms",
   "/firm/document-chasing",
