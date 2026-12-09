@@ -41,6 +41,7 @@ describe("[T-990] recurring invoice contactId ownership", () => {
     const foreign = await contact(b, "B contact");
     const res = await a.as.post(base(a), body({ contactId: foreign }));
     expect(res.status, res.text).toBe(404);
+    expect(res.body.code).toBe("CONTACT_NOT_FOUND");
     expect(await templates(a)).toEqual([]);
   });
 
@@ -48,6 +49,7 @@ describe("[T-990] recurring invoice contactId ownership", () => {
     const a = await h.createTenant({ name: "T990-miss" });
     const res = await a.as.post(base(a), body({ contactId: randomUUID() }));
     expect(res.status, res.text).toBe(404);
+    expect(res.body.code).toBe("CONTACT_NOT_FOUND");
     expect(await templates(a)).toEqual([]);
   });
 
@@ -73,12 +75,14 @@ describe("[T-990] recurring invoice contactId ownership", () => {
       contactId: foreign,
     });
     expect(res.status, res.text).toBe(404);
+    expect(res.body.code).toBe("CONTACT_NOT_FOUND");
     expect(await templates(a)).toEqual(before);
 
     const missing = await a.as.patch(`/api/recurring-invoices/${created.body.id}`, {
       contactId: randomUUID(),
     });
     expect(missing.status, missing.text).toBe(404);
+    expect(missing.body.code).toBe("CONTACT_NOT_FOUND");
     expect(await templates(a)).toEqual(before);
   });
 
@@ -97,5 +101,30 @@ describe("[T-990] recurring invoice contactId ownership", () => {
     expect(cleared.status, cleared.text).toBe(200);
     expect(cleared.body.contactId).toBeNull();
     expect((await templates(a))[0].contact_id).toBeNull();
+  });
+
+  it("PATCH {contactId: null} alone clears the link and keeps the customer name", async () => {
+    const a = await h.createTenant({ name: "T990-null" });
+    const own = await contact(a, "A contact");
+    const created = await a.as.post(base(a), body({ contactId: own, customerName: "Kept name" }));
+    expect(created.status, created.text).toBe(200);
+    const res = await a.as.patch(`/api/recurring-invoices/${created.body.id}`, { contactId: null });
+    expect(res.status, res.text).toBe(200);
+    const row = (await templates(a))[0];
+    expect(row.contact_id).toBeNull();
+    expect(row.customer_name).toBe("Kept name");
+  });
+
+  it("PATCH {customerName} still saves after the linked contact was deleted", async () => {
+    const a = await h.createTenant({ name: "T990-del" });
+    const own = await contact(a, "A contact");
+    const created = await a.as.post(base(a), body({ contactId: own }));
+    expect(created.status, created.text).toBe(200);
+    await h.sql(`DELETE FROM customer_contacts WHERE id = $1`, [own]);
+    const res = await a.as.patch(`/api/recurring-invoices/${created.body.id}`, {
+      customerName: "Renamed after delete",
+    });
+    expect(res.status, res.text).toBe(200);
+    expect((await templates(a))[0].customer_name).toBe("Renamed after delete");
   });
 });

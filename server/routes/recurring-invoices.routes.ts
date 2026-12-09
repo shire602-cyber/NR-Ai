@@ -176,11 +176,16 @@ export function registerRecurringInvoiceRoutes(app: Express) {
         const contact = await ownedContact(existing.companyId, body.contactId);
         patch.customerName = body.customerName?.trim() || contact.name;
       } else if (body.customerName !== undefined) {
-        patch.customerName = await customerNameFor(
-          existing.companyId,
-          body.contactId === undefined ? existing.contactId : null,
-          body.customerName
-        );
+        const supplied = body.customerName.trim();
+        if (supplied) {
+          patch.customerName = supplied;
+        } else if (body.contactId === undefined && existing.contactId) {
+          // Blank name: fall back to the stored contact's name; a deleted contact keeps the stored name.
+          const stored = await scopedGet(customerContacts, existing.companyId, existing.contactId);
+          if (stored) patch.customerName = stored.name;
+        } else {
+          patch.customerName = await customerNameFor(existing.companyId, null, body.customerName);
+        }
       }
       // null clears the link (the stored customer name stays).
       if (body.contactId !== undefined) patch.contactId = body.contactId;
