@@ -325,14 +325,14 @@ export async function controlAccountTies(
       "Accounts receivable vs open invoices",
       ar.reconciliation.controlAccountCode,
       fils(ar.reconciliation.glBalance),
-      fils(ar.reconciliation.agingTotal)
+      fils(ar.reconciliation.adjustedAgingTotal)
     ),
     tie(
       "payables",
       "Accounts payable vs open bills",
       ap.reconciliation.controlAccountCode,
       fils(ap.reconciliation.glBalance),
-      fils(ap.reconciliation.agingTotal)
+      fils(ap.reconciliation.adjustedAgingTotal)
     )
   );
 
