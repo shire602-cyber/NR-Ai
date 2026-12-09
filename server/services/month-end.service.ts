@@ -61,6 +61,12 @@ export interface ChecklistItem {
     description: CopyDescriptor | null;
     details: CopyDescriptor | null;
   };
+  /**
+   * Extra sentences shown under `details` (T-2008 stale FX revaluation, T-771 VAT drift), each
+   * with its own descriptor so `details` stays one parseable template and the client localises
+   * every sentence.
+   */
+  notes?: Array<{ text: string; copy: CopyDescriptor | null }>;
   /** Judgment steps a preparer may sign off when the system check cannot prove them. */
   requiresSignOff?: boolean;
   /** Where the user fixes the step (client route) and, for FX, the API to run. */
@@ -496,7 +502,7 @@ export async function getCloseChecklist(
   // 11. A4 (M12): control accounts tie to their sub-ledgers at period end (AR 1040, AP 2010,
   //     inventory 1070 (B1: NM5), VAT, pension 2032, gratuity 2036, salaries 2030). A difference
   //     keeps the step open.
-  const ties = await controlAccountTies(companyId, periodStart, periodEnd, tx);
+  const ties = await controlAccountTies(companyId, periodStart, periodEnd, tx, { exposure });
   const applicable = ties.filter((t) => t.applicable);
   const broken = applicable.filter((t) => !t.reconciled);
   const list = broken
@@ -506,21 +512,24 @@ export async function getCloseChecklist(
   const driftNotes = (ties.find((t) => t.key === "vat")?.sourceDrift ?? []).map(
     (d) => d.reference ?? d.sourceId
   );
-  const driftNote = driftNotes.length
-    ? `. VAT engine vs GL differ on debit note(s): ${driftNotes.slice(0, 10).join(", ")}${
-        driftNotes.length > 10 ? ` and ${driftNotes.length - 10} more` : ""
-      }`
-    : "";
+  const notes: Array<{ text: string; copy: CopyDescriptor | null }> = [];
   // T-2008: a revaluation made stale by a back-dated payment or void keeps the step open.
   const fxStale = ties.some((t) => t.fxRevaluationStale);
-  const fxStaleMessage = "FX revaluation is out of date: undo it and run it again";
-  const baseDetails =
-    (fxStale ? `${fxStaleMessage}. ` : "") +
-    (applicable.length === 0
-      ? `No control-account activity in this period${driftNote}`
-      : broken.length === 0
-        ? `${applicable.length} control account(s) tie to their sub-ledgers${driftNote}`
-        : `${broken.length} control account(s) differ from their sub-ledger: ${list}${driftNote}`);
+  if (fxStale) {
+    notes.push({
+      text: "FX revaluation is out of date: undo it and run it again",
+      copy: { key: "monthEnd.controls.fxStale", params: {} },
+    });
+  }
+  if (driftNotes.length) {
+    const driftList = `${driftNotes.slice(0, 10).join(", ")}${
+      driftNotes.length > 10 ? ` and ${driftNotes.length - 10} more` : ""
+    }`;
+    notes.push({
+      text: `VAT engine vs GL differ on debit note(s): ${driftList}`,
+      copy: { key: "monthEnd.controls.vatDrift", params: { list: driftList } },
+    });
+  }
   checklist.push({
     id: 11,
     key: "control_accounts",
@@ -528,8 +537,15 @@ export async function getCloseChecklist(
     description:
       "Receivables, payables, inventory, VAT and payroll control accounts equal their sub-ledgers",
     status: broken.length === 0 && !fxStale ? "complete" : "incomplete",
-    details: fxStale && broken.length === 0 && !driftNote ? fxStaleMessage : baseDetails,
-    actionHref: "/reports",
+    details:
+      applicable.length === 0
+        ? "No control-account activity in this period"
+        : broken.length === 0
+          ? `${applicable.length} control account(s) tie to their sub-ledgers`
+          : `${broken.length} control account(s) differ from their sub-ledger: ${list}`,
+    notes: notes.length ? notes : undefined,
+    // Only a stale revaluation to fix: send the user to the revaluation screen (step 10's route).
+    actionHref: fxStale && broken.length === 0 ? "/exchange-rates?tab=revaluation" : "/reports",
     ties,
   });
 

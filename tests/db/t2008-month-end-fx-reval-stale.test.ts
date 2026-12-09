@@ -19,9 +19,9 @@ async function tenant(name: string): Promise<Tenant> {
   });
 }
 
-async function rate(t: Tenant, r: number, effectiveDate: string) {
+async function rate(t: Tenant, r: number, effectiveDate: string, currency = "USD") {
   const x = await t.as.post(`/api/companies/${t.company.id}/exchange-rates`, {
-    fromCurrency: "USD",
+    fromCurrency: currency,
     rate: r,
     effectiveDate,
   });
@@ -67,6 +67,14 @@ async function step11(t: Tenant) {
   return item;
 }
 
+function expectStaleNote(item: Record<string, any>) {
+  expect(item.notes).toEqual([
+    { text: STALE, copy: { key: "monthEnd.controls.fxStale", params: {} } },
+  ]);
+  // The details sentence stays a parseable template (localised separately from the note).
+  expect(item.copy.details).not.toBeNull();
+}
+
 async function journalCount(t: Tenant): Promise<number> {
   const rows = await sql<{ n: string }>(
     `SELECT COUNT(*)::text AS n FROM journal_entries WHERE company_id = $1`,
@@ -93,8 +101,8 @@ describe("T-2008 month-end step 11 stale FX revaluation", () => {
     const entriesBefore = await journalCount(t);
     const after = await step11(t);
     expect(after.status).toBe("incomplete");
-    expect(after.details).toContain(STALE);
-    expect(after.copy.details).toEqual({ key: "monthEnd.controls.fxStale", params: {} });
+    expectStaleNote(after);
+    expect(after.actionHref).toBe("/exchange-rates?tab=revaluation");
     expect(after.ties.find((x: any) => x.key === "receivables").fxRevaluationStale).toBe(true);
     // Reporting only: reading the checklist posts nothing.
     expect(await journalCount(t)).toBe(entriesBefore);
@@ -142,7 +150,7 @@ describe("T-2008 month-end step 11 stale FX revaluation", () => {
 
     const after = await step11(t);
     expect(after.status).toBe("incomplete");
-    expect(after.details).toContain(STALE);
+    expectStaleNote(after);
     expect(after.ties.find((x: any) => x.key === "payables").fxRevaluationStale).toBe(true);
     expect(after.ties.find((x: any) => x.key === "receivables").fxRevaluationStale).toBe(false);
   });
@@ -152,7 +160,7 @@ describe("T-2008 month-end step 11 stale FX revaluation", () => {
     await revaluedUsdInvoice(t);
     const item = await step11(t);
     expect(item.status, item.details).toBe("complete");
-    expect(item.details).not.toContain(STALE);
+    expect(item.notes).toBeUndefined();
     for (const x of item.ties) expect(x.fxRevaluationStale ?? false).toBe(false);
   });
 
@@ -169,6 +177,129 @@ describe("T-2008 month-end step 11 stale FX revaluation", () => {
     expect(sent.status, sent.text).toBe(200);
     const item = await step11(t);
     expect(item.status, item.details).toBe("complete");
-    expect(item.details).not.toContain(STALE);
+    expect(item.notes).toBeUndefined();
+  });
+
+  it("an open USD invoice whose closing rate moved with no revaluation run is left to step 10", async () => {
+    const t = await tenant("NeverRevalued");
+    const cid = t.company.id;
+    await rate(t, 3.6725, "2026-10-01");
+    const inv = await t.as.post(`/api/companies/${cid}/invoices`, {
+      customerName: "Acme LLC",
+      placeOfSupplyEmirate: "dubai",
+      date: "2026-10-02",
+      currency: "USD",
+      exchangeRate: 3.6725,
+      lines: [
+        {
+          description: "Export consulting",
+          quantity: 1,
+          unitPrice: 1000,
+          vatRate: 0,
+          vatSupplyType: "zero_rated",
+        },
+      ],
+    });
+    expect(inv.status, inv.text).toBe(200);
+    const sent = await t.as.patch(`/api/invoices/${inv.body.id}/status`, { status: "sent" });
+    expect(sent.status, sent.text).toBe(200);
+    await rate(t, 3.69, "2026-10-31");
+    const item = await step11(t);
+    expect(item.status, item.details).toBe("complete");
+    expect(item.notes).toBeUndefined();
+    expect(item.ties.find((x: any) => x.key === "receivables").fxRevaluationStale).toBe(false);
+  });
+
+  it("a payment dated after the revaluation date leaves October complete", async () => {
+    const t = await tenant("LaterPayment");
+    const invoiceId = await revaluedUsdInvoice(t);
+    const bank = await accountByCode(t, "1020");
+    const pay = await t.as.post(`/api/companies/${t.company.id}/invoices/${invoiceId}/payments`, {
+      amount: 1000,
+      date: "2026-11-05",
+      paymentAccountId: bank.id,
+    });
+    expect(pay.status, pay.text).toBe(201);
+    const item = await step11(t);
+    expect(item.status, item.details).toBe("complete");
+    expect(item.notes).toBeUndefined();
+  });
+
+  it("flags an invoice voided after the revaluation", async () => {
+    const t = await tenant("VoidAfterReval");
+    const invoiceId = await revaluedUsdInvoice(t);
+    const voided = await t.as.patch(`/api/invoices/${invoiceId}/status`, { status: "void" });
+    expect(voided.status, voided.text).toBe(200);
+    const item = await step11(t);
+    expect(item.status).toBe("incomplete");
+    expectStaleNote(item);
+  });
+
+  it("flags a stale revaluation whose stored figure nets to zero (EUR gain, GBP loss)", async () => {
+    const t = await tenant("NetZero");
+    const cid = t.company.id;
+    await rate(t, 4, "2026-10-01", "EUR");
+    await rate(t, 5, "2026-10-01", "GBP");
+    const make = async (currency: string, exchangeRate: number) => {
+      const inv = await t.as.post(`/api/companies/${cid}/invoices`, {
+        customerName: `${currency} Customer LLC`,
+        placeOfSupplyEmirate: "dubai",
+        date: "2026-10-02",
+        currency,
+        exchangeRate,
+        lines: [
+          {
+            description: "Export consulting",
+            quantity: 1,
+            unitPrice: 1000,
+            vatRate: 0,
+            vatSupplyType: "zero_rated",
+          },
+        ],
+      });
+      expect(inv.status, inv.text).toBe(200);
+      const sent = await t.as.patch(`/api/invoices/${inv.body.id}/status`, { status: "sent" });
+      expect(sent.status, sent.text).toBe(200);
+      return inv.body.id as string;
+    };
+    const eurInvoice = await make("EUR", 4);
+    await make("GBP", 5);
+    // A USD bill gives the revaluation a payables line, so the run posts even though the EUR gain
+    // and the GBP loss net to zero on 1040 (the stored A/R figure is 0 with an active run).
+    await rate(t, 3.6725, "2026-10-01");
+    const bill = await t.as.post(`/api/companies/${cid}/bills`, {
+      vendor_name: "US Supplier",
+      bill_number: "B-NETZERO-1",
+      bill_date: "2026-10-03",
+      due_date: "2026-12-31",
+      currency: "USD",
+      exchange_rate: 3.6725,
+      line_items: [{ description: "Hosting", quantity: 1, unit_price: 500, vat_rate: 0 }],
+    });
+    expect(bill.status, bill.text).toBe(200);
+    const ap = await t.as.post(`/api/bills/${bill.body.id}/approve`, {});
+    expect(ap.status, ap.text).toBe(200);
+    await rate(t, 3.69, "2026-10-31");
+    await rate(t, 4.1, "2026-10-31", "EUR"); // +100 AED
+    await rate(t, 4.9, "2026-10-31", "GBP"); // -100 AED
+    const run = await t.as.post(`/api/companies/${cid}/exchange-rates/revalue`, {
+      asOf: "2026-10-31",
+    });
+    expect(run.status, run.text).toBe(201);
+    const arRep = await t.as.get(`/api/companies/${cid}/reports/aged-receivables?asOf=2026-10-31`);
+    expect(arRep.body.fxRevaluation).toBe(0);
+    const fresh = await step11(t);
+    expect(fresh.status, fresh.details).toBe("complete");
+
+    const bank = await accountByCode(t, "1020");
+    const pay = await t.as.post(`/api/companies/${cid}/invoices/${eurInvoice}/payments`, {
+      amount: 1000,
+      date: "2026-10-15",
+      paymentAccountId: bank.id,
+    });
+    expect(pay.status, pay.text).toBe(201);
+    const after = await step11(t);
+    expect(after.status).toBe("incomplete");
+    expectStaleNote(after);
   });
 });

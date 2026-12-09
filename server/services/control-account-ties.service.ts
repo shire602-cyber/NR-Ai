@@ -38,7 +38,8 @@ import {
 import { computeVat201, type VatComputation } from "../tax/vat-engine";
 import { inputEffect } from "../tax/vat-boxes";
 import { assetRegister } from "./fixed-assets";
-import { computeFxExposure } from "./fx/exposure";
+import { computeFxExposure, type FxExposure } from "./fx/exposure";
+import { getEffectiveLock } from "./period-lock.service";
 
 export type ControlTieKey =
   | "receivables"
@@ -320,7 +321,9 @@ export async function controlAccountTies(
   companyId: string,
   periodStart: string,
   periodEnd: string,
-  tx?: LedgerTx
+  tx?: LedgerTx,
+  /** T-2008: the period-end FX exposure when the caller already computed it (month-end step 10). */
+  opts: { exposure?: FxExposure } = {}
 ): Promise<ControlTie[]> {
   const q = tx ? ledgerQueryable(tx) : pool;
   const out: ControlTie[] = [];
@@ -331,16 +334,22 @@ export async function controlAccountTies(
   );
   // T-2008: the stored revaluation (aging fxRevaluation) against what the exposure engine
   // computes now. Receivable gains add to the receivable balance; the aging payable figure is
-  // the liability increase, i.e. the negative of the engine's payable gain.
-  const exposure = await computeFxExposure(companyId, periodEnd, {}, tx);
+  // the liability increase, i.e. the negative of the engine's payable gain. Only checked when an
+  // active (not undone) revaluation exists at the period end, and not in a locked period, where
+  // "undo it and run it again" cannot be done.
   const FX_TOLERANCE_FILS = 1;
-  // A company that never revalued (stored figure 0) is step 10's concern, not a stale one.
-  const arStored = fils(ar.fxRevaluation);
-  const apStored = fils(ap.fxRevaluation);
-  const arStale =
-    arStored !== 0 && Math.abs(arStored - exposure.totals.receivableFils) > FX_TOLERANCE_FILS;
-  const apStale =
-    apStored !== 0 && Math.abs(apStored + exposure.totals.payableFils) > FX_TOLERANCE_FILS;
+  let arStale = false;
+  let apStale = false;
+  const active = await q.query(
+    `SELECT 1 FROM fx_revaluations
+      WHERE company_id = $1 AND as_of = $2::date AND status <> 'undone' LIMIT 1`,
+    [companyId, periodEnd]
+  );
+  if (active.rows.length > 0 && !(await getEffectiveLock(companyId, periodEnd, tx))) {
+    const exposure = opts.exposure ?? (await computeFxExposure(companyId, periodEnd, {}, tx));
+    arStale = Math.abs(fils(ar.fxRevaluation) - exposure.totals.receivableFils) > FX_TOLERANCE_FILS;
+    apStale = Math.abs(fils(ap.fxRevaluation) + exposure.totals.payableFils) > FX_TOLERANCE_FILS;
+  }
   out.push(
     tie(
       "receivables",
