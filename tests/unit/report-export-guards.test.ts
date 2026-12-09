@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   ledgerExportBlocked,
   packSourcesPending,
+  packSourcesWantedOnLanding,
   packSourcesReady,
 } from "../../client/src/pages/reports/model/exportGuards";
 
@@ -53,5 +54,26 @@ describe("report export guards (T-585)", () => {
     expect(cat["reportCenter.ledgerCap.export"]).toBeTruthy();
     expect(cat["reportCenter.ledgerCap.export"]).not.toMatch(/excel/i);
     expect(cat["reportCenter.ledgerCap.exportBlocked"]).toBeTruthy();
+  });
+});
+
+describe("pack sources on the catalogue landing", () => {
+  it("loads P&L, balance sheet, VAT and TB on the default reports landing so the pack button can enable", () => {
+    expect(packSourcesWantedOnLanding("reports", false)).toBe(true);
+    // With the sources never requested the button would be pending (disabled) forever.
+    expect(packSourcesPending({ ...loaded, profitLoss: undefined })).toBe(true);
+  });
+
+  it("does not add pack queries once a report is focused or on other workspace tabs", () => {
+    expect(packSourcesWantedOnLanding("reports", true)).toBe(false);
+    expect(packSourcesWantedOnLanding("home", false)).toBe(false);
+  });
+
+  it("wires the four pack queries to the landing rule", () => {
+    // Source inspection: the hook needs a full React Query/page context to render.
+    const src = readFileSync("client/src/pages/reports/hooks/useReportsDataQueries.ts", "utf8");
+    for (const id of ["profit-loss", "balance-sheet", "vat-summary", "trial-balance"]) {
+      expect(src).toContain(`enabled: shouldLoadPackData("${id}")`);
+    }
   });
 });

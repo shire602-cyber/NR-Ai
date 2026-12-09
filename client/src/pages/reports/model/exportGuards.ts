@@ -36,3 +36,15 @@ export function packSourcesPending(s: PackSources): boolean {
 export function ledgerExportBlocked(activeTab: string, journalHasMore: boolean): boolean {
   return activeTab === "ledger" && journalHasMore;
 }
+
+/**
+ * The report catalogue landing (workspace tab "reports", no report focused) shows the pack export
+ * button, so the four pack sources must load there. Without this they stay disabled queries, the
+ * sources never arrive and the button is disabled for good (owner-report-pack e2e).
+ */
+export function packSourcesWantedOnLanding(
+  activeReportWorkspaceTab: string,
+  hasFocusedReportSelection: boolean
+): boolean {
+  return activeReportWorkspaceTab === "reports" && !hasFocusedReportSelection;
+}
