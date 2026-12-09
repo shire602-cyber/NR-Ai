@@ -1,5 +1,6 @@
 import { Link } from "wouter";
 import { AlertCircle, AlertTriangle, CheckCircle2 } from "lucide-react";
+import { Disclosure } from "@/components/ui/disclosure";
 import { formatMessage, useTranslation } from "@/lib/i18n";
 import type { InvoiceCheck } from "@/lib/invoice-checks";
 
@@ -38,6 +39,10 @@ export function InvoiceChecksPanel({
           ? (c.detailKey && t[c.detailKey]) ||
             (locale === "ar" ? t["einvoicing.validationFinding"] : c.message)
           : null;
+        const detailMoreKey = c.detailKey ? `${c.detailKey}Details` : null;
+        const detailMoreValue = detailMoreKey ? t[detailMoreKey] : undefined;
+        const detailMore =
+          detailMoreValue && detailMoreValue !== detailMoreKey ? detailMoreValue : null;
         const Icon = c.severity === "error" ? AlertCircle : AlertTriangle;
         return (
           <li
@@ -46,24 +51,27 @@ export function InvoiceChecksPanel({
             data-testid={`invoice-check-${c.id}`}
             data-severity={c.severity}
           >
-            <Icon
-              className={
-                c.severity === "error"
-                  ? "mt-0.5 h-4 w-4 shrink-0 text-danger"
-                  : "mt-0.5 h-4 w-4 shrink-0 text-warning"
-              }
-              aria-hidden
-            />
+            <span
+              className="mt-0.5 inline-flex shrink-0"
+              title={c.ruleId ? `${t["einvoicing.validationRule"]}: ${c.ruleId}` : undefined}
+              data-testid={`invoice-check-rule-${c.id}`}
+            >
+              <Icon
+                className={c.severity === "error" ? "h-4 w-4 text-danger" : "h-4 w-4 text-warning"}
+                aria-hidden
+              />
+            </span>
             <div className="min-w-0 flex-1 space-y-1">
               <p className="text-foreground">{text}</p>
               {detail && <p className="text-caption text-muted-foreground">{detail}</p>}
-              {c.ruleId && (
-                <p className="text-caption text-muted-foreground">
-                  {t["einvoicing.validationRule"]}{" "}
-                  <bdi dir="ltr" translate="no">
-                    {c.ruleId}
-                  </bdi>
-                </p>
+              {detailMore && (
+                <Disclosure
+                  title={t["invoices.details"]}
+                  triggerClassName="py-1.5 text-caption"
+                  contentClassName="py-2 text-caption text-muted-foreground"
+                >
+                  <p>{detailMore}</p>
+                </Disclosure>
               )}
               {c.field ? (
                 <button
