@@ -221,13 +221,20 @@ export function registerComplianceCalendarRoutes(app: Express) {
       }
       // T-2019: guard on the status this request validated against. A regeneration or another
       // user changing the row in between must not be overwritten by a stale transition.
+      // row.status is the display status (a stored 'upcoming' shows as 'overdue' once past due),
+      // so the guard uses the raw stored value.
+      const stored = await pool.query(
+        `SELECT status FROM compliance_calendar WHERE company_id = $1 AND id = $2`,
+        [companyId, eventId]
+      );
+      if (stored.rows.length === 0) throw new DomainError("NOT_FOUND", 404);
       const updated = await pool.query(
         `UPDATE compliance_calendar
             SET status = $3, completed_at = CASE WHEN $3 = 'completed' THEN now() END,
                 updated_at = now()
           WHERE company_id = $1 AND id = $2 AND status = $4
           RETURNING id`,
-        [companyId, eventId, status, row.status]
+        [companyId, eventId, status, stored.rows[0].status]
       );
       if (updated.rowCount === 0) {
         throw new DomainError(

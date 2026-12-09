@@ -12,11 +12,11 @@ afterEach(() => vi.restoreAllMocks());
 
 const cal = (t: Tenant) => `/api/companies/${t.company.id}/compliance-calendar`;
 
-async function manualEvent(t: Tenant): Promise<string> {
+async function manualEvent(t: Tenant, eventDate = "2026-12-31"): Promise<string> {
   const res = await t.as.post(cal(t), {
     eventType: "other",
     description: "T-2019 manual event",
-    eventDate: "2026-12-31",
+    eventDate,
   });
   expect(res.status, res.text).toBe(201);
   return (res.body as { id: string }).id;
@@ -42,6 +42,30 @@ describe("T-2019 calendar PATCH status guard", () => {
     expect(res.status, res.text).toBe(200);
     expect(await statusOf(t, id)).toBe("completed");
     expect(await auditRows(t, id)).toHaveLength(1);
+  });
+
+  it("a past-due row (stored upcoming, shown overdue) can be completed", async () => {
+    const t = await h.createTenant();
+    const id = await manualEvent(t, "2020-01-31");
+    const list = await t.as.get(`${cal(t)}?from=2020-01-01&to=2020-12-31&generate=false`);
+    const shown = (list.body as Array<{ id: string; status: string }>).find((r) => r.id === id);
+    expect(shown?.status).toBe("overdue");
+    expect(await statusOf(t, id)).toBe("upcoming");
+    const res = await t.as.patch(`${cal(t)}/${id}`, { status: "completed" });
+    expect(res.status, res.text).toBe(200);
+    expect(await statusOf(t, id)).toBe("completed");
+    expect(await auditRows(t, id)).toHaveLength(1);
+  });
+
+  it("dismiss, undo and re-dismiss on a past-due row all succeed", async () => {
+    const t = await h.createTenant();
+    const id = await manualEvent(t, "2020-01-31");
+    for (const status of ["dismissed", "upcoming", "dismissed"]) {
+      const res = await t.as.patch(`${cal(t)}/${id}`, { status, note: "not applicable" });
+      expect(res.status, res.text).toBe(200);
+      expect(await statusOf(t, id)).toBe(status);
+    }
+    expect(await auditRows(t, id)).toHaveLength(3);
   });
 
   it("a status change between the read and the write is a 409 with no audit row", async () => {
