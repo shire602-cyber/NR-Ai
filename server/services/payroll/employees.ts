@@ -304,6 +304,10 @@ export async function updateEmployee(
   for (const k of SALARY_KEYS) merged[k] = body[k] ?? current[EMPLOYEE_COLUMNS[k]];
   params.push(totalSalary(merged));
   sets.push(`"total_salary" = $${params.length}`);
+  // T-761: stamp a real status change so run approval can refuse a stale full-month item.
+  if (body.status !== undefined && body.status !== current.status) {
+    sets.push(`"status_changed_at" = clock_timestamp()`);
+  }
   params.push(employeeId, companyId);
   const updated = await q1<Row>(
     `UPDATE employees SET ${sets.join(", ")} WHERE id = $${params.length - 1} AND company_id = $${params.length} RETURNING *`,
@@ -383,7 +387,8 @@ export async function terminateEmployee(
     await q(`SELECT pg_advisory_xact_lock(hashtext('payroll-run:' || $1::text))`, [companyId], tx);
     return q1<Row>(
       `UPDATE employees SET status = 'terminated', termination_date = $3::date,
-              termination_reason = $4, terminated_at = clock_timestamp()
+              termination_reason = $4, terminated_at = clock_timestamp(),
+              status_changed_at = clock_timestamp()
         WHERE id = $1 AND company_id = $2 AND status <> 'terminated' RETURNING *`,
       [employeeId, companyId, terminationDate, reason],
       tx
@@ -409,6 +414,9 @@ export async function terminateEmployee(
 export async function archiveEmployee(companyId: string, employeeId: string): Promise<Row> {
   const updated = await q1<Row>(
     `UPDATE employees SET archived_at = COALESCE(archived_at, NOW()),
+            status_changed_at = CASE WHEN status = 'terminated' THEN status_changed_at
+                                     WHEN archived_at IS NULL OR status <> 'inactive'
+                                       THEN clock_timestamp() ELSE status_changed_at END,
             status = CASE WHEN status = 'terminated' THEN status ELSE 'inactive' END
       WHERE id = $1 AND company_id = $2 RETURNING *`,
     [employeeId, companyId]

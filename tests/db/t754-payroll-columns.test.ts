@@ -58,6 +58,7 @@ const PAYROLL_COLUMNS: Record<string, string[]> = {
     "termination_reason",
     "terminated_at",
     "archived_at",
+    "status_changed_at",
   ],
   employee_salary_history: [
     "company_id",
