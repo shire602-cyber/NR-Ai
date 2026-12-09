@@ -1,7 +1,5 @@
 import { useState } from "react";
 import { TRIAL_DAYS } from "@shared/trial";
-import { planPhraseKey } from "@/lib/plan-state";
-import { EInvoiceReadinessCard } from "@/components/einvoice/EInvoiceReadinessCard";
 import { Link, useLocation } from "wouter";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import {
@@ -36,7 +34,6 @@ import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 import { formatMessage, useTranslation } from "@/lib/i18n";
 import { useSubscription } from "@/hooks/useSubscription";
-import { TRIAL_LIMITS } from "@shared/plans";
 import type { Company } from "@shared/schema";
 import {
   Field,
@@ -374,10 +371,6 @@ function Wizard({
           >
             {formatMessage(t["onboarding.trialStartedNote"], {
               days: TRIAL_DAYS,
-              companies: TRIAL_LIMITS.maxCompanies,
-              credits: TRIAL_LIMITS.aiCreditsPerMonth,
-              storageGb: TRIAL_LIMITS.maxStorageMb / 1024,
-              plan: t[planPhraseKey(chosenPlan.planId)],
               billing: t["components.ui.settingsNav.billing"],
             })}
           </p>
@@ -778,8 +771,6 @@ function Wizard({
           </button>
         ))}
       </div>
-      {/* Spec 3.4 step 3 (Fable P13): X6d's readiness card, compact, under the task grid. */}
-      <EInvoiceReadinessCard companyId={company?.id} compact className="mt-6" />
     </OnboardingShell>
   );
 }
