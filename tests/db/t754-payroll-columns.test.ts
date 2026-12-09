@@ -113,6 +113,8 @@ const PAYROLL_COLUMNS: Record<string, string[]> = {
     "transport_allowance",
     "other_allowance",
     "overtime",
+    "overtime_basis_fils",
+    "overtime_manual_fils",
     "deductions",
     "pension_employee",
     "pension_employer",
