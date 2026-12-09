@@ -135,6 +135,34 @@ describe("T-749 Box 13 import mirror", () => {
     expect(detail.body.totals.box13RecoverableTax).toBe(300);
   });
 
+  it("T-2022: the per-document cap error names the paired import's invoice number when the partner has none", async () => {
+    const { t, wpId, base } = await setup();
+    const docId = randomUUID();
+    await insertRow(t, wpId, {
+      category: "import",
+      box: "box6ImportsAmount",
+      taxable: 10000,
+      vat: 500,
+      method: "generated",
+      docId,
+      invoiceNumber: "IMP-2022-7",
+    });
+    const partner = await insertRow(t, wpId, {
+      category: "reverse_charge_input",
+      box: "box10ReverseChargeAmount",
+      taxable: 12000,
+      vat: 600,
+      method: "generated",
+      docId,
+      status: "draft",
+      invoiceNumber: null,
+    });
+    const approve = await t.as.patch(`${base}/rows/${partner}`, { status: "approved" });
+    expect(approve.status, approve.text).toBe(422);
+    expect(approve.body.code).toBe("IMPORT_RECOVERY_EXCEEDS_IMPORT_VAT");
+    expect(approve.text).toContain("IMP-2022-7");
+  });
+
   it("T-2010: approved import_recovery VAT cannot exceed approved import VAT; status edits skip the rate check", async () => {
     const { t, wpId, base } = await setup();
     await insertRow(t, wpId, {
