@@ -1281,41 +1281,6 @@ export async function findClosedFiscalYearEndingOn(
   return row ? { fiscalYearEnd: row.fye } : null;
 }
 
-/**
- * AI-powered validation of month-end readiness.
- * Runs all checks and generates a human-readable summary.
- */
-export async function aiValidation(
-  companyId: string,
-  periodStart: string,
-  periodEnd: string
-): Promise<{ ready: boolean; summary: string; checklist: ChecklistItem[] }> {
-  const checklist = await getCloseChecklist(companyId, periodStart, periodEnd);
-
-  const incompleteItems = checklist.filter((item) => item.status === "incomplete");
-  const completeCount = checklist.filter((item) => item.status === "complete").length;
-  const totalCount = checklist.length;
-
-  let summary: string;
-  let ready: boolean;
-
-  if (incompleteItems.length === 0) {
-    ready = true;
-    summary = `Ready to close. All ${totalCount} checks passed. You can proceed with generating closing entries and locking the period.`;
-  } else {
-    ready = false;
-    const issues = incompleteItems.map((item) => {
-      const detail = item.details ? ` (${item.details})` : "";
-      return `${item.title}${detail}`;
-    });
-    summary =
-      `Not ready to close: ${completeCount}/${totalCount} checks passed. Outstanding issues:\n` +
-      issues.map((issue) => `- ${issue}`).join("\n");
-  }
-
-  return { ready, summary, checklist };
-}
-
 function isoOf(v: unknown): string {
   if (v instanceof Date) return v.toISOString().slice(0, 10);
   return String(v ?? "").slice(0, 10);

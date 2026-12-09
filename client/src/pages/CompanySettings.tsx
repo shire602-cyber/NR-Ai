@@ -109,14 +109,13 @@ const DATE_FORMAT_OPTIONS = [
 ];
 
 // Legal name, street and city are edited in the main company form above (same columns on
-// `companies`). Emirate stays here: the main form cannot represent or save a NULL emirate (it
-// hydrates "dubai"), and VAT 201 attributes by emirate.
+// `companies`), and so is the emirate (VAT 201 attributes by it): the main form keeps a NULL
+// emirate as an empty placeholder, so this card hides its own emirate select.
 const COMPANY_SETTINGS_TAX_IDENTITY_GROUPS: IdentityGroup[] = [
   "arabic",
   "tin",
   "sellerId",
   "addressDistrict",
-  "emirate",
   "poBox",
 ];
 
@@ -208,7 +207,7 @@ export default function CompanySettings() {
       defaultVatRate: 0.05,
       addressStreet: "",
       addressCity: "",
-      emirate: "dubai",
+      emirate: undefined,
       addressCountry: "AE",
       contactPhone: "",
       contactEmail: "",
@@ -242,7 +241,7 @@ export default function CompanySettings() {
       defaultVatRate: company.defaultVatRate ?? 0.05,
       addressStreet: company.addressStreet ?? "",
       addressCity: company.addressCity ?? "",
-      emirate: (company.emirate as FormValues["emirate"]) ?? "dubai",
+      emirate: (company.emirate as FormValues["emirate"]) ?? undefined,
       addressCountry: company.addressCountry ?? "AE",
       contactPhone: company.contactPhone ?? "",
       contactEmail: company.contactEmail ?? "",
@@ -840,10 +839,17 @@ export default function CompanySettings() {
                     render={({ field }) => (
                       <FormItem>
                         <FormLabel>{t["pageLabels.companySettings.emirate"]}</FormLabel>
-                        <Select onValueChange={field.onChange} value={field.value ?? "dubai"}>
+                        <Select
+                          onValueChange={(v) => {
+                            if (v) field.onChange(v);
+                          }}
+                          value={field.value || undefined}
+                        >
                           <FormControl>
                             <SelectTrigger data-testid="select-emirate">
-                              <SelectValue />
+                              <SelectValue
+                                placeholder={t["pageLabels.companySettings.emiratePlaceholder"]}
+                              />
                             </SelectTrigger>
                           </FormControl>
                           <SelectContent>

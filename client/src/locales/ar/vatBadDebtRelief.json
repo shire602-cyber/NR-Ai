@@ -15,6 +15,7 @@
   "vatBadDebtRelief.detailsFor": "تفاصيل الفاتورة {invoice}",
   "vatBadDebtRelief.statusClaimed": "مُطالَب بها",
   "vatBadDebtRelief.statusReversed": "معكوس",
+  "vatBadDebtRelief.partlyReversed": "معكوسة جزئيًا ({count})",
   "vatBadDebtRelief.reverse": "عكس",
   "vatBadDebtRelief.reversalLine": "عُكس بتاريخ {date}",
   "vatBadDebtRelief.reversalReason": "السبب: {reason}",
