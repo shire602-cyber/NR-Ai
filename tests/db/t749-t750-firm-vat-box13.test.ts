@@ -42,13 +42,14 @@ async function insertRow(
     docId?: string | null;
     status?: string;
     reason?: string | null;
+    invoiceNumber?: string | null;
   }
 ): Promise<string> {
   const res = await h.sql<{ id: string }>(
     `INSERT INTO vat_workpaper_rows
        (workpaper_id, company_id, row_category, vat201_box, taxable_amount, vat_amount, status,
-        source_method, source_document_type, source_document_id, created_by, vat_override_reason, document_date)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'2026-08-10') RETURNING id`,
+        source_method, source_document_type, source_document_id, created_by, vat_override_reason, document_date, invoice_number)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'2026-08-10',$13) RETURNING id`,
     [
       wpId,
       t.company.id,
@@ -62,6 +63,7 @@ async function insertRow(
       r.docId ?? null,
       t.user.id,
       r.reason ?? null,
+      r.invoiceNumber ?? null,
     ]
   );
   return res[0].id;
@@ -392,5 +394,115 @@ describe("T-750 generated recovery row delete", () => {
     ]);
     const del = await t.as.delete(`${base}/rows/${importRow}`);
     expect(del.status, del.text).toBe(409);
+  });
+});
+
+describe("T-2012 pulled import pair", () => {
+  it("cap and totals follow the approved partner only (driven through refreshWorkpaperTotals)", async () => {
+    const { t, wpId, base } = await setup();
+    const doc = randomUUID();
+    const importRow = await insertRow(t, wpId, {
+      category: "import",
+      box: "box6ImportsAmount",
+      taxable: 10000,
+      vat: 500,
+      method: "generated",
+      docId: doc,
+    });
+    const partner = await insertRow(t, wpId, {
+      category: "reverse_charge_input",
+      box: "box10ReverseChargeAmount",
+      taxable: 10000,
+      vat: 500,
+      method: "generated",
+      docId: doc,
+    });
+    const manual = await insertRow(t, wpId, {
+      category: "import_recovery",
+      box: "box10ReverseChargeAmount",
+      taxable: 6000,
+      vat: 300,
+      method: "manual",
+      status: "draft",
+    });
+    // Partner approved consumes the import's headroom: approving the manual row is refused.
+    const blocked = await t.as.patch(`${base}/rows/${manual}`, { status: "approved" });
+    expect(blocked.status, blocked.text).toBe(422);
+    // Excluding the partner frees the headroom (no dead end).
+    const ex = await t.as.patch(`${base}/rows/${partner}`, { status: "excluded" });
+    expect(ex.status, ex.text).toBe(200);
+    const ok = await t.as.patch(`${base}/rows/${manual}`, { status: "approved" });
+    expect(ok.status, ok.text).toBe(200);
+    // Excluding the import while the recovery partner stays approved drops the partner too.
+    await h.sql(`UPDATE vat_workpaper_rows SET status = 'draft' WHERE id = $1`, [manual]);
+    await h.sql(`UPDATE vat_workpaper_rows SET status = 'approved' WHERE id = $1`, [partner]);
+    const exImport = await t.as.patch(`${base}/rows/${importRow}`, { status: "excluded" });
+    expect(exImport.status, exImport.text).toBe(200);
+    const detail = await t.as.get(base);
+    expect(detail.body.totals.box6ImportsVat).toBe(0);
+    expect(detail.body.totals.box10ReverseChargeVat).toBe(0);
+    expect(detail.body.totals.box13RecoverableTax).toBe(0);
+    const snap = detail.body.workpaper.totalsSnapshot;
+    expect(snap.box6ImportsVat).toBe(0);
+    expect(snap.box10ReverseChargeVat).toBe(0);
+    expect(snap.box13RecoverableTax).toBe(0);
+  });
+
+  it("generating the return sees an excluded import and drops its approved partner", async () => {
+    const { t, wpId, base } = await setup();
+    const doc = randomUUID();
+    await insertRow(t, wpId, {
+      category: "import",
+      box: "box6ImportsAmount",
+      taxable: 10000,
+      vat: 500,
+      method: "generated",
+      docId: doc,
+      status: "excluded",
+    });
+    await insertRow(t, wpId, {
+      category: "reverse_charge_input",
+      box: "box10ReverseChargeAmount",
+      taxable: 10000,
+      vat: 500,
+      method: "generated",
+      docId: doc,
+    });
+    const prepared = await t.as.patch(`${base}/status`, { status: "prepared" });
+    expect(prepared.status, prepared.text).toBe(200);
+    const gen = await t.as.post(`${base}/generate-return`, {});
+    expect(gen.status, gen.text).toBe(200);
+    expect(gen.body.totals.box10ReverseChargeVat).toBe(0);
+    expect(gen.body.totals.box13RecoverableTax).toBe(0);
+    expect(gen.body.totals.box6ImportsVat).toBe(0);
+  });
+
+  it("bulk approve-all with an over-cap generated partner is 422 and names the document", async () => {
+    const { t, wpId, base } = await setup();
+    const doc = randomUUID();
+    await insertRow(t, wpId, {
+      category: "import",
+      box: "box6ImportsAmount",
+      taxable: 10000,
+      vat: 500,
+      method: "generated",
+      docId: doc,
+      status: "draft",
+      invoiceNumber: "IMP-2012-1",
+    });
+    await insertRow(t, wpId, {
+      category: "reverse_charge_input",
+      box: "box10ReverseChargeAmount",
+      taxable: 12000,
+      vat: 600,
+      method: "generated",
+      docId: doc,
+      status: "draft",
+      invoiceNumber: "IMP-2012-1",
+    });
+    const res = await t.as.post(`${base}/rows/bulk-status`, { to: "approved" });
+    expect(res.status, res.text).toBe(422);
+    expect(JSON.stringify(res.body)).toContain(doc);
+    expect(JSON.stringify(res.body)).toContain("IMP-2012-1");
   });
 });
