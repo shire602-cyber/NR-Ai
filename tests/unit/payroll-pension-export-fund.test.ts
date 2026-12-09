@@ -70,7 +70,7 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-const item = (id: string, fund: string | null, ee: string, er: string) => ({
+const item = (id: string, fund: string | null, ee: string, er: string, resolved?: string) => ({
   id,
   employee_id: `e-${id}`,
   employee_name: `Emp ${id}`,
@@ -85,6 +85,7 @@ const item = (id: string, fund: string | null, ee: string, er: string) => ({
   pension_employee: ee,
   pension_employer: er,
   pension_fund: fund,
+  pension_fund_resolved: resolved ?? fund,
   gratuity_accrual: "0",
   unpaid_leave_days: "0",
   paid_leave_days: "0",
@@ -140,7 +141,7 @@ describe("T-984 pension export fund", () => {
   });
 
   it("a GPSSA-only run requests fund=gpssa and offers no ADPF export", async () => {
-    await openRun([item("1", "gpssa", "100", "125"), item("2", null, "50", "60")]);
+    await openRun([item("1", "gpssa", "100", "125")]);
     expect(byTestId("button-pension-export-adpf")).toBeNull();
     await click(byTestId("button-pension-export-gpssa")!);
     await flush(3);
@@ -154,8 +155,21 @@ describe("T-984 pension export fund", () => {
       item("2", "adpf", "50", "60"),
       item("3", "adpf", "0", "0"),
     ]);
-    expect(byTestId("button-pension-export-gpssa")).not.toBeNull();
-    expect(byTestId("button-pension-export-adpf")).not.toBeNull();
+    await click(byTestId("button-pension-export-gpssa")!);
+    await click(byTestId("button-pension-export-adpf")!);
+    await flush(3);
+    expect(fetchUrls).toHaveLength(2);
+    expect(fetchUrls[0]).toContain("gpssa-export?fund=gpssa");
+    expect(fetchUrls[1]).toContain("gpssa-export?fund=adpf");
+  });
+
+  it("a null recorded fund resolved to ADPF by the server shows only the ADPF button", async () => {
+    await openRun([item("1", null, "100", "125", "adpf")]);
+    expect(byTestId("button-pension-export-gpssa")).toBeNull();
+    await click(byTestId("button-pension-export-adpf")!);
+    await flush(3);
+    expect(fetchUrls).toHaveLength(1);
+    expect(fetchUrls[0]).toContain("gpssa-export?fund=adpf");
   });
 
   it("no pension contributions means no export button", async () => {

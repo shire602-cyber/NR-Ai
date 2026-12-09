@@ -84,6 +84,8 @@ export interface PayrollItem {
   pension_employer?: string | null;
   /** "gpssa" | "adpf"; null on rows from before the fund was recorded (counted as GPSSA). */
   pension_fund?: string | null;
+  /** The fund the server would list this item under in the export (set by the items route). */
+  pension_fund_resolved?: string | null;
   gratuity_accrual: string;
   unpaid_leave_days: string;
   paid_leave_days: string;

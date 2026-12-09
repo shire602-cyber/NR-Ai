@@ -48,6 +48,7 @@ import {
   type SettlementCreateBody,
 } from "../../shared/validators/payroll";
 import { calculateGratuityForEmployee, isValidDate } from "../services/payroll/calc";
+import { itemPensionFund } from "../services/payroll/legal-params";
 import { bookOpeningGratuity, openingGratuityStatus } from "../services/payroll/opening-gratuity";
 import {
   assertPayrollAccess,
@@ -506,14 +507,24 @@ export function registerPayrollRoutes(app: Express) {
     requireCustomer,
     asyncHandler(async (req: Request, res: Response) => {
       const { run } = await runRow(req);
+      const rows = await q(
+        `SELECT pi.*, e.full_name as employee_name, e.full_name_ar as employee_name_ar,
+                e.employee_number, e.department AS employee_department, e.designation,
+                e.nationality, e.pension_scheme
+           FROM payroll_items pi JOIN employees e ON e.id = pi.employee_id
+          WHERE pi.payroll_run_id = $1 ORDER BY e.full_name`,
+        [run.id]
+      );
+      // The fund the pension export would list each item under (same rule as the CSV).
       res.json(
-        await q(
-          `SELECT pi.*, e.full_name as employee_name, e.full_name_ar as employee_name_ar,
-                  e.employee_number, e.department AS employee_department, e.designation
-             FROM payroll_items pi JOIN employees e ON e.id = pi.employee_id
-            WHERE pi.payroll_run_id = $1 ORDER BY e.full_name`,
-          [run.id]
-        )
+        rows.map((r) => ({
+          ...r,
+          pension_fund_resolved: itemPensionFund({
+            pension_fund: r.pension_fund as string | null,
+            nationality: r.nationality as string | null,
+            pension_scheme: r.pension_scheme as string | null,
+          }),
+        }))
       );
     })
   );

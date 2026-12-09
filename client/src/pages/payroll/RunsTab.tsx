@@ -777,7 +777,7 @@ function RunDetail({
   const pensionFunds = (["gpssa", "adpf"] as const).filter((fund) =>
     items.some(
       (i) =>
-        (i.pension_fund === "adpf" ? "adpf" : "gpssa") === fund &&
+        (i.pension_fund_resolved ?? i.pension_fund ?? "gpssa") === fund &&
         (hasNonZero(i.pension_employee) || hasNonZero(i.pension_employer))
     )
   );
