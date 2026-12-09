@@ -666,6 +666,8 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - T-1025 | idea | P2 | tax | E-invoicing: duplicate onboarding+approver flows when partner card and A-Cube connect card both show (EInvoicePartnerCard.tsx:271-494 vs AcubeConnectCard.tsx:173-370); pm-tax must plan which flow is kept without changing provider reserve payloads (split from T-900) | client/src/components/einvoice/EInvoicePartnerCard.tsx, client/src/components/einvoice/AcubeConnectCard.tsx, client/src/pages/EInvoicingSettings.tsx | T-900 | by: builder (plan first)
 - T-1026 | ready | P2 | frontend | Mobile More sheet for client-portal users: move CLIENT_PORTAL_*_ITEMS from AppSidebar.tsx into nav-config and use them in MobileNav so client users see the same items as the sidebar (found in T-860) | client/src/components/layout/AppSidebar.tsx, client/src/components/layout/nav-config.ts, client/src/components/MobileNav.tsx | T-860 | by: gemini
 - T-1027 | ready | P2 | tax | E-invoicing Scope and go-live: format go-live/appoint-by dates with formatDate(locale) (Arabic shows raw ISO today) and show a choose-your-band prompt when no band; delete dead keys einvoicing.goLive/goLiveUnset EN+AR (Fable on T-900) ; ALSO from T-903 review: label first-attempt queued rows (attempts 0) as scheduled send not Next retry, and set the t903 accepted fixture to attempts 1 | client/src/pages/EInvoicingSettings.tsx, client/src/locales/{en,ar}/einvoicing.json | T-900 | by: gemini
+- T-1028 | ready | P3 | ledger | Journal wording: one plain distinction between Reverse (new offsetting entry) and Void (same-day reversal) in actions and statuses; copy only, behaviour unchanged (audit banking-ledger-06, 2026-12-10 run) | client/src/pages/JournalEntryDetail.tsx, client/src/pages/Journal.tsx, client/src/locales/{en,ar}/journal.json | - | by: gemini
+- T-1029 | ready | P3 | ledger | Inventory: T-885 left Warehouses as a visible 4th tab (ScrollTabs maxVisible=4, Inventory.tsx:518); set maxVisible so Warehouses and Stocktake both sit in More, update pins (2026-12-10 audit purchases-expenses-01) | client/src/pages/Inventory.tsx | #1293 | by: gemini
 ## PR pipeline
 
 <!-- PRs adopted as merge-ready or waiting on CI: #n | department | status | note -->
@@ -3068,3 +3070,5 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - 2026-12-10 | Train 11 85050c4c7: full-crawl passes; customer-launch-crawl fails on /trust redirect (#1301) -> fixing all redirect pins on train/11
 - 2026-12-10 | T-903 #1316 round 2 -> fable re-review
 - 2026-12-10 | Fable approved T-903 #1316 round 2 -> ci; minors folded into T-1027
+- 2026-12-10 | Train 11 head 1df5cf104 (/trust redirect pins in customer-launch + arabic-runtime crawls); all other checks on 85050c4c7 were green -> ci
+- 2026-12-10 | PC1 Gemini audit (content dedupe): 131 findings, 114 covered, 10 overlap open PRs; new T-1028, T-1029 (T-885 only half done)
