@@ -823,7 +823,14 @@ export async function generateObligations(
       const fresh: StoredPeriodStatus | null = row
         ? { status: row.status, periodStart: row.period_start, periodEnd: row.period_end }
         : null;
-      const { status } = await run(client, fresh);
+      const { status, applied } = await run(client, fresh);
+      if (!applied) {
+        // Cannot happen under the row lock ($14 matches the re-read row); never fail the run.
+        log.warn(
+          { companyId, obligationKey: spec.key },
+          "obligation upsert skipped under the row lock"
+        );
+      }
       if (row && dismissalDropped(spec, fresh)) {
         const { recordAudit } = await import("./audit.service");
         await recordAudit({

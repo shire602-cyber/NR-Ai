@@ -69,7 +69,7 @@ async function seed(t: Tenant) {
 
 async function dropAudits(t: Tenant) {
   return h.sql(
-    `SELECT details FROM audit_logs WHERE company_id = $1 AND action = 'compliance_obligation.dismissal_dropped'`,
+    `SELECT resource_id, details FROM audit_logs WHERE company_id = $1 AND action = 'compliance_obligation.dismissal_dropped'`,
     [t.company.id]
   );
 }
@@ -136,7 +136,9 @@ describe("T-2014 dismissal made between the snapshot and the upsert", () => {
       periodStart: "2026-01-01",
       periodEnd: "2026-03-31",
     });
+    expect(d.after.status).toBe("overdue");
     expect(d.after.periodStart).toBe("2026-03-01");
+    expect((audits[0] as { resource_id: string }).resource_id).toBe(start.id);
   });
 
   it("a completed spec still wins over a mid-run dismissal", async () => {
