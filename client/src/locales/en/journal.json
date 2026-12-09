@@ -536,5 +536,12 @@
   "journal.ledgerReversalFailed": "Reversal failed",
   "journal.ledgerExportComplete": "Export complete",
   "journal.ledgerCsvDownloaded": "CSV file downloaded",
-  "journal.ledgerPdfDownloaded": "PDF file downloaded"
+  "journal.ledgerPdfDownloaded": "PDF file downloaded",
+  "journal.colLines": "Lines",
+  "journal.colEntry": "Entry",
+  "journal.colDate": "Date",
+  "journal.colStatus": "Status",
+  "journal.colAmount": "Amount",
+  "journal.showLines": "Show lines",
+  "journal.hideLines": "Hide lines"
 }

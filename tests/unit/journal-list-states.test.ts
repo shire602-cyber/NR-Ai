@@ -105,8 +105,8 @@ describe("journal list", { timeout: 60_000 }, () => {
     const retry = retryButton();
     expect(retry).toBeTruthy();
     await click(retry);
-    await flushUntil(() => !!byTestId("button-proof-journal-j1"));
-    expect(byTestId("button-proof-journal-j1")).toBeTruthy();
+    await flushUntil(() => !!byTestId("journal-row-j1"));
+    expect(byTestId("journal-row-j1")).toBeTruthy();
     expect(calls).toBe(2);
     expect(byTestId("journal-load-error")).toBeFalsy();
     expect(byTestId("empty-state-journal")).toBeFalsy();
@@ -122,11 +122,11 @@ describe("journal list", { timeout: 60_000 }, () => {
     expect(byTestId("journal-paused")?.textContent).toContain("paused");
     expect(byTestId("empty-state-journal")).toBeFalsy();
     expect(byTestId("journal-load-error")).toBeFalsy();
-    expect(byTestId("button-proof-journal-j1")).toBeFalsy();
+    expect(byTestId("journal-row-j1")).toBeFalsy();
     // Back online: the paused query resumes by itself and the rows appear.
     onlineManager.setOnline(true);
-    await flushUntil(() => !!byTestId("button-proof-journal-j1"));
-    expect(byTestId("button-proof-journal-j1")).toBeTruthy();
+    await flushUntil(() => !!byTestId("journal-row-j1"));
+    expect(byTestId("journal-row-j1")).toBeTruthy();
     expect(byTestId("journal-paused")).toBeFalsy();
   });
 
@@ -141,14 +141,14 @@ describe("journal list", { timeout: 60_000 }, () => {
     });
     const { default: Journal } = await import("../../client/src/pages/Journal");
     await renderPage(Journal);
-    await flushUntil(() => !!byTestId("button-proof-journal-j1"));
+    await flushUntil(() => !!byTestId("journal-row-j1"));
     await act(async () => {
       await queryClient.refetchQueries({ queryKey: KEY }).catch(() => undefined);
     });
     await flush();
     expect(calls).toBe(2);
     expect(queryClient.getQueryState(KEY)?.status).toBe("error");
-    expect(byTestId("button-proof-journal-j1")).toBeTruthy();
+    expect(byTestId("journal-row-j1")).toBeTruthy();
     expect(byTestId("journal-load-error")).toBeFalsy();
     expect(byTestId("empty-state-journal")).toBeFalsy();
     const refreshError = byTestId("journal-refresh-error");

@@ -536,5 +536,12 @@
   "journal.ledgerReversalFailed": "فشل عكس القيد",
   "journal.ledgerExportComplete": "تم التصدير",
   "journal.ledgerCsvDownloaded": "تم تحميل ملف CSV",
-  "journal.ledgerPdfDownloaded": "تم تحميل ملف PDF"
+  "journal.ledgerPdfDownloaded": "تم تحميل ملف PDF",
+  "journal.colLines": "البنود",
+  "journal.colEntry": "القيد",
+  "journal.colDate": "التاريخ",
+  "journal.colStatus": "الحالة",
+  "journal.colAmount": "المبلغ",
+  "journal.showLines": "عرض البنود",
+  "journal.hideLines": "إخفاء البنود"
 }

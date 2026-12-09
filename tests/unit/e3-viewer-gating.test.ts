@@ -10,6 +10,7 @@
  * every button / menu item whose label is a write action, and require each to be disabled with
  * the reason. The same page as an owner keeps them enabled.
  */
+import { act } from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   COMPANY,
@@ -262,6 +263,11 @@ const ROW_PROBES: Record<string, string> = {
   CorporateTax: "button-ct-unfile-ct000000-0000-4000-8000-000000000004",
 };
 
+/** Row menus mount only when opened, so open them before probing (Radix opens on Enter). */
+const ROW_MENUS: Record<string, string> = {
+  Journal: `button-more-journal-${JE}`,
+};
+
 const PAGES = [
   "Invoices",
   "BillPay",
@@ -285,6 +291,17 @@ describe("[E3][J4-r3] a read-only viewer is offered no enabled write control", (
       `${page}: every write control is disabled with the role reason`,
       async () => {
         await renderAs("viewer", page, PAGE_FIXTURES[page]);
+        const menu = ROW_MENUS[page];
+        if (menu) {
+          const trigger = document.querySelector(`[data-testid="${menu}"]`);
+          expect(trigger, menu).not.toBeNull();
+          await act(async () => {
+            trigger!.dispatchEvent(
+              new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })
+            );
+          });
+          await flush(5);
+        }
         const probe = ROW_PROBES[page];
         if (probe) expect(document.querySelector(`[data-testid="${probe}"]`), probe).not.toBeNull();
         expect(JSON.stringify(enabledWriteControls()), page).toBe("[]");
