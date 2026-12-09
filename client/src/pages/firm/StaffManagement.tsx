@@ -49,6 +49,11 @@ interface ClientWithStats extends Company {
   assignedStaff: { id: string; name: string }[];
 }
 
+interface UtilizationData {
+  clientsPerStaff: number;
+  avgClientsPerAdmin: number;
+}
+
 export default function StaffManagement() {
   const { t } = useTranslation();
   const [, navigate] = useLocation();
@@ -66,6 +71,10 @@ export default function StaffManagement() {
   const clientsQuery = useQuery<ClientWithStats[]>({
     queryKey: ["/api/firm/clients"],
   });
+  const utilizationQuery = useQuery<UtilizationData>({
+    queryKey: ["/api/firm/analytics/utilization"],
+  });
+  const utilization = utilizationQuery.data;
   const staffState = queryReadState(staffQuery);
   const staffPaused = staffQuery.fetchStatus === "paused";
   const clientsPaused = clientsQuery.fetchStatus === "paused";
@@ -205,6 +214,14 @@ export default function StaffManagement() {
       label: t["pages.unassignedClients"],
       value: clientsReady ? clients.filter((c) => c.assignedStaff?.length === 0).length : "—",
     },
+    {
+      label: t["firmOps.statClientsPerStaff"],
+      value: utilization?.clientsPerStaff ?? "—",
+    },
+    {
+      label: t["firmOps.avgClientsPerAdmin"],
+      value: utilization?.avgClientsPerAdmin ?? "—",
+    },
   ];
 
   return (
@@ -245,7 +262,7 @@ export default function StaffManagement() {
       </div>
 
       {/* Summary row */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-4">
         {summaryCards.map(({ label, value, testId }) => (
           <Card key={label}>
             <CardContent className="pt-4 pb-3">
@@ -276,6 +293,10 @@ export default function StaffManagement() {
             const pendingForMember = [...pendingChanges.values()].filter(
               (c) => c.staffId === member.id
             );
+            const roleCounts = new Map<string, number>();
+            for (const client of member.assignedClients) {
+              roleCounts.set(client.role, (roleCounts.get(client.role) ?? 0) + 1);
+            }
 
             return (
               <Card key={member.id} className="overflow-hidden">
@@ -304,6 +325,18 @@ export default function StaffManagement() {
                         <Mail className="w-3 h-3" />
                         {member.email}
                       </p>
+                      {roleCounts.size > 0 && (
+                        <div
+                          className="flex flex-wrap gap-1 mt-1.5"
+                          data-testid={`firm-staff-roles-${member.id}`}
+                        >
+                          {Array.from(roleCounts.entries()).map(([role, n]) => (
+                            <Badge key={role} variant="outline">
+                              {t[`firm.assignmentRole.${role}`] ?? role} × {n}
+                            </Badge>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   </div>
                   <div className="flex items-center gap-3">
