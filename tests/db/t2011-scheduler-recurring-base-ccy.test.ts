@@ -3,6 +3,7 @@
  * base currency at the tenant rate, not to a literal AED. A missing rate keeps the retry path.
  */
 import { afterAll, describe, expect, it } from "vitest";
+import { dubaiToday } from "../helpers/dates";
 import { freezeTime, useHarness } from "./harness";
 
 const h = useHarness();
@@ -23,8 +24,8 @@ async function addTemplate(companyId: string, currency: string) {
 async function rate(companyId: string, from: string, to: string, r: number) {
   await h.sql(
     `INSERT INTO exchange_rates (company_id, base_currency, target_currency, rate, date, source)
-     VALUES ($1,$2,$3,$4,'2026-11-01','manual')`,
-    [companyId, from, to, r]
+     VALUES ($1,$2,$3,$4,$5,'manual')`,
+    [companyId, from, to, r, dubaiToday()]
   );
 }
 
@@ -58,6 +59,44 @@ describe("T-2011 scheduler recurring invoice base currency", () => {
     expect(inv!.currency).toBe("EUR");
     expect(Number(inv!.exchange_rate)).toBeCloseTo(1.25, 6);
     expect(Number(inv!.base_currency_amount)).toBeCloseTo(Number(inv!.total) * 1.25, 2);
+
+    // auto_issue defaults to true: the posted journal must be in USD base, not AED.
+    const [tot] = await h.sql(
+      `SELECT (COALESCE(SUM(jl.debit),0) - COALESCE(SUM(jl.credit),0))::text AS net
+         FROM journal_lines jl
+         JOIN journal_entries je ON je.id = jl.entry_id
+         JOIN accounts a ON a.id = jl.account_id
+        WHERE je.company_id = $1 AND je.status = 'posted' AND a.code = '1040'`,
+      [t.company.id]
+    );
+    // 1000 EUR plus VAT, at 1.25 USD per EUR (AED rate 4 would give a different figure).
+    expect(Number(tot.net)).toBeCloseTo(Number(inv!.total) * 1.25, 2);
+    expect(Number(tot.net)).toBeGreaterThanOrEqual(1250);
+  });
+
+  it("USD-base company, AED template: converts AED to USD at the AED to USD rate", async () => {
+    const t = await h.createTenant({ name: "T2011UsdAed", planId: "professional" });
+    await h.sql(`UPDATE companies SET base_currency = 'USD' WHERE id = $1`, [t.company.id]);
+    await rate(t.company.id, "AED", "USD", 0.2723);
+    const aed = await addTemplate(t.company.id, "AED");
+    await tick();
+    const inv = await invoiceOf(aed);
+    expect(inv).toBeDefined();
+    expect(inv!.currency).toBe("AED");
+    expect(Number(inv!.exchange_rate)).toBeCloseTo(0.2723, 6);
+    expect(Number(inv!.base_currency_amount)).toBeCloseTo(Number(inv!.total) * 0.2723, 1);
+    expect(Number(inv!.base_currency_amount)).not.toBeCloseTo(Number(inv!.total), 1);
+  });
+
+  it("USD-base company, USD template: rate 1 and base equals total", async () => {
+    const t = await h.createTenant({ name: "T2011UsdUsd", planId: "professional" });
+    await h.sql(`UPDATE companies SET base_currency = 'USD' WHERE id = $1`, [t.company.id]);
+    const usd = await addTemplate(t.company.id, "USD");
+    await tick();
+    const inv = await invoiceOf(usd);
+    expect(inv).toBeDefined();
+    expect(Number(inv!.exchange_rate)).toBe(1);
+    expect(Number(inv!.base_currency_amount)).toBeCloseTo(Number(inv!.total), 2);
   });
 
   it("USD-base company with no EUR to USD rate keeps the retry path", async () => {
