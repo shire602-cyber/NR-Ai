@@ -314,6 +314,54 @@ describe("T-566 CT SBR election and adjustments", () => {
     expect(container.querySelectorAll('[data-testid^="ct-adjustment-"]').length).toBeLessThan(3);
   });
 
+  it("detail summary shows the server's add-backs and deductions, consistent with taxable income", async () => {
+    // Manual add-back of 1,000 and an exempt-income adjustment of 5,000: the saved base inputs
+    // still say deductions 0, so the summary must take the server's figures for every row.
+    listRows = [
+      {
+        ...returnRow("computed"),
+        workpaper: {
+          ...returnRow("computed").workpaper,
+          adjustments: [
+            MANUAL_ROW,
+            { id: "m-2", category: "exempt_income", amount: 5000, source: "manual" },
+          ],
+          computation: {
+            ...COMPUTATION,
+            totalAddBacks: 1000,
+            totalDeductions: 5000,
+            taxableIncome: 396000,
+          },
+        },
+      },
+    ];
+    await act(async () => {
+      root.render(
+        createElement(QueryClientProvider, { client: queryClient }, createElement(CorporateTax))
+      );
+    });
+    await flush();
+    await vi.waitFor(() => expect(byTestId("button-ct-more-ret-1")).not.toBeNull());
+    await act(async () => {
+      byTestId("button-ct-more-ret-1").dispatchEvent(
+        new PointerEvent("pointerdown", { bubbles: true, button: 0, ctrlKey: false })
+      );
+    });
+    await flush();
+    await act(async () =>
+      (document.querySelector('[data-testid="menu-ct-view-ret-1"]') as HTMLElement).click()
+    );
+    await vi.waitFor(() =>
+      expect(document.querySelector('[data-testid="ct-server-addbacks"]')).not.toBeNull()
+    );
+    const text = (id: string) => document.querySelector(`[data-testid="${id}"]`)?.textContent ?? "";
+    expect(text("ct-server-addbacks")).toContain("1,000");
+    expect(text("ct-detail-deductions")).toContain("5,000");
+    // revenue - expenses + add-backs - deductions = 500,000 - 100,000 + 1,000 - 5,000
+    expect(500000 - 100000 + 1000 - 5000).toBe(396000);
+    expect(document.body.textContent).toContain("396,000");
+  });
+
   it("renders a filed return read-only", async () => {
     await renderEditor("filed");
     expect(byTestId("ct-adjustments-readonly")).not.toBeNull();
@@ -515,12 +563,24 @@ describe("T-566 CT SBR election and adjustments", () => {
         createElement(QueryClientProvider, { client: queryClient }, createElement(CorporateTax))
       );
     });
-    const view = () =>
-      container.querySelector(
-        `button[aria-label="${translateNow("screens.viewDetails")}"]`
-      ) as HTMLButtonElement;
-    await vi.waitFor(() => expect(view()).not.toBeNull());
-    await act(async () => view().click());
+    const moreButton = () =>
+      container.querySelector('button[data-testid^="button-ct-more-"]') as HTMLButtonElement;
+    // The row's actions live in the "..." menu: open it, then pick "View details".
+    const openView = async () => {
+      await act(async () => {
+        moreButton().dispatchEvent(
+          new PointerEvent("pointerdown", { bubbles: true, button: 0, ctrlKey: false })
+        );
+      });
+      await vi.waitFor(() =>
+        expect(document.querySelector('[data-testid^="menu-ct-view-"]')).not.toBeNull()
+      );
+      await act(async () =>
+        (document.querySelector('[data-testid^="menu-ct-view-"]') as HTMLElement).click()
+      );
+    };
+    await vi.waitFor(() => expect(moreButton()).not.toBeNull());
+    await openView();
     await vi.waitFor(() => expect(document.querySelector("#m-1-amount")).not.toBeNull());
     await setValue(document.querySelector("#m-1-amount") as HTMLInputElement, "321");
     await act(async () =>
@@ -532,7 +592,7 @@ describe("T-566 CT SBR election and adjustments", () => {
       document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     });
     await vi.waitFor(() => expect(document.querySelector("#m-1-amount")).toBeNull());
-    await act(async () => view().click());
+    await openView();
     await vi.waitFor(() => expect(document.querySelector("#m-1-amount")).not.toBeNull());
     expect((document.querySelector("#m-1-amount") as HTMLInputElement).value).toBe("321");
   });

@@ -162,12 +162,13 @@ describe("F11 item 2: second company", () => {
     expect(canCreateCompany(null)).toBe(false);
   });
 
-  it("a customer with one company still gets the switcher (to add a second); staff do not", async () => {
+  it("one company shows its name as static text, for owners and staff alike", async () => {
     routes.push(["GET /api/companies$", () => ({ body: mocked.companies })]);
     const { CompanySwitcher } = await import("../../client/src/components/CompanySwitcher");
     const withTooltips = () => createElement(TooltipProvider, null, createElement(CompanySwitcher));
     await mount(withTooltips());
-    expect(container.querySelector('[data-testid="button-company-switcher"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="button-company-switcher"]')).toBeNull();
+    expect(container.querySelector('[data-testid="text-active-company-sidebar"]')).not.toBeNull();
     act(() => root.unmount());
     root = createRoot(container);
     mocked.userType = "client_portal";

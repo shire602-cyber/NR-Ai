@@ -318,5 +318,8 @@
   "firmOps.chaseOpenComplianceCalendar": "فتح تقويم الامتثال",
   "firmOps.commsAllClients": "كل العملاء",
   "firmOps.commsAllChannels": "كل القنوات",
-  "firmOps.intakeAdvanced": "خيارات متقدمة"
+  "firmOps.intakeAdvanced": "خيارات متقدمة",
+  "firmOps.leadScore": "التقييم {score}",
+  "firmOps.leadScoreTooltip": "تقييم العميل المحتمل.",
+  "firmOps.leadEditAria": "تعديل العميل المحتمل {name}"
 }

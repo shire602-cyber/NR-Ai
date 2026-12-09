@@ -1032,5 +1032,14 @@
   "reportCenter.bsAsOf.priorYearEndColumn": "Prior year end ({date})",
   "reportCenter.invoiceStatusChasingLinkHint": "Where overdue customer balances are chased and reminders are sent.",
   "reportCenter.invoiceStatusInvoicesLinkHint": "Individual invoices, their status and proof documents.",
-  "reportCenter.openInvoicesList": "Open invoices"
+  "reportCenter.openInvoicesList": "Open invoices",
+  "reportCenter.deliveryColName": "Name",
+  "reportCenter.deliveryColFrequency": "Frequency",
+  "reportCenter.deliveryColLastSent": "Last sent",
+  "reportCenter.deliveryActionEdit": "Edit",
+  "reportCenter.deliveryActionSendNow": "Send now",
+  "reportCenter.deliveryActionPause": "Pause",
+  "reportCenter.deliveryActionResume": "Resume",
+  "reportCenter.deliveryRunHistoryToggle": "{count, plural, one {# run} other {# runs}}",
+  "reportCenter.deliveryNoSubscriptions": "No delivery subscriptions match the current filters."
 }

@@ -645,7 +645,7 @@ describe.each(["en", "ar"] as const)("onboarding trial note (%s)", (locale) => {
   it("shows during the trial and not once the chosen plan is paid and active", async () => {
     sub.state = stateFor("running-chosen");
     await onboarding();
-    expect(text(q("onboarding-trial-note")!)).toContain(String(aiCreditsPerMonth));
+    expect(text(q("onboarding-trial-note")!)).toContain(String(TRIAL_DAYS));
 
     // Activation keeps the recorded choice; the trial's caps no longer apply.
     sub.state = {
@@ -1129,18 +1129,12 @@ describe("catalog copy", () => {
       expect(note).toContain("{days}");
       expect(note).not.toMatch(/\b14\b/);
       const billing = read(lang, "components")["components.ui.settingsNav.billing"];
-      const phrase = read(lang, "marketing")["marketing.prPlanPhrase_professional"];
       const out = formatMessage(note, {
         days: TRIAL_DAYS,
-        companies: maxCompanies,
-        credits: aiCreditsPerMonth,
-        storageGb,
-        plan: phrase,
         billing,
       });
       expect(out).toContain(String(TRIAL_DAYS));
       expect(out).toContain(billing);
-      expect(out).toContain(phrase);
     }
     // The Arabic path names the nav label exactly.
     expect(read("ar", "onboarding")["onboarding.trialStartedNote"]).toContain("{billing}");

@@ -503,6 +503,59 @@ describe("[WQ2 8.2] bill editor capture", () => {
   });
 });
 
+describe("[T-886] bill editor Tax section", () => {
+  const billFixture = (id: string, extra: Record<string, unknown>) => ({
+    id,
+    status: "draft",
+    vendor_name: VENDOR.name,
+    vendor_trn: VENDOR.trn,
+    bill_date: "2026-01-15",
+    currency: "AED",
+    line_items: [
+      {
+        description: "Goods",
+        quantity: "1.00",
+        unit_price: "100.00",
+        vat_rate: "5.00",
+        vat_supply_type: "standard_rated",
+      },
+    ],
+    payments: [],
+    ...extra,
+  });
+  const openBill = async (id: string, extra: Record<string, unknown>) => {
+    setFixtures({ [`/api/bills/${id}`]: billFixture(id, extra) });
+    const { default: BillPay } = await import("../../client/src/pages/BillPay");
+    await renderAt(BillPay, `/bill-pay/${id}/edit`);
+    await flushUntil(() => !!byTestId("button-submit-bill"));
+  };
+
+  it("is collapsed by default and the toggle opens and closes it", async () => {
+    await openBill("tax-default", {});
+    expect(byTestId("bill-tax-summary")).toBeTruthy();
+    expect(document.getElementById("bill-tax-fields")).toBeNull();
+    const toggle = byTestId("button-toggle-tax") as HTMLButtonElement;
+    expect(toggle.disabled).toBe(false);
+    await click(toggle);
+    expect(document.getElementById("bill-tax-fields")).not.toBeNull();
+    await click(byTestId("button-toggle-tax"));
+    expect(document.getElementById("bill-tax-fields")).toBeNull();
+  });
+
+  it.each([
+    ["reverse charge", { reverse_charge: true }],
+    ["import of goods", { is_import: true, import_vat_amount: "5.00" }],
+    ["a non-AED currency", { currency: "USD", exchange_rate: "3.675123" }],
+  ])("is forced open and cannot be collapsed with %s", async (_label, extra) => {
+    await openBill("tax-forced", extra);
+    expect(document.getElementById("bill-tax-fields")).not.toBeNull();
+    const toggle = byTestId("button-toggle-tax") as HTMLButtonElement;
+    expect(toggle.disabled).toBe(true);
+    await click(toggle);
+    expect(document.getElementById("bill-tax-fields")).not.toBeNull();
+  });
+});
+
 describe("[WQ2 8.15] bill status tabs", () => {
   it("tabs show their counts; To approve marks the bills waiting for this user", async () => {
     const bill = (id: string, status: string, due: string | null) => ({

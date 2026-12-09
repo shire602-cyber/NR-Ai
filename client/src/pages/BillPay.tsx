@@ -138,6 +138,7 @@ import {
   Search,
   Undo2,
   Paperclip,
+  ChevronDown,
 } from "lucide-react";
 import {
   defaultPaymentAccountId,
@@ -452,7 +453,7 @@ export default function BillPay() {
       }) as Record<string, string>
     )[method] ?? method.replace(/_/g, " ");
   const { toast } = useToast();
-  const { company: _company, companyId } = useDefaultCompany();
+  const { companyId } = useDefaultCompany();
   const { gate } = useCompanyPermission();
 
   const search = useSearch();
@@ -472,6 +473,7 @@ export default function BillPay() {
   const [pendingFile, setPendingFile] = useState<PendingBillFile | null>(null);
   const [capture, setCapture] = useState<BillCaptureResult | null>(null);
   const [lineMode, setLineMode] = useState<LineMode>("lines");
+  const [taxDisclosureOpen, setTaxDisclosureOpen] = useState(false);
   const [, navigate] = useLocation();
   // A later drill-through (?status= / ?tab=) while the page is open re-applies the filter.
   const [appliedSearch, setAppliedSearch] = useState(search);
@@ -880,6 +882,7 @@ export default function BillPay() {
     setPendingFile(null);
     setCapture(null);
     setLineMode("lines");
+    setTaxDisclosureOpen(false);
   };
 
   const handleEditBill = async (bill: VendorBill) => {
@@ -888,6 +891,11 @@ export default function BillPay() {
       setPendingFile(null);
       setCapture(null);
       setLineMode("lines");
+      setTaxDisclosureOpen(
+        detail.reverse_charge === true ||
+          detail.is_import === true ||
+          (detail.currency || "AED") !== "AED"
+      );
       billForm.reset({
         vendor_id: detail.vendor_id || "",
         vendor_name: detail.vendor_name,
@@ -1056,11 +1064,65 @@ export default function BillPay() {
     };
   });
   const watchIsImport = billForm.watch("is_import");
-  const watchReverseCharge = isBillWideReverseCharge(
-    billForm.watch("reverse_charge"),
-    watchIsImport
-  );
+  const watchReverseChargeField = billForm.watch("reverse_charge");
+  const watchReverseCharge = isBillWideReverseCharge(watchReverseChargeField, watchIsImport);
   const watchCurrency = billForm.watch("currency");
+  const watchPlaceOfSupply = billForm.watch("place_of_supply");
+  const { errors: billErrors } = billForm.formState;
+  const hasTaxError = Boolean(
+    billErrors.place_of_supply ||
+    billErrors.reverse_charge ||
+    billErrors.is_import ||
+    billErrors.customs_declaration_no ||
+    billErrors.import_vat_amount
+  );
+  const captureDetectedTax = Boolean(
+    capture?.draft.reverse_charge ||
+    capture?.draft.line_items.some((l) => l.vat_supply_type === "reverse_charge")
+  );
+  const shouldAutoOpenTax =
+    watchReverseChargeField ||
+    watchIsImport ||
+    captureDetectedTax ||
+    (watchCurrency || "AED") !== "AED" ||
+    hasTaxError;
+
+  // Derived, not effect-driven: while the bill holds import VAT, a customs number, reverse charge,
+  // a foreign currency, a capture-detected treatment or a tax-field error, the section is forced
+  // open and cannot be collapsed.
+  const taxOpen = taxDisclosureOpen || shouldAutoOpenTax;
+
+  // Show the emirate only when the bill carries one (the payload sends null otherwise).
+  const effectiveEmirate = watchPlaceOfSupply || "";
+  const emirateKey = effectiveEmirate ? `invoices.emirate.${effectiveEmirate}` : "";
+  const translatedEmirate = emirateKey ? t[emirateKey] : "";
+  const emirateLabel = effectiveEmirate
+    ? translatedEmirate && translatedEmirate !== emirateKey
+      ? translatedEmirate
+      : effectiveEmirate.replace(/_/g, " ")
+    : "";
+  const taxSummaryParts: string[] = [];
+  if (watchIsImport) {
+    taxSummaryParts.push(t["purchases.tax.importSummary"]);
+    if (emirateLabel) taxSummaryParts.push(emirateLabel);
+  } else if (watchReverseChargeField) {
+    taxSummaryParts.push(t["purchases.tax.reverseChargeSummary"]);
+    if (emirateLabel) taxSummaryParts.push(emirateLabel);
+  } else {
+    taxSummaryParts.push(t["purchases.tax.localSupply"]);
+    if (emirateLabel) taxSummaryParts.push(emirateLabel);
+    const lineTypes = Array.from(
+      new Set(watchLines.map((l) => l.vat_supply_type || "standard_rated"))
+    );
+    if (lineTypes.length === 0 || (lineTypes.length === 1 && lineTypes[0] === "standard_rated")) {
+      taxSummaryParts.push(t["purchases.tax.standardVat"]);
+    } else if (lineTypes.length === 1) {
+      taxSummaryParts.push(supplyLabel(c, lineTypes[0]));
+    } else {
+      taxSummaryParts.push(t["purchases.tax.mixedVat"]);
+    }
+  }
+  const taxSummary = taxSummaryParts.join(locale === "ar" ? "، " : ", ");
   const importVat = (watchIsImport && Number(billForm.watch("import_vat_amount"))) || 0;
   const legacyBill =
     editingBill &&
@@ -1167,6 +1229,13 @@ export default function BillPay() {
       }))
     );
     setLineMode(d.line_items.length > 1 ? "lines" : "summary");
+    if (
+      d.reverse_charge ||
+      d.line_items.some((l) => l.vat_supply_type === "reverse_charge") ||
+      (d.currency || "AED") !== "AED"
+    ) {
+      setTaxDisclosureOpen(true);
+    }
   };
 
   /** Confidence pill next to a form label, after a capture (Check / Low only). */
@@ -1364,52 +1433,6 @@ export default function BillPay() {
                   </FormItem>
                 )}
               />
-              <FormField
-                control={billForm.control}
-                name="category"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>
-                      <T k="pages.category" />
-                    </FormLabel>
-                    <Select value={field.value || ""} onValueChange={field.onChange}>
-                      <FormControl>
-                        <SelectTrigger>
-                          <SelectValue placeholder={t["screens.selectCategory"]} />
-                        </SelectTrigger>
-                      </FormControl>
-                      <SelectContent>
-                        <SelectItem value="utilities">
-                          <T k="pages.utilities" />
-                        </SelectItem>
-                        <SelectItem value="rent">{t["forms.bill.rent"]}</SelectItem>
-                        <SelectItem value="supplies">
-                          <T k="pages.supplies" />
-                        </SelectItem>
-                        <SelectItem value="services">
-                          <T k="pages.professionalServices" />
-                        </SelectItem>
-                        <SelectItem value="equipment">
-                          <T k="pages.equipment" />
-                        </SelectItem>
-                        <SelectItem value="travel">
-                          <T k="pages.travel" />
-                        </SelectItem>
-                        <SelectItem value="insurance">
-                          <T k="pages.insurance" />
-                        </SelectItem>
-                        <SelectItem value="maintenance">
-                          <T k="pages.maintenance" />
-                        </SelectItem>
-                        <SelectItem value="other">
-                          <T k="pages.other" />
-                        </SelectItem>
-                      </SelectContent>
-                    </Select>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
               {(["bill_date", "due_date"] as const).map((name) => (
                 <FormField
                   key={name}
@@ -1499,92 +1522,134 @@ export default function BillPay() {
             </FormGrid>
           </FormSection>
 
-          <FormSection title={t["forms.section.tax"]} description={t["forms.bill.taxDesc"]}>
-            <FormGrid>
-              <FormField
-                control={billForm.control}
-                name="place_of_supply"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>{c.placeOfSupply}</FormLabel>
-                    <Select value={field.value || ""} onValueChange={field.onChange}>
-                      <FormControl>
-                        <SelectTrigger>
-                          <SelectValue placeholder={c.placeOfSupply} />
-                        </SelectTrigger>
-                      </FormControl>
-                      <SelectContent>
-                        {EMIRATE_CODES.map((e) => (
-                          <SelectItem key={e} value={e}>
-                            {t[`invoices.emirate.${e}`] ?? e.replace(/_/g, " ")}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </FormItem>
+          <FormSection
+            testId="bill-tax-section"
+            title={t["forms.section.tax"]}
+            description={
+              taxOpen ? (
+                t["forms.bill.taxDesc"]
+              ) : (
+                <span data-testid="bill-tax-summary">{taxSummary}</span>
+              )
+            }
+            actions={
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                aria-expanded={taxOpen}
+                aria-controls={taxOpen ? "bill-tax-fields" : undefined}
+                data-testid="button-toggle-tax"
+                disabled={shouldAutoOpenTax}
+                onClick={() => setTaxDisclosureOpen((open) => !open)}
+              >
+                {taxOpen ? t["purchases.tax.hide"] : t["purchases.tax.change"]}
+                <ChevronDown
+                  className={cn(
+                    "h-4 w-4 transition-transform duration-fast motion-reduce:transition-none",
+                    taxOpen && "rotate-180"
+                  )}
+                  aria-hidden
+                />
+              </Button>
+            }
+          >
+            {taxOpen && (
+              <FormGrid id="bill-tax-fields">
+                <FormField
+                  control={billForm.control}
+                  name="place_of_supply"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>{c.placeOfSupply}</FormLabel>
+                      <Select value={field.value || ""} onValueChange={field.onChange}>
+                        <FormControl>
+                          <SelectTrigger>
+                            <SelectValue placeholder={c.placeOfSupply} />
+                          </SelectTrigger>
+                        </FormControl>
+                        <SelectContent>
+                          {EMIRATE_CODES.map((e) => (
+                            <SelectItem key={e} value={e}>
+                              {t[`invoices.emirate.${e}`] ?? e.replace(/_/g, " ")}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+                <div className="flex flex-col justify-end gap-3 sm:pb-2">
+                  <FormField
+                    control={billForm.control}
+                    name="reverse_charge"
+                    render={({ field }) => (
+                      <FormItem className="space-y-1">
+                        <div className="flex items-center gap-2">
+                          <FormControl>
+                            <Checkbox
+                              checked={field.value}
+                              onCheckedChange={(v) => field.onChange(v === true)}
+                            />
+                          </FormControl>
+                          <FormLabel className="font-normal">{c.reverseCharge}</FormLabel>
+                        </div>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                  <FormField
+                    control={billForm.control}
+                    name="is_import"
+                    render={({ field }) => (
+                      <FormItem className="space-y-1">
+                        <div className="flex items-center gap-2">
+                          <FormControl>
+                            <Checkbox
+                              checked={field.value}
+                              onCheckedChange={(v) => field.onChange(v === true)}
+                            />
+                          </FormControl>
+                          <FormLabel className="font-normal">{c.isImport}</FormLabel>
+                        </div>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                </div>
+                {watchIsImport && (
+                  <>
+                    <FormField
+                      control={billForm.control}
+                      name="customs_declaration_no"
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel>{c.customsNo}</FormLabel>
+                          <FormControl>
+                            <Input {...field} ltr />
+                          </FormControl>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+                    <FormField
+                      control={billForm.control}
+                      name="import_vat_amount"
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel>{c.importVat}</FormLabel>
+                          <FormControl>
+                            <Input {...field} ltr inputMode="decimal" />
+                          </FormControl>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+                  </>
                 )}
-              />
-              <div className="flex flex-col justify-end gap-3 sm:pb-2">
-                <FormField
-                  control={billForm.control}
-                  name="reverse_charge"
-                  render={({ field }) => (
-                    <FormItem className="flex items-center gap-2 space-y-0">
-                      <FormControl>
-                        <Checkbox
-                          checked={field.value}
-                          onCheckedChange={(v) => field.onChange(v === true)}
-                        />
-                      </FormControl>
-                      <FormLabel className="font-normal">{c.reverseCharge}</FormLabel>
-                    </FormItem>
-                  )}
-                />
-                <FormField
-                  control={billForm.control}
-                  name="is_import"
-                  render={({ field }) => (
-                    <FormItem className="flex items-center gap-2 space-y-0">
-                      <FormControl>
-                        <Checkbox
-                          checked={field.value}
-                          onCheckedChange={(v) => field.onChange(v === true)}
-                        />
-                      </FormControl>
-                      <FormLabel className="font-normal">{c.isImport}</FormLabel>
-                    </FormItem>
-                  )}
-                />
-              </div>
-              {watchIsImport && (
-                <>
-                  <FormField
-                    control={billForm.control}
-                    name="customs_declaration_no"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>{c.customsNo}</FormLabel>
-                        <FormControl>
-                          <Input {...field} ltr />
-                        </FormControl>
-                      </FormItem>
-                    )}
-                  />
-                  <FormField
-                    control={billForm.control}
-                    name="import_vat_amount"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>{c.importVat}</FormLabel>
-                        <FormControl>
-                          <Input {...field} ltr inputMode="decimal" />
-                        </FormControl>
-                      </FormItem>
-                    )}
-                  />
-                </>
-              )}
-            </FormGrid>
+              </FormGrid>
+            )}
           </FormSection>
 
           <FormSection
@@ -1838,26 +1903,72 @@ export default function BillPay() {
           </FormSection>
 
           <FormSection title={t["forms.section.notes"]}>
-            <FormField
-              control={billForm.control}
-              name="notes"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel className="sr-only">
-                    <T k="pages.notes" />
-                  </FormLabel>
-                  <FormControl>
-                    <Textarea
-                      {...field}
-                      dir="auto"
-                      placeholder={t["screens.billNotesPlaceholder"]}
-                      rows={2}
-                    />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
+            <FormGrid>
+              <FormField
+                control={billForm.control}
+                name="notes"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>
+                      <T k="pages.notes" />
+                    </FormLabel>
+                    <FormControl>
+                      <Textarea
+                        {...field}
+                        dir="auto"
+                        placeholder={t["screens.billNotesPlaceholder"]}
+                        rows={2}
+                      />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+              <FormField
+                control={billForm.control}
+                name="category"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>{t["purchases.bill.categoryOptional"]}</FormLabel>
+                    <Select value={field.value || ""} onValueChange={field.onChange}>
+                      <FormControl>
+                        <SelectTrigger>
+                          <SelectValue placeholder={t["screens.selectCategory"]} />
+                        </SelectTrigger>
+                      </FormControl>
+                      <SelectContent>
+                        <SelectItem value="utilities">
+                          <T k="pages.utilities" />
+                        </SelectItem>
+                        <SelectItem value="rent">{t["forms.bill.rent"]}</SelectItem>
+                        <SelectItem value="supplies">
+                          <T k="pages.supplies" />
+                        </SelectItem>
+                        <SelectItem value="services">
+                          <T k="pages.professionalServices" />
+                        </SelectItem>
+                        <SelectItem value="equipment">
+                          <T k="pages.equipment" />
+                        </SelectItem>
+                        <SelectItem value="travel">
+                          <T k="pages.travel" />
+                        </SelectItem>
+                        <SelectItem value="insurance">
+                          <T k="pages.insurance" />
+                        </SelectItem>
+                        <SelectItem value="maintenance">
+                          <T k="pages.maintenance" />
+                        </SelectItem>
+                        <SelectItem value="other">
+                          <T k="pages.other" />
+                        </SelectItem>
+                      </SelectContent>
+                    </Select>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            </FormGrid>
           </FormSection>
         </form>
       </Form>

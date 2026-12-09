@@ -252,5 +252,6 @@
   "screens.searchCreditNotes": "ابحث بالرقم أو العميل أو الفاتورة",
   "screens.searchDebitNotes": "ابحث بالرقم أو المورد أو الفاتورة",
   "screens.noMatchingDocuments": "لا توجد مستندات مطابقة",
-  "screens.noMatchingDocumentsBody": "جرّب كلمة أخرى أو امسح البحث."
+  "screens.noMatchingDocumentsBody": "جرّب كلمة أخرى أو امسح البحث.",
+  "screens.nbvShort": "القيمة الدفترية"
 }

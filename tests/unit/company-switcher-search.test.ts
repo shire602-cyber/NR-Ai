@@ -20,7 +20,7 @@ vi.mock("../../client/src/hooks/useDefaultCompany", () => ({
   useDefaultCompany: () => ({ company: companies[0] }),
 }));
 vi.mock("../../client/src/components/ActiveCompanyProvider", () => ({
-  useActiveCompany: () => ({ isFirmContext: true, clearActiveClientCompany: vi.fn() }),
+  useActiveCompany: () => ({ isFirmContext: false, clearActiveClientCompany: vi.fn() }),
 }));
 vi.mock("../../client/src/hooks/useCurrentUser", () => ({
   useCurrentUser: () => ({ data: { id: "u1", firmRole: "firm_owner", userType: "customer" } }),

@@ -122,6 +122,7 @@
   "journal.accountDrawer.nameEn": "الاسم بالإنجليزية",
   "journal.accountDrawer.nameAr": "الاسم بالعربية",
   "journal.accountDrawer.description": "الوصف",
+  "journal.accountDrawer.moreDetails": "المزيد من التفاصيل",
   "journal.accountDrawer.lockedNote": "هذا حساب نظام أو حساب مراقبة. يبقى رمزه ونوعه ونوعه الفرعي ثابتة لتظل وحدته مطابقة لدفتر الأستاذ. يمكنك تغيير اسمه.",
   "journal.accountDrawer.parentLockedNote": "ينتمي هذا الحساب الفرعي إلى حساب مراقبة، لذلك يبقى تحت حسابه الرئيسي.",
   "journal.accountDrawer.create": "إنشاء الحساب",
@@ -536,5 +537,9 @@
   "journal.ledgerReversalFailed": "فشل عكس القيد",
   "journal.ledgerExportComplete": "تم التصدير",
   "journal.ledgerCsvDownloaded": "تم تحميل ملف CSV",
-  "journal.ledgerPdfDownloaded": "تم تحميل ملف PDF"
+  "journal.ledgerPdfDownloaded": "تم تحميل ملف PDF",
+  "journal.imbalanceDifference": "يختلف إجمالي المدين عن إجمالي الدائن بمقدار",
+  "journal.createdBy": "أنشئ بواسطة",
+  "journal.viewSourceDocument": "عرض المستند المصدر",
+  "journal.viewAuditTrail": "عرض سجل التدقيق"
 }

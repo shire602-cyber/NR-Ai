@@ -24,6 +24,7 @@
   "admin.adminDashboard": "لوحة تحكم المشرف",
   "admin.managePlatformSettingsUsersAnd": "إدارة إعدادات المنصة والمستخدمين والاشتراكات",
   "admin.searchUsers": "ابحث عن المستخدمين...",
+  "admin.searchCompanies": "ابحث عن الشركات...",
   "admin.searchAuditLogs": "ابحث في سجلات التدقيق...",
   "admin.filterByAction": "تصفية حسب الإجراء",
   "adminDashboard.manageYourAccountingFirmS": "أدر عملاء مكتب المحاسبة الخاص بك والنظام",

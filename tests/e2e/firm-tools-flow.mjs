@@ -597,17 +597,27 @@ async function ownerScreens(browser, viewport, lang, data) {
     await editor.goto(`${BASE}/invoices/new`);
     const description = editor.getByTestId("input-line-description-0");
     await description.fill("Unsaved retainer for the first client");
-    const switcher = editor.getByTestId("button-company-switcher");
-    await switcher.click();
+    // In a client file the sidebar shows the name as static text; the banner is the only exit.
+    check(
+      (await editor.getByTestId("button-company-switcher").count()) === 0 &&
+        (await editor.getByTestId("text-active-company-sidebar").isVisible()),
+      "client file: the sidebar company name is static text, not a switcher"
+    );
+    await editor.getByTestId("button-back-to-firm").click();
+    await editor.waitForURL((u) => /^\/firm\/clients/.test(u.pathname), { timeout: 15000 });
     const next = data.mine[1];
-    const search = editor.getByTestId("company-switcher-search");
-    if (await search.isVisible()) await search.fill(next.name);
-    await editor.getByTestId(`company-switcher-item-${next.id}`).click();
-    await switcher.filter({ hasText: next.name }).waitFor();
+    await editor.getByTestId("input-client-search").fill(next.name);
+    await editor
+      .getByRole("row")
+      .filter({ hasText: next.name })
+      .getByRole("button", { name: /Open books|فتح الدفاتر/ })
+      .click();
+    await editor.waitForURL((u) => /^\/dashboard/.test(u.pathname), { timeout: 15000 });
+    await editor.goto(`${BASE}/invoices/new`);
     await description.waitFor();
     check(
-      new URL(editor.url()).pathname === "/invoices/new" && (await description.inputValue()) === "",
-      "switching clients in the invoice editor clears the previous client's unsaved draft"
+      (await description.inputValue()) === "",
+      "opening another client from the firm list starts a clean invoice editor"
     );
     await editor.close();
   }

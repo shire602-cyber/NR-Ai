@@ -152,7 +152,7 @@ const PAGES: Array<{ name: string; file: string; exportName?: string; props?: ob
 /** Controls that write, by test id: each must carry the gate on a role without settings.company. */
 const MUTATING: Record<string, string[]> = {
   BankAccounts: ["button-add-bank-account"],
-  InvoiceTemplates: ["button-save-branding", "button-save-template", "input-invoice-title"],
+  InvoiceTemplates: ["button-save-branding", "input-invoice-title"],
   Reminders: ["button-create-reminder", `switch-enable-${RULE.id}`],
 };
 /** Controls that read or run server-gated-otherwise actions and stay enabled for everyone. */

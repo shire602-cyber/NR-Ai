@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { Plus, Trash2 } from "lucide-react";
 import { CT_ADJUSTMENT_CATEGORIES, CT_ADJUSTMENT_CATEGORY_KEYS } from "@shared/ct-workpaper";
@@ -24,6 +24,13 @@ interface StoredAdjustment {
 }
 
 /** The server's computation, shown as returned; nothing here is calculated in the client. */
+export interface CtServerFigures {
+  totalAddBacks: number;
+  totalDeductions: number;
+  taxableIncome: number;
+  taxPayable: number;
+}
+
 interface ServerComputation {
   totalAddBacks: number;
   totalDeductions: number;
@@ -103,8 +110,14 @@ const toBody = (row: DraftRow) => ({
 export function CtAdjustmentsEditor({
   taxReturn,
   onUpdated,
+  onComputation,
 }: {
   taxReturn: CtEditableReturn;
+  /**
+   * When given, the parent shows the server figures in its own summary and this panel does not
+   * render a second one.
+   */
+  onComputation?: (figures: CtServerFigures | undefined) => void;
   /** Called with the saved return the server sent back (without its `computation`). */
   onUpdated: (saved: CtEditableReturn) => void;
 }) {
@@ -187,6 +200,11 @@ export function CtAdjustmentsEditor({
     ];
     return def ? (locale === "ar" ? def.labelAr : def.label) : key;
   };
+
+  useEffect(() => {
+    onComputation?.(computation);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [computation]);
 
   const relief = computation?.smallBusinessRelief;
   const sbrState: CtSbrState | null = relief
@@ -367,7 +385,7 @@ export function CtAdjustmentsEditor({
         </p>
       ) : null}
 
-      {computation ? (
+      {computation && !onComputation ? (
         <dl className="grid grid-cols-2 gap-1 text-xs" data-testid="ct-server-computation">
           <dt className="text-muted-foreground">{t["corporateTax.adjResultAddBacks"]}</dt>
           <dd className="text-end">

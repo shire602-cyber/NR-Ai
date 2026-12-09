@@ -15,6 +15,7 @@ import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Disclosure } from "@/components/ui/disclosure";
 import {
   Select,
   SelectContent,
@@ -636,26 +637,14 @@ export function TaskListPanel({
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4 max-h-[60vh] overflow-y-auto">
-            <div className="grid grid-cols-2 gap-4">
-              <div className="space-y-2">
-                <Label>{locale === "ar" ? "العنوان (إنجليزي)" : "Title (English)"} *</Label>
-                <Input
-                  value={newTask.title}
-                  onChange={(e) => setNewTask({ ...newTask, title: e.target.value })}
-                  placeholder={t["pages.taskCenterTitlePlaceholder"]}
-                  data-testid="input-task-title"
-                />
-              </div>
-              <div className="space-y-2">
-                <Label>{locale === "ar" ? "العنوان (عربي)" : "Title (Arabic)"}</Label>
-                <Input
-                  value={newTask.titleAr}
-                  onChange={(e) => setNewTask({ ...newTask, titleAr: e.target.value })}
-                  placeholder="تقديم إقرار الربع الأول"
-                  dir="rtl"
-                  data-testid="input-task-title-ar"
-                />
-              </div>
+            <div className="space-y-2">
+              <Label>{locale === "ar" ? "العنوان (إنجليزي)" : "Title (English)"} *</Label>
+              <Input
+                value={newTask.title}
+                onChange={(e) => setNewTask({ ...newTask, title: e.target.value })}
+                placeholder={t["pages.taskCenterTitlePlaceholder"]}
+                data-testid="input-task-title"
+              />
             </div>
 
             <div className="space-y-2">
@@ -713,15 +702,31 @@ export function TaskListPanel({
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-4">
+            <div className="space-y-2">
+              <Label>{t["pages.taskCenterDueDate"]} *</Label>
+              <DatePicker
+                value={newTask.dueDate}
+                onChange={(value) => setNewTask({ ...newTask, dueDate: value })}
+                data-testid="input-due-date"
+              />
+            </div>
+
+            <Disclosure
+              title={t["pages.taskCenterMoreOptions"]}
+              contentClassName="space-y-4"
+              data-testid="disclosure-task-more-options"
+            >
               <div className="space-y-2">
-                <Label>{t["pages.taskCenterDueDate"]} *</Label>
-                <DatePicker
-                  value={newTask.dueDate}
-                  onChange={(value) => setNewTask({ ...newTask, dueDate: value })}
-                  data-testid="input-due-date"
+                <Label>{locale === "ar" ? "العنوان (عربي)" : "Title (Arabic)"}</Label>
+                <Input
+                  value={newTask.titleAr}
+                  onChange={(e) => setNewTask({ ...newTask, titleAr: e.target.value })}
+                  placeholder="تقديم إقرار الربع الأول"
+                  dir="rtl"
+                  data-testid="input-task-title-ar"
                 />
               </div>
+
               <div className="space-y-2">
                 <Label>{t["pages.taskCenterReminderDate"]}</Label>
                 <DatePicker
@@ -730,17 +735,17 @@ export function TaskListPanel({
                   data-testid="input-reminder-date"
                 />
               </div>
-            </div>
 
-            <div className="space-y-2">
-              <Label>{locale === "ar" ? "ملاحظات" : "Notes"}</Label>
-              <Textarea
-                value={newTask.notes}
-                onChange={(e) => setNewTask({ ...newTask, notes: e.target.value })}
-                placeholder={locale === "ar" ? "ملاحظات إضافية..." : "Additional notes..."}
-                data-testid="input-task-notes"
-              />
-            </div>
+              <div className="space-y-2">
+                <Label>{locale === "ar" ? "ملاحظات" : "Notes"}</Label>
+                <Textarea
+                  value={newTask.notes}
+                  onChange={(e) => setNewTask({ ...newTask, notes: e.target.value })}
+                  placeholder={locale === "ar" ? "ملاحظات إضافية..." : "Additional notes..."}
+                  data-testid="input-task-notes"
+                />
+              </div>
+            </Disclosure>
           </div>
           <DialogFooter>
             <Button

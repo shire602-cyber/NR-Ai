@@ -4,6 +4,7 @@ import { Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { Badge } from "@/components/ui/badge";
+import { Disclosure } from "@/components/ui/disclosure";
 import { useToast } from "@/hooks/use-toast";
 import { useDefaultCompany } from "@/hooks/useDefaultCompany";
 import { useCompanyPermission } from "@/hooks/useCompanyPermission";
@@ -39,6 +40,15 @@ const AUTOMATION_LINKS: Record<string, string> = {
   monthlyDepreciation: "/fixed-assets",
 };
 
+/** Automations grouped under "Assistant"; everything else sits under "Bookkeeping schedules". */
+const ASSISTANT_AUTOMATION_KEYS = new Set(["categorise", "anomalyChecks"]);
+
+interface AutomationGroup {
+  id: "assistant" | "bookkeeping";
+  labelKey: string;
+  rows: AutomationRow[];
+}
+
 /** "3 sent", "2 created" … from the run summary (catalog keys per summary field). */
 function summaryText(summary: Record<string, unknown> | null, t: Record<string, string>): string {
   if (!summary) return "";
@@ -50,6 +60,19 @@ function summaryText(summary: Record<string, unknown> | null, t: Record<string, 
     parts.push(formatMessage(t[key], { count: n }));
   }
   return parts.join(" · ");
+}
+
+/** One-line status shown on the collapsed row (last/next run timestamps live under Details). */
+function rowStatusText(row: AutomationRow, summary: string, t: Record<string, string>): string {
+  if (!row.enabled) return t["assistant.automationPaused"];
+  if (!row.scheduled || !row.nextRunAt) return t["assistant.automationNotScheduled"];
+  if (row.lastStatus === "failed") return t["assistant.automationActive"];
+  if (row.lastStatus === "ok") {
+    const detail = summary || t["assistant.automationStatus_ok"];
+    return `${t["assistant.automationActive"]} · ${detail}`;
+  }
+  if (!row.lastRunAt) return `${t["assistant.automationActive"]} · ${t["assistant.notRunYet"]}`;
+  return t["assistant.automationActive"];
 }
 
 /**
@@ -156,147 +179,176 @@ export default function AutomationsPanel() {
   }
 
   const rows = list.data?.automations ?? [];
+  const allGroups: AutomationGroup[] = [
+    {
+      id: "assistant",
+      labelKey: "assistant.automationGroupAssistant",
+      rows: rows.filter((row) => ASSISTANT_AUTOMATION_KEYS.has(row.key)),
+    },
+    {
+      id: "bookkeeping",
+      labelKey: "assistant.automationGroupBookkeeping",
+      rows: rows.filter((row) => !ASSISTANT_AUTOMATION_KEYS.has(row.key)),
+    },
+  ];
+  const groups = allGroups.filter((group) => group.rows.length > 0);
 
   return (
-    <div className="mx-auto max-w-[760px] space-y-3">
-      <p className="text-small text-muted-foreground">{t["assistant.automationsIntro"]}</p>
-      {!canManage ? (
-        <p className="text-caption text-muted-foreground" data-testid="automations-readonly">
-          {t["assistant.automationsReadOnly"]}
-        </p>
-      ) : null}
-      <ul
-        className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card"
-        data-testid="assistant-automations"
-      >
-        {rows.map((row) => {
-          const title = t[`assistant.automation_${row.key}_title`] ?? row.key;
-          const body = t[`assistant.automation_${row.key}_body`];
-          const switchId = `automation-switch-${row.key}`;
-          const summary = summaryText(row.lastSummary, t);
-          const action = runNow[row.key];
-          const href = AUTOMATION_LINKS[row.key];
-          return (
-            <li
-              key={row.key}
-              className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-start"
-              data-testid={`automation-${row.key}`}
-              data-enabled={row.enabled ? "true" : "false"}
+    <div className="mx-auto max-w-[760px] space-y-5" data-testid="assistant-automations">
+      <div className="space-y-1">
+        <p className="text-small text-muted-foreground">{t["assistant.automationsIntro"]}</p>
+        {!canManage ? (
+          <p className="text-caption text-muted-foreground" data-testid="automations-readonly">
+            {t["assistant.automationsReadOnly"]}
+          </p>
+        ) : null}
+      </div>
+      {groups.map((group) => {
+        const headingId = `automations-group-${group.id}`;
+        return (
+          <section key={group.id} aria-labelledby={headingId} className="space-y-2">
+            <h2 id={headingId} className="text-caption font-medium text-muted-foreground">
+              {t[group.labelKey]}
+            </h2>
+            <ul
+              className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card"
+              data-testid={headingId}
             >
-              <div className="min-w-0 flex-1">
-                <label htmlFor={switchId} className="font-medium text-foreground">
-                  {title}
-                </label>
-                {body ? <p className="text-small text-muted-foreground">{body}</p> : null}
-                <dl className="mt-2 grid gap-x-6 gap-y-1 text-caption text-muted-foreground sm:grid-cols-2">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <dt>{t["assistant.automationLastRun"]}</dt>
-                    <dd className="text-foreground" data-testid={`automation-last-run-${row.key}`}>
-                      {row.lastRunAt
-                        ? formatDateTime(row.lastRunAt, locale)
-                        : t["assistant.notRunYet"]}
-                    </dd>
-                    {row.lastStatus ? (
-                      <Badge
-                        dot
-                        variant={row.lastStatus === "ok" ? "success" : "danger"}
-                        data-testid={`automation-last-status-${row.key}`}
-                      >
-                        {t[`assistant.automationStatus_${row.lastStatus}`]}
-                      </Badge>
-                    ) : null}
-                  </div>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <dt>{t["assistant.automationNextRun"]}</dt>
-                    <dd className="text-foreground" data-testid={`automation-next-run-${row.key}`}>
-                      {!row.enabled
-                        ? t["assistant.automationPaused"]
-                        : row.nextRunAt
-                          ? formatDateTime(row.nextRunAt, locale)
-                          : t["assistant.automationNotScheduled"]}
-                    </dd>
-                  </div>
-                  {summary ? (
-                    <div className="sm:col-span-2">
-                      <dt className="sr-only">{t["assistant.automationLastResult"]}</dt>
-                      <dd>{summary}</dd>
-                    </div>
-                  ) : null}
-                  {row.lastStatus === "failed" && row.lastError ? (
-                    <div className="sm:col-span-2">
-                      <dt className="sr-only">{t["assistant.automationLastResult"]}</dt>
-                      <dd className="text-danger">{t["assistant.automationFailedHint"]}</dd>
-                      <dd
-                        className="mt-1 break-words text-xs text-muted-foreground"
-                        data-testid={`automation-last-error-${row.key}`}
-                      >
-                        {row.lastError}
-                      </dd>
-                    </div>
-                  ) : null}
-                </dl>
-              </div>
-              <div className="flex shrink-0 items-center gap-3">
-                {action ? (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={action.run}
-                    disabled={action.pending || !companyId}
-                    data-testid={action.testId}
+              {group.rows.map((row) => {
+                const title = t[`assistant.automation_${row.key}_title`] ?? row.key;
+                const body = t[`assistant.automation_${row.key}_body`];
+                const switchId = `automation-switch-${row.key}`;
+                const summary = summaryText(row.lastSummary, t);
+                const statusLine = rowStatusText(row, summary, t);
+                const action = runNow[row.key];
+                const href = AUTOMATION_LINKS[row.key];
+                return (
+                  <li
+                    key={row.key}
+                    className="px-5 py-4"
+                    data-testid={`automation-${row.key}`}
+                    data-enabled={row.enabled ? "true" : "false"}
                   >
-                    {action.pending && <Loader2 className="me-2 h-4 w-4 animate-spin" />}
-                    {t["assistant.runNow"]}
-                  </Button>
-                ) : href ? (
-                  <Button variant="ghost" size="sm" asChild>
-                    <Link href={href}>{t["assistant.open"]}</Link>
-                  </Button>
-                ) : null}
-                <Switch
-                  id={switchId}
-                  checked={row.enabled}
-                  disabled={!canManage || toggle.isPending}
-                  onCheckedChange={(enabled) => toggle.mutate({ key: row.key, enabled })}
-                  data-testid={`switch-automation-${row.key}`}
-                />
-              </div>
-            </li>
-          );
-        })}
-      </ul>
-      <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
-        <li
-          className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center"
-          data-testid="automation-matches"
-        >
-          <div className="min-w-0 flex-1">
-            <p className="font-medium text-foreground">{t["assistant.autoMatchesTitle"]}</p>
-            <p className="text-small text-muted-foreground">{t["assistant.autoMatchesBody"]}</p>
-            <p className="mt-1 text-caption text-muted-foreground">
-              {t["assistant.inReconciliation"]}
-            </p>
-          </div>
-          <Button variant="outline" size="sm" asChild>
-            <Link href="/bank-reconciliation" data-testid="button-bank-reconciliation">
-              {t["assistant.open"]}
-            </Link>
-          </Button>
-        </li>
-        <li
-          className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center"
-          data-testid="automation-receipts"
-        >
-          <div className="min-w-0 flex-1">
-            <p className="font-medium text-foreground">{t["assistant.autoReceiptsTitle"]}</p>
-            <p className="text-small text-muted-foreground">{t["assistant.autoReceiptsBody"]}</p>
-            <p className="mt-1 text-caption text-muted-foreground">{t["assistant.whenUploaded"]}</p>
-          </div>
-          <Button variant="outline" size="sm" asChild>
-            <Link href="/receipts">{t["assistant.open"]}</Link>
-          </Button>
-        </li>
-      </ul>
+                    <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <label htmlFor={switchId} className="font-medium text-foreground">
+                            {title}
+                          </label>
+                          {row.lastStatus === "failed" ? (
+                            <Badge
+                              dot
+                              variant="danger"
+                              data-testid={`automation-last-status-${row.key}`}
+                            >
+                              {t["assistant.automationLastRunFailed"]}
+                            </Badge>
+                          ) : null}
+                        </div>
+                        <p
+                          className="truncate text-small text-muted-foreground"
+                          data-testid={`automation-status-${row.key}`}
+                        >
+                          {statusLine}
+                        </p>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-3">
+                        {action ? (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={action.run}
+                            disabled={action.pending || !companyId}
+                            data-testid={action.testId}
+                          >
+                            {action.pending && <Loader2 className="me-2 h-4 w-4 animate-spin" />}
+                            {t["assistant.runNow"]}
+                          </Button>
+                        ) : href ? (
+                          <Button variant="ghost" size="sm" asChild>
+                            <Link href={href}>{t["assistant.open"]}</Link>
+                          </Button>
+                        ) : null}
+                        <Switch
+                          id={switchId}
+                          checked={row.enabled}
+                          disabled={!canManage || toggle.isPending}
+                          onCheckedChange={(enabled) => toggle.mutate({ key: row.key, enabled })}
+                          data-testid={`switch-automation-${row.key}`}
+                        />
+                      </div>
+                    </div>
+                    <Disclosure
+                      title={t["assistant.automationDetails"]}
+                      className="mt-2 rounded-none border-0 bg-transparent"
+                      triggerClassName="min-h-0 w-auto justify-start gap-1.5 rounded-md pe-1 ps-0 py-1 text-caption font-medium text-muted-foreground hover:bg-transparent hover:text-foreground"
+                      contentClassName="mt-2 rounded-lg border border-border bg-secondary/30 py-3 pe-3.5 ps-3.5 text-caption"
+                      data-testid={`automation-details-${row.key}`}
+                    >
+                      {body ? (
+                        <p className="mb-2 text-small text-muted-foreground">{body}</p>
+                      ) : null}
+                      <dl className="grid gap-x-6 gap-y-1.5 text-caption text-muted-foreground sm:grid-cols-2">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <dt>{t["assistant.automationLastRun"]}</dt>
+                          <dd
+                            className="text-foreground"
+                            data-testid={`automation-last-run-${row.key}`}
+                          >
+                            {row.lastRunAt
+                              ? formatDateTime(row.lastRunAt, locale)
+                              : t["assistant.notRunYet"]}
+                          </dd>
+                          {row.lastStatus === "ok" ? (
+                            <Badge
+                              dot
+                              variant="success"
+                              data-testid={`automation-last-status-${row.key}`}
+                            >
+                              {t["assistant.automationStatus_ok"]}
+                            </Badge>
+                          ) : null}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <dt>{t["assistant.automationNextRun"]}</dt>
+                          <dd
+                            className="text-foreground"
+                            data-testid={`automation-next-run-${row.key}`}
+                          >
+                            {!row.enabled
+                              ? t["assistant.automationPaused"]
+                              : row.nextRunAt
+                                ? formatDateTime(row.nextRunAt, locale)
+                                : t["assistant.automationNotScheduled"]}
+                          </dd>
+                        </div>
+                        {summary ? (
+                          <div className="sm:col-span-2">
+                            <dt className="sr-only">{t["assistant.automationLastResult"]}</dt>
+                            <dd>{summary}</dd>
+                          </div>
+                        ) : null}
+                        {row.lastStatus === "failed" && row.lastError ? (
+                          <div className="sm:col-span-2">
+                            <dt className="sr-only">{t["assistant.automationLastResult"]}</dt>
+                            <dd className="text-danger">{t["assistant.automationFailedHint"]}</dd>
+                            <dd
+                              className="mt-1 break-words text-xs text-muted-foreground"
+                              data-testid={`automation-last-error-${row.key}`}
+                            >
+                              {row.lastError}
+                            </dd>
+                          </div>
+                        ) : null}
+                      </dl>
+                    </Disclosure>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        );
+      })}
     </div>
   );
 }
