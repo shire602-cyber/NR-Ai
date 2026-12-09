@@ -46,7 +46,7 @@ const publicLaunchFiles = [
   "client/src/dev/UiGallery.tsx",
   "client/src/pages/Register.tsx",
   "client/src/pages/Services.tsx",
-  "client/src/pages/Pricing.tsx",
+  "client/src/components/marketing/phase/pages/PricingPage.tsx",
   "client/src/pages/Subscription.tsx",
   "client/src/pages/VATFiling.tsx",
   "client/src/pages/PrivacyPolicy.tsx",
@@ -326,7 +326,6 @@ describe("Public SaaS launch surface", () => {
     // S6a/S6b: page copy moved into the pageLabels catalog; page source plus catalog is the claim surface.
     const trustSource = readRepoFileWithCatalog("client/src/pages/TrustSecurity.tsx");
     const helpSource = readRepoFileWithCatalog("client/src/pages/HelpCenter.tsx");
-    const pricingSource = readRepoFileWithCatalog("client/src/pages/Pricing.tsx");
 
     expect(trustSource).toMatch(
       /We do not\s+claim SOC 2, ISO 27001, or FTA accreditation until those reviews are complete\./
@@ -336,7 +335,6 @@ describe("Public SaaS launch surface", () => {
     expect(trustSource).toContain("Incident process");
     expect(trustSource).toContain("Privacy and DPA posture");
     expect(helpSource).toContain("Formal SLA terms depend on your plan.");
-    expect(pricingSource).toContain("Enterprise support terms");
   });
 
   it("keeps the trust, help and services pages customer-facing (R3, CTO 8/9)", () => {

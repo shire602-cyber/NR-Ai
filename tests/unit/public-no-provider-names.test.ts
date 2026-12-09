@@ -21,7 +21,9 @@ const PROVIDER_PATTERNS: RegExp[] = [
   new RegExp(`\\bbee${SEP}aura\\b`, "i"),
   /\u0643\u064a\u0648\u0628/, // kyub (A-Cube)
   /\u0643\u0648?\u0645\u0628\u0644[\u0627\u0622]?\u064a?[\u0627\u0622]?\u0646[\u0633\u0632]/, // komblayans (Complyance)
-  new RegExp(`\\u0628\\u064a${SEP}[\\u0627\\u0623\\u0625\\u0622]?\\u0648\\u0631\\u0627|\\u0628\\u064a\\u0626\\u0648\\u0631\\u0627`), // bee aura
+  new RegExp(
+    `\\u0628\\u064a${SEP}[\\u0627\\u0623\\u0625\\u0622]?\\u0648\\u0631\\u0627|\\u0628\\u064a\\u0626\\u0648\\u0631\\u0627`
+  ), // bee aura
 ];
 
 // NFKC, then drop Arabic diacritics and tatweel so vowel marks cannot hide a name.
@@ -55,7 +57,13 @@ export function pdfActualText(pdf: Buffer): string[] {
       if (parts.length > 1) {
         const joined = parts.join("");
         const reversed = parts.map(rev);
-        candidates.push(joined, rev(joined), reversed.join(""), parts.join(" "), reversed.join(" "));
+        candidates.push(
+          joined,
+          rev(joined),
+          reversed.join(""),
+          parts.join(" "),
+          reversed.join(" ")
+        );
       }
       parts.length = 0;
     };
@@ -83,7 +91,13 @@ export function pdfActualText(pdf: Buffer): string[] {
 }
 
 function utf16Hex(text: string): string {
-  return "FEFF" + [...text].map((c) => c.charCodeAt(0).toString(16).padStart(4, "0")).join("").toUpperCase();
+  return (
+    "FEFF" +
+    [...text]
+      .map((c) => c.charCodeAt(0).toString(16).padStart(4, "0"))
+      .join("")
+      .toUpperCase()
+  );
 }
 
 function pdfMarkedText(span: string): string {
@@ -100,7 +114,10 @@ function pdfWithContent(streams: string[]): Buffer {
     ...streams.flatMap((content, index) => {
       const compressed = deflateSync(Buffer.from(content, "latin1"));
       return [
-        Buffer.from(`${index + 1} 0 obj <</Filter /FlateDecode /Length ${compressed.length}>>\nstream\n`, "latin1"),
+        Buffer.from(
+          `${index + 1} 0 obj <</Filter /FlateDecode /Length ${compressed.length}>>\nstream\n`,
+          "latin1"
+        ),
         compressed,
         Buffer.from("\nendstream\nendobj\n", "latin1"),
       ];
@@ -152,9 +169,19 @@ function walk(dir: string): string[] {
 const SIGNED_IN_ONLY_CATALOGS = new Set(["einvoicing.json", "adminConsole.json"]);
 
 const PUBLIC_PAGES = [
-  "Pricing", "Services", "DemoWorkspace", "HelpCenter", "TrustSecurity", "MigrationGuides",
-  "PrivacyPolicy", "TermsOfService", "CookiePolicy", "Login", "Register", "ForgotPassword",
-  "ResetPassword", "PublicNotFound",
+  "Services",
+  "DemoWorkspace",
+  "HelpCenter",
+  "TrustSecurity",
+  "MigrationGuides",
+  "PrivacyPolicy",
+  "TermsOfService",
+  "CookiePolicy",
+  "Login",
+  "Register",
+  "ForgotPassword",
+  "ResetPassword",
+  "PublicNotFound",
 ];
 
 const all = [
@@ -181,7 +208,7 @@ describe("public site names no e-invoicing provider", () => {
   it("covers marketing, pricing, help, trust, legal and public assets", () => {
     const r = all.map(rel);
     for (const f of [
-      "client/src/pages/Pricing.tsx",
+      "client/src/components/marketing/phase/pages/PricingPage.tsx",
       "client/src/pages/HelpCenter.tsx",
       "client/src/pages/TrustSecurity.tsx",
       "client/src/pages/legal/legalAr.tsx",
@@ -205,8 +232,16 @@ describe("public site names no e-invoicing provider", () => {
   });
 
   it.each([
-    "A-Cube", "ACube", "A Cube", "A\u2011Cube", "A\u200bCube", "Complyance", "COMPLYANCE",
-    "Bee Aura", "BeeAura", "bee-aura",
+    "A-Cube",
+    "ACube",
+    "A Cube",
+    "A\u2011Cube",
+    "A\u200bCube",
+    "Complyance",
+    "COMPLYANCE",
+    "Bee Aura",
+    "BeeAura",
+    "bee-aura",
     "\u0623\u0643\u064a\u0648\u0628", // akyub
     "\u0625\u064a \u0643\u064a\u0648\u0628", // ii kyub
     "\u0622\u064a \u0643\u064a\u064f\u0648\u0628", // aay kyub with damma
@@ -220,9 +255,13 @@ describe("public site names no e-invoicing provider", () => {
   });
 
   it("does not flag neutral copy", () => {
-    expect(namesProvider("Delivered through an accredited service provider. Compliance built in.")).toBeUndefined();
     expect(
-      namesProvider("\u0648\u062a\u062a\u0645 \u0639\u0628\u0631 \u0645\u0632\u0648\u0651\u062f \u062e\u062f\u0645\u0629 \u0645\u0639\u062a\u0645\u062f")
+      namesProvider("Delivered through an accredited service provider. Compliance built in.")
+    ).toBeUndefined();
+    expect(
+      namesProvider(
+        "\u0648\u062a\u062a\u0645 \u0639\u0628\u0631 \u0645\u0632\u0648\u0651\u062f \u062e\u062f\u0645\u0629 \u0645\u0639\u062a\u0645\u062f"
+      )
     ).toBeUndefined();
   });
 
@@ -248,7 +287,10 @@ describe("public site names no e-invoicing provider", () => {
     ["A", "Cube"],
   ])("keeps PDF ActualText fragments %s and %s in separate streams", (first, second) => {
     const texts = pdfActualText(
-      pdfWithContent([pdfTextObject(700, pdfMarkedText(first)), pdfTextObject(700, pdfMarkedText(second))]),
+      pdfWithContent([
+        pdfTextObject(700, pdfMarkedText(first)),
+        pdfTextObject(700, pdfMarkedText(second)),
+      ])
     );
     expect(texts).toEqual(expect.arrayContaining([first, second]));
     expect(texts.some(namesProvider)).toBe(false);
@@ -271,19 +313,23 @@ describe("public site names no e-invoicing provider", () => {
     ["on the same line", false, 55, 40, true],
     ["on different lines", false, 40, 80, false],
     ["on different pages", true, 40, 40, false],
-  ] as const)("checks PDF.js fragments %s", async (_description, newPage, x, y, matches) => {
-    const doc = new PDFDocument();
-    const pdf = collectPdf(doc);
-    // The font change makes PDF.js return separate text items even on the same line.
-    doc.text("A", 40, 40, { lineBreak: false });
-    if (newPage) doc.addPage();
-    doc.font("Helvetica-Bold").text("Cube", x, y, { lineBreak: false });
-    doc.end();
+  ] as const)(
+    "checks PDF.js fragments %s",
+    async (_description, newPage, x, y, matches) => {
+      const doc = new PDFDocument();
+      const pdf = collectPdf(doc);
+      // The font change makes PDF.js return separate text items even on the same line.
+      doc.text("A", 40, 40, { lineBreak: false });
+      if (newPage) doc.addPage();
+      doc.font("Helvetica-Bold").text("Cube", x, y, { lineBreak: false });
+      doc.end();
 
-    const lines = await pdfJsTextLines(await pdf);
-    if (!matches) expect(lines).toEqual(["A", "Cube"]);
-    expect(lines.some(namesProvider)).toBe(matches);
-  }, 60_000);
+      const lines = await pdfJsTextLines(await pdf);
+      if (!matches) expect(lines).toEqual(["A", "Cube"]);
+      expect(lines.some(namesProvider)).toBe(matches);
+    },
+    60_000
+  );
 
   it("joins a provider name split across same-line PDF.js items without inserting a space", async () => {
     const doc = new PDFDocument();
@@ -304,17 +350,21 @@ describe("public site names no e-invoicing provider", () => {
     expect(pdfJsPageLines(split).some(namesProvider)).toBe(true);
     // A real space item stays a space, and hasEOL still ends the line.
     expect(
-      pdfJsPageLines([{ str: "A" }, { str: " " }, { str: "Cube", hasEOL: true }, { str: "Cube" }]),
+      pdfJsPageLines([{ str: "A" }, { str: " " }, { str: "Cube", hasEOL: true }, { str: "Cube" }])
     ).toEqual(["A Cube", "Cube"]);
   });
 
-  it.each(pdfs.map((f) => [rel(f), f]))("pdf text %s", async (_n, f) => {
-    const pdf = readFileSync(f);
-    const lines = await pdfJsTextLines(pdf);
-    expect(lines.reduce((length, line) => length + line.length, 0)).toBeGreaterThan(100);
-    const arabic = pdfActualText(pdf);
-    expect(arabic.some((candidate) => /[\u0600-\u06ff]/.test(candidate))).toBe(true);
-    const hit = [...lines, ...arabic].map(namesProvider).find(Boolean);
-    expect(hit, `provider name matched ${hit}`).toBeUndefined();
-  }, 60_000);
+  it.each(pdfs.map((f) => [rel(f), f]))(
+    "pdf text %s",
+    async (_n, f) => {
+      const pdf = readFileSync(f);
+      const lines = await pdfJsTextLines(pdf);
+      expect(lines.reduce((length, line) => length + line.length, 0)).toBeGreaterThan(100);
+      const arabic = pdfActualText(pdf);
+      expect(arabic.some((candidate) => /[\u0600-\u06ff]/.test(candidate))).toBe(true);
+      const hit = [...lines, ...arabic].map(namesProvider).find(Boolean);
+      expect(hit, `provider name matched ${hit}`).toBeUndefined();
+    },
+    60_000
+  );
 });

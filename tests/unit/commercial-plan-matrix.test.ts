@@ -67,14 +67,19 @@ async function pricingRows(): Promise<HTMLTableRowElement[]> {
   // The Pricing copy lives in the lazily loaded marketing catalog; load it before rendering.
   const { loadLocale } = await import("../../client/src/lib/i18n");
   await loadLocale("en");
-  const { default: Pricing } = await import("../../client/src/pages/Pricing");
+  const { PricingPage } =
+    await import("../../client/src/components/marketing/phase/pages/PricingPage");
+  await import("../../client/src/components/marketing/phase/MonthlyPlans");
   const container = document.createElement("div");
   document.body.appendChild(container);
   const root = createRoot(container);
   await act(async () => {
-    root.render(createElement(Pricing));
+    root.render(createElement(PricingPage, { base: "/en", locale: "en", tr: (c) => c[0] }));
   });
-  const rows = [...container.querySelectorAll("table.mk-ptable tr")].map(
+  await act(async () => {
+    container.querySelector<HTMLButtonElement>("[data-testid=toggle-plan-matrix]")!.click();
+  });
+  const rows = [...container.querySelectorAll("table[data-testid=plan-matrix] tr")].map(
     (r) => r.cloneNode(true) as HTMLTableRowElement
   );
   act(() => root.unmount());
@@ -84,8 +89,10 @@ async function pricingRows(): Promise<HTMLTableRowElement[]> {
 
 const rowCells = (rows: HTMLTableRowElement[], label: string) => {
   // The label cell may carry a 12 px qualifier line after the label.
-  const row = rows.find((r) => r.querySelector("td")?.firstChild?.textContent?.trim() === label);
-  return row ? [...row.querySelectorAll("td")].slice(1) : [];
+  const row = rows.find(
+    (r) => r.querySelector('th[scope="row"]')?.firstChild?.textContent?.trim() === label
+  );
+  return row ? [...row.querySelectorAll("td")] : [];
 };
 
 describe("WQ7 plan matrix (pricing page = server gates = shared/plans.ts)", () => {
@@ -99,7 +106,7 @@ describe("WQ7 plan matrix (pricing page = server gates = shared/plans.ts)", () =
       const cells = rowCells(rows, label);
       // Five columns: the three plans, then Practice and Managed (both carry Enterprise's set).
       expect(cells.length, label).toBe(5);
-      const included = cells.map((c) => c.querySelector(".lucide-check") !== null);
+      const included = cells.map((c) => c.querySelector(".mz-price-yes") !== null);
       expect(centrallyGatedFeatures(), gate).toContain(gate);
       TIERS.forEach((tier, i) => {
         expect(`${gate}@${tier}=${included[i]}`).toBe(

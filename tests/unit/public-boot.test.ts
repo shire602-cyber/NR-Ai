@@ -86,9 +86,25 @@ describe("D1b route-scoped catalogs", () => {
     expect(Object.keys(i18n.t.en).some((key) => key.startsWith("reportCenter."))).toBe(true);
   });
 
-  const PUBLIC_PAGES: [string, () => Promise<{ default: () => unknown }>][] = [
+  const publicPages = (
+    locale: "en" | "ar"
+  ): [string, () => Promise<{ default: () => unknown }>][] => [
     ["/", () => import("../../client/src/components/marketing/phase/PhaseSite")],
-    ["/pricing", () => import("../../client/src/pages/Pricing")],
+    [
+      `/${locale}/pricing`,
+      async () => {
+        const { PricingPage } =
+          await import("../../client/src/components/marketing/phase/pages/PricingPage");
+        return {
+          default: () =>
+            createElement(PricingPage, {
+              base: `/${locale}`,
+              locale,
+              tr: (content) => content[locale === "ar" ? 1 : 0],
+            }),
+        };
+      },
+    ],
     ["/services", () => import("../../client/src/pages/Services")],
     ["/demo", () => import("../../client/src/pages/DemoWorkspace")],
     ["/help", () => import("../../client/src/pages/HelpCenter")],
@@ -103,11 +119,17 @@ describe("D1b route-scoped catalogs", () => {
     ["/reset-password", () => import("../../client/src/pages/ResetPassword")],
   ];
 
-  /** The home lazy-loads its hero stage; wait for the live stage so both renders compare equal. */
+  /** The home and pricing pages lazy-load sections; wait for them so both renders compare equal. */
   async function settlePage(path: string) {
     await settle(2);
-    if (path !== "/") return;
-    // Lazy sections (hero stage, showcase visuals) resolve over time: wait until the text is stable.
+    const readySelector =
+      path === "/"
+        ? '[data-testid="hero-stage"]'
+        : path.endsWith("/pricing")
+          ? '[data-testid="pricing-main-plans"]'
+          : null;
+    if (!readySelector) return;
+    // Lazy sections (hero stage, showcase visuals, plan cards) resolve over time: wait until the text is stable.
     let last = "";
     let stable = 0;
     for (let i = 0; i < 400 && stable < 15; i += 1) {
@@ -115,8 +137,7 @@ describe("D1b route-scoped catalogs", () => {
         await new Promise((resolve) => setTimeout(resolve, 10));
       });
       const now = pageText();
-      stable =
-        now === last && container.querySelector('[data-testid="hero-stage"]') ? stable + 1 : 0;
+      stable = now === last && container.querySelector(readySelector) ? stable + 1 : 0;
       last = now;
     }
     await settle(2);
@@ -142,8 +163,9 @@ describe("D1b route-scoped catalogs", () => {
         const { default: PublicProviders } =
           await import("../../client/src/components/marketing/PublicProviders");
         act(() => i18n.useI18n.getState().setLocale(locale));
+        const pages = publicPages(locale);
         const scoped: Record<string, string> = {};
-        for (const [path, load] of PUBLIC_PAGES) {
+        for (const [path, load] of pages) {
           window.history.replaceState(null, "", path);
           i18n.setPublicBootScope(path);
           await i18n.loadLocaleForPath(locale, path);
@@ -157,7 +179,7 @@ describe("D1b route-scoped catalogs", () => {
           root = createRoot(container);
         }
         await i18n.loadLocale(locale);
-        for (const [path, load] of PUBLIC_PAGES) {
+        for (const [path, load] of pages) {
           window.history.replaceState(null, "", path);
           const { default: Page } = await load();
           await act(async () =>

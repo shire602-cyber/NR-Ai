@@ -30,8 +30,8 @@ describe("NR-only surfaces stay out of customer-facing source", () => {
       "client/src/pages/Invoices.tsx",
       "client/src/components/marketing/phase/PhaseSite.tsx",
       "client/src/components/marketing/phase/home/Home.tsx",
+      "client/src/components/marketing/phase/pages/PricingPage.tsx",
       "client/src/pages/PaymentChasing.tsx",
-      "client/src/pages/Pricing.tsx",
       "client/src/pages/Reminders.tsx",
     ];
     for (const file of customerFacingFiles) {

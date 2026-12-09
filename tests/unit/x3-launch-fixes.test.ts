@@ -217,8 +217,18 @@ describe("X3 Arabic legal pages", () => {
 
 describe("X3 pricing makes only true claims", () => {
   it("does not advertise working AI OCR; e-invoicing is 'ready, switched on when connected'", async () => {
-    const mod = await import("../../client/src/pages/Pricing");
-    await act(async () => root.render(createElement(mod.default)));
+    const { PricingPage } =
+      await import("../../client/src/components/marketing/phase/pages/PricingPage");
+    await import("../../client/src/components/marketing/phase/MonthlyPlans");
+    await act(async () =>
+      root.render(createElement(PricingPage, { base: "/en", locale: "en", tr: (c) => c[0] }))
+    );
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>("[data-testid=toggle-plan-matrix]")!.click();
+    });
     const text = container.textContent ?? "";
     expect(text).not.toMatch(/AI OCR/i);
     // WP-B: qualifiers sit on a sub-line under the row label instead of inside it.
@@ -226,9 +236,8 @@ describe("X3 pricing makes only true claims", () => {
     // The comparison no longer lists an "AI receipt reading" row at all.
     expect(text).not.toMatch(/AI receipt reading/i);
     expect(text).toContain("E-invoicing (PINT AE)");
-    expect(text).toContain(
-      "UAE e-invoicing is built in and included on every plan, delivered through an accredited service provider."
-    );
+    expect(text).toContain("E-invoicing is included in every Ticked plan.");
+    expect(text).toContain("appoint an accredited service provider through EmaraTax");
     expect(text).not.toMatch(/A-?Cube|Complyance/i);
     expect(text).not.toMatch(/coming\s+soon/i);
   });
