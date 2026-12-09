@@ -71,6 +71,7 @@ const PortalJoin = lazyWithReload(() => import("@/pages/portal/PortalJoin"));
 // Firm (NRA Management Center) — lazy loaded
 const ClientPortfolio = lazyWithReload(() => import("@/pages/firm/ClientPortfolio"));
 const ClientProfile = lazyWithReload(() => import("@/pages/firm/ClientProfile"));
+const VatWorkpaperPage = lazyWithReload(() => import("@/pages/firm/VatWorkpaperPage"));
 const StaffManagement = lazyWithReload(() => import("@/pages/firm/StaffManagement"));
 const BulkOperations = lazyWithReload(() => import("@/pages/firm/BulkOperations"));
 const FirmComms = lazyWithReload(() => import("@/pages/firm/FirmComms"));
@@ -929,6 +930,11 @@ function Router() {
             <Route path="/firm/health">
               <FirmRoute>
                 <Redirect to="/firm/command-center?tab=clients" replace />
+              </FirmRoute>
+            </Route>
+            <Route path="/firm/clients/:companyId/vat-workpaper">
+              <FirmRoute>
+                <VatWorkpaperPage />
               </FirmRoute>
             </Route>
             <Route path="/firm/clients/:companyId">

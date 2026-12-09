@@ -9,6 +9,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { TooltipProvider } from "../../client/src/components/ui/tooltip";
 import { loadLocale, useI18n } from "../../client/src/lib/i18n";
 import { queryClient } from "../../client/src/lib/queryClient";
 import { workpaperLinkCan } from "../../client/src/lib/vat-workpaper-access";
@@ -119,18 +120,23 @@ afterEach(() => {
 
 async function mount(role: string, accessLevel: string) {
   mockFetch(role, accessLevel);
-  const { VatWorkspaceDialog } = await import("../../client/src/pages/firm/portfolio/VatWorkspace");
+  const { VatWorkspaceView } = await import("../../client/src/pages/firm/portfolio/VatWorkspace");
   await act(async () => {
     root.render(
       createElement(
         QueryClientProvider,
         { client: queryClient },
-        createElement(VatWorkspaceDialog, {
-          client: { id: CLIENT_ID, name: "Client LLC" } as any,
-          ops: undefined,
-          open: true,
-          onOpenChange: () => {},
-        })
+        createElement(
+          TooltipProvider,
+          null,
+          createElement(VatWorkspaceView, {
+            client: { id: CLIENT_ID, name: "Client LLC" } as any,
+            ops: undefined,
+            pickedWorkpaperId: null,
+            onPickWorkpaper: () => {},
+            onBack: () => {},
+          })
+        )
       )
     );
   });
