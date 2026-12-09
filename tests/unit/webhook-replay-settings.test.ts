@@ -12,7 +12,7 @@ vi.mock("@/hooks/useDefaultCompany", () => ({
 }));
 
 vi.mock("@/hooks/useSubscription", () => ({
-  useSubscription: () => ({ canAccess: () => true }),
+  useSubscription: () => ({ canAccess: () => true, canWrite: () => true }),
 }));
 
 const deliveriesPath = "/api/webhooks/endpoint-1/deliveries";

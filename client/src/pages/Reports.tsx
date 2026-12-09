@@ -20,7 +20,6 @@ import { PageHeader } from "@/components/ui/page-header";
 const HomePanel = lazy(() => import("./reports/panels/HomePanel"));
 const SuitesPanel = lazy(() => import("./reports/panels/SuitesPanel"));
 const DeliveryPanel = lazy(() => import("./reports/panels/DeliveryPanel"));
-const AutomationPanel = lazy(() => import("./reports/panels/AutomationPanel"));
 const SetupPanel = lazy(() => import("./reports/panels/SetupPanel"));
 const ComparisonsPanel = lazy(() => import("./reports/panels/ComparisonsPanel"));
 const ReportsPanel = lazy(() => import("./reports/panels/ReportsPanel"));
@@ -64,7 +63,6 @@ function ReportsPage() {
           {workspace === "home" ? <HomePanel /> : null}
           {workspace === "suites" ? <SuitesPanel /> : null}
           {workspace === "delivery" ? <DeliveryPanel /> : null}
-          {workspace === "automation" ? <AutomationPanel /> : null}
           {workspace === "setup" ? <SetupPanel /> : null}
           {workspace === "comparisons" ? <ComparisonsPanel /> : null}
           {workspace === "reports" ? <ReportsPanel /> : null}

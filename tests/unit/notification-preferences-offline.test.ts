@@ -7,6 +7,9 @@ import { loadLocale, translateNow, useI18n } from "../../client/src/lib/i18n";
 import { apiRequest } from "../../client/src/lib/queryClient";
 import NotificationPreferences from "../../client/src/pages/NotificationPreferences";
 
+vi.mock("../../client/src/hooks/useSubscription", () => ({
+  useSubscription: () => ({ canAccess: () => true, canWrite: () => true, isLoading: false }),
+}));
 vi.mock("../../client/src/lib/queryClient", () => ({ apiRequest: vi.fn() }));
 vi.mock("../../client/src/lib/push", () => ({
   isPushSubscribed: vi.fn(async () => false),

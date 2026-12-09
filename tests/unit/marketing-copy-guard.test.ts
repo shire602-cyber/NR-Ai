@@ -57,7 +57,6 @@ const PUBLIC_PAGE_FILES = [
   "PrivacyPolicy",
   "TermsOfService",
   "CookiePolicy",
-  "Pricing",
   "Services",
   "MigrationGuides",
   "legal/legalAr",

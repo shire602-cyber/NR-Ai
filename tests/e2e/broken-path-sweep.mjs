@@ -472,6 +472,29 @@ async function settledSnapshot(page) {
   return snap;
 }
 
+/**
+ * Expand each collapsed sidebar "More" group (T-808 hides the specialist links under it) so the
+ * link snapshot includes them. A page with no More toggle is a no-op; a hidden toggle (the mobile
+ * shell) is skipped, so it never waits on a control the user cannot see.
+ */
+async function expandMoreGroups(page) {
+  const toggles = page.locator('[data-testid^="more-"]');
+  const count = await toggles.count().catch(() => 0);
+  let expanded = 0;
+  for (let i = 0; i < count; i += 1) {
+    const toggle = toggles.nth(i);
+    if ((await toggle.getAttribute("aria-expanded").catch(() => null)) !== "false") continue;
+    if (!(await toggle.isVisible().catch(() => false))) continue;
+    try {
+      await toggle.click({ timeout: 3000 });
+      expanded += 1;
+    } catch {
+      /* a toggle that vanished mid-click is not a page failure */
+    }
+  }
+  if (expanded) await settle(page, 300);
+}
+
 /** Load one URL and run the page rules. Returns the snapshot (or null on navigation failure). */
 async function loadAndCheck(page, state, url, ctx) {
   state.problems.length = 0;
@@ -486,6 +509,7 @@ async function loadAndCheck(page, state, url, ctx) {
   }
   await settle(page, 900);
   await dismissOverlays(page);
+  await expandMoreGroups(page);
   const snap = await settledSnapshot(page);
   const problems = [...state.problems, ...checkSnapshot(snap, ctx, ctx.lang, ctx.userStrings)];
   let failed = 0;

@@ -13,6 +13,13 @@ import { T } from "@/components/layout/T";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DatePicker } from "@/components/ui/date-picker";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Table, TableBody, TableCell, TableRow } from "@/components/ui/table";
 import { apiUrl } from "@/lib/api";
 import { formatCurrency } from "@/lib/format";
@@ -407,9 +414,6 @@ export function StatementsQuickPanel({
           <h2 id="statements-quick-title" className="text-h3 font-semibold text-foreground">
             <T k="reportCenter.filesAndPacks" />
           </h2>
-          <p className="mt-0.5 text-small text-muted-foreground">
-            <T k="reportCenter.ftaAuditFileHint" />
-          </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Button asChild size="sm" variant="outline">
@@ -425,7 +429,7 @@ export function StatementsQuickPanel({
             </a>
           </Button>
           {from && to ? (
-            <FtaAuditFileControl
+            <FtaAuditFileDialog
               companyId={companyId}
               from={from}
               to={to}
@@ -497,6 +501,49 @@ export function FtaAuditFileControl(props: {
 }) {
   // Keyed so a change of the page range resets the local inputs without an effect.
   return <FtaAuditFileInputs key={`${props.from}|${props.to}`} {...props} />;
+}
+
+export function FtaAuditFileDialog({
+  companyId,
+  from,
+  to,
+  baseCurrency,
+}: {
+  companyId: string;
+  from: string;
+  to: string;
+  baseCurrency?: string | null;
+}) {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <Button
+        type="button"
+        size="sm"
+        variant="outline"
+        onClick={() => setOpen(true)}
+        data-testid="button-fta-audit-file-open"
+      >
+        <FileText className="h-4 w-4" aria-hidden />
+        {t["reportCenter.ftaAuditFile"]}
+      </Button>
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent size="md">
+          <DialogHeader>
+            <DialogTitle>{t["reportCenter.ftaAuditFile"]}</DialogTitle>
+            <DialogDescription>{t["reportCenter.ftaAuditFileHint"]}</DialogDescription>
+          </DialogHeader>
+          <FtaAuditFileControl
+            companyId={companyId}
+            from={from}
+            to={to}
+            baseCurrency={baseCurrency}
+          />
+        </DialogContent>
+      </Dialog>
+    </>
+  );
 }
 
 function FtaAuditFileInputs({

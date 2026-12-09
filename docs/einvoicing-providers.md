@@ -169,7 +169,7 @@ more than one provider may stay.
 - `server/middleware/pilotFeatureExclusions.ts`: the `companies/*/einvoicing/acube` entries of the `einvoiceTransmission` group
 - `server/services/einvoice/exchange/credential-rotation.ts`: the pinned `ACUBE_SIGNATURE_PUBLIC_KEY_PREVIOUS*` rotation (A2)
 - `shared/capabilities.ts`: the `ACUBE_*` env vars and detection branch
-- `client/src/pages/Pricing.tsx`: the provider name in the e-invoicing feature line (en + ar)
+- `client/src/components/marketing/phase/pages/PricingPage.tsx`: the provider name in the e-invoicing feature line (en + ar)
 - `tests/unit/einvoice-provider-registry.test.ts`: drop the A-Cube expectations
 - `.env.example`: the A-Cube block
 

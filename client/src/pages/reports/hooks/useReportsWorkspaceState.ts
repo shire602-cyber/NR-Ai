@@ -42,6 +42,7 @@ import {
   getPreferredReportPersona,
   getPreferredReportWorkflowSearch,
   getReportAutomationHealthHistory,
+  isCoreReport,
   parseReportDeliveryAutomationCommand,
   parseReportWorkflowGapFilter,
   readyReportCatalog,
@@ -246,6 +247,7 @@ export function useReportsWorkspaceState() {
         tab: report.tab,
         href,
         persona,
+        core: isCoreReport(report),
       };
     });
 

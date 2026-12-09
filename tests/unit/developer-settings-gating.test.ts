@@ -23,7 +23,11 @@ vi.mock("@/hooks/useDefaultCompany", () => ({
   }),
 }));
 vi.mock("@/hooks/useSubscription", () => ({
-  useSubscription: () => ({ canAccess: () => true, getRequiredTier: () => "pro" }),
+  useSubscription: () => ({
+    canAccess: () => true,
+    canWrite: () => true,
+    getRequiredTier: () => "pro",
+  }),
 }));
 vi.mock("@/components/layout/SettingsLayout", () => ({
   SettingsLayout: ({ children }: { children: unknown }) => children,

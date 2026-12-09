@@ -17,6 +17,7 @@ export function isLocaleSwitch(from: string, to: string): boolean {
  */
 const BARE_REDIRECTS = new Map([
   ["/pricing", "/en/pricing"],
+  ["/trust", "/en/trust"],
   ["/e-invoicing", "/en/uae-e-invoicing"],
   ["/free-tools", "/en/tools"],
   ["/accounting-firms", "/en/solutions/accounting-firms"],

@@ -47,7 +47,6 @@ const PAGES = {
   MigrationGuides: () => import("../../client/src/pages/MigrationGuides"),
   DemoWorkspace: () => import("../../client/src/pages/DemoWorkspace"),
   Services: () => import("../../client/src/pages/Services"),
-  Pricing: () => import("../../client/src/pages/Pricing"),
   ForgotPassword: () => import("../../client/src/pages/ForgotPassword"),
   PrivacyPolicy: () => import("../../client/src/pages/PrivacyPolicy"),
 };
@@ -55,6 +54,24 @@ const PAGES = {
 async function render(page: keyof typeof PAGES) {
   const mod = await PAGES[page]();
   await act(async () => root.render(createElement(mod.default)));
+}
+
+async function renderPricing(locale: "en" | "ar" = "en") {
+  const { PricingPage } =
+    await import("../../client/src/components/marketing/phase/pages/PricingPage");
+  await import("../../client/src/components/marketing/phase/MonthlyPlans");
+  await act(async () =>
+    root.render(
+      createElement(PricingPage, {
+        base: `/${locale}`,
+        locale,
+        tr: (content) => content[locale === "ar" ? 1 : 0],
+      })
+    )
+  );
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
 }
 
 /** Visible text, skipping user/sample data (translate="no") and explicitly non-Arabic islands. */
@@ -469,7 +486,7 @@ describe("D1 public site", () => {
   });
 
   it("[D1] pricing keeps the plan matrix and drops unbacked promises", async () => {
-    await render("Pricing");
+    await renderPricing("en");
     const text = container.textContent ?? "";
     for (const claim of UNSUPPORTED_CLAIMS) {
       expect(text, String(claim)).not.toMatch(claim);
@@ -493,21 +510,13 @@ describe("D1 public site", () => {
   });
 
   it.each([
-    [
-      "en",
-      "read-only",
-      "UAE e-invoicing is built in and included on every plan, delivered through an accredited service provider.",
-    ],
-    [
-      "ar",
-      "للقراءة فقط",
-      "الفوترة الإلكترونية في الإمارات مدمجة ومشمولة في كل باقة، وتتم عبر مزوّد خدمة معتمد.",
-    ],
+    ["en", "read-only", "with e-invoicing included on every accounting plan."],
+    ["ar", "للقراءة فقط", "والفوترة الإلكترونية مشمولة في كل خطة محاسبية."],
   ] as const)(
     "explains trial expiry and included e-invoicing in %s pricing",
     async (locale, lock, einvoicing) => {
       await setLocale(locale);
-      await render("Pricing");
+      await renderPricing(locale);
       expect(container.textContent).toContain(lock);
       expect(container.textContent).toContain(einvoicing);
       expect(container.textContent).not.toMatch(/A-?Cube|Complyance/i);

@@ -54,7 +54,6 @@ const CustomerPortal = lazyWithReload(() => import("@/pages/CustomerPortal"));
 const PrivacyPolicy = lazyWithReload(() => import("@/pages/PrivacyPolicy"));
 const TermsOfService = lazyWithReload(() => import("@/pages/TermsOfService"));
 const CookiePolicy = lazyWithReload(() => import("@/pages/CookiePolicy"));
-const TrustSecurity = lazyWithReload(() => import("@/pages/TrustSecurity"));
 const HelpCenter = lazyWithReload(() => import("@/pages/HelpCenter"));
 const MigrationGuides = lazyWithReload(() => import("@/pages/MigrationGuides"));
 const DemoWorkspace = lazyWithReload(() => import("@/pages/DemoWorkspace"));
@@ -74,7 +73,6 @@ const ClientPortfolio = lazyWithReload(() => import("@/pages/firm/ClientPortfoli
 const ClientProfile = lazyWithReload(() => import("@/pages/firm/ClientProfile"));
 const StaffManagement = lazyWithReload(() => import("@/pages/firm/StaffManagement"));
 const BulkOperations = lazyWithReload(() => import("@/pages/firm/BulkOperations"));
-const FirmHealth = lazyWithReload(() => import("@/pages/firm/FirmHealth"));
 const FirmComms = lazyWithReload(() => import("@/pages/firm/FirmComms"));
 const EmailIntake = lazyWithReload(() => import("@/pages/firm/EmailIntake"));
 const FirmAnalytics = lazyWithReload(() => import("@/pages/firm/FirmAnalytics"));
@@ -579,6 +577,10 @@ function FirmRoute({ children }: { children: React.ReactNode }) {
   return <>{children}</>;
 }
 
+function TrustRedirect() {
+  return <Redirect to="/en/trust" replace />;
+}
+
 function Router() {
   const [location, setLocation] = useLocation();
   const { data: user, isLoading: userLoading } = useCurrentUser();
@@ -700,7 +702,7 @@ function Router() {
             <Route path="/portal/einvoicing-approve/:token" component={EInvoicingApprove} />
             <Route path="/portal/join" component={PortalJoin} />
             <Route path="/portal/:token" component={CustomerPortal} />
-            <Route path="/trust" component={TrustSecurity} />
+            <Route path="/trust" component={TrustRedirect} />
             <Route path="/help" component={HelpCenter} />
             <Route path="/migration-guides" component={MigrationGuides} />
             <Route path="/demo" component={DemoWorkspace} />
@@ -926,7 +928,7 @@ function Router() {
             </Route>
             <Route path="/firm/health">
               <FirmRoute>
-                <FirmHealth />
+                <Redirect to="/firm/command-center?tab=clients" replace />
               </FirmRoute>
             </Route>
             <Route path="/firm/clients/:companyId">

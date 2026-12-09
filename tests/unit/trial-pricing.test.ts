@@ -60,6 +60,7 @@ function freshState(): Record<string, unknown> {
     tierName: "enterprise",
     isLoading: false,
     enforcement: true,
+    canWrite: () => true,
     checkoutAvailable: false,
     planState: "trial",
     entitlement: {
@@ -114,9 +115,22 @@ afterEach(() => {
 const text = () => (container.textContent ?? "").replace(/\s+/g, " ");
 
 async function renderPricing() {
-  const { default: Pricing } = await import("../../client/src/pages/Pricing");
+  const { useI18n } = await import("../../client/src/lib/i18n");
+  const locale = useI18n.getState().locale;
+  const { PricingPage } =
+    await import("../../client/src/components/marketing/phase/pages/PricingPage");
+  await import("../../client/src/components/marketing/phase/MonthlyPlans");
   await act(async () => {
-    root.render(createElement(Pricing));
+    root.render(
+      createElement(PricingPage, {
+        base: `/${locale}`,
+        locale,
+        tr: (content) => content[locale === "ar" ? 1 : 0],
+      })
+    );
+  });
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
   });
 }
 
@@ -178,8 +192,8 @@ describe("trial state", () => {
 describe("/pricing", () => {
   it("states the trial claim and offers Start free trial on the paid plans", async () => {
     await renderPricing();
-    expect(container.querySelector("[data-testid=trial-claim]")?.textContent).toBe(
-      `${TRIAL_DAYS}-day free trial, no card required`
+    expect(container.querySelector("[data-testid=price-trial-note]")?.textContent).toBe(
+      `Every new account starts on Enterprise free for ${TRIAL_DAYS} days. No card.`
     );
     for (const id of ["starter", "professional"]) {
       expect(container.querySelector(`[data-testid=button-plan-${id}]`)?.textContent).toContain(
@@ -187,7 +201,9 @@ describe("/pricing", () => {
       );
     }
     expect(text()).not.toMatch(/launch offer/i);
-    expect(text()).toContain("Most popular");
+    expect(
+      container.querySelector("[data-testid=card-plan-professional]")?.getAttribute("data-featured")
+    ).toBe("true");
   });
 
   it("switches monthly and yearly prices on the plan cards (explicit yearly price, cheaper than 12 months, no quarterly)", async () => {
@@ -212,18 +228,24 @@ describe("/pricing", () => {
 
   it("has a tick/cross feature comparison grid", async () => {
     await renderPricing();
-    expect(container.querySelectorAll("table.mk-ptable tbody tr").length).toBeGreaterThan(15);
-    expect(container.querySelector(".mk-ptable__yes")).not.toBeNull();
-    expect(container.querySelector(".mk-ptable__no")).not.toBeNull();
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>("[data-testid=toggle-plan-matrix]")!.click();
+    });
+    expect(
+      container.querySelectorAll("table[data-testid=plan-matrix] tbody tr").length
+    ).toBeGreaterThan(15);
+    expect(container.querySelector(".mz-price-yes")).not.toBeNull();
+    expect(container.querySelector(".mz-price-no")).not.toBeNull();
   });
 
   it("reads the trial claim in Arabic", async () => {
     const { useI18n } = await import("../../client/src/lib/i18n");
     act(() => useI18n.getState().setLocale("ar"));
     await renderPricing();
-    expect(container.querySelector("[data-testid=trial-claim]")?.textContent).toContain(
-      "تجربة مجانية"
+    expect(container.querySelector("[data-testid=price-trial-note]")?.textContent).toContain(
+      `مجانًا لمدة ${TRIAL_DAYS} يومًا`
     );
+    expect(text()).toContain("تجربة مجانية");
   });
 });
 

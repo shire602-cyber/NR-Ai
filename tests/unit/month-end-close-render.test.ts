@@ -253,6 +253,31 @@ it.each(["online", "offline"])(
 );
 
 it("keeps cached close history and its actions when a refresh fails", async () => {
+  (globalThis as { ResizeObserver?: unknown }).ResizeObserver ??= class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
+  const openRowMenu = async () => {
+    const trigger = document.querySelector<HTMLElement>(
+      '[data-testid="button-row-actions-2025-01-31"]'
+    );
+    expect(trigger).not.toBeNull();
+    await act(async () => {
+      trigger!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0 }));
+    });
+  };
+  const closeRowMenu = async () => {
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    await vi.waitFor(async () => {
+      await act(async () => {
+        await new Promise((done) => setTimeout(done, 0));
+      });
+      expect(document.querySelector('[role="menu"]')).toBeNull();
+    });
+  };
   const copy = t.en;
   const record = {
     id: "close-1",
@@ -271,7 +296,9 @@ it("keeps cached close history and its actions when a refresh fails", async () =
   const client = await mountPage("en", "complete", historyQuery, { canUnlock: true });
   const tableText = () => document.querySelector("table")?.textContent ?? "";
   await vi.waitFor(() => expect(tableText()).toContain("Reviewer"));
+  await openRowMenu();
   expect(document.querySelector('[data-testid="button-reopen-2025-01-31"]')).not.toBeNull();
+  await closeRowMenu();
   expect(document.querySelector('[data-testid="button-unlock-2025-01-31"]')).not.toBeNull();
   expect(document.querySelector('[data-testid="history-refresh-error"]')).toBeNull();
 
@@ -285,7 +312,9 @@ it("keeps cached close history and its actions when a refresh fails", async () =
     expect(refreshError()?.textContent).toContain(copy["monthEnd.historyRefreshFailed"])
   );
   expect(tableText()).toContain("Reviewer");
+  await openRowMenu();
   expect(document.querySelector('[data-testid="button-reopen-2025-01-31"]')).not.toBeNull();
+  await closeRowMenu();
   expect(document.querySelector('[data-testid="button-unlock-2025-01-31"]')).not.toBeNull();
   expect(document.body.textContent).not.toContain(copy["pageLabels.noPeriodClosingsRecordedYet"]);
   expect(document.querySelector('[data-testid="history-error"]')).toBeNull();
@@ -309,6 +338,7 @@ it("keeps cached close history and its actions when a refresh fails", async () =
   });
   await vi.waitFor(() => expect(tableText()).toContain("Refreshed reviewer"));
   expect(refreshError()).toBeNull();
+  await openRowMenu();
   expect(document.querySelector('[data-testid="button-reopen-2025-01-31"]')).not.toBeNull();
   expect(document.querySelector('[data-testid="button-unlock-2025-01-31"]')).not.toBeNull();
 });
