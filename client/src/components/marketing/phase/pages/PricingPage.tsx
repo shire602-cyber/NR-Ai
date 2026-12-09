@@ -273,7 +273,14 @@ export function PricingPage({ base, locale, tr }: LegacySectionProps) {
               </WhenPriced>
             </p>
           </div>
-          <PlanCards base={base} locale={locale} tr={tr} immediate cycle={cycle} />
+          <PlanCards
+            base={base}
+            locale={locale}
+            tr={tr}
+            immediate
+            cycle={cycle}
+            compareLink={false}
+          />
           <p className="mz-price-note mz-price-readonly" data-testid="price-readonly">
             {text("hxPriceReadOnly")}
           </p>
@@ -291,7 +298,7 @@ export function PricingPage({ base, locale, tr }: LegacySectionProps) {
       </section>
       <FeatureMatrix locale={locale} cycle={cycle} open={matrixOpen} onOpenChange={setMatrixOpen} />
       <SwitchStrip base={base} locale={locale} />
-      <Faq base={base} locale={locale} tr={tr} />
+      <Faq base={base} locale={locale} tr={tr} variant="pricing" />
     </div>
   );
 }
