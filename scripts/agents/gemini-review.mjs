@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Read-only independent PR review by Gemini (agy headless) over a detached snapshot worktree at the PR head.
 // Usage: node scripts/agents/gemini-review.mjs --pr <n> --out <file.json> [--base <ref>] [--focus "<text>"]
-//   [--min-quota 0.15]. Exit 0 ok, 1 agy failed, 2 unavailable (prints "gemini-unavailable"). AGY_BIN overrides agy.
+//   [--min-quota 0.15] [--skip-quota: skip the usage check]. Exit 0 ok, 1 agy failed, 2 unavailable (prints "gemini-unavailable"). AGY_BIN overrides agy.
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import os from "node:os";
@@ -16,10 +16,10 @@ const SCHEMA = path.join(here, "review-finding.schema.json");
 const SETTINGS = JSON.stringify({ permissions: { allow: ["read_file"] } });
 export const DEFAULT_BASE = "origin/claude/eloquent-maxwell-kjxxjc";
 export const USAGE =
-  'Usage: node scripts/agents/gemini-review.mjs --pr <number> --out <file.json> [--base <ref>] [--focus "<questions>"] [--min-quota 0.15]';
+  'Usage: node scripts/agents/gemini-review.mjs --pr <number> --out <file.json> [--base <ref>] [--focus "<questions>"] [--min-quota 0.15] [--skip-quota]';
 
 export function parseArgs(argv) {
-  const o = { base: DEFAULT_BASE, focus: "", minQuota: 0.15 };
+  const o = { base: DEFAULT_BASE, focus: "", minQuota: 0.15, skipQuota: false };
   const need = (i, name) => {
     const v = argv[i + 1];
     if (v === undefined || v.startsWith("--")) throw new Error(`Missing value for ${name}`);
@@ -32,7 +32,8 @@ export function parseArgs(argv) {
       const v = need(i++, a);
       if (!/^\d+$/.test(v) || Number(v) < 1) throw new Error(`Invalid --pr: ${v}`);
       o.pr = Number(v);
-    } else if (a === "--base") o.base = need(i++, a);
+    } else if (a === "--skip-quota") o.skipQuota = true;
+    else if (a === "--base") o.base = need(i++, a);
     else if (a === "--out") o.out = need(i++, a);
     else if (a === "--focus") o.focus = need(i++, a);
     else if (a === "--min-quota") {
@@ -97,7 +98,13 @@ function findAgy() {
 
 // Lowest remaining_fraction across the Gemini 5h/weekly buckets; null when usage is unreadable.
 function readQuota(agy) {
-  const r = sh(agy, ["usage", "--json"], { timeout: 60_000, input: "" });
+  // Slow networks make this call take minutes: 180s timeout, one retry; timeouts are reported as such.
+  let r;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    r = sh(agy, ["usage", "--json"], { timeout: 180_000, input: "" });
+    if (!r.error) break;
+  }
+  if (r.error) return { timedOut: true };
   try {
     const data = JSON.parse(r.stdout);
     const buckets = (data.command?.data?.groups ?? [])
@@ -159,10 +166,14 @@ async function main() {
   }
   const agy = findAgy();
   if (!agy) unavailable("agy not found (PATH or %LOCALAPPDATA%/agy/bin/agy.exe)");
-  const quota = readQuota(agy);
-  if (!quota) unavailable("agy usage unreadable (not signed in or auth failed)");
-  if (quota.fraction < opts.minQuota)
-    unavailable(`${quota.bucket} remaining ${quota.fraction} < ${opts.minQuota}`);
+  let quota = null;
+  if (!opts.skipQuota) {
+    quota = readQuota(agy);
+    if (quota?.timedOut) unavailable("agy usage timed out (network?)");
+    if (!quota) unavailable("agy usage unreadable (not signed in or auth failed)");
+    if (quota.fraction < opts.minQuota)
+      unavailable(`${quota.bucket} remaining ${quota.fraction} < ${opts.minQuota}`);
+  }
 
   const view = sh("gh", [
     "pr",

@@ -14,7 +14,7 @@ comment on the PR.
 1. Run (from `C:/Users/arahm/Projects/NR-Ai`, any cwd works):
    `node C:/Users/arahm/Projects/NR-Ai/scripts/agents/gemini-review.mjs --pr <n> --out C:/Users/arahm/muhasib-wt/gemini-review-<n>.json [--focus "<chief's questions>"]`
    (the script lives in the integration branch checkout; if absent there, use the worktree that has it). It takes minutes; allow a long timeout or run it in the background.
-   - Exit 2 ("gemini-unavailable"): report that with the message and stop.
+   - Exit 2 ("gemini-unavailable"): if the message says the usage check timed out (network?), rerun once with `--skip-quota`; otherwise report the message and stop.
    - Exit 1: report the failure and the output tail; do not retry more than once.
 2. Read the JSON. The PR head is in `head`; a snapshot of it is at the PR branch (use
    `git -C C:/Users/arahm/Projects/NR-Ai show <head>:<file>` to read the cited file at that commit,

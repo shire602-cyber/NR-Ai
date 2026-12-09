@@ -25,6 +25,11 @@ describe("gemini-review parseArgs", () => {
     expect(o).toMatchObject({ pr: 7, base: "origin/main", minQuota: 0.3, focus: "is it safe?" });
   });
 
+  it("parses --skip-quota", () => {
+    expect(parseArgs(["--pr", "1", "--out", "a"]).skipQuota).toBe(false);
+    expect(parseArgs(["--pr", "1", "--out", "a", "--skip-quota"]).skipQuota).toBe(true);
+  });
+
   it("rejects bad or missing input", () => {
     expect(() => parseArgs(["--out", "a.json"])).toThrow(/--pr is required/);
     expect(() => parseArgs(["--pr", "3"])).toThrow(/--out is required/);

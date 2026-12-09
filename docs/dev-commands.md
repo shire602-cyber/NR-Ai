@@ -74,11 +74,11 @@ e2e:benchmark-audit`; it uses the report fixture by default, refuses production 
 
 ## Gemini PR review (read-only second opinion)
 
-`node scripts/agents/gemini-review.mjs --pr <n> --out <file.json> [--base <ref>] [--focus "<questions>"] [--min-quota 0.15]`
+`node scripts/agents/gemini-review.mjs --pr <n> --out <file.json> [--base <ref>] [--focus "<questions>"] [--min-quota 0.15] [--skip-quota]`
 runs Gemini (Antigravity CLI, `agy`, signed in; `AGY_BIN` overrides) headless over a detached snapshot
 worktree at the PR head (`C:/Users/arahm/muhasib-wt/gemini-review-snap-<n>`, removed afterwards), with
 only `read_file` allowed. The diff is written outside the worktree. Output follows
 `scripts/agents/review-finding.schema.json` (verdict, findings with severity blocking|minor,
-checked). Exit 0 ok, 1 agy failed, 2 unavailable (agy missing, auth failure or quota below
-`--min-quota`; prints `gemini-unavailable`). The `gemini-reviewer` agent
+checked). Exit 0 ok, 1 agy failed, 2 unavailable (agy missing, auth failure, usage check timed out or quota below
+`--min-quota`; prints `gemini-unavailable`). The usage check has a 180s timeout with one retry; `--skip-quota` skips it (use on a slow network). The `gemini-reviewer` agent
 (`.claude/agents/gemini-reviewer.md`) drives it and sanity-checks blocking findings.
