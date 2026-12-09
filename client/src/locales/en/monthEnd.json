@@ -1,4 +1,7 @@
 {
+  "monthEnd.rerunChecks": "Re-run checks",
+  "monthEnd.tabMonthEnd": "Month-end",
+  "monthEnd.tabYearEnd": "Year-end",
   "monthEnd.computeClose": "Preview close",
   "monthEnd.computeCloseTitle": "Preview the close",
   "monthEnd.computeCloseBody": "Shows revenue and expense balances for {period} and the net result rolling into retained earnings. Nothing is posted.",
@@ -22,14 +25,9 @@
   "monthEnd.unlockTitle": "Unlock period",
   "monthEnd.unlockBody": "Re-opens transactions on or before {date}. The reason is audit-logged. A hard-closed year can only be reopened by your firm or an administrator.",
   "monthEnd.unlocked": "Period unlocked",
-  "monthEnd.readyToClose": "Ready to close",
-  "monthEnd.notReady": "Not ready",
   "monthEnd.periodLabel": "Period:",
   "monthEnd.itemsCompleteFor": "{done}/{total} items complete for {period}",
   "monthEnd.remainingCount": "{count} remaining",
-  "monthEnd.runValidation": "Run validation",
-  "monthEnd.runValidationHint": "Run the checks to see what is left.",
-  "monthEnd.validationError": "Validation error",
   "monthEnd.eyebrowAccounting": "Accounting",
   "monthEnd.fix": "Fix",
   "monthEnd.checklistLoadFailed": "The checklist could not be loaded. Nothing has been confirmed for this period.",
@@ -48,7 +46,5 @@
   "monthEnd.statusOpen": "Open",
   "monthEnd.debitAed": "Debit (AED)",
   "monthEnd.creditAed": "Credit (AED)",
-  "monthEnd.summaryReady": "Ready to close. All {total} checks passed. You can preview the close and lock the period.",
-  "monthEnd.summaryNotReady": "Not ready to close: {done}/{total} checks passed. Outstanding issues:",
   "monthEnd.reasonMin3": "Enter at least 3 characters"
 }
