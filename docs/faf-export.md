@@ -58,8 +58,10 @@ Each section is delimited by marker lines:
   win over the vendor's). The engine reads only these columns, so renaming, editing, duplicating
   or deleting the contact or vendor later cannot change a filed FAF. A reversed capitalisation
   reports the reversal with the same supplier and negative amounts. A contact or vendor from
-  another tenant is a 404; an invalid TRN is a 400. `/capitalize` fills each supplier column
-  separately (typed, else the vendor sent now, else what create captured). Credit disposals are
+  another tenant is a 404; an invalid TRN is a 400. `/capitalize` keeps one supplier per
+  snapshot: a different `vendorId` replaces all three columns from that vendor (typed values still
+  win); a typed `supplierName` that differs from the stored one, with no vendor and no TRN, clears
+  the vendor id and TRN; otherwise each column falls back to what create captured. Credit disposals are
   reported from their invoice (its customer TRN), so a `buyerTrn` with `onCredit` is a 400
   (`BUYER_TRN_NOT_ALLOWED_ON_CREDIT`); `buyer_name` falls back to the contact's name; bill-opened assets have no acquisition row. There is no backfill:
   rows recorded before migration 0180 stay blank.

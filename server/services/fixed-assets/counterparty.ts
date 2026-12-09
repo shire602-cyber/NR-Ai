@@ -69,3 +69,35 @@ export async function resolveSupplierSnapshot(
     supplierTrn: blankToNull(input.supplierTrn) ?? vendorTrn,
   };
 }
+
+const sameText = (a: string | null | undefined, b: string | null | undefined): boolean =>
+  (blankToNull(a) ?? "").toLowerCase() === (blankToNull(b) ?? "").toLowerCase();
+
+/**
+ * T-471b: what `/capitalize` stores when the asset already holds a supplier snapshot from create.
+ * A snapshot always describes one supplier, so name, id and TRN are never mixed across suppliers:
+ * - a vendorId that differs from the stored one (or none stored) replaces all three columns;
+ * - a typed name that differs from the stored one, with no vendorId and no typed TRN, is a
+ *   different supplier: vendor id and TRN are cleared;
+ * - otherwise (same vendor, same name, or only a TRN) each column falls back to the stored value.
+ */
+export function mergeSupplierSnapshot(
+  stored: SupplierSnapshot,
+  input: { vendorId?: string | null; supplierName?: string | null; supplierTrn?: string | null },
+  resolved: SupplierSnapshot
+): SupplierSnapshot {
+  if (input.vendorId && input.vendorId !== stored.supplierVendorId) return resolved;
+  if (
+    !input.vendorId &&
+    blankToNull(input.supplierName) &&
+    !blankToNull(input.supplierTrn) &&
+    !sameText(input.supplierName, stored.supplierName)
+  ) {
+    return { supplierVendorId: null, supplierName: resolved.supplierName, supplierTrn: null };
+  }
+  return {
+    supplierVendorId: resolved.supplierVendorId ?? stored.supplierVendorId,
+    supplierName: resolved.supplierName ?? stored.supplierName,
+    supplierTrn: resolved.supplierTrn ?? stored.supplierTrn,
+  };
+}

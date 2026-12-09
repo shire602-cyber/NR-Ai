@@ -71,7 +71,10 @@ import {
 import { assertAccount, q } from "../services/inventory/store";
 import { registerFixedAssetJobs } from "../services/fixed-assets/monthly-job";
 import { companyIsVatRegistered } from "../tax/vat-registration";
-import { resolveSupplierSnapshot } from "../services/fixed-assets/counterparty";
+import {
+  mergeSupplierSnapshot,
+  resolveSupplierSnapshot,
+} from "../services/fixed-assets/counterparty";
 
 const log = createLogger("fixed-assets");
 const todayIso = () => todayDubai();
@@ -892,12 +895,36 @@ export function registerFixedAssetRoutes(app: Express) {
         // T-471b: snapshot the supplier (404 for another tenant's vendor) before capitalising.
         if (body.vendorId || body.supplierName || body.supplierTrn) {
           const supplier = await resolveSupplierSnapshot(tx, companyId, body);
-          // Per column: typed value, else the vendor sent now, else what create captured.
+          const storedRes = await tx.execute(
+            sql`SELECT supplier_vendor_id AS v, supplier_name AS n, supplier_trn AS t
+                  FROM fixed_assets
+                 WHERE id = ${req.params.id} AND company_id = ${companyId}
+                   AND capitalization_entry_id IS NULL
+                 FOR UPDATE`
+          );
+          const storedRows = (
+            Array.isArray(storedRes) ? storedRes : (storedRes as { rows: unknown[] }).rows
+          ) as {
+            v: string | null;
+            n: string | null;
+            t: string | null;
+          }[];
+          const stored = storedRows[0];
+          // One supplier per snapshot: columns are never mixed across suppliers.
+          const merged = mergeSupplierSnapshot(
+            {
+              supplierVendorId: stored?.v ?? null,
+              supplierName: stored?.n ?? null,
+              supplierTrn: stored?.t ?? null,
+            },
+            body,
+            supplier
+          );
           await tx.execute(
             sql`UPDATE fixed_assets SET
-                       supplier_vendor_id = COALESCE(${supplier.supplierVendorId}, supplier_vendor_id),
-                       supplier_name = COALESCE(${supplier.supplierName}, supplier_name),
-                       supplier_trn = COALESCE(${supplier.supplierTrn}, supplier_trn)
+                       supplier_vendor_id = ${merged.supplierVendorId},
+                       supplier_name = ${merged.supplierName},
+                       supplier_trn = ${merged.supplierTrn}
                  WHERE id = ${req.params.id} AND company_id = ${companyId}
                    AND capitalization_entry_id IS NULL`
           );

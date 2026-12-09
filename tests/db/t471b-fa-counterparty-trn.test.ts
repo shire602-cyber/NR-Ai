@@ -208,12 +208,60 @@ describe("T-471b FAF fixed-asset counterparty TRN snapshot", () => {
     expect(await cols(one)).toEqual({ v: vendorId, n: "Supplier LLC", t: SUPPLIER_TRN });
     const r1 = await cap(one, { supplierName: "Typed Name" });
     expect(r1.status, r1.text).toBe(200);
-    expect(await cols(one)).toEqual({ v: vendorId, n: "Typed Name", t: SUPPLIER_TRN });
+    // A different typed name with no vendor or TRN is a different supplier: nothing is mixed.
+    expect(await cols(one)).toEqual({ v: null, n: "Typed Name", t: null });
 
     const two = await newAsset("Press B");
     const r2 = await cap(two, { supplierTrn: TYPED_TRN });
     expect(r2.status, r2.text).toBe(200);
     expect(await cols(two)).toEqual({ v: vendorId, n: "Supplier LLC", t: TYPED_TRN });
+  });
+
+  it("capitalize never mixes two suppliers in one snapshot", async () => {
+    const t = await tenant();
+    const bank = await accountByCode(t, "1020");
+    const vendorA = await vendor(t, "Supplier A", SUPPLIER_TRN);
+    const vendorB = await vendor(t, "Supplier B");
+    const run = async (name: string, extra: Record<string, unknown>) => {
+      const a = await t.as.post(`${base(t)}/fixed-assets`, {
+        assetName: name,
+        category: "Machinery",
+        purchaseDate: "2026-02-10",
+        purchaseCost: 20000,
+        usefulLifeYears: 4,
+        vendorId: vendorA,
+      });
+      expect(a.status, a.text).toBe(201);
+      const r = await t.as.post(`/api/fixed-assets/${a.body.id}/capitalize`, {
+        paymentAccountId: bank.id,
+        inputVat: 1000,
+        date: "2026-02-10",
+        ...extra,
+      });
+      expect(r.status, r.text).toBe(200);
+      return (
+        await h.sql<{ v: string | null; n: string | null; t: string | null }>(
+          `SELECT supplier_vendor_id AS v, supplier_name AS n, supplier_trn AS t
+             FROM fixed_assets WHERE id = $1`,
+          [a.body.id]
+        )
+      )[0];
+    };
+    expect(await run("Mix 1", { vendorId: vendorB })).toEqual({
+      v: vendorB,
+      n: "Supplier B",
+      t: null,
+    });
+    expect(await run("Mix 2", { supplierName: "Other Co" })).toEqual({
+      v: null,
+      n: "Other Co",
+      t: null,
+    });
+    expect(await run("Mix 3", { supplierName: "Supplier A", supplierTrn: TYPED_TRN })).toEqual({
+      v: vendorA,
+      n: "Supplier A",
+      t: TYPED_TRN,
+    });
   });
 
   it("a second capitalize with supplier fields is a 409 and leaves the snapshot unchanged", async () => {
