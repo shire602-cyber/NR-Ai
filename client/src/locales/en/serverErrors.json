@@ -399,6 +399,7 @@
   "serverErrors.VAT_PERIOD_DATE_INVALID": "The VAT period dates must be calendar dates in YYYY-MM-DD format.",
   "serverErrors.VAT_POSTING_AMOUNT_MISMATCH": "This row's VAT does not match the VAT rate on its taxable amount, so it cannot be posted. Correct the row, or enter the invoice or bill directly.",
   "serverErrors.VAT_RATE_MISMATCH": "The VAT amount does not match the VAT rate for this category. Correct the amount, or give a reason for the override.",
+  "serverErrors.EXPENSE_CLAIM_VAT_UNRECONCILED": "An expense claim's input VAT posted to the ledger does not match its items, so its Box 9 amount uses the net of all items with VAT. Review the claim.",
   "serverErrors.VAT_PRE_REGISTRATION_EXCLUDED": "Some documents are dated before the VAT registration date and are not on this return. Eligible pre-registration input tax can be claimed with an input correction return adjustment.",
   "serverErrors.VAT_FX_RATE_STALE": "This return was converted to AED at the latest official CBUAE rate before the supply date, because none is published for that date. Check the rate before filing.",
   "serverErrors.VAT_FX_RATE_UNOFFICIAL": "No official CBUAE rate is available within 7 days of the supply date, so the company's own rate or another non-official stored rate was used. Add the official rate or confirm this one before filing.",
