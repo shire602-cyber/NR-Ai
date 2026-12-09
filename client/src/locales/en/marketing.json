@@ -439,7 +439,7 @@
   "marketing.trustTitle": "How [[brand]] protects your books.",
   "marketing.trustControlsEyebrow": "Controls you use today",
   "marketing.trustControlsTitle": "Security you can switch on and check yourself.",
-  "marketing.trustAuditTitle": "Tamper-evident audit history",
+  "marketing.trustAuditTitle": "Audit history",
   "marketing.trustAuditDetail": "Append-only audit log linked by SHA-256 hashes.",
   "marketing.trustBackupTitle": "Encrypted backups",
   "marketing.trustBackupBody": "Create encrypted in-app backups and preview changes before restoring. Merge is the default and adds missing records while keeping existing values; Replace is the only mode with an automatic safety backup before restoring.",

@@ -410,7 +410,7 @@ describe("Public SaaS launch surface", () => {
     ]) {
       expect(svcCopy).not.toMatch(banned);
     }
-    expect(en["marketing.trustAuditTitle"]).toBe("Tamper-evident audit history");
+    expect(en["marketing.trustAuditTitle"]).toBe("Audit history");
     expect(en["marketing.trustControl3Title"]).toBe("Two-step sign-in");
 
     // Help: customer hero, brand casing.

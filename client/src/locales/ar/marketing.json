@@ -439,7 +439,7 @@
   "marketing.trustTitle": "كيف يحمي [[brand]] دفاترك.",
   "marketing.trustControlsEyebrow": "ضوابط تستخدمها اليوم",
   "marketing.trustControlsTitle": "أمان يمكنك تفعيله والتحقق منه بنفسك.",
-  "marketing.trustAuditTitle": "سجل تدقيق يكشف التلاعب",
+  "marketing.trustAuditTitle": "سجل التدقيق",
   "marketing.trustAuditDetail": "سجل تدقيق للإضافة فقط ترتبط قيوده بتجزئات SHA-256.",
   "marketing.trustBackupTitle": "نسخ احتياطية مشفّرة",
   "marketing.trustBackupBody": "أنشئ نسخًا احتياطية مشفّرة داخل التطبيق وعاين التغييرات قبل الاستعادة. وضع الدمج هو الافتراضي ويضيف السجلات المفقودة مع الإبقاء على القيم الحالية، بينما وضع الاستبدال هو الوحيد الذي ينشئ نسخة احتياطية تلقائية قبل الاستعادة.",
