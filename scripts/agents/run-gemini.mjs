@@ -7,15 +7,20 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { agyInstallHint, findAgy, lessonsDir, resolveOwnerCheckout } from "./agy-env.mjs";
 
-const OWNER_CHECKOUT = "c:/users/arahm/projects/nr-ai";
+const OWNER_CHECKOUT_PATH = resolveOwnerCheckout();
+const OWNER_CHECKOUT = OWNER_CHECKOUT_PATH.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
 const USAGE = `Usage: node scripts/agents/run-gemini.mjs --worktree <abs path> --brief <abs path to brief.md>
-  [--files a,b] [--check-only] [--model gemini-4-neon-high] [--effort high] [--timeout 20m] [--out <abs json path>]
+  [--files a,b] [--expect-new a,b] [--check-only] [--model gemini-4-neon-high] [--effort high] [--timeout 20m] [--out <abs json path>]
 
 Runs \`agy -p\` headless (accept-edits mode) with cwd = the worktree, then records the changed files.
 --files: comma list of files the brief allows; other changed files are reported as outsideBrief.
+--expect-new: comma list of NEW files the brief asks for (relative to the worktree); any missing after the run
+  gives status missing-new-files and exit 1.
 --check-only: skip agy and only run the changed/forbidden/outside checks on the worktree.
-Exit 0 ok, 3 forbidden/outside files, 1 other failure, 2 usage/agy missing. Never uses --dangerously-skip-permissions.`;
+Env AGY_BIN overrides agy. Exit 0 ok, 3 forbidden/outside files, 1 other failure (incl. missing-new-files), 2 usage/agy missing.
+Never uses --dangerously-skip-permissions.`;
 
 // Gemini must never change these (ledger, tax, money, schema, tenancy, RBAC, auth, secrets, deps, CI).
 const FORBIDDEN_PREFIXES = [
@@ -38,31 +43,35 @@ const FORBIDDEN_PREFIXES = [
 ];
 const FORBIDDEN_PATTERNS = [/(^|\/)(auth|session)[^/]*\.(ts|tsx)$/i, /(^|\/)\.env[^/]*$/i];
 
-// Session-only settings (never saved): headless mode cannot prompt, so reads must be pre-allowed.
-// Edits are covered by --mode accept-edits; other shell commands stay denied. Outside the worktree only
-// the team lessons folder is reachable (--add-dir); no blanket allowNonWorkspaceAccess.
-// Read-only search commands are pre-allowed: headless agy cannot prompt, and Gemini gives up (0 edits)
-// when grep/ls/git-read are soft-denied. Nothing that writes, installs, commits or pushes is allowed.
-const SESSION_SETTINGS = JSON.stringify({
-  permissions: {
-    allow: [
-      "read_file",
-      "list_dir",
-      "find_by_name",
-      "grep_search",
-      "command(regex:^(rg|grep|findstr|ls|dir|cat|type|head|tail|wc)( .*)?$)",
-      "command(regex:^git (status|diff|log|show|grep|ls-files)( .*)?$)",
-    ],
-  },
-});
-const LESSONS_DIR = "C:/Users/arahm/Projects/NR-Ai/.claude/team";
+// Session-only settings (never saved): headless mode cannot prompt, so every grant is pre-allowed here.
+// Grants use agy's action(target) syntax; a bare tool name such as "read_file" is an invalid grant and is
+// silently ignored. The real cause of "SUCCESS with no output" (T-863, T-889, PC2) is that Gemini reads a
+// library file under the shared node_modules, which resolves outside the worktree; that read is soft-denied
+// and the denial cancels the whole run (see denied_actions in the envelope). Reads and writes are scoped to the worktree; outside it only the team
+// lessons folder is readable. No blanket allowNonWorkspaceAccess and no read_file(*).
+// Read-only search commands are pre-allowed: Gemini gives up (0 edits) when grep/ls/git-read are
+// soft-denied. Nothing that installs, commits or pushes is allowed.
+function buildSessionSettings(worktreeDir, lessons, modulesDirs) {
+  const fwd = (p) => p.replace(/\\/g, "/");
+  return JSON.stringify({
+    permissions: {
+      allow: [
+        `read_file(${fwd(worktreeDir)})`,
+        `write_file(${fwd(worktreeDir)})`,
+        `read_file(${fwd(lessons)})`,
+        // Shared node_modules (read-only): Gemini reads library sources and a denied read ends the whole run.
+        ...modulesDirs.map((d) => `read_file(${fwd(d)})`),
+        "command(regex:^(rg|grep|findstr|ls|dir|cat|type|head|tail|wc)( .*)?$)",
+        "command(regex:^git (status|diff|log|show|grep|ls-files)( .*)?$)",
+      ],
+    },
+  });
+}
+const LESSONS_DIR = lessonsDir(OWNER_CHECKOUT_PATH);
 
-const INSTALL_HINT =
-  "agy (Antigravity CLI) was not found on PATH. Install (Windows): irm https://antigravity.google/cli/install.ps1 | iex\n" +
-  "then run `agy` once interactively to sign in. See docs/agents/GEMINI-BUILDER-SETUP.md.";
-
-const PREAMBLE = `You are a code-editing worker on the Muhasib repository. Your cwd is the worktree you must edit.
-1. First read AGENTS.md in the repo root and C:/Users/arahm/Projects/NR-Ai/.claude/team/LEARNINGS.md. Follow the hard rules in them.
+const PREAMBLE =
+  () => `You are a code-editing worker on the Muhasib repository. Your cwd is the worktree you must edit.
+1. First read AGENTS.md in the repo root and ${LESSONS_DIR}/LEARNINGS.md. Follow the hard rules in them.
 2. Edit only the files the brief below names. Do not refactor or touch anything else.
 3. Never run npm install or npm ci. Never run git commit, push, stash, reset or checkout. Never touch migrations/, server/ledger/, server/tax/ or shared/schema*.
 4. Do not weaken, skip or delete tests to make them pass.
@@ -107,16 +116,6 @@ const isForbidden = (f) =>
   FORBIDDEN_PREFIXES.some((p) => norm(f).startsWith(p)) ||
   FORBIDDEN_PATTERNS.some((re) => re.test(norm(f)));
 
-// Windows: PATH first, then agy's default install dir (a session PATH may predate the install).
-function findAgy() {
-  const finder = process.platform === "win32" ? "where" : "which";
-  const found = run(finder, ["agy"]);
-  if (found.status === 0) return "agy";
-  const local = process.env.LOCALAPPDATA;
-  const fallback = local && path.join(local, "agy", "bin", "agy.exe");
-  return fallback && existsSync(fallback) ? fallback : null;
-}
-
 function fail(message) {
   console.error(message);
   process.exit(2);
@@ -137,18 +136,18 @@ if (!opts.worktree || (!opts.brief && !opts.checkOnly)) fail(USAGE);
 const worktree = path.resolve(opts.worktree);
 const normalised = worktree.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
 if (normalised === OWNER_CHECKOUT) {
-  fail("Refusing to run in the owner's checkout C:/Users/arahm/Projects/NR-Ai. Use a worktree.");
+  fail(`Refusing to run in the owner's checkout ${OWNER_CHECKOUT_PATH}. Use a worktree.`);
 }
 
 const briefText = opts.checkOnly ? "" : readFileSync(path.resolve(opts.brief), "utf8");
 const agyPath = opts.checkOnly ? null : findAgy();
-if (!opts.checkOnly && !agyPath) fail(INSTALL_HINT);
+if (!opts.checkOnly && !agyPath) fail(agyInstallHint);
 
 let agy = { status: null, stdout: "", stderr: "" };
 if (!opts.checkOnly) {
   const args = [
     "-p",
-    PREAMBLE + briefText,
+    PREAMBLE() + briefText,
     "--output-format",
     "json",
     "--mode",
@@ -159,11 +158,15 @@ if (!opts.checkOnly) {
     opts.timeout,
     ...(opts.effort ? ["--effort", opts.effort] : []),
     "--settings",
-    SESSION_SETTINGS,
+    buildSessionSettings(worktree, LESSONS_DIR, [
+      path.join(OWNER_CHECKOUT_PATH, "node_modules"),
+      path.join(path.dirname(worktree), "node_modules"),
+    ]),
     "--add-dir",
     LESSONS_DIR,
+    ...(process.env.AGY_LOG_FILE ? ["--log-file", process.env.AGY_LOG_FILE] : []),
   ];
-  // No shell: the multi-line prompt goes straight into argv (agy installs as an .exe).
+  // No shell: the multi-line prompt goes straight into argv (agy is a native binary on every platform).
   agy = run(agyPath, args, worktree);
 }
 
@@ -185,13 +188,34 @@ const allowed = opts.files ? new Set(opts.files.split(",").map((f) => norm(f.tri
 const outsideBrief = allowed ? changedFiles.filter((f) => !allowed.has(norm(f))) : [];
 const softDenied = lines(stderr).filter((line) => /den(y|ied)|approval|permission/i.test(line));
 
+const expectNew = opts["expect-new"]
+  ? opts["expect-new"]
+      .split(",")
+      .map((f) => f.trim())
+      .filter(Boolean)
+  : [];
+const missingNewFiles =
+  opts.checkOnly || status !== "SUCCESS"
+    ? []
+    : expectNew.filter((f) => !existsSync(path.join(worktree, f)));
+// agy reports SUCCESS even when a soft-denied tool did all the work away; judge by files, not status.
+const finalStatus =
+  missingNewFiles.length > 0
+    ? "missing-new-files"
+    : !opts.checkOnly && status === "SUCCESS" && changedFiles.length === 0
+      ? "no-changes"
+      : status;
+
 const result = {
-  status,
+  status: finalStatus,
+  agyStatus: status,
+  missingNewFiles,
   exitCode: agy.status,
   changedFiles,
   forbiddenFiles,
   outsideBrief,
   softDenied,
+  deniedActions: envelope?.denied_actions ?? [],
   response: envelope?.response ?? null,
   error: envelope?.error ?? (agy.error ? String(agy.error) : null),
   usage: envelope?.usage ?? null,
@@ -208,12 +232,17 @@ console.log(json);
 
 // Exit 0 does not prove work happened (denied actions are soft), so require changed files too.
 const rejected = forbiddenFiles.length > 0 || outsideBrief.length > 0;
-const ok = (opts.checkOnly || status === "SUCCESS") && changedFiles.length > 0;
+const ok =
+  (opts.checkOnly || status === "SUCCESS") &&
+  changedFiles.length > 0 &&
+  missingNewFiles.length === 0;
 const code = rejected ? 3 : ok ? 0 : 1;
 const verdict = rejected
   ? `REJECTED: forbidden=[${forbiddenFiles}] outsideBrief=[${outsideBrief}]`
-  : ok
-    ? `OK: ${changedFiles.length} changed file(s)`
-    : `FAILED: status=${status}, ${changedFiles.length} changed file(s)`;
+  : missingNewFiles.length > 0
+    ? `FAILED: missing-new-files=[${missingNewFiles}]`
+    : ok
+      ? `OK: ${changedFiles.length} changed file(s)`
+      : `FAILED: status=${status}, ${changedFiles.length} changed file(s)`;
 console.error(`run-gemini: ${verdict} (exit ${code})`);
 process.exit(code);

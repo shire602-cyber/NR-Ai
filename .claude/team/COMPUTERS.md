@@ -18,6 +18,25 @@ parallel. Setup steps are in `docs/agents/SECOND-MACHINE.md`.
 Each computer counts its own agents against its own `max_agents` and `max_builders`. CPU is per
 machine, so check the load locally before starting a builder.
 
+## Paths on each computer
+
+Agent files and the skill use two placeholders instead of literal paths.
+
+| Placeholder | Meaning | PC1 (Windows, user arahm) | PC2 (macOS) |
+|---|---|---|---|
+| `<repo>` | the owner checkout; never edited by builders | `C:/Users/arahm/Projects/NR-Ai` | `~/Projects/NR-Ai` |
+| `<wt>` | worktree root, with the shared `node_modules` | `C:/Users/arahm/muhasib-wt` | `~/muhasib-wt` |
+| lessons | `<repo>/.claude/team/LEARNINGS.md` | same, under `<repo>` | same, under `<repo>` |
+
+Use absolute paths when running tools (on macOS, expand `~` to the full home path). The scripts in
+`scripts/agents/` derive these themselves: the owner checkout from `git rev-parse --git-common-dir`,
+and `<wt>` from `MUHASIB_WT` (default `~/muhasib-wt`). `AGY_BIN` overrides the `agy` location.
+
+Windows-only advice: CRLF working-tree line endings (git stores LF) and `prettier --end-of-line auto`,
+and `cmd /c rmdir <worktree>
+ode_modules` before removing a worktree that has a junction. On macOS
+files are LF, so plain `prettier --check` is right and there are no junctions.
+
 ## Lanes and handover
 
 - **A lane is empty.** When one computer's lane has no `ready` ticket it can start (all blocked by
@@ -54,9 +73,9 @@ machine, so check the load locally before starting a builder.
    per-PR runs. PC1 cancels per-PR runs once their PRs are in a train.
 8. **When a PR is ready**, the computer that built it marks it ready for review and comments on it
    with the gate results and any `Lessons:`. PC1 copies new lessons into `LEARNINGS.md`.
-9. **Worktree paths are per computer.** Use `C:/Users/<that computer's user>/muhasib-wt/`. The
-   shared `node_modules` there is installed once, by hand (see `SECOND-MACHINE.md`). Builders
-   never install anything.
+9. **Worktree paths are per computer.** See "Paths on each computer" below. The shared
+   `node_modules` in `<wt>` is installed once, by hand (see `SECOND-MACHINE.md`). Builders never
+   install anything.
 10. **Never:**
     - push to `main` or the integration branch;
     - force-push;
