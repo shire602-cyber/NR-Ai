@@ -59,14 +59,18 @@ describe("report export guards (T-585)", () => {
 
 describe("pack sources on the catalogue landing", () => {
   it("loads P&L, balance sheet, VAT and TB on the default reports landing so the pack button can enable", () => {
-    expect(packSourcesWantedOnLanding("reports", false)).toBe(true);
+    expect(packSourcesWantedOnLanding("reports", false, true)).toBe(true);
     // With the sources never requested the button would be pending (disabled) forever.
     expect(packSourcesPending({ ...loaded, profitLoss: undefined })).toBe(true);
   });
 
   it("does not add pack queries once a report is focused or on other workspace tabs", () => {
-    expect(packSourcesWantedOnLanding("reports", true)).toBe(false);
-    expect(packSourcesWantedOnLanding("home", false)).toBe(false);
+    expect(packSourcesWantedOnLanding("reports", true, true)).toBe(false);
+    expect(packSourcesWantedOnLanding("home", false, true)).toBe(false);
+  });
+
+  it("a non-manager on the landing does not load the pack sources", () => {
+    expect(packSourcesWantedOnLanding("reports", false, false)).toBe(false);
   });
 
   it("wires the four pack queries to the landing rule", () => {

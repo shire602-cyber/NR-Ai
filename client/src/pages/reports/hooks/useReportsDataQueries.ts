@@ -1,5 +1,7 @@
 // Report periods and every report data query (statements, tax, comparisons, consolidation, documents, payroll, assets, inventory).
 // Stage of the Reports page state; useReportsPage composes the stages in order (R20-09).
+import { useCompanyPermission } from "@/hooks/useCompanyPermission";
+import { canOpenReportDelivery } from "../model/advancedAccess";
 import { packSourcesWantedOnLanding } from "../model/exportGuards";
 import { isCtNotAedError } from "@/lib/ct-non-aed";
 import {
@@ -63,6 +65,7 @@ type UseReportsDataQueriesDeps = Pick<
   ReportsWorkspaceStateState,
   | "accessibleCompanies"
   | "activeReportWorkspaceTab"
+  | "advancedAccess"
   | "balanceSheetAsOf"
   | "balanceSheetAsOfChoice"
   | "dateRange"
@@ -74,6 +77,7 @@ type UseReportsDataQueriesDeps = Pick<
 export function useReportsDataQueries({
   accessibleCompanies,
   activeReportWorkspaceTab,
+  advancedAccess,
   balanceSheetAsOf,
   balanceSheetAsOfChoice,
   dateRange,
@@ -81,6 +85,12 @@ export function useReportsDataQueries({
   selectedCompanyId,
   selectedReportId,
 }: UseReportsDataQueriesDeps) {
+  const { can, known } = useCompanyPermission();
+  // Same condition ReportsPanel uses to show the pack export button.
+  const canUsePack = canOpenReportDelivery({
+    canManageCompany: known && can("settings.company"),
+    advancedAllowed: advancedAccess.allowed,
+  });
   const dateParams =
     dateRange.from && dateRange.to
       ? `?startDate=${format(dateRange.from, "yyyy-MM-dd")}&endDate=${format(dateRange.to, "yyyy-MM-dd")}`
@@ -164,7 +174,7 @@ export function useReportsDataQueries({
   const shouldLoadPackData = (...reportIds: string[]) =>
     shouldLoadReportData(...reportIds) ||
     (Boolean(selectedCompanyId) &&
-      packSourcesWantedOnLanding(activeReportWorkspaceTab, hasFocusedReportSelection));
+      packSourcesWantedOnLanding(activeReportWorkspaceTab, hasFocusedReportSelection, canUsePack));
   const shouldLoadWorkflowData =
     Boolean(selectedCompanyId) && activeReportWorkspaceTab !== "reports";
   const shouldLoadReportDeliveryData =
