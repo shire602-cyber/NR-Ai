@@ -16,13 +16,17 @@ import {
 import { useToast } from "@/hooks/use-toast";
 import { formatMessage, useTranslation, translateNow } from "@/lib/i18n";
 import { apiUrl } from "@/lib/api";
-import { isNetworkFailure, serverErrorMessage, VALIDATION_NAMESPACES } from "@/lib/validation-messages";
+import {
+  isNetworkFailure,
+  serverErrorMessage,
+  VALIDATION_NAMESPACES,
+} from "@/lib/validation-messages";
 import { OAuthButtons } from "./OAuthButtons";
 import { AUTH_BUTTON, AUTH_INPUT, AuthAlert, AuthHeader, AuthSwitch } from "./AuthBlocks";
 
 const loginSchema = z.object({
   email: z.string().email("components.validation.emailInvalid"),
-  password: z.string().min(6, "components.validation.passwordMin6"),
+  password: z.string().min(1, "components.validation.required"),
 });
 
 type LoginFormData = z.infer<typeof loginSchema>;
