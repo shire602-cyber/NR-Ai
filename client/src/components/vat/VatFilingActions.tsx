@@ -1,8 +1,14 @@
 import { uaeToday } from "@shared/uae-date";
 import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { Banknote, CheckCircle2, Loader2, Send, Undo2 } from "lucide-react";
+import { Banknote, CheckCircle2, Download, Loader2, Send, Undo2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -25,6 +31,8 @@ import {
 } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
 import { useCompanyPermission } from "@/hooks/useCompanyPermission";
+import { apiUrl } from "@/lib/api";
+import { getAuthHeaders } from "@/lib/auth";
 import { ApiError, apiRequest, queryClient } from "@/lib/queryClient";
 import { formatMessage, useTranslation } from "@/lib/i18n";
 import { formatDate } from "@/lib/format-date";
@@ -472,5 +480,85 @@ export default function VatFilingActions({
         </DialogContent>
       </Dialog>
     </>
+  );
+}
+
+const EXPORT_COPY = {
+  en: {
+    exportCsv: "EmaraTax portal CSV",
+    failed: "Action failed",
+  },
+  ar: {
+    exportCsv: "ملف CSV لبوابة إمارات تاكس",
+    failed: "تعذر تنفيذ الإجراء",
+  },
+} as const;
+
+export interface VatExportMenuProps {
+  vatReturn: {
+    id: string;
+  };
+  size?: "default" | "sm";
+  onPdf: () => void;
+  onXlsx: () => void;
+  triggerTestId?: string;
+  pdfTestId?: string;
+  xlsxTestId?: string;
+}
+
+export function VatExportMenu({
+  vatReturn,
+  size = "default",
+  onPdf,
+  onXlsx,
+  triggerTestId,
+  pdfTestId,
+  xlsxTestId,
+}: VatExportMenuProps) {
+  const { t, locale } = useTranslation();
+  const { toast } = useToast();
+  const c = EXPORT_COPY[locale === "ar" ? "ar" : "en"];
+
+  const downloadCsv = async () => {
+    const res = await fetch(apiUrl(`/api/vat-returns/${vatReturn.id}/export?format=csv`), {
+      headers: getAuthHeaders(),
+      credentials: "include",
+    });
+    if (!res.ok) {
+      toast({ variant: "destructive", title: c.failed });
+      return;
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `vat201-${vatReturn.id.slice(0, 8)}-fta.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant="outline" size={size} data-testid={triggerTestId}>
+          <Download className="me-2 h-4 w-4" aria-hidden />
+          {t["compliance.vatExportMenu"]}
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        <DropdownMenuItem data-testid={pdfTestId} onSelect={() => onPdf()}>
+          {t["compliance.vatFilingDownloadPdf"]}
+        </DropdownMenuItem>
+        <DropdownMenuItem data-testid={xlsxTestId} onSelect={() => onXlsx()}>
+          {t["compliance.vatFilingDownloadExcel"]}
+        </DropdownMenuItem>
+        <DropdownMenuItem
+          data-testid={`button-export-csv-${vatReturn.id}`}
+          onSelect={() => void downloadCsv()}
+        >
+          {c.exportCsv}
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
