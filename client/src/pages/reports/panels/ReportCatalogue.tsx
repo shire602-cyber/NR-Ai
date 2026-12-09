@@ -3,6 +3,7 @@
 // renders the report, a PDF / Excel download menu. Two columns of rows on desktop, one on mobile.
 import { ChevronDown, Download, FileSpreadsheet, FileText } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Disclosure } from "@/components/ui/disclosure";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -20,6 +21,7 @@ import { reportCatalogDataBasis } from "@/lib/reportCatalog";
 import { DataBasisBadge } from "../StatementParts";
 import { sentenceCase } from "../model/sentenceCase";
 import type { ReportViewerGroup } from "../shared";
+import { MORE_REPORTS_STORAGE_KEY, partitionCatalogueGroups } from "../model/catalogueMore";
 
 /** Catalog report id -> server statement kind (server/services/report-render STATEMENT_KINDS). */
 const CATALOGUE_DOWNLOAD_KINDS: Record<string, string> = {
@@ -136,6 +138,96 @@ function Row({
   );
 }
 
+function CatalogueGroup({
+  group,
+  idPrefix,
+  index,
+  companyId,
+  range,
+  onOpen,
+}: {
+  group: ReportViewerGroup;
+  idPrefix: string;
+  index: number;
+  companyId: string | null | undefined;
+  range: string;
+  onOpen: (optionId: string) => void;
+}) {
+  const { t, locale } = useTranslation();
+  const headingId = `${idPrefix}-${index}`;
+  return (
+    <section aria-labelledby={headingId}>
+      <div className="flex items-baseline justify-between gap-3 border-b border-border pb-2">
+        <h2 id={headingId} className="text-h3 font-semibold text-foreground">
+          {sentenceCase(group.label, locale)}
+        </h2>
+        <span className="text-caption tabular-nums text-muted-foreground">
+          {group.options.length}
+        </span>
+      </div>
+      <ul className="grid grid-cols-1 gap-x-10 lg:grid-cols-2">
+        {group.options.map((option) => {
+          const kind = option.reportId ? CATALOGUE_DOWNLOAD_KINDS[option.reportId] : undefined;
+          const openable = Boolean(option.href || option.tab);
+          return (
+            <Row
+              key={option.id}
+              label={sentenceCase(option.label, locale)}
+              description={option.description}
+              badge={
+                <DataBasisBadge
+                  basis={option.reportId ? reportCatalogDataBasis(option.reportId) : undefined}
+                />
+              }
+              download={
+                kind && companyId ? (
+                  <DownloadMenu
+                    companyId={companyId}
+                    kind={kind}
+                    range={range}
+                    label={option.label}
+                  />
+                ) : null
+              }
+              open={
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-8"
+                  disabled={!openable}
+                  onClick={() => onOpen(option.id)}
+                  aria-label={`${t["reportCenter.open"]}: ${option.label}`}
+                  data-testid={`button-report-center-${option.id}`}
+                >
+                  {t["reportCenter.open"]}
+                </Button>
+              }
+            />
+          );
+        })}
+        {group.category === "Financial Statements" && companyId && idPrefix === "report-group"
+          ? DOWNLOAD_ONLY_STATEMENTS.map((s) => (
+              <Row
+                key={s.kind}
+                label={t[s.labelKey]}
+                description={t[s.descKey]}
+                download={
+                  <DownloadMenu
+                    companyId={companyId}
+                    kind={s.kind}
+                    range={range}
+                    label={t[s.labelKey]}
+                  />
+                }
+              />
+            ))
+          : null}
+      </ul>
+    </section>
+  );
+}
+
 export function ReportCatalogue({
   groups,
   companyId,
@@ -143,6 +235,8 @@ export function ReportCatalogue({
   to,
   onOpen,
   ariaLabel,
+  moreOpenByDefault = false,
+  searchQuery = "",
 }: {
   groups: ReportViewerGroup[];
   companyId: string | null | undefined;
@@ -150,85 +244,53 @@ export function ReportCatalogue({
   to?: string;
   onOpen: (optionId: string) => void;
   ariaLabel: string;
+  /** Role default for "More reports" (accountant, firm staff); a stored user choice wins. */
+  moreOpenByDefault?: boolean;
+  /** Optional filter text: matches in either part, and keeps "More reports" open while it is set. */
+  searchQuery?: string;
 }) {
-  const { t, locale } = useTranslation();
+  const { t } = useTranslation();
   const qs = new URLSearchParams();
   if (from) qs.set("from", from);
   if (to) qs.set("to", to);
   const range = qs.toString() ? `&${qs.toString()}` : "";
+  const { core, more } = partitionCatalogueGroups(groups, searchQuery);
+  const searching = searchQuery.trim().length > 0;
   return (
     <section className="space-y-8" aria-label={ariaLabel} data-testid="report-catalogue">
-      {groups.map((group, index) => (
-        <section key={group.category} aria-labelledby={`report-group-${index}`}>
-          <div className="flex items-baseline justify-between gap-3 border-b border-border pb-2">
-            <h2 id={`report-group-${index}`} className="text-h3 font-semibold text-foreground">
-              {sentenceCase(group.label, locale)}
-            </h2>
-            <span className="text-caption tabular-nums text-muted-foreground">
-              {group.options.length}
-            </span>
-          </div>
-          <ul className="grid grid-cols-1 gap-x-10 lg:grid-cols-2">
-            {group.options.map((option) => {
-              const kind = option.reportId ? CATALOGUE_DOWNLOAD_KINDS[option.reportId] : undefined;
-              const openable = Boolean(option.href || option.tab);
-              return (
-                <Row
-                  key={option.id}
-                  label={sentenceCase(option.label, locale)}
-                  description={option.description}
-                  badge={
-                    <DataBasisBadge
-                      basis={option.reportId ? reportCatalogDataBasis(option.reportId) : undefined}
-                    />
-                  }
-                  download={
-                    kind && companyId ? (
-                      <DownloadMenu
-                        companyId={companyId}
-                        kind={kind}
-                        range={range}
-                        label={option.label}
-                      />
-                    ) : null
-                  }
-                  open={
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      className="h-8"
-                      disabled={!openable}
-                      onClick={() => onOpen(option.id)}
-                      aria-label={`${t["reportCenter.open"]}: ${option.label}`}
-                      data-testid={`button-report-center-${option.id}`}
-                    >
-                      {t["reportCenter.open"]}
-                    </Button>
-                  }
-                />
-              );
-            })}
-            {group.category === "Financial Statements" && companyId
-              ? DOWNLOAD_ONLY_STATEMENTS.map((s) => (
-                  <Row
-                    key={s.kind}
-                    label={t[s.labelKey]}
-                    description={t[s.descKey]}
-                    download={
-                      <DownloadMenu
-                        companyId={companyId}
-                        kind={s.kind}
-                        range={range}
-                        label={t[s.labelKey]}
-                      />
-                    }
-                  />
-                ))
-              : null}
-          </ul>
-        </section>
+      {core.map((group, index) => (
+        <CatalogueGroup
+          key={group.category}
+          group={group}
+          idPrefix="report-group"
+          index={index}
+          companyId={companyId}
+          range={range}
+          onOpen={onOpen}
+        />
       ))}
+      {more.length > 0 ? (
+        <Disclosure
+          title={t["reportCenter.moreReports"]}
+          storageKey={MORE_REPORTS_STORAGE_KEY}
+          defaultOpen={moreOpenByDefault}
+          forceOpen={searching}
+          data-testid="report-catalogue-more"
+          contentClassName="space-y-8 p-4"
+        >
+          {more.map((group, index) => (
+            <CatalogueGroup
+              key={group.category}
+              group={group}
+              idPrefix="report-more-group"
+              index={index}
+              companyId={companyId}
+              range={range}
+              onOpen={onOpen}
+            />
+          ))}
+        </Disclosure>
+      ) : null}
     </section>
   );
 }

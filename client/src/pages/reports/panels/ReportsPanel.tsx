@@ -45,7 +45,10 @@ export default function ReportsPanel() {
     advancedAccess,
     t,
   } = useReportsPageContext();
-  const { can, known } = useCompanyPermission();
+  const { can, known, role, viaFirmAccess } = useCompanyPermission();
+  // Accountants and firm staff work across the whole catalogue, so More reports starts open for them.
+  const moreReportsOpenByDefault =
+    effectiveReportPersona === "accountant" || role === "accountant" || viaFirmAccess;
   // Scheduled delivery and the report pack export are for settings.company or advanced access.
   const canUseDelivery = canOpenReportDelivery({
     canManageCompany: known && can("settings.company"),
@@ -83,6 +86,7 @@ export default function ReportsPanel() {
             from={dateRange.from ? format(dateRange.from, "yyyy-MM-dd") : undefined}
             to={dateRange.to ? format(dateRange.to, "yyyy-MM-dd") : undefined}
             onOpen={openReportViewerOption}
+            moreOpenByDefault={moreReportsOpenByDefault}
             ariaLabel={t["reportCenter.reportCenter"]}
           />
         ) : (
