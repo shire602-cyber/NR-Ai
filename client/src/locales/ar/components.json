@@ -502,7 +502,6 @@
   "components.validation.passwordUpper": "يجب أن تحتوي كلمة المرور على حرف كبير واحد على الأقل",
   "components.validation.passwordLower": "يجب أن تحتوي كلمة المرور على حرف صغير واحد على الأقل",
   "components.validation.passwordDigit": "يجب أن تحتوي كلمة المرور على رقم واحد على الأقل",
-  "components.validation.passwordMin6": "يجب ألا تقل كلمة المرور عن 6 أحرف",
   "components.validation.confirmPasswordRequired": "يرجى تأكيد كلمة المرور",
   "components.validation.passwordsMismatch": "كلمتا المرور غير متطابقتين",
   "components.validation.required": "هذا الحقل مطلوب",

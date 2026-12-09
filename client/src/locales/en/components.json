@@ -502,7 +502,6 @@
   "components.validation.passwordUpper": "Password needs at least one uppercase letter",
   "components.validation.passwordLower": "Password needs at least one lowercase letter",
   "components.validation.passwordDigit": "Password needs at least one digit",
-  "components.validation.passwordMin6": "Password must be at least 6 characters",
   "components.validation.confirmPasswordRequired": "Please confirm your password",
   "components.validation.passwordsMismatch": "Passwords do not match",
   "components.validation.required": "This field is required",
