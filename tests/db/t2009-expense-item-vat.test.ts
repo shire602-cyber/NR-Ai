@@ -186,4 +186,32 @@ describe("T-2009 per-item expense-claim VAT recoverability", () => {
     expect(v.boxes.box9ExpensesVat).toBe(15);
     expect(v.reconciliation.unexplainedInputFils).toBe(0);
   });
+
+  it("posted 1050 matches neither item set: warns, Box 9 VAT is the posted 1050, net is all items", async () => {
+    const t = await tenant();
+    const id = await approve(t, [
+      item(BEFORE, 100, 5),
+      item(AFTER, 200, 10),
+      item("2026-03-20", 100, 6),
+    ]);
+    // Posted 1050 is 16 (REG 2026-03-01). Moving the date to 2026-03-18 makes the eligible VAT 6
+    // (and all-items VAT 21), so neither set matches the posted fils.
+    await h.sql(`UPDATE companies SET tax_registration_date = $2 WHERE id = $1`, [
+      t.company.id,
+      "2026-03-18",
+    ]);
+    const v = await vat(t);
+    expect(v.issues.some((i) => i.code === "EXPENSE_CLAIM_VAT_UNRECONCILED")).toBe(true);
+    expect(v.boxes.box9ExpensesVat).toBe(16);
+    expect(v.boxes.box9ExpensesAmount).toBe(400);
+
+    const rej = await t.as.post(`/api/expense-claims/${id}/reject-approved`, { reason: "Dup" });
+    expect(rej.status, rej.text).toBe(200);
+    const after = await vat(t);
+    expect(after.boxes.box9ExpensesAmount).toBe(0);
+    expect(after.boxes.box9ExpensesVat).toBe(0);
+    const net = await netByCode(t);
+    expect(Object.keys(net).length).toBeGreaterThan(0);
+    for (const code of Object.keys(net)) expect(net[code], code).toBe(0);
+  });
 });
