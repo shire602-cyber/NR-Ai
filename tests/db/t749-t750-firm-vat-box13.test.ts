@@ -1,0 +1,166 @@
+/**
+ * T-749 / T-750: firm VAT workpaper Box 13 import mirror and generated recovery-row delete.
+ * T-749: explicit (preparer) Box 10 rows are the import recovery; the Box 3 offset heuristic is
+ * only the fallback when none exist.
+ * T-750: the generated Box 10 recovery row of a pulled import cannot be deleted (exclude instead).
+ */
+import { randomUUID } from "node:crypto";
+import { describe, expect, it } from "vitest";
+import { useHarness, type Tenant } from "./harness";
+
+const h = useHarness();
+
+async function setup() {
+  const t = await h.createTenant({
+    companyColumns: {
+      trn_vat_number: "100000000000003",
+      emirate: "sharjah",
+      vat_filing_frequency: "Quarterly",
+      vat_period_start_month: 1,
+    },
+  });
+  const wp = await t.as.post(`/api/companies/${t.company.id}/vat-workpapers`, {
+    periodStart: "2026-07-01",
+    periodEnd: "2026-09-30",
+  });
+  expect(wp.status, wp.text).toBe(201);
+  const base = `/api/companies/${t.company.id}/vat-workpapers/${wp.body.id}`;
+  return { t, wpId: wp.body.id as string, base };
+}
+
+async function insertRow(
+  t: Tenant,
+  wpId: string,
+  r: {
+    category: string;
+    box: string;
+    taxable: number;
+    vat: number;
+    method: "manual" | "generated";
+    docId?: string | null;
+    status?: string;
+  }
+): Promise<string> {
+  const res = await h.sql<{ id: string }>(
+    `INSERT INTO vat_workpaper_rows
+       (workpaper_id, company_id, row_category, vat201_box, taxable_amount, vat_amount, status,
+        source_method, source_document_type, source_document_id, created_by, document_date)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'2026-08-10') RETURNING id`,
+    [
+      wpId,
+      t.company.id,
+      r.category,
+      r.box,
+      r.taxable,
+      r.vat,
+      r.status ?? "approved",
+      r.method,
+      r.docId ? "bill" : null,
+      r.docId ?? null,
+      t.user.id,
+    ]
+  );
+  return res[0].id;
+}
+
+describe("T-749 Box 13 import mirror", () => {
+  it("explicit preparer Box 10 row replaces the heuristic when a partially recovered reverse charge sits alongside", async () => {
+    const { t, wpId, base } = await setup();
+    // Generated reverse-charge bill: Box 3 output 100, partial recovery Box 10 40.
+    const rcBill = randomUUID();
+    await insertRow(t, wpId, {
+      category: "reverse_charge_output",
+      box: "box3ReverseChargeAmount",
+      taxable: 2000,
+      vat: 100,
+      method: "generated",
+      docId: rcBill,
+    });
+    await insertRow(t, wpId, {
+      category: "reverse_charge_input",
+      box: "box10ReverseChargeAmount",
+      taxable: 800,
+      vat: 40,
+      method: "generated",
+      docId: rcBill,
+    });
+    // Manual import 500 VAT + preparer Box 10 recovery 300.
+    await insertRow(t, wpId, {
+      category: "import",
+      box: "box6ImportsAmount",
+      taxable: 10000,
+      vat: 500,
+      method: "manual",
+    });
+    await insertRow(t, wpId, {
+      category: "reverse_charge_input",
+      box: "box10ReverseChargeAmount",
+      taxable: 6000,
+      vat: 300,
+      method: "manual",
+    });
+    const detail = await t.as.get(base);
+    expect(detail.status, detail.text).toBe(200);
+    // Box 10 = 340 and no import mirror on top (old heuristic gave 340 + 260 = 600).
+    expect(detail.body.totals.box10ReverseChargeVat).toBe(340);
+    expect(detail.body.totals.box13RecoverableTax).toBe(340);
+  });
+
+  it("falls back to the mirror when no explicit Box 10 row exists", async () => {
+    const { t, wpId, base } = await setup();
+    await insertRow(t, wpId, {
+      category: "import",
+      box: "box6ImportsAmount",
+      taxable: 10000,
+      vat: 500,
+      method: "manual",
+    });
+    const detail = await t.as.get(base);
+    expect(detail.body.totals.box13RecoverableTax).toBe(500);
+  });
+});
+
+describe("T-750 generated recovery row delete", () => {
+  it("refuses to delete the generated Box 10 row of a pulled import (409); preparer rows stay deletable", async () => {
+    const { t, wpId, base } = await setup();
+    const doc = randomUUID();
+    await insertRow(t, wpId, {
+      category: "import",
+      box: "box6ImportsAmount",
+      taxable: 10000,
+      vat: 500,
+      method: "generated",
+      docId: doc,
+    });
+    const recovery = await insertRow(t, wpId, {
+      category: "reverse_charge_input",
+      box: "box10ReverseChargeAmount",
+      taxable: 5000,
+      vat: 250,
+      method: "generated",
+      docId: doc,
+    });
+    const del = await t.as.delete(`${base}/rows/${recovery}`);
+    expect(del.status, del.text).toBe(409);
+    const left = await h.sql(`SELECT 1 FROM vat_workpaper_rows WHERE id = $1`, [recovery]);
+    expect(left).toHaveLength(1);
+    const detail = await t.as.get(base);
+    expect(detail.body.totals.box13RecoverableTax).toBe(250);
+
+    // Excluding is the supported path and keeps the pairing (no 100% mirror).
+    await h.sql(`UPDATE vat_workpaper_rows SET status = 'excluded' WHERE id = $1`, [recovery]);
+    const after = await t.as.get(base);
+    expect(after.body.totals.box13RecoverableTax).toBe(0);
+
+    // A preparer-entered Box 10 row is still deletable.
+    const manual = await insertRow(t, wpId, {
+      category: "reverse_charge_input",
+      box: "box10ReverseChargeAmount",
+      taxable: 100,
+      vat: 5,
+      method: "manual",
+    });
+    const ok = await t.as.delete(`${base}/rows/${manual}`);
+    expect(ok.status, ok.text).toBe(200);
+  });
+});
