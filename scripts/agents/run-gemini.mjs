@@ -39,9 +39,22 @@ const FORBIDDEN_PREFIXES = [
 const FORBIDDEN_PATTERNS = [/(^|\/)(auth|session)[^/]*\.(ts|tsx)$/i, /(^|\/)\.env[^/]*$/i];
 
 // Session-only settings (never saved): headless mode cannot prompt, so reads must be pre-allowed.
-// Edits are covered by --mode accept-edits; shell commands stay denied. Outside the worktree only
+// Edits are covered by --mode accept-edits; other shell commands stay denied. Outside the worktree only
 // the team lessons folder is reachable (--add-dir); no blanket allowNonWorkspaceAccess.
-const SESSION_SETTINGS = JSON.stringify({ permissions: { allow: ["read_file"] } });
+// Read-only search commands are pre-allowed: headless agy cannot prompt, and Gemini gives up (0 edits)
+// when grep/ls/git-read are soft-denied. Nothing that writes, installs, commits or pushes is allowed.
+const SESSION_SETTINGS = JSON.stringify({
+  permissions: {
+    allow: [
+      "read_file",
+      "list_dir",
+      "find_by_name",
+      "grep_search",
+      "command(regex:^(rg|grep|findstr|ls|dir|cat|type|head|tail|wc)( .*)?$)",
+      "command(regex:^git (status|diff|log|show|grep|ls-files)( .*)?$)",
+    ],
+  },
+});
 const LESSONS_DIR = "C:/Users/arahm/Projects/NR-Ai/.claude/team";
 
 const INSTALL_HINT =
@@ -53,13 +66,15 @@ const PREAMBLE = `You are a code-editing worker on the Muhasib repository. Your 
 2. Edit only the files the brief below names. Do not refactor or touch anything else.
 3. Never run npm install or npm ci. Never run git commit, push, stash, reset or checkout. Never touch migrations/, server/ledger/, server/tax/ or shared/schema*.
 4. Do not weaken, skip or delete tests to make them pass.
-5. When done, end with a short summary: files changed, and anything unfinished or uncertain.
+5. NEVER use the run_command tool (no PowerShell, cmd, git, npm or any shell command): it is blocked here and one blocked command ends the whole run with no edits. To explore, use only your built-in list_dir, find_by_name, grep_search and read_file tools; to change code, use your file edit tools.
+6. When done, end with a short summary: files changed, and anything unfinished or uncertain.
 
 BRIEF:
 `;
 
 function parseArgs(argv) {
-  const opts = { model: "gemini-4-neon-high", effort: "high", timeout: "20m" };
+  // The model slug already carries the effort level; --effort is passed only when asked for.
+  const opts = { model: "gemini-4-neon-high", timeout: "20m" };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--help" || a === "-h") opts.help = true;
@@ -140,10 +155,9 @@ if (!opts.checkOnly) {
     "accept-edits",
     "--model",
     opts.model,
-    "--effort",
-    opts.effort,
     "--print-timeout",
     opts.timeout,
+    ...(opts.effort ? ["--effort", opts.effort] : []),
     "--settings",
     SESSION_SETTINGS,
     "--add-dir",

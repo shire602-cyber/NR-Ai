@@ -22,13 +22,16 @@ git -C C:/Users/arahm/Projects/NR-Ai fetch -q origin
 git -C C:/Users/arahm/Projects/NR-Ai worktree add C:/Users/arahm/muhasib-wt/<branch-slug> -b <branch> origin/claude/eloquent-maxwell-kjxxjc
 ```
 
-For node_modules: if `package-lock.json` in the worktree is identical to the one in
-`C:/Users/arahm/Projects/NR-Ai`, link it with PowerShell
-(`New-Item -ItemType Junction -Path <worktree>\node_modules -Target C:\Users\arahm\Projects\NR-Ai\node_modules`;
-`mklink` from Git Bash fails). Never run `npm ci` or `npm install` in a worktree whose `node_modules`
-is that junction, and never in `C:/Users/arahm/Projects/NR-Ai`: it deletes the shared install every
-builder uses. If the lock files differ, or the shared install is missing a package, stop and report
-to the chief instead of installing. Before `git worktree remove` on any worktree, remove its
+For node_modules: a worktree under `C:/Users/arahm/Projects/NR-Ai/.claude/worktrees` needs no
+junction and no install, because Node resolves the parent checkout's `node_modules`. Run tools by
+absolute path, for example `node C:/Users/arahm/Projects/NR-Ai/node_modules/vitest/vitest.mjs run <files>`,
+`.../eslint/bin/eslint.js` and `.../typescript/bin/tsc` (run tsc in the background). A
+`package-lock.json` that differs from the shared one is normal lag. Do not stop for it: work on, and
+if a failure is clearly caused by the dependency lag, say so and let CI decide. Stop and report only
+if a package the change needs is missing from the shared install. Never run `npm ci` or
+`npm install` in a worktree or in `C:/Users/arahm/Projects/NR-Ai`: it deletes the shared install every
+builder uses. Team lessons are at `C:/Users/arahm/Projects/NR-Ai/.claude/team/LEARNINGS.md`; read
+them by that absolute path, because worktrees do not contain them. Before `git worktree remove` on any worktree, remove its
 junction first (`cmd /c rmdir <worktree>\node_modules`): `git worktree remove --force` follows the
 junction and empties the shared install. Never kill processes by a name filter; stop only your own task. To continue an existing PR branch,
 add the worktree from `origin/<branch>` without `-b`, then merge `origin/claude/eloquent-maxwell-kjxxjc`

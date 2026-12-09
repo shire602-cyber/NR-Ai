@@ -1,0 +1,54 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "UI information-load audit for one area",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["area", "summary", "findings"],
+  "properties": {
+    "area": { "type": "string" },
+    "summary": {
+      "type": "string",
+      "description": "At most 3 sentences: overall verdict on information load."
+    },
+    "findings": {
+      "type": "array",
+      "maxItems": 15,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "route",
+          "files",
+          "category",
+          "severity",
+          "evidence",
+          "recommendation",
+          "effort",
+          "touches_money_logic"
+        ],
+        "properties": {
+          "id": { "type": "string", "description": "<area>-NN, for example reports-01" },
+          "route": { "type": "string" },
+          "files": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "Repo-relative paths"
+          },
+          "category": {
+            "type": "string",
+            "enum": ["overload", "duplicate", "jargon", "dead", "inconsistent", "other"]
+          },
+          "severity": { "type": "string", "enum": ["high", "medium", "low"] },
+          "evidence": {
+            "type": "string",
+            "description": "What the user sees, with counts and quoted labels."
+          },
+          "recommendation": { "type": "string", "description": "Concrete cut or simplification." },
+          "effort": { "type": "string", "enum": ["S", "M", "L"] },
+          "touches_money_logic": { "type": "boolean" }
+        }
+      }
+    }
+  }
+}

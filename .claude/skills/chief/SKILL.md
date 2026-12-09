@@ -138,7 +138,10 @@ session code. Decide from the diff, not only the brief. With `fable_review: off`
 
 ## Routing: gemini-builder vs builder
 
-- `gemini-builder` only for P1/P2 low-risk tickets: UI copy and i18n, docs, styling, simple unit
+- Owner 2026-12-08: the Gemini 4 Neon swarm does the bulk of the work; a ticket marked `by: gemini`
+  goes to `gemini-builder` at any priority (the run-gemini.mjs forbidden-path check and PM review
+  still apply). Use `builder` for tickets marked `by: builder` or `fable`.
+- `gemini-builder` only for low-risk tickets: UI copy and i18n, docs, styling, simple unit
   tests, small client components. Everything on the High-risk list above (ledger, tax, settlement,
   money, FX, payroll, migrations/schema, tenancy, RBAC, auth) always goes to `builder`.
 - It counts against `max_builders` and `max_agents` like any builder. Mark the ticket `by: gemini`
@@ -170,6 +173,17 @@ Fix note: <only on a retry: exactly what review or CI said>
 Team lessons that apply: <the relevant LEARNINGS.md lines, copied in>
 Then: commit, push the branch, open (or update) the PR to claude/eloquent-maxwell-kjxxjc, and report as builder.md says.
 ```
+
+## Second computer (`pc2` mode)
+
+When invoked as `/chief pc2`, follow `.claude/team/PC2-LANE.md` instead of the steps above. That
+mode builds tickets in the reporting, firm and ai lane, and opens `pc2`-labelled PRs. It never
+merges and never writes `BOARD.md` or `LEARNINGS.md`. When running normally on PC1, check
+`gh pr list --label pc2 --state open` each tick:
+- ready PRs: mark the ticket `ci (pc2)` and include it in the next train;
+- draft PRs: mark the ticket `building (pc2)`.
+Leave reporting, firm and ai tickets to PC2 while it is active (any `pc2` PR opened in the last
+24h).
 
 ## Starting the loop
 
