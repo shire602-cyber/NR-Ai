@@ -369,7 +369,7 @@ function ProfitLossTab({
           netProfit: data.netIncome,
           reportCurrency: currency,
         }),
-        `profit-and-loss-${data.startDate}-to-${data.endDate}`
+        `profit-and-loss-${data.startDate.slice(0, 10)}-to-${data.endDate.slice(0, 10)}`
       );
       toast({ title: translateNow("toasts.reportExported") });
     } catch (exportError: any) {
@@ -653,7 +653,7 @@ function BalanceSheetTab({
           },
           { asOf: data.asOfDate }
         ),
-        `balance-sheet-${data.asOfDate}`
+        `balance-sheet-${data.asOfDate.slice(0, 10)}`
       );
       toast({ title: translateNow("toasts.reportExported") });
     } catch (exportError: any) {
@@ -983,7 +983,7 @@ function CashFlowTab({
     try {
       await exportToExcel(
         prepareCashFlowExport(data, currency),
-        `cash-flow-statement-${data.startDate}-to-${data.endDate}`
+        `cash-flow-statement-${data.startDate.slice(0, 10)}-to-${data.endDate.slice(0, 10)}`
       );
       toast({
         title: translateNow("toasts.cashFlowExported"),
