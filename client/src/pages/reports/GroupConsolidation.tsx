@@ -8,15 +8,21 @@
  * fails, does the page fall back to the client-side per-entity roll-up, labelled
  * "combined view (unconsolidated)", with a link to /company-groups.
  */
+import { useState } from "react";
 import { Link } from "wouter";
 import { T } from "@/components/layout/T";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Money } from "@/components/ui/money";
+import { formatMessage, useTranslation } from "@/lib/i18n";
+import { formatDate } from "@/lib/format-date";
+import { effectiveBalanceSheetAsOf } from "./model/balanceSheetAsOf";
+import { BalanceSheetAsOfFilter } from "./panels/BalanceSheetAsOfFilter";
 import {
   serverConsolidationCurrency,
   useFirstCompanyGroup,
+  useServerConsolidatedBalanceSheet,
   useServerConsolidatedStatements,
 } from "./groupConsolidationQueries";
 
@@ -24,6 +30,12 @@ export function GroupConsolidationPanel({ from, to }: { from?: string; to?: stri
   const groups = useFirstCompanyGroup();
   const group = groups.group;
   const consolidated = useServerConsolidatedStatements(group?.id, from, to);
+  // The consolidated balance sheet is a snapshot: its own as-of date (default today, UAE day),
+  // never the period range, which only drives the consolidated P&L.
+  const { t, locale } = useTranslation();
+  const [asOfChoice, setAsOfChoice] = useState<string | null>(null);
+  const asOf = effectiveBalanceSheetAsOf(asOfChoice);
+  const consolidatedBs = useServerConsolidatedBalanceSheet(group?.id, asOf);
 
   if (groups.isLoading || (group && consolidated.isLoading)) {
     return <Skeleton className="h-20" />;
@@ -55,7 +67,7 @@ export function GroupConsolidationPanel({ from, to }: { from?: string; to?: stri
   const c = consolidated.data;
   const currency = serverConsolidationCurrency(c);
   const pl = c.consolidated?.profitAndLoss ?? {};
-  const bs = c.consolidated?.balanceSheet ?? {};
+  const bs = consolidatedBs.data?.consolidated?.balanceSheet ?? {};
   return (
     <div className="space-y-3 rounded-md border p-3" data-testid="group-consolidated-statements">
       <div className="flex flex-wrap items-center gap-2">
@@ -90,10 +102,28 @@ export function GroupConsolidationPanel({ from, to }: { from?: string; to?: stri
           <div className="text-xs text-muted-foreground">
             <T k="reportCenter.assets" />
           </div>
-          <div className="tabular-nums text-lg font-semibold">
-            <Money amount={bs.totalAssets ?? 0} currency={currency} />
+          <div
+            className="tabular-nums text-lg font-semibold"
+            data-testid="group-consolidated-assets"
+          >
+            {consolidatedBs.isLoading ? (
+              <Skeleton className="h-7 w-28" />
+            ) : consolidatedBs.isError ? (
+              "-"
+            ) : (
+              <Money amount={bs.totalAssets ?? 0} currency={currency} />
+            )}
+          </div>
+          <div className="text-xs text-muted-foreground" data-testid="group-consolidated-as-of">
+            {formatMessage(t["reportCenter.bsAsOf.heading"], { date: formatDate(asOf, locale) })}
           </div>
         </div>
+      </div>
+      <div className="space-y-1.5">
+        <div className="text-xs text-muted-foreground">
+          <T k="reportCenter.bsAsOf.label" />
+        </div>
+        <BalanceSheetAsOfFilter asOf={asOf} onChange={setAsOfChoice} />
       </div>
     </div>
   );

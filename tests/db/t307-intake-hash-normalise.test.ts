@@ -66,6 +66,7 @@ async function mkSource(t: Tenant, sender: string) {
   return {
     id: src.id,
     companyId: t.company.id,
+    firmId: t.user.id,
     senderEmail: sender,
     status: "active" as const,
     requireDkimPass: false,

@@ -48,6 +48,9 @@ export const NOTIFICATION_EVENT_TYPES = [
   "payroll.approved",
   "compliance.deadline_due",
   "task.due",
+  // T-719: the owner's AI credits reached 80% or 100% of the month's allowance.
+  "ai.allowance",
+  "payment.needs_review",
 ] as const;
 export type NotificationEventType = (typeof NOTIFICATION_EVENT_TYPES)[number];
 
@@ -91,6 +94,8 @@ const TYPE_RULES: Record<
     notificationType: "deadline",
   },
   "task.due": { category: null, emailByDefault: true, notificationType: "deadline" },
+  "ai.allowance": { category: null, emailByDefault: true, notificationType: "system" },
+  "payment.needs_review": { category: null, emailByDefault: true, notificationType: "system" },
 };
 
 export interface Channels {
@@ -472,37 +477,60 @@ export function unregisterNotificationEngine(): void {
 
 // ─── Scans ──────────────────────────────────────────────────────────────────
 
-/** Issued, unpaid invoices whose due date has passed: one notification per invoice. */
-export async function scanOverdueInvoices(now: Date = new Date()): Promise<number> {
+export const OVERDUE_SCAN_BATCH_SIZE = 2000;
+
+/**
+ * Issued, unpaid invoices whose due date has passed: one notification per invoice. Invoices
+ * already notified (any `invoice.overdue:<id>` row in the same company) are skipped in SQL, and
+ * the scan pages through the rest in batches, so old rows never starve newer ones.
+ */
+export async function scanOverdueInvoices(
+  now: Date = new Date(),
+  opts: { batchSize?: number } = {}
+): Promise<number> {
   const today = uaeToday(now);
-  const { rows } = await pool.query(
-    `SELECT i.id, i.company_id, i.number, i.customer_name, i.currency,
-            (i.due_date)::date::text AS due
-       FROM invoices i
-      WHERE i.status IN ('sent', 'posted', 'partial')
-        AND i.invoice_type <> 'credit_note'
-        AND i.due_date IS NOT NULL
-        AND i.due_date::date < $1::date
-      ORDER BY i.due_date
-      LIMIT 2000`,
-    [today]
-  );
+  const batchSize = Math.max(1, Math.floor(opts.batchSize ?? OVERDUE_SCAN_BATCH_SIZE));
   let n = 0;
-  for (const r of rows) {
-    await notify({
-      companyId: r.company_id,
-      type: "invoice.overdue",
-      entityId: r.id,
-      ...notificationCopy(
-        "notification.invoiceOverdue.title",
-        "notification.invoiceOverdue.message",
-        { number: r.number, customer: r.customer_name, dueDate: r.due }
-      ),
-      priority: "high",
-      relatedEntityType: "invoice",
-      actionUrl: invoiceHref(r.id),
-    });
-    n++;
+  // Keyset cursor (due_date, id): invoices that stay un-notified (for example every recipient
+  // has in-app alerts off, so no row is ever written) cannot pin the window and starve newer ones.
+  let cursor: { due: string; id: string } | undefined;
+  for (;;) {
+    const { rows } = await pool.query<Record<string, string>>(
+      `SELECT i.id, i.company_id, i.number, i.customer_name, i.currency,
+              (i.due_date)::date::text AS due, i.due_date::text AS due_raw
+         FROM invoices i
+        WHERE i.status IN ('sent', 'posted', 'partial')
+          AND i.invoice_type <> 'credit_note'
+          AND i.due_date IS NOT NULL
+          AND i.due_date::date < $1::date
+          AND ($2::text IS NULL OR (i.due_date, i.id) > ($2::timestamp, $3::uuid))
+          AND NOT EXISTS (
+                SELECT 1 FROM notifications nt
+                 WHERE nt.company_id = i.company_id
+                   AND nt.event_key = 'invoice.overdue:' || i.id::text)
+        ORDER BY i.due_date, i.id
+        LIMIT $4`,
+      [today, cursor?.due ?? null, cursor?.id ?? null, batchSize]
+    );
+    for (const r of rows) {
+      await notify({
+        companyId: r.company_id,
+        type: "invoice.overdue",
+        entityId: r.id,
+        ...notificationCopy(
+          "notification.invoiceOverdue.title",
+          "notification.invoiceOverdue.message",
+          { number: r.number, customer: r.customer_name, dueDate: r.due }
+        ),
+        priority: "high",
+        relatedEntityType: "invoice",
+        actionUrl: invoiceHref(r.id),
+      });
+      n++;
+    }
+    if (rows.length < batchSize) break;
+    const last = rows[rows.length - 1];
+    cursor = { due: last.due_raw, id: last.id };
   }
   return n;
 }

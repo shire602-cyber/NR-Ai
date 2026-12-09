@@ -216,6 +216,16 @@ export const POLICY_RULES: readonly PolicyRule[] = [
   // Period lock / unlock
   r("POST", "companies/*/month-end/lock-period", "period.lock"),
   r("POST", "period-lock/unlock", "period.unlock"),
+  // T-488: the canonical unlock and the year-end close routes. Roles match the handlers (unlock and
+  // reopen: owner/admin; close: owner/admin/accountant; close settings: owner/admin); the handlers
+  // keep their own checks (reason, hard-close, firm staff) as defence in depth.
+  r("POST", "companies/*/period-lock/unlock", "period.unlock"),
+  r("POST", "companies/*/month-end/year-end-close", "period.lock"),
+  r("POST", "companies/*/month-end/year-end-close/reopen", "period.unlock"),
+  // T-612: approving or rejecting a reopen request unlocks (and may reopen the fiscal year).
+  r("POST", "companies/*/month-end/reopen-requests/*/*", "period.unlock"),
+  r("PUT", "companies/*/month-end/settings", "settings.company"),
+  r("PUT", "companies/*/inventory/settings", "settings.company"),
 
   // Ledger posting and chart of accounts
   r("MUT", "companies/*/accounts/**", "ledger.post"),
@@ -242,6 +252,10 @@ export const POLICY_RULES: readonly PolicyRule[] = [
   r("POST", "invoices/*/einvoice/submit", "tax.submit"),
   r("POST", "invoices/*/einvoice/resubmit", "tax.submit"),
   r("POST", "invoices/*/einvoice/confirm-environment", "tax.submit"),
+  // T-746: the operator's exits from needs_link (link the provider's document id, or release the
+  // document for resending). Neither transmits, but both decide what the ASP is believed to hold.
+  r("POST", "invoices/*/einvoice/link", "tax.submit"),
+  r("POST", "invoices/*/einvoice/release", "tax.submit"),
   // T-111: cancelling withdraws a document at the ASP, the same external tax act as submitting.
   r("POST", "invoices/*/einvoice/cancel", "tax.submit"),
   // T-111: return adjustments feed the VAT 201 boxes.
@@ -283,6 +297,10 @@ export const POLICY_RULES: readonly PolicyRule[] = [
   r("POST", "receipts/*/revise", "ledger.post"),
   r("POST", "purchase-orders/*/receive", "ledger.post"),
   r("POST", "companies/*/invoices/*/payment-links", "ledger.post"),
+  // T-782: held-for-review gateway payments are money the gateway captured but the books do not
+  // hold; listing and clearing them is for staff who can post (not viewer/employee).
+  r("READ", "companies/*/payment-links/needs-review", "ledger.post"),
+  r("POST", "companies/*/payment-links/needs-review/*/resolve", "ledger.post"),
   r("POST", "companies/*/payment-links/*/cancel", "ledger.post"),
   r("POST", "companies/*/exchange-rates", "ledger.post"),
   r("DELETE", "companies/*/exchange-rates/*", "ledger.post"),
@@ -305,6 +323,7 @@ export const POLICY_RULES: readonly PolicyRule[] = [
   r("POST", "purchase-orders/*/approve", "documents.approve"),
   r("POST", "expense-claims/*/approve", "documents.approve"),
   r("POST", "expense-claims/*/reject", "documents.approve"),
+  r("POST", "expense-claims/*/reject-approved", "documents.approve"),
   r("POST", "budget-plans/*/approve", "documents.approve"),
   r("POST", "companies/*/receipts/*/review-decision", "documents.approve"),
   r("POST", "companies/*/ai-gl/queue/*/*", "documents.approve"),
@@ -318,6 +337,7 @@ export const POLICY_RULES: readonly PolicyRule[] = [
   // Payment release
   r("POST", "bills/*/payments", "payments.release"),
   r("POST", "expense-claims/*/mark-paid", "payments.release"),
+  r("POST", "expense-claims/*/unpay", "payments.release"),
 
   // Payroll (salary data is not general reporting data)
   r("POST", "payroll-runs/*/approve", "payroll.approve"),
@@ -328,6 +348,8 @@ export const POLICY_RULES: readonly PolicyRule[] = [
   r("MUT", "employees/**", "payroll.manage"),
   // E2 (J3-r2): booking the opening gratuity provision posts Dr 3040 / Cr 2036.
   r("POST", "companies/*/payroll/opening-gratuity/book", "payroll.manage"),
+  // T-485: reversing a final settlement reverses ledger journals and reactivates the employee.
+  r("POST", "companies/*/payroll/settlements/*/reverse", "payroll.approve"),
   r("*", "companies/*/payroll/**", PAYROLL_READ),
   r("*", "companies/*/payroll-runs/**", PAYROLL_READ),
   r("*", "payroll-runs/**", PAYROLL_READ),
@@ -353,6 +375,8 @@ export const POLICY_RULES: readonly PolicyRule[] = [
   r("POST", "vat-returns/*/settlement/reverse", "tax.submit"),
   r("PATCH", "vat/autopilot/periods/*/status", "tax.submit"),
   r("POST", "vat/autopilot/adjustments", "tax.submit"),
+  // T-700: saving the calculated snapshot to vat_return_periods (GET is a read-only preview).
+  r("POST", "vat/autopilot/calculate/*", "tax.submit"),
   // T-134: generating or regenerating a return is the checker side of the workpaper flow.
   r("POST", "companies/*/vat-workpapers/*/generate-return", "tax.submit"),
   r("POST", "companies/*/vat-returns/generate", "tax.submit"),

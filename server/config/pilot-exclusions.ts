@@ -40,6 +40,7 @@ export const JOB_FEATURES: Readonly<Record<string, string>> = {
   "einvoice.providerEvents": "einvoiceTransmission",
   "einvoice.acubePoll": "einvoiceTransmission",
   "budgets.varianceScan": "budgets",
+  "webhooks.deliveryRetry": "outboundWebhooks",
 };
 
 /** True when the job belongs to a disabled feature (registerJob then skips it). */

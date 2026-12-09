@@ -65,7 +65,6 @@ describe("D2b CTO checkpoint guards", () => {
     expect(picker).toContain("compact ? reports.slice(0, 5) : reports");
     expect(picker).toContain("components.launchViewAll");
     expect(picker).not.toContain("uppercase");
-    expect(read("client/src/pages/dashboard/DashboardActions.tsx")).toContain("compact");
   });
 
   it("6: charts are thin, brand for revenue, neutral dashed for expenses (spec 2.7 chartTheme)", () => {
@@ -88,12 +87,12 @@ describe("D2b CTO checkpoint guards", () => {
     expect(ar["components.statusOverdueDays"]).toBe("متأخر {days} يومًا");
   });
 
-  it("8: mobile top bar has the brand mark + company switcher; theme moves to More", () => {
+  it("8: mobile top bar has the brand mark + company switcher; theme lives in the account menu", () => {
     const app = read("client/src/App.tsx");
     expect(app).toContain('<CompanySwitcher variant="compact" />');
-    expect(app).toContain('<ThemeToggle className="hidden md:inline-flex" />');
+    expect(app).not.toContain("<ThemeToggle");
     expect(app).toContain("hidden text-muted-foreground hover:text-foreground md:inline-flex");
-    expect(read("client/src/components/MobileNav.tsx")).toContain("mobile-theme-options");
+    expect(read("client/src/components/layout/AccountMenu.tsx")).toContain("theme-option-");
   });
 
   it("9: dark primary is a deep emerald with white text; surfaces step off the canvas", () => {
@@ -113,7 +112,6 @@ describe("D2b CTO checkpoint guards", () => {
   });
 
   it("12: expand chevrons never mirror in RTL; KPI figures use the h1 step", () => {
-    expect(read("client/src/pages/dashboard/ReportWorkspaceToggle.tsx")).toContain("ChevronDown");
     // WP-A: the More sheet's chevrons are lucide ChevronRight with rtl:rotate-180 (they point
     // into the row in both directions); the old collapsible summary chevron was deleted.
     expect(read("client/src/components/MobileNav.tsx")).toContain(

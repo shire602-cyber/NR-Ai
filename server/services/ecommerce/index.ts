@@ -22,10 +22,11 @@ import {
 import { DomainError } from "../../errors";
 import { decryptSecret, encryptSecret } from "../secret-vault";
 import { createLogger } from "../../config/logger";
+import type { Queryable } from "../connectors/pq";
 import { PlatformUnreachableError } from "./http";
 import { PlatformAuthError, PlatformError, type AdapterContext, type SyncCounts } from "./types";
 import { normaliseShopDomain, syncShopify, verifyShopify } from "./shopify";
-import { syncStripePayouts, verifyStripeKey } from "./stripe-payouts";
+import { syncStripePayouts, verifyStripeKey, withoutStripeCursors } from "./stripe-payouts";
 
 export { setEcommerceHttpClient } from "./http";
 
@@ -57,6 +58,60 @@ function mapPlatformError(err: unknown): never {
     throw new DomainError("PLATFORM_ERROR", 502, undefined, err.message);
   }
   throw err;
+}
+
+/** Same plaintext credential? A vault re-encrypt changes the ciphertext (random IV) but not the key. */
+function samePlaintext(a: string | null, b: string | null): boolean {
+  try {
+    return decryptSecret(a) === decryptSecret(b);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Write a sync's final state only while the credential is still the one this sync ran
+ * with: a reconnect with a new key mid-sync reset the row (status, lastSyncAt), and this
+ * run's outcome belongs to the old account. The guard is on the ciphertext, which a vault
+ * re-encrypt changes without changing the key, so when it matches nothing the current row
+ * is re-read and, if the decrypted key is unchanged, the write is retried against the
+ * current ciphertext (company-scoped). Never leaves 'syncing' behind on a re-encrypt.
+ */
+async function finishSync(
+  integration: EcommerceIntegration,
+  set: Partial<typeof ecommerceIntegrations.$inferInsert>
+): Promise<void> {
+  let expected = integration.apiKey;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const guard =
+      expected === null
+        ? isNull(ecommerceIntegrations.apiKey)
+        : eq(ecommerceIntegrations.apiKey, expected);
+    const updated = await db
+      .update(ecommerceIntegrations)
+      .set(set)
+      .where(
+        and(
+          eq(ecommerceIntegrations.id, integration.id),
+          eq(ecommerceIntegrations.companyId, integration.companyId),
+          guard
+        )
+      )
+      .returning({ id: ecommerceIntegrations.id });
+    if (updated.length) return;
+    const [current] = await db
+      .select({ apiKey: ecommerceIntegrations.apiKey })
+      .from(ecommerceIntegrations)
+      .where(
+        and(
+          eq(ecommerceIntegrations.id, integration.id),
+          eq(ecommerceIntegrations.companyId, integration.companyId)
+        )
+      );
+    // Row gone, or reconnected with a different key: leave the newer state alone.
+    if (!current || !samePlaintext(current.apiKey, integration.apiKey)) return;
+    expected = current.apiKey;
+  }
 }
 
 /** Verify credentials with the platform, then store an encrypted, connected integration. */
@@ -120,9 +175,27 @@ export async function connectIntegration(
       )
     );
   if (existing) {
+    // After a vault key rotation the old ciphertext may be unreadable: a reconnect is
+    // the recovery path, so an unreadable old key counts as changed.
+    let keyChanged = true;
+    try {
+      keyChanged = decryptSecret(existing.apiKey) !== (input.apiKey ?? null);
+    } catch {
+      keyChanged = true;
+    }
     const [row] = await db
       .update(ecommerceIntegrations)
-      .set(values)
+      .set({
+        ...values,
+        // T-747: a different Stripe key may be another account or mode. Its saved
+        // cursors would be rejected, and the old lastSyncAt would make the new
+        // account import only from the old watermark, so start over (importing is
+        // idempotent by balance-transaction id, so a rescan is safe). The same key
+        // re-entered keeps its position.
+        ...(input.platform === "stripe_payouts" && keyChanged
+          ? { settings: withoutStripeCursors(existing.settings), lastSyncAt: null }
+          : {}),
+      })
       .where(eq(ecommerceIntegrations.id, existing.id))
       .returning();
     return row;
@@ -144,7 +217,55 @@ function makeContext(
       accessToken: decryptSecret(integration.accessToken),
       apiKey: decryptSecret(integration.apiKey),
     },
-    async recordTransaction(input) {
+    async heartbeat() {
+      await pool.query(
+        `UPDATE ecommerce_integrations SET updated_at = now() WHERE id = $1 AND sync_status = 'syncing'`,
+        [integration.id]
+      );
+    },
+    async transaction(fn) {
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        const out = await fn(client as unknown as Queryable);
+        await client.query("COMMIT");
+        return out;
+      } catch (err) {
+        await client.query("ROLLBACK").catch(() => undefined);
+        throw err;
+      } finally {
+        client.release();
+      }
+    },
+    async recordTransaction(input, tx) {
+      if (tx) {
+        const res = await tx.query(
+          `INSERT INTO ecommerce_transactions
+             (company_id, integration_id, platform, external_id, transaction_type, amount, currency,
+              customer_name, customer_email, description, status, platform_fees, net_amount,
+              transaction_date, metadata)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+           ON CONFLICT DO NOTHING RETURNING id`,
+          [
+            companyId,
+            integration.id,
+            integration.platform,
+            input.externalId,
+            input.transactionType,
+            Number(input.amount),
+            input.currency.toUpperCase(),
+            input.customerName ?? null,
+            input.customerEmail ?? null,
+            input.description ?? null,
+            input.status,
+            input.platformFees == null ? null : Number(input.platformFees),
+            input.netAmount == null ? null : Number(input.netAmount),
+            new Date(input.transactionDate),
+            input.metadata ? JSON.stringify(input.metadata) : null,
+          ]
+        );
+        return (res.rows[0] as { id: string } | undefined)?.id ?? null;
+      }
       const rows = await db
         .insert(ecommerceTransactions)
         .values({
@@ -179,7 +300,15 @@ function makeContext(
           )
         );
     },
-    async linkBankTransaction(externalId, bankTransactionId) {
+    async linkBankTransaction(externalId, bankTransactionId, tx) {
+      if (tx) {
+        await tx.query(
+          `UPDATE ecommerce_transactions SET bank_transaction_id = $1
+            WHERE integration_id = $2 AND external_id = $3`,
+          [bankTransactionId, integration.id, externalId]
+        );
+        return;
+      }
       await db
         .update(ecommerceTransactions)
         .set({ bankTransactionId })
@@ -225,6 +354,13 @@ function makeContext(
 }
 
 /**
+ * A 'syncing' claim older than this is treated as abandoned (the process died
+ * mid-sync) and may be taken over. Running syncs refresh updated_at per page
+ * (ctx.heartbeat), so a healthy long sync is never taken over.
+ */
+export const SYNC_CLAIM_STALE_SECONDS = 15 * 60;
+
+/**
  * Run a sync to completion. 503 when not connected or unreachable; the row
  * records `success` only after every page was imported.
  */
@@ -242,8 +378,11 @@ export async function syncIntegration(
   }
   const claimed = await pool.query(
     `UPDATE ecommerce_integrations SET sync_status = 'syncing', sync_error = NULL, updated_at = now()
-      WHERE id = $1 AND COALESCE(sync_status, 'never') <> 'syncing' RETURNING id`,
-    [integration.id]
+      WHERE id = $1
+        AND (COALESCE(sync_status, 'never') <> 'syncing'
+             OR updated_at < now() - make_interval(secs => $2::double precision))
+      RETURNING id`,
+    [integration.id, SYNC_CLAIM_STALE_SECONDS]
   );
   if (!claimed.rows.length) {
     throw new DomainError("SYNC_IN_PROGRESS", 409, undefined, "A sync is already running");
@@ -251,24 +390,29 @@ export async function syncIntegration(
   const startedAt = new Date();
   try {
     const ctx = makeContext(integration, actorUserId);
-    const counts =
+    const { syncedThrough, ...counts } =
       integration.platform === "shopify" ? await syncShopify(ctx) : await syncStripePayouts(ctx);
-    await db
-      .update(ecommerceIntegrations)
-      .set({ syncStatus: "success", lastSyncAt: startedAt, syncError: null, updatedAt: new Date() })
-      .where(eq(ecommerceIntegrations.id, integration.id));
+    // A resumed run that finished an earlier run's head pass is only complete up
+    // to where that head pass began; the next sync re-reads from there.
+    const watermark = syncedThrough && syncedThrough < startedAt ? syncedThrough : startedAt;
+    // Only while the credential is still the one this sync ran with: a reconnect
+    // with a new key mid-sync reset lastSyncAt, and this run's watermark belongs
+    // to the old account.
+    await finishSync(integration, {
+      syncStatus: "success",
+      lastSyncAt: watermark,
+      syncError: null,
+      updatedAt: new Date(),
+    });
     return { ...counts, status: "success" };
   } catch (err) {
     const auth = err instanceof PlatformAuthError;
-    await db
-      .update(ecommerceIntegrations)
-      .set({
-        syncStatus: "failed",
-        syncError: (err as Error).message?.slice(0, 500) ?? "sync failed",
-        ...(auth ? { connectionStatus: "error", isActive: false } : {}),
-        updatedAt: new Date(),
-      })
-      .where(eq(ecommerceIntegrations.id, integration.id));
+    await finishSync(integration, {
+      syncStatus: "failed",
+      syncError: (err as Error).message?.slice(0, 500) ?? "sync failed",
+      ...(auth ? { connectionStatus: "error" as const, isActive: false } : {}),
+      updatedAt: new Date(),
+    });
     log.warn(
       { integrationId: integration.id, err: (err as Error).message },
       "E-commerce sync failed"

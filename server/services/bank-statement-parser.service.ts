@@ -1226,7 +1226,8 @@ export function parseBankMt940(
     const date = yymmdd(m[1]);
     if (!date) errors.push(`Invalid date '${m[1]}'`);
     const mark = m[3];
-    const amount = parseAmountCell(m[5], ",");
+    // MT940 allows a trailing decimal comma with no decimals ("5000,").
+    const amount = parseAmountCell(m[5].replace(/,$/, ",00"), ",");
     if (!amount.ok) errors.push(`Invalid amount '${m[5]}'`);
     const reversal = mark.startsWith("R");
     // C = credit, D = debit; reversal flips the sign.

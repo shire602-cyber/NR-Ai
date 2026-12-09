@@ -8,10 +8,12 @@
  * mandate timeline and the scope notes. When A-Cube is not connected on this server it says so
  * and offers nothing that would pretend otherwise.
  */
+import { MARKETING_BRAND } from "@shared/marketing-brand";
 import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Loader2, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Disclosure } from "@/components/ui/disclosure";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { SectionCard } from "@/components/ui/section-card";
@@ -144,13 +146,6 @@ export function AcubeConnectCard({ companyId }: { companyId: string }) {
       }
     >
       <div className="space-y-6">
-        <section aria-labelledby="acube-model-title" className="space-y-3">
-          <h3 id="acube-model-title" className="text-small font-semibold text-foreground">
-            {t["einvoicing.modelTitle"]}
-          </h3>
-          <AcubeFiveCorners />
-        </section>
-
         {view.isLoading ? (
           <div className="h-24 animate-pulse rounded-lg bg-muted" aria-busy="true" />
         ) : !v ? (
@@ -166,7 +161,7 @@ export function AcubeConnectCard({ companyId }: { companyId: string }) {
             <p className="mt-1 text-muted-foreground">{t["einvoicing.acubeNotConnectedBody"]}</p>
             <Button asChild className="mt-3" data-testid="acube-request-connection">
               <a
-                href={`mailto:hello@ticked.ae?subject=${encodeURIComponent(
+                href={`mailto:${MARKETING_BRAND.contactEmail}?subject=${encodeURIComponent(
                   t["einvoicing.requestConnectionSubject"]
                 )}`}
               >
@@ -385,15 +380,30 @@ export function AcubeConnectCard({ companyId }: { companyId: string }) {
           />
         )}
 
-        {v && (
-          <MandateTimeline
-            prefix="acube"
-            goLive={v.goLive}
-            reportWindowText={t["einvoicing.reportWindowAssumption"]}
-          />
-        )}
+        <Disclosure
+          title={t["einvoicing.guideTitle"]}
+          defaultOpen={false}
+          data-testid="acube-guide-disclosure"
+          triggerClassName="min-h-11 sm:min-h-control"
+          contentClassName="space-y-6 pt-4"
+        >
+          <section aria-labelledby="acube-model-title" className="space-y-3">
+            <h3 id="acube-model-title" className="text-small font-semibold text-foreground">
+              {t["einvoicing.modelTitle"]}
+            </h3>
+            <AcubeFiveCorners />
+          </section>
 
-        <ScopeNotes prefix="acube" />
+          {v && (
+            <MandateTimeline
+              prefix="acube"
+              goLive={v.goLive}
+              reportWindowText={t["einvoicing.reportWindowAssumption"]}
+            />
+          )}
+
+          <ScopeNotes prefix="acube" />
+        </Disclosure>
       </div>
     </SectionCard>
   );

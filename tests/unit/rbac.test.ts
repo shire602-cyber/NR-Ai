@@ -160,7 +160,7 @@ describe("R01-14 permission matrix", () => {
   });
 
   it("viewer is read-only; only owners hold billing and company deletion", () => {
-    expect(ROLE_PERMISSIONS.viewer).toEqual(["reports.read"]);
+    expect(ROLE_PERMISSIONS.viewer).toEqual(["reports.read", "claims.read_all"]);
     for (const role of COMPANY_ROLES.filter((r) => r !== "owner")) {
       expect(roleHasPermission(role, "billing.manage")).toBe(false);
       expect(roleHasPermission(role, "company.delete")).toBe(false);
@@ -168,6 +168,12 @@ describe("R01-14 permission matrix", () => {
     expect(roleHasPermission("bookkeeper", "documents.approve")).toBe(false);
     expect(roleHasPermission("approver", "ledger.post")).toBe(false);
     expect(roleHasPermission("employee", "settings.company")).toBe(false);
+  });
+
+  it("T-698: claims.read_all is held by every role except employee", () => {
+    for (const role of COMPANY_ROLES) {
+      expect(roleHasPermission(role, "claims.read_all")).toBe(role !== "employee");
+    }
   });
 
   it("R01-03: maps legacy free-text roles (unknown -> employee)", () => {
@@ -363,5 +369,19 @@ describe("tenant resolution at the company policy boundary", () => {
         "/integrations/ecommerce/transactions"
       )
     ).resolves.toBe(companyId);
+  });
+});
+
+describe("T-488 period-close policy rules", () => {
+  const C = "/companies/11111111-1111-4111-8111-111111111111";
+
+  it("maps the canonical close routes to their period and settings permissions", () => {
+    expect(resolvePermission("POST", `${C}/period-lock/unlock`)).toEqual(["period.unlock"]);
+    expect(resolvePermission("POST", `${C}/month-end/year-end-close`)).toEqual(["period.lock"]);
+    expect(resolvePermission("POST", `${C}/month-end/year-end-close/reopen`)).toEqual([
+      "period.unlock",
+    ]);
+    expect(resolvePermission("PUT", `${C}/month-end/settings`)).toEqual(["settings.company"]);
+    expect(resolvePermission("PUT", `${C}/inventory/settings`)).toEqual(["settings.company"]);
   });
 });

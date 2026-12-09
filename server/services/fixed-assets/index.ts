@@ -942,7 +942,8 @@ export async function runDepreciation(
   companyId: string,
   year: number,
   month: number,
-  actorId: string
+  actorId: string,
+  opts: { assetIds?: ReadonlySet<string> } = {}
 ) {
   return withLedgerTx(async (tx) => {
     const ids = await q<{ id: string }>(
@@ -951,6 +952,8 @@ export async function runDepreciation(
     );
     const results: DepreciationOutcome[] = [];
     for (const { id } of ids) {
+      // T-243: the scheduled catch-up passes the assets whose window includes this month.
+      if (opts.assetIds && !opts.assetIds.has(id)) continue;
       const a = await loadAsset(tx, id, { lock: true });
       results.push(await depreciateInTx(tx, a, year, month, actorId));
     }

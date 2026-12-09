@@ -5,7 +5,6 @@ import { registerMarketingRoutes } from "../../server/routes/marketing.routes";
 import { sendEmail } from "../../server/services/email.service";
 
 vi.mock("../../server/services/email.service", () => ({
-  hasEmailProvider: () => true,
   sendEmail: vi.fn(async () => ({ sent: true })),
 }));
 
@@ -48,6 +47,27 @@ describe("Demo callback phone numbers", () => {
       );
     }
   );
+
+  it("answers 503 only when the request could not be stored", async () => {
+    vi.mocked(sendEmail).mockResolvedValueOnce({
+      sent: false,
+      queued: false,
+      status: "not_queued",
+    });
+    expect(await requestCallback("+971 50 123 4567")).toMatchObject({ status: 503 });
+  });
+
+  it("answers 202 when the outbox holds the request with no provider", async () => {
+    vi.mocked(sendEmail).mockResolvedValueOnce({
+      sent: false,
+      queued: true,
+      status: "blocked_no_provider",
+    });
+    expect(await requestCallback("+971 50 123 4567")).toMatchObject({
+      status: 202,
+      body: { accepted: true, delivered: false },
+    });
+  });
 
   it("rejects a phone number with too few digits", async () => {
     expect(await requestCallback("+٩٧١ ٥٠")).toMatchObject({

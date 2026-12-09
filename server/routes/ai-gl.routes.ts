@@ -14,10 +14,12 @@ import {
   getAIGLStats,
 } from "../services/autonomous-gl.service";
 import { createLogger } from "../config/logger";
+import { getEnv } from "../config/env";
+import { isChatAiConfigured } from "../services/ai/chat-client";
 import { buildLimiter, limiterProfiles } from "../middleware/rateLimit";
 import { publicAiError } from "../services/ai/usage-meter";
 import { errorCode } from "../errors";
-import { describeCategorisationReason } from "../../shared/server-copy";
+import { describeCategorisationReason, safeCategorisationReason } from "../../shared/server-copy";
 
 const log = createLogger("ai-gl-routes");
 
@@ -81,10 +83,15 @@ export function registerAIGLRoutes(app: Express) {
       // `ai_reason` keeps the stored English sentence; `ai_reason_message` is the same sentence as
       // key + params for the rule-matched and operator notes (null for the model's own text).
       res.json(
-        rows.map((row: { ai_reason: string | null }) => ({
-          ...row,
-          ai_reason_message: describeCategorisationReason(row.ai_reason),
-        }))
+        rows.map((row: { ai_reason: string | null }) => {
+          // Rows stored before T-220 hold the provider's raw error text: never return it.
+          const aiReason = safeCategorisationReason(row.ai_reason);
+          return {
+            ...row,
+            ai_reason: aiReason,
+            ai_reason_message: describeCategorisationReason(aiReason),
+          };
+        })
       );
     })
   );
@@ -241,7 +248,8 @@ export function registerAIGLRoutes(app: Express) {
 
       res.json({
         message: `Scanned ${scanResult.scanned} transactions. Classified ${scanResult.classified} (${scanResult.ruleMatched} by rules, ${scanResult.aiClassified} by AI). Drafted ${postResult.posted} for review.`,
-        scan: scanResult,
+        // T-537: lets the client say "AI is not switched on" instead of "0 categorised".
+        scan: { ...scanResult, aiAvailable: isChatAiConfigured(getEnv()) },
         autoPost: postResult,
       });
     })

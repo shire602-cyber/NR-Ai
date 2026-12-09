@@ -21,7 +21,7 @@ vi.mock("../../server/middleware/auth", () => ({
 }));
 vi.mock("../../server/integrations/googleSheets", () => ({
   isGoogleSheetsConnected: vi.fn(async () => true),
-  importExpensesFromSheet: vi.fn(async () => sheets.rows),
+  importExpensesFromSheet: vi.fn(async () => ({ expenses: sheets.rows, rejected: [] })),
 }));
 vi.mock("../../server/db", async (importOriginal) => {
   const real = await importOriginal<typeof import("../../server/db")>();

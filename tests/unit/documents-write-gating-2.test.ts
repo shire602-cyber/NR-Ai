@@ -154,8 +154,9 @@ async function renderSuggestions(role: CompanyRole, scan: boolean) {
 }
 async function renderAnomalies(role: CompanyRole) {
   setFixtures(fixtures(role));
+  // /anomaly-detection now redirects to Assistant → Review, which mounts the checks embedded.
   const mod = await import("../../client/src/pages/AnomalyDetection.tsx");
-  await renderPage(mod.default);
+  await renderPage(mod.AnomalyChecks, { embedded: true });
   await flush(5);
 }
 

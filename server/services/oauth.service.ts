@@ -510,10 +510,13 @@ function microsoftMailboxMatch(profile: OAuthIdentityProfile) {
 
 export async function linkAuthIdentity(
   userId: string,
-  profile: OAuthIdentityProfile
+  profile: OAuthIdentityProfile,
+  outerTx?: typeof db
 ): Promise<void> {
   const mailbox = microsoftMailboxMatch(profile);
-  await db.transaction(async (tx) => {
+  const run = <T>(fn: (tx: typeof db) => Promise<T>): Promise<T> =>
+    outerTx ? fn(outerTx) : db.transaction((tx) => fn(tx as unknown as typeof db));
+  await run(async (tx) => {
     if (mailbox) {
       const [user] = await tx
         .select({ id: users.id })

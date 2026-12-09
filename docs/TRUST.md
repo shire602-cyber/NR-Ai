@@ -81,11 +81,13 @@ and tests; file references point at the enforcing implementation._
 
 ## Data protection
 
-- Secrets at rest: bank tokens and e-commerce credentials are encrypted
+- Secrets at rest: e-commerce credentials are encrypted
   with AES-256-GCM (`server/services/secret-vault.ts`; key from
   `TOKEN_ENCRYPTION_KEY` or HKDF of `SESSION_SECRET`). API responses carry
   presence flags, never stored secrets. A migrate-time backfill encrypts
-  legacy plaintext rows (`server/services/secret-backfill.ts`).
+  legacy plaintext rows (`server/services/secret-backfill.ts`). Bank data is CSV statement
+  import only; any legacy stored provider credentials are cleared at startup,
+  so none are held.
 - API keys: hashed at rest; the raw key is shown exactly once at creation
   (`server/routes/api-keys.routes.ts`).
 - Transport: HTTPS enforced in production (301 upgrade), helmet security

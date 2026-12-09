@@ -468,6 +468,13 @@ describe("[A4][M13] tax losses brought forward from a return filed outside Ticke
     // Taxable 600,000 - 100,000 relief (under the 75% cap) = 500,000 -> (500,000 - 375,000) x 9%.
     expect(computed.body.return.taxPayable).toBe(11_250);
     expect(computed.body.return.lossCarriedForward).toBe(0);
+    // T-738: the CT screen preview gives the same figure as the saved return.
+    const preview = await t.as.get(
+      `/api/companies/${t.company.id}/corporate-tax/calculate?periodStart=2025-01-01&periodEnd=2025-12-31`
+    );
+    expect(preview.status, preview.text).toBe(200);
+    expect(preview.body.taxPayable).toBe(11_250);
+    expect(preview.body.taxPayable).toBe(computed.body.return.taxPayable);
     // A period already covered by a Ticked return cannot also be entered as external.
     const dup = await t.as.post(`/api/companies/${t.company.id}/corporate-tax/external-returns`, {
       taxPeriodStart: "2025-01-01",

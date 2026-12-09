@@ -1,6 +1,7 @@
 import type { NextFunction, Request, Response } from "express";
 import { DomainError } from "../errors";
 import { isCapabilityLive } from "../../shared/capabilities";
+import { isFeatureDisabled } from "../config/pilot-exclusions";
 
 /**
  * The Google Sheets connector authenticates with ONE platform credential (service account or a
@@ -18,6 +19,8 @@ export function isGoogleSheetsSharedCredentialEnabled(): boolean {
  * (routes, delivery channel labels, settings validation, executor) goes through it.
  */
 export function googleSheetsDeliveryAvailable(): boolean {
+  // T-pilot: a deployment that excludes third-party connectors never reaches Google.
+  if (isFeatureDisabled("thirdPartyConnectors")) return false;
   return isGoogleSheetsSharedCredentialEnabled() && isCapabilityLive("google_sheets");
 }
 

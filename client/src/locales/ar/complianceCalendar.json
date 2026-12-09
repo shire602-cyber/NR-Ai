@@ -17,5 +17,9 @@
   "complianceCalendar.refreshPaused": "تحديث المواعيد متوقف مؤقتًا. قد تكون المواعيد ناقصة أو قديمة.",
   "complianceCalendar.deadlinesIncomplete": "المواعيد غير مكتملة.",
   "complianceCalendar.tasksRefreshErrorTitle": "تعذّر تحديث المهام. تُعرض آخر بيانات محمّلة.",
-  "complianceCalendar.obligationsRefreshErrorTitle": "تعذّر تحديث مواعيد التقديم. تُعرض آخر بيانات محمّلة."
+  "complianceCalendar.obligationsRefreshErrorTitle": "تعذّر تحديث مواعيد التقديم. تُعرض آخر بيانات محمّلة.",
+  "complianceCalendar.upcomingTab": "قادمة",
+  "complianceCalendar.noOverdueDeadlines": "لا توجد مواعيد متأخرة",
+  "complianceCalendar.clearDay": "مسح",
+  "complianceCalendar.clearSelectedDay": "مسح اليوم المحدد"
 }

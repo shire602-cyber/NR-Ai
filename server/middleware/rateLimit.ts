@@ -160,9 +160,12 @@ export function rateLimitIdentity(req: Request): RateLimitIdentity {
   if (cached) return cached;
   let identity: RateLimitIdentity | null = null;
   const header = req.headers.authorization;
-  const token =
-    getAccessTokenFromRequest(req) || (header?.startsWith("Bearer ") ? header.slice(7) : null);
-  if (token) {
+  // T-721: authentication falls through a bad cookie to a valid Bearer, so the identity does too.
+  const candidates = [
+    getAccessTokenFromRequest(req),
+    header?.startsWith("Bearer ") ? header.slice(7) : null,
+  ].filter((t, i, all): t is string => !!t && all.indexOf(t) === i);
+  for (const token of candidates) {
     try {
       const decoded = jwt.verify(token, getEnv().JWT_SECRET) as {
         userId?: unknown;
@@ -174,9 +177,10 @@ export function rateLimitIdentity(req: Request): RateLimitIdentity {
           userId: decoded.userId,
           key: `u:${decoded.userId}`,
         };
+        break;
       }
     } catch {
-      /* invalid or expired: falls back to the IP bucket */
+      /* invalid or expired: try the next credential, else the IP bucket */
     }
   }
   if (!identity) {
@@ -306,6 +310,14 @@ export const limiterProfiles = {
     windowMs: envInt("RL_AUTH_WINDOW_MS", 60_000),
     max: envInt("RL_AUTH_MAX", 5),
     message: "Too many authentication attempts. Please wait 1 minute.",
+    messageKey: "components.authErrors.authRateLimited",
+  } as RouteLimit,
+  // T-521: successful registrations count (the "auth" tier refunds them), so one IP
+  // cannot create unlimited accounts. Applied to POST /api/auth/register only.
+  signup: {
+    windowMs: envInt("RL_SIGNUP_WINDOW_MS", 60 * 60_000),
+    max: envInt("RL_SIGNUP_MAX", 10),
+    message: "Too many sign-up attempts. Please try again later.",
     messageKey: "components.authErrors.authRateLimited",
   } as RouteLimit,
   authOAuth: {

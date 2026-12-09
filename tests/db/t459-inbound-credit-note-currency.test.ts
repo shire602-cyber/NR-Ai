@@ -16,7 +16,7 @@ import { PINT_AE_FIXTURES, fixtureCompany, type PintAeFixture } from "../fixture
 
 const h = useHarness();
 const SECRET = "inbound-test-secret-0123456789abcdef";
-const SUPPLIER_TRN = "100222333400003";
+const SUPPLIER_TRN = "100123456700003"; // the credit-note fixture supplier (T-481: a linked bill must be this supplier)
 const BUYER_TRN = "100555666700003";
 
 type Generate = typeof import("../../server/services/einvoice.service").generateEInvoiceXML;
@@ -41,7 +41,7 @@ async function setup(noteCurrency: string, noteRate: number) {
   process.env.EINVOICE_INBOUND_WEBHOOK_SECRET = SECRET;
   const t = await h.createTenant({ companyColumns: { trn_vat_number: BUYER_TRN } });
   const bill = await t.as.post(`/api/companies/${t.company.id}/bills`, {
-    vendor_name: "Acme Hosting LLC",
+    vendor_name: "Pearl Trading LLC",
     vendor_trn: SUPPLIER_TRN,
     bill_number: `B-${Math.random().toString(36).slice(2, 8)}`,
     bill_date: "2026-08-15",
@@ -56,7 +56,12 @@ async function setup(noteCurrency: string, noteRate: number) {
   const f = PINT_AE_FIXTURES.find((x) => x.name === "credit note") as PintAeFixture;
   const customer = { ...f.customer, trn: BUYER_TRN, endpointId: BUYER_TRN.slice(0, 10) };
   const { xml } = generateEInvoiceXML(
-    { ...f.invoice, currency: noteCurrency, exchangeRate: noteRate },
+    {
+      ...f.invoice,
+      date: new Date("2026-08-20T09:30:00.000Z"),
+      currency: noteCurrency,
+      exchangeRate: noteRate,
+    },
     f.lines,
     fixtureCompany,
     customer,

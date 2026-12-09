@@ -25,6 +25,16 @@ const KEY_PATTERN = /^(?:forms|components)\.[A-Za-z0-9_.]+$/;
 export const VALIDATION_NAMESPACES = ["forms"] as const;
 
 /**
+ * T-517: true when a failed auth call never produced a usable JSON answer: a dropped connection
+ * (fetch rejects with a TypeError) or a gateway page (the body is not JSON, so parsing throws a
+ * SyntaxError). The browser's own message ("Failed to fetch", "Unexpected token <") is English
+ * and meaningless to the user, so callers show `components.authNetworkError` instead.
+ */
+export function isNetworkFailure(err: unknown): boolean {
+  return err instanceof TypeError || err instanceof SyntaxError;
+}
+
+/**
  * G3: the per-code server error copy (`serverErrors.<CODE>`) and the form field labels live in the
  * `serverErrors` catalog, which is loaded where API errors are turned into text (queryClient,
  * failed downloads); the sign-in forms only need `forms`.

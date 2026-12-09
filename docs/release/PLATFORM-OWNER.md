@@ -117,3 +117,25 @@ Owner actions:
 - **(a)** Nothing in your own production.
 - **(b)** Run `--revoke` in every other environment that ran the old chain.
 - **(c)** Use `--grant` when you stand up a new production or a fresh self-hosted install.
+
+## Manual onboarding (no email)
+
+While no email provider is configured, new registrants cannot receive the verification link. To
+onboard one by hand:
+
+1. The user self-registers in the app (the script never creates an account or a password).
+2. The operator checks the account, then marks it verified:
+
+```bash
+DATABASE_URL="$PROD_DATABASE_URL" npx tsx scripts/ops/verify-user.ts --email user@example.com
+DATABASE_URL="$PROD_DATABASE_URL" npx tsx scripts/ops/verify-user.ts --email user@example.com --set --confirm user@example.com
+```
+
+The first command is read only (id, `email_verified`, `email_verified_at`, `created_at`). `--set`
+sets `email_verified = true` and `email_verified_at = now()` for that one user, as the verify-email
+flow does; it is idempotent (an already verified user is unchanged) and refuses a missing user or a
+`--confirm` that does not match.
+
+Alternative: set `EMAIL_VERIFICATION_ENFORCE=false` on Railway to turn the grace-period gate
+(`server/services/security/policy.ts`) off for every account. It is global, so remove it once email
+works.

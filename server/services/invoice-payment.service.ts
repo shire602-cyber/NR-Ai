@@ -49,6 +49,7 @@ import {
 } from "../ledger";
 import { ledgerQueryable } from "../ledger/tx";
 import { assertInvoicePaymentTaxPointOpen } from "../ledger/vat-lock";
+import { capApplyArBaseFils, loadInvoiceArResidual } from "./invoice-ar-residual";
 import { lockPeriodPolicy } from "./period-lock.service";
 import type { undoReliefRecoveryOnPayment } from "../tax/vat-adjustments.service";
 import { fromFils, toFils } from "../../shared/money";
@@ -72,6 +73,7 @@ import {
   syncDepositStatus,
 } from "./customer-deposits.service";
 import { getRate } from "./fx/rates";
+import { assertNotesNotKeyShaped, findKeyedPayment } from "./invoice-payment-idempotency";
 import {
   ALLOWANCE_FOR_DOUBTFUL_DEBTS_CODE,
   allowanceForDoubtfulDebtsFils,
@@ -131,6 +133,12 @@ export interface RecordPaymentInput {
   /** Explicit null when the payment was received without an acting staff user. */
   actorUserId?: string | null;
   allowCredit?: boolean;
+  /** T-646: dedupe key; a repeat for the same company + invoice replays the stored receipt. */
+  idempotencyKey?: string | null;
+  /** T-757: payment-account repair re-records under the key it moved: skip the replay lookup. */
+  idempotencyReclass?: boolean;
+  /** T-757: reason appended to the journal memo (the receipt notes hold the key). */
+  journalNote?: string | null;
   /**
    * WQ1: run inside the caller's ledger transaction (one receipt over several invoices, a cash
    * sale). Reads see the caller's uncommitted rows; events fire after the caller commits.
@@ -158,6 +166,19 @@ export async function recordInvoicePayment(input: RecordPaymentInput) {
   };
   let invoice = await loadInvoice();
   if (!invoice) throw new DomainError("INVOICE_NOT_FOUND", 404, undefined, "Invoice not found");
+  if (!input.idempotencyKey) assertNotesNotKeyShaped(input.notes);
+  // T-646: a repeat of a keyed request replays before any write-off reinstatement or state check
+  // (the invoice may be fully paid by now); storage re-checks under the invoice lock for races.
+  if (input.idempotencyKey && !input.idempotencyReclass) {
+    const replay = await findKeyedPayment(exec, {
+      companyId: input.companyId,
+      invoiceId: input.invoiceId,
+      idempotencyKey: input.idempotencyKey,
+      amount: input.amount,
+      paymentAccountId: input.paymentAccountId,
+    });
+    if (replay) return { ...replay, idempotentReplay: true as const };
+  }
   if (
     [WRITE_OFF_METHOD, WRITE_OFF_REINSTATEMENT_METHOD, PAYMENT_REVERSAL_METHOD].includes(
       (input.method ?? "").toLowerCase()
@@ -275,6 +296,9 @@ export async function recordInvoicePayment(input: RecordPaymentInput) {
       receivableAccountId,
       createdBy: input.createdBy,
       allowCredit: input.allowCredit === true,
+      idempotencyKey: input.idempotencyKey ?? null,
+      idempotencyReclass: input.idempotencyReclass === true,
+      journalNote: input.journalNote ?? null,
       ...(input.tx ? { tx: input.tx } : {}),
     });
   } catch (err) {
@@ -295,6 +319,9 @@ export async function recordInvoicePayment(input: RecordPaymentInput) {
     if (e?.code === "INVOICE_NOT_FOUND") throw new DomainError("INVOICE_NOT_FOUND", 404);
     throw err;
   }
+  // T-646: the storage layer replayed a keyed repeat that raced the first request: nothing new
+  // was written, so no events fire.
+  if ("idempotentReplay" in result && result.idempotentReplay) return result;
   const amountFils = toFils(input.amount, { rounding: "halfUp" });
   if (input.tx) {
     // WQ1: inside a caller's transaction the events wait for its commit. A new cash sale or an
@@ -556,6 +583,14 @@ export async function reverseInvoicePayment(
     // bank_transaction_matches.payment_id = payment.id, or by journal_entry_id =
     // payment.journal_entry_id for any target type (applyMatch records journal-target matches with
     // payment_id NULL, T-441).
+    // T-713: lock the payment's journal entry before the claims query. A concurrent journal-target
+    // match locks the same entry, so it either commits before this read (and is seen) or waits
+    // until this reversal commits (and then fails on the reversed entry); no check-then-act gap.
+    if (payment.journalEntryId) {
+      await tx.execute(
+        sql`SELECT id FROM journal_entries WHERE id = ${payment.journalEntryId} AND company_id = ${input.companyId} FOR UPDATE`
+      );
+    }
     const claims = await tx
       .select({
         match: bankTransactionMatches,
@@ -963,9 +998,24 @@ export async function applyCustomerCredit(args: {
       credit.currency.toUpperCase() === baseCurrency ? "1" : String(credit.exchangeRate);
     const invRate = invoiceRate(invoice, baseCurrency);
     const liabBase = toBase(args.amountFils, creditRate);
-    const arBase = toBase(args.amountFils, invRate);
+    let arBase = toBase(args.amountFils, invRate);
     const ar = await getArAccount(tx, args.companyId);
     const foreign = credit.currency.toUpperCase() !== baseCurrency;
+    // T-494: cap the A/R credit at the ledger residual (and clear it exactly on the final
+    // application), like a payment (T-483); the difference lands on realised FX.
+    if (foreign) {
+      const { residualAed, priorSettlements } = await loadInvoiceArResidual(tx, {
+        companyId: args.companyId,
+        invoiceId: invoice.id,
+        receivableAccountId: ar,
+      });
+      arBase = capApplyArBaseFils({
+        arBaseFils: arBase,
+        residualFils: residualAed == null ? null : Math.round(residualAed * 100),
+        settlesInFull: args.amountFils === open,
+        priorSettlements,
+      });
+    }
     const fxAcc = liabBase !== arBase ? await getFxAccounts(tx, args.companyId) : null;
     const labelParams = { invoice: invoice.number };
     // A4 (M1): a customer deposit carried VAT on receipt; applying it to the invoice (which
@@ -1041,6 +1091,8 @@ export async function applyCustomerCredit(args: {
         source: isDeposit ? CUSTOMER_DEPOSIT_SOURCE : "customer_credit",
         sourceId: alloc.id,
         idempotencyKey: `customer_credit:${alloc.id}:apply`,
+        // T-494: a capped A/R leg may be foreign-only (zero base) when the base residual is spent.
+        allowForeignOnlyLines: foreign,
         lines,
       },
       { actorId: args.userId, tx }
@@ -1365,9 +1417,26 @@ export async function writeOffInvoice(input: WriteOffInput) {
     }
     const baseCurrency = await loadBaseCurrency(input.companyId, tx);
     const rate = invoiceRate(invoice, baseCurrency);
-    const base = toBase(amount, rate);
+    let base = toBase(amount, rate);
     const foreign = isForeignCurrency(invoice.currency, baseCurrency);
     const ar = await getArAccount(tx, input.companyId);
+    // T-500: a write-off settles the invoice like a payment, so its A/R leg is capped at the ledger
+    // residual (and clears it exactly on a full write-off); the expense debit follows the same
+    // base amount. When the base residual is already spent the entry is foreign-only.
+    if (foreign) {
+      const { residualAed, priorSettlements } = await loadInvoiceArResidual(tx, {
+        companyId: input.companyId,
+        invoiceId: invoice.id,
+        receivableAccountId: ar,
+      });
+      base = capApplyArBaseFils({
+        arBaseFils: base,
+        residualFils: residualAed == null ? null : Math.round(residualAed * 100),
+        settlesInFull: amount === open,
+        priorSettlements,
+      });
+    }
+    const foreignCode = foreign ? documentCurrency(invoice.currency, baseCurrency) : null;
     // Against the allowance: use what is provided, the rest is a direct expense. Lock the allowance
     // account (same row lock as setDoubtfulDebtAllowance; order: invoice, allowance, journal) so
     // two concurrent write-offs cannot both read and draw the same balance (T-412).
@@ -1403,7 +1472,16 @@ export async function writeOffInvoice(input: WriteOffInput) {
         ...journalLine("badDebtWriteOffAllowanceUsed", writeOffParams),
       });
     }
-    if (base - fromAllowance > 0) {
+    if (base === 0 && foreignCode) {
+      // Foreign-only (also against the allowance: its foreign debit sits on 5120, base 0): the document amount is written off with no base left to move.
+      lines.push({
+        accountId: expense.id,
+        ...journalLine("badDebtWriteOff", writeOffParams),
+        foreignCurrency: foreignCode,
+        foreignDebit: fromFils(amount),
+        exchangeRate: rate,
+      });
+    } else if (base - fromAllowance > 0) {
       lines.push({
         accountId: expense.id,
         debitFils: base - fromAllowance,
@@ -1432,6 +1510,7 @@ export async function writeOffInvoice(input: WriteOffInput) {
         source: WRITE_OFF_SOURCE,
         sourceId: invoice.id,
         idempotencyKey: `${WRITE_OFF_SOURCE}:${row.id}`,
+        allowForeignOnlyLines: foreign,
         lines,
       },
       { actorId: input.userId, tx }

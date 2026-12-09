@@ -58,7 +58,7 @@ export function buildComparisonRowsFixture(
     },
     serverGroupConsolidation: null,
     activityLogs: [],
-    bankTransactions: [],
+    bankComparison: null,
     cashFlowForecast: { currentBalance: undefined, projections: undefined },
     cashFlowStatement: [],
     corporateTaxEstimate: { taxPayable: 300 },

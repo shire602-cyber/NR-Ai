@@ -873,6 +873,8 @@ export interface SimpleDocument {
     vat: number;
     total: number;
     totalLabel: Bi;
+    /** Rows printed before the subtotal (e.g. the discount already netted out of the lines). */
+    leadRows?: Array<{ label: Bi; value: string }>;
     /** Rows printed after VAT and before the total (e.g. the AED VAT of a foreign document). */
     extraRows?: Array<{ label: Bi; value: string }>;
   };
@@ -926,6 +928,7 @@ export function renderSimpleDocument(d: SimpleDocument): Promise<Buffer> {
   );
   ledger.totals(
     [
+      ...(d.totals.leadRows ?? []),
       { label: bi("Subtotal", "المجموع"), value: money(d.totals.subtotal, d.currency) },
       { label: bi("VAT", "الضريبة"), value: money(d.totals.vat, d.currency) },
       ...(d.totals.extraRows ?? []),

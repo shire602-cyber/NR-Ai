@@ -53,6 +53,7 @@ export function RowActions({
   menuTestId,
   collapseOnMobile = false,
   maxInline,
+  menuModal,
 }: {
   /** Up to two RowActionButton elements. */
   children?: React.ReactNode;
@@ -68,6 +69,11 @@ export function RowActions({
   collapseOnMobile?: boolean;
   /** Spec 2.4: how many RowActionButtons stay visible (use 1); the rest move into the menu. */
   maxInline?: number;
+  /**
+   * Radix DropdownMenu modality. Pass false when an AlertDialog/Dialog opened from a menu item
+   * lives outside the menu, so the menu's modal layer cannot leave the page unclickable.
+   */
+  menuModal?: boolean;
 }) {
   const { t } = useTranslation();
   const buttons = rowActionButtons(children);
@@ -77,6 +83,8 @@ export function RowActions({
   const visibleChildren = inline ?? children;
   const mobileItems = collapseOnMobile ? (inline ?? buttons) : [];
   const hasMenu = Boolean(menu) || mobileItems.length > 0 || moved.length > 0;
+  // Only the md:hidden mobile copies are inside: the trigger would open an empty menu on desktop.
+  const onlyMobileItems = !menu && moved.length === 0;
   return (
     <div className={cn("flex items-center justify-end gap-0.5", className)}>
       {collapseOnMobile ? (
@@ -85,12 +93,15 @@ export function RowActions({
         visibleChildren
       )}
       {hasMenu ? (
-        <DropdownMenu>
+        <DropdownMenu modal={menuModal}>
           <DropdownMenuTrigger asChild>
             <Button
               variant="ghost"
               size="icon-sm"
-              className="text-muted-foreground hover:text-foreground"
+              className={cn(
+                "text-muted-foreground hover:text-foreground",
+                onlyMobileItems && "md:hidden"
+              )}
               aria-label={menuLabel ?? t["components.rowMoreActions"]}
               title={menuLabel ?? t["components.rowMoreActions"]}
               data-testid={menuTestId}

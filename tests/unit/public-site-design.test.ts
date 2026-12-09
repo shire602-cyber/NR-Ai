@@ -168,9 +168,7 @@ describe("D1 public site", () => {
     // Primary CTAs keep their routes.
     const register = container.querySelector('[data-testid="button-hero-start"]');
     expect(register?.getAttribute("href")).toBe("/register?step=account");
-    expect(container.querySelector('[data-testid="button-hero-demo"]')?.getAttribute("href")).toBe(
-      "/en/book-demo"
-    );
+    expect(container.querySelector('[data-testid="button-hero-demo"]')).toBeNull();
     expect(container.textContent).toContain("then submit it in EmaraTax.");
     // Every homepage section is present, under its own stable anchor.
     for (const id of [
@@ -178,7 +176,6 @@ describe("D1 public site", () => {
       "hero",
       "e-invoicing-deadlines",
       "tour",
-      "savings",
       "switch",
       "features",
       "firms",
@@ -195,6 +192,8 @@ describe("D1 public site", () => {
     }
     // The competitor comparison lives on the /compare pages, not on the homepage.
     expect(container.querySelector('[data-testid="section-compare"]')).toBeNull();
+    // The savings calculator moved to /tools (T-930).
+    expect(container.querySelector('[data-testid="section-savings"]')).toBeNull();
     // No provider is named; the e-invoicing answer says it is built in and included.
     expect(container.textContent).not.toMatch(/A-?Cube|Complyance/i);
     expect(container.textContent).toContain("accredited service provider, built into");

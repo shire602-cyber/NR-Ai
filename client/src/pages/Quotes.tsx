@@ -70,7 +70,7 @@ import { useSubscription } from "@/hooks/useSubscription";
 import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { UpgradePrompt } from "@/components/UpgradePrompt";
 import { formatDate } from "@/lib/format";
-import { lineVatRate } from "@/lib/invoice-totals";
+import { computeInvoiceFormTotals } from "@/lib/invoice-totals";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import {
   Plus,
@@ -387,12 +387,8 @@ export default function Quotes() {
   // A quote saved before the picker existed has a typed customer and no contact: keep it editable.
   const legacyFreeText = Boolean(editingQuote && !editingQuote.contactId);
   const watchLines = form.watch("lines");
-  const subtotal = watchLines.reduce((sum, line) => sum + line.quantity * line.unitPrice, 0);
-  const vatAmount = watchLines.reduce(
-    (sum, line) => sum + line.quantity * line.unitPrice * lineVatRate(line.vatSupplyType),
-    0
-  );
-  const total = subtotal + vatAmount;
+  const watchCurrency = form.watch("currency") || "AED";
+  const { subtotal, vatAmount, total, lines: lineTotals } = computeInvoiceFormTotals(watchLines);
 
   if (!canAccess("quotes")) {
     return <UpgradePrompt feature="quotes" requiredTier={getRequiredTier("quotes")} />;
@@ -412,7 +408,11 @@ export default function Quotes() {
       footerSummary={
         <span className="flex flex-wrap items-baseline gap-x-2" data-testid="editor-total">
           <span>{t["invoices.editor.total"]}</span>
-          <Money amount={total} currency="AED" className="text-h3 font-semibold text-foreground" />
+          <Money
+            amount={total}
+            currency={watchCurrency}
+            className="text-h3 font-semibold text-foreground"
+          />
         </span>
       }
       footer={
@@ -735,14 +735,7 @@ export default function Quotes() {
                     )}
                   />
                   <LineAmount label={t["forms.col.amount"]}>
-                    <Money
-                      amount={
-                        (watchLines[index]?.quantity || 0) *
-                        (watchLines[index]?.unitPrice || 0) *
-                        (1 + lineVatRate(watchLines[index]?.vatSupplyType))
-                      }
-                      currency="AED"
-                    />
+                    <Money amount={lineTotals[index]?.lineTotal ?? 0} currency={watchCurrency} />
                   </LineAmount>
                 </LineItem>
               ))}
@@ -751,16 +744,16 @@ export default function Quotes() {
               rows={[
                 {
                   label: <T k="pages.subtotal" />,
-                  value: <Money amount={subtotal} currency="AED" />,
+                  value: <Money amount={subtotal} currency={watchCurrency} />,
                 },
                 {
                   label: t["forms.col.vat"],
-                  value: <Money amount={vatAmount} currency="AED" />,
+                  value: <Money amount={vatAmount} currency={watchCurrency} />,
                 },
               ]}
               total={{
                 label: <T k="pages.total2" />,
-                value: <Money amount={total} currency="AED" />,
+                value: <Money amount={total} currency={watchCurrency} />,
               }}
             />
           </FormSection>

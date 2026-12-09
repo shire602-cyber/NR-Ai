@@ -2,7 +2,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../../client/src/hooks/useDefaultCompany", () => ({
   useDefaultCompany: () => ({
@@ -89,6 +89,9 @@ async function renderPage(locale: "en" | "ar", test: (node: HTMLDivElement) => P
 }
 
 describe("Exchange rates: FX gains/losses basis caption", () => {
+  // The FX card sits on the revaluation tab, which the page opens from ?tab=revaluation.
+  beforeEach(() => window.history.replaceState(null, "", "/exchange-rates?tab=revaluation"));
+  afterEach(() => window.history.replaceState(null, "", "/"));
   for (const locale of ["en", "ar"] as const) {
     it(`shows the snapshot/proxy basis caption in the FX card (${locale})`, async () => {
       await renderPage(locale, async (node) => {

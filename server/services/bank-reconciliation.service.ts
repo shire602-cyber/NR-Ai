@@ -43,8 +43,11 @@ import { controlAccountsAmong } from "../ledger/control-accounts";
 import { has, resolve } from "../platform/service-registry";
 import { createLogger } from "../config/logger";
 import { hasFirstActionEvent, recordFirstActionSafe } from "./growth/activation-ledger";
+import { uaeToday } from "../../shared/uae-date";
 import { ACCOUNT_CODES } from "../constants";
-import { fromFils, mulRate, toFils } from "../../shared/money";
+import { fromFils, mulRate, toFils, tryToFils } from "../../shared/money";
+import { FX_REVALUATION_SOURCES } from "../reporting/ifrs-adjustments";
+import { OPENING_ENTRY_SQL } from "../reporting/ledger-query";
 import { baseAmountHalfUp } from "./invoice-lifecycle";
 import {
   accounts as accountsTable,
@@ -88,6 +91,26 @@ export function dbFils(value: number | string | null | undefined): number {
 function isoDate(d: Date | string): string {
   if (typeof d === "string") return d.slice(0, 10);
   return d.toISOString().slice(0, 10);
+}
+
+/**
+ * T-532: a statement line dated after tomorrow (Dubai) is almost certainly a typo. Recording a
+ * payment on it would mark the document paid while as-of-today aging and cash still show it open
+ * (settlement filters payment_date <= asOf). Same cap as zDateIn({ maxDaysAhead: 1 }).
+ */
+function assertBankLineDateNotInFuture(txn: BankTransaction): void {
+  const today = uaeToday();
+  const latest = new Date(`${today}T00:00:00.000Z`);
+  latest.setUTCDate(latest.getUTCDate() + 1);
+  const transactionDate = isoDate(txn.transactionDate);
+  if (transactionDate > latest.toISOString().slice(0, 10)) {
+    throw new DomainError(
+      "BANK_LINE_DATE_IN_FUTURE",
+      422,
+      { transactionDate, today },
+      `The statement line is dated ${transactionDate}, which is in the future. Correct the line date before matching it to a payment.`
+    );
+  }
 }
 
 function notFound(code: string, message?: string): DomainError {
@@ -342,6 +365,60 @@ async function assertNoRetainedPayment(tx: LedgerTx, line: BankTransaction) {
     )
     .then((result) => result.rows);
   if (retained) throw new DomainError("BANK_RETAINED_PAYMENT_REVIEW_REQUIRED", 409);
+}
+
+/**
+ * T-627: inside the match transaction (bank line already locked), lock the existing journal entry a
+ * journal or receipt match is about to claim and re-run the "already taken" check. Lock order is
+ * always bank line, then entry, so two lines racing for one entry serialise here and the loser
+ * gets 409 ENTRY_ALREADY_MATCHED instead of a second active match.
+ */
+async function lockAndCheckEntryFree(
+  tx: LedgerTx,
+  companyId: string,
+  entryIds: Array<string | null | undefined>
+): Promise<void> {
+  const ids = Array.from(new Set(entryIds.filter((x): x is string => !!x))).sort();
+  for (const entryId of ids) {
+    const [entry] = await tx
+      .select({
+        id: journalEntries.id,
+        status: journalEntries.status,
+        reversedByEntryId: journalEntries.reversedByEntryId,
+        entryKind: journalEntries.entryKind,
+      })
+      .from(journalEntries)
+      .where(and(eq(journalEntries.id, entryId), eq(journalEntries.companyId, companyId)))
+      .for("update");
+    if (!entry) throw notFound("JOURNAL_ENTRY_NOT_FOUND", "Journal entry not found");
+    if (entry.status !== "posted")
+      throw new DomainError(
+        "JOURNAL_NOT_POSTED",
+        422,
+        undefined,
+        "Only posted entries can be matched"
+      );
+    if (entry.reversedByEntryId || entry.entryKind === "reversal")
+      throw new DomainError("JOURNAL_REVERSED", 422, undefined, "The entry has been reversed");
+    const [taken] = await tx
+      .select({ id: bankTransactionMatches.id })
+      .from(bankTransactionMatches)
+      .where(
+        and(
+          eq(bankTransactionMatches.companyId, companyId),
+          eq(bankTransactionMatches.journalEntryId, entryId),
+          inArray(bankTransactionMatches.status, ["active", "pending"])
+        )
+      )
+      .limit(1);
+    if (taken)
+      throw new DomainError(
+        "ENTRY_ALREADY_MATCHED",
+        409,
+        undefined,
+        "That entry is already matched to another bank line"
+      );
+  }
 }
 
 async function lockTxn(tx: LedgerTx, companyId: string, txnId: string): Promise<BankTransaction> {
@@ -681,7 +758,8 @@ async function reverseBillPayment(
   paymentId: string,
   billId: string | null,
   actorId: string,
-  reason: string
+  reason: string,
+  allowBankMatched = false
 ): Promise<void> {
   await resolve<ReverseBillPayment>("bills.reversePayment")({
     companyId,
@@ -690,7 +768,9 @@ async function reverseBillPayment(
     actorId,
     reason,
     tx,
-    allowBankMatched: true, // T-437: this is the unmatch / rollback seam itself
+    // T-437: only the unmatch seam passes true. T-627: rollback of an unfinished apply passes
+    // false, because this line owns no match row yet, so any claim belongs to another line.
+    allowBankMatched,
   });
 }
 
@@ -1292,6 +1372,7 @@ async function applyMatchCore(input: ApplyMatchInput): Promise<ApplyMatchResult>
         else if (target.kind !== "split" && total > absFils) throw exceedsBank();
       }
     }
+    assertBankLineDateNotInFuture(txn);
     return applyPaymentAllocations(input, txn, bank, allocs, groupId, idem, postingRates);
   }
 
@@ -1424,6 +1505,9 @@ async function applyMatchCore(input: ApplyMatchInput): Promise<ApplyMatchResult>
         undefined,
         "The amount in the other currency does not equal the counterpart line"
       );
+    // T-536: checked after the counterpart is validated (target first, like invoices/bills) and
+    // before any write: ledgerWork runs later.
+    assertBankLineDateNotInFuture(txn);
     const otherGl = other.glAccountId;
     const cp = counterpart;
     ledgerWork = async (tx) => {
@@ -1578,6 +1662,7 @@ async function applyMatchCore(input: ApplyMatchInput): Promise<ApplyMatchResult>
       return out;
     };
   } else if (target.kind === "entry" || target.kind === "rule") {
+    assertBankLineDateNotInFuture(txn);
     const built = await buildEntryLines(txn, bank, target);
     const draft = target.postingMode === "draft";
     let memo = target.memo || txn.description;
@@ -1632,6 +1717,15 @@ async function applyMatchCore(input: ApplyMatchInput): Promise<ApplyMatchResult>
     if (locked.isReconciled) throw new DomainError("ALREADY_RECONCILED", 409);
     if (locked.excludedAt) throw new DomainError("TRANSACTION_EXCLUDED", 409);
     const allocations = ledgerWork ? await ledgerWork(tx) : plan;
+    await lockAndCheckEntryFree(
+      tx,
+      companyId,
+      allocations
+        .filter(
+          (a) => !a.createdJournal && (a.targetType === "journal" || a.targetType === "receipt")
+        )
+        .map((a) => a.journalEntryId)
+    );
     const pending = allocations.every((a) => a.status === "pending");
     const inserted: BankTransactionMatch[] = [];
     for (const [i, a] of allocations.entries()) {
@@ -1794,6 +1888,15 @@ async function assertPaymentsStillActive(
   }
 }
 
+/** T-729: one payment a rolled-back bank match could not reverse. */
+interface CompensationFailure {
+  paymentId: string | null;
+  targetType: string;
+  targetId: string | null;
+  journalEntryId: string | null;
+  code: string;
+}
+
 /** Invoice / bill allocations: each payment posts through its own module, then the line is locked in. */
 async function applyPaymentAllocations(
   input: ApplyMatchInput,
@@ -1807,7 +1910,8 @@ async function applyPaymentAllocations(
   const { companyId, actorId } = input;
   const done: PlannedAllocation[] = [];
   const explicitRate = input.target.kind === "invoice" ? input.target.exchangeRate : undefined;
-  const compensate = async () => {
+  const compensate = async (): Promise<CompensationFailure[]> => {
+    const failures: CompensationFailure[] = [];
     for (const a of done.reverse()) {
       try {
         if (a.targetType === "invoice" && a.paymentId) {
@@ -1835,35 +1939,90 @@ async function applyPaymentAllocations(
       } catch (err) {
         // PAYMENT_ALREADY_VOIDED is the expected outcome when the guard fired because the payment
         // was already voided: nothing is left to reverse.
-        if ((err as { code?: string }).code === "PAYMENT_ALREADY_VOIDED") {
+        const code = (err as { code?: string }).code;
+        if (code === "PAYMENT_ALREADY_VOIDED") {
           log.info({ allocation: a }, "Compensation skipped: payment already voided");
           continue;
         }
+        // T-627: another bank line claimed the payment entry while this apply was in flight; the
+        // payment now belongs to that match and is released only by unmatching it.
+        if (code === "PAYMENT_BANK_MATCHED" || code === "PAYMENT_REVERSAL_REVIEW_REQUIRED") {
+          log.info(
+            { allocation: a, code },
+            "Compensation skipped: payment claimed by another match"
+          );
+          continue;
+        }
+        // T-729: an unexpected failure leaves the posted payment orphaned; report it to the caller
+        // so a person is told (audit row + line flagged), not only the log.
+        failures.push({
+          paymentId: a.paymentId,
+          targetType: a.targetType,
+          targetId: a.targetId,
+          journalEntryId: a.journalEntryId,
+          code: code ?? "UNKNOWN",
+        });
         log.error(
-          { err: (err as Error).message, allocation: a },
+          {
+            err: (err as Error).message,
+            companyId,
+            lineId: txn.id,
+            paymentId: a.paymentId,
+            targetType: a.targetType,
+            targetId: a.targetId,
+            journalEntryId: a.journalEntryId,
+            code: code ?? "UNKNOWN",
+            allocation: a,
+          },
           "Compensation after failed match failed"
         );
       }
     }
+    return failures;
   };
 
   // Lock the line first so two concurrent applies cannot both pay the invoice.
-  const claim = await withLedgerTx(async (tx) => {
-    await lockTxn(tx, companyId, txn.id);
-    return tx
-      .update(bankTransactions)
-      .set({ matchStatus: "suggested", matchedType: "processing" })
-      .where(
-        and(
-          eq(bankTransactions.id, txn.id),
-          eq(bankTransactions.companyId, companyId),
-          eq(bankTransactions.isReconciled, false),
-          sql`(${bankTransactions.matchedType} IS DISTINCT FROM 'processing')`
+  const tryClaim = () =>
+    withLedgerTx(async (tx) => {
+      await lockTxn(tx, companyId, txn.id);
+      return tx
+        .update(bankTransactions)
+        .set({
+          matchStatus: "suggested",
+          matchedType: "processing",
+          processingSince: sql`now()`,
+        })
+        .where(
+          and(
+            eq(bankTransactions.id, txn.id),
+            eq(bankTransactions.companyId, companyId),
+            eq(bankTransactions.isReconciled, false),
+            sql`(${bankTransactions.matchedType} IS DISTINCT FROM 'processing')`,
+            sql`(${bankTransactions.matchedType} IS DISTINCT FROM ${RECOVERY_REVIEW_TYPE})`
+          )
         )
-      )
-      .returning({ id: bankTransactions.id });
-  });
-  if (claim.length === 0) throw new DomainError("ALREADY_RECONCILED", 409);
+        .returning({
+          id: bankTransactions.id,
+          // The lease token, full precision, for fencing (compared as a timestamp, not a Date).
+          token: sql<string>`${bankTransactions.processingSince}::text`,
+        });
+    });
+  let claim = await tryClaim();
+  if (claim.length === 0) {
+    // T-628: the line may be held by a run that crashed after claiming it.
+    const outcome = await recoverStaleProcessingLine(companyId, txn);
+    if (outcome === "reset") claim = await tryClaim();
+    if (claim.length === 0) {
+      if (outcome === "flagged" || outcome === "review") {
+        throw new DomainError("BANK_LINE_RECOVERY_REVIEW", 409);
+      }
+      throw new DomainError("ALREADY_RECONCILED", 409);
+    }
+  }
+
+  const claimToken = claim[0].token;
+  // Still our claim (not reclaimed as stale by another run meanwhile)?
+  const claimHeld = sql`${bankTransactions.matchedType} = 'processing' AND ${bankTransactions.processingSince} = ${claimToken}::timestamp`;
 
   try {
     for (const a of allocs) {
@@ -1914,7 +2073,22 @@ async function applyPaymentAllocations(
       // bill/invoice -> payment row). A void that committed between the payment transaction and
       // here is refused; one that starts later sees our committed active match (T-437/T-441).
       await lockTxn(tx, companyId, txn.id);
+      // T-628 fence: a stale run whose claim was reclaimed must not complete. Throwing makes the
+      // catch below compensate (reverse) the payments this run posted.
+      const held = await tx
+        .select({ id: bankTransactions.id })
+        .from(bankTransactions)
+        .where(
+          and(eq(bankTransactions.id, txn.id), eq(bankTransactions.companyId, companyId), claimHeld)
+        );
+      if (held.length === 0) throw new DomainError("ALREADY_RECONCILED", 409);
       await assertPaymentsStillActive(tx, companyId, done);
+      // T-627: the payment entries could have been journal-matched by another line meanwhile.
+      await lockAndCheckEntryFree(
+        tx,
+        companyId,
+        done.map((a) => a.journalEntryId)
+      );
       const inserted: BankTransactionMatch[] = [];
       for (const [i, a] of done.entries()) {
         const [row] = await tx
@@ -1949,6 +2123,7 @@ async function applyPaymentAllocations(
           matchedReceiptId: null,
           matchConfidence: 1,
           bankAccountId: bank.glAccountId,
+          processingSince: null,
         })
         .where(and(eq(bankTransactions.id, txn.id), eq(bankTransactions.companyId, companyId)))
         .returning();
@@ -1965,16 +2140,152 @@ async function applyPaymentAllocations(
       journalEntryIds: result.inserted.map((m) => m.journalEntryId).filter((x): x is string => !!x),
     };
   } catch (err) {
-    await compensate();
+    const failures = await compensate();
+    if (failures.length > 0) {
+      // T-729: never let the audit write mask the original error.
+      try {
+        await audit(input, "bank.match_compensation_failed", {
+          after: { lineId: txn.id, failures },
+        });
+      } catch (auditErr) {
+        log.error(
+          { err: (auditErr as Error).message, companyId, lineId: txn.id },
+          "Could not record bank match compensation failure"
+        );
+      }
+    }
     await db
       .update(bankTransactions)
       .set({
-        matchStatus: txn.matchStatus === "matched" ? "unmatched" : txn.matchStatus,
-        matchedType: null,
+        // T-729: a flagged line keeps matchStatus 'suggested' (as in T-628 recovery review) so the
+        // existing unmatch path accepts it (NOT_MATCHED only fires for non-suggested lines).
+        matchStatus:
+          failures.length > 0
+            ? "suggested"
+            : txn.matchStatus === "matched"
+              ? "unmatched"
+              : txn.matchStatus,
+        // T-729: orphaned payments remain, so hand the line to a person (same state as T-628
+        // recovery review) instead of silently making it matchable again.
+        matchedType: failures.length > 0 ? RECOVERY_REVIEW_TYPE : null,
+        processingSince: null,
       })
-      .where(and(eq(bankTransactions.id, txn.id), eq(bankTransactions.isReconciled, false)));
+      .where(
+        and(
+          eq(bankTransactions.id, txn.id),
+          eq(bankTransactions.companyId, companyId),
+          eq(bankTransactions.isReconciled, false),
+          claimHeld
+        )
+      );
     throw err;
   }
+}
+
+/** T-628: a 'processing' claim older than this is treated as abandoned by a crashed run. */
+export const STALE_PROCESSING_CLAIM_MINUTES = 10;
+/** matched_type of a stale line that had payments posted: a person must unmatch it. */
+const RECOVERY_REVIEW_TYPE = "processing_review";
+
+type StaleRecovery = "none" | "reset" | "flagged" | "review";
+
+/**
+ * T-628: recover a line left 'processing' by a run that died after claiming it. The reclaim is one
+ * conditional UPDATE (status processing AND lease older than the cutoff, NULL = pre-0174 claim), so
+ * two recoverers cannot both win. The winner then looks for payments the crashed run posted
+ * (method bank_reconciliation, the exact notes this service writes, the line's date, created since
+ * the claim, not owned by an active match). None: the line goes back to unmatched. Any: the line is
+ * flagged for review (it cannot refuse a retry silently); we never guess which payments belong to
+ * the line, and never post a second payment.
+ */
+async function recoverStaleProcessingLine(
+  companyId: string,
+  txn: BankTransaction
+): Promise<StaleRecovery> {
+  return withLedgerTx(async (tx): Promise<StaleRecovery> => {
+    const current = await lockTxn(tx, companyId, txn.id);
+    if (current.matchedType === RECOVERY_REVIEW_TYPE) return "review";
+    if (current.matchedType !== "processing" || current.isReconciled) return "none";
+    const since = current.processingSince;
+    if (!since) {
+      // Claimed before 0174 (or by an old instance still running): no lease to judge it by. Stamp
+      // it now (T-067 pattern); it becomes reclaimable one timeout later.
+      await tx
+        .update(bankTransactions)
+        .set({ processingSince: sql`now()` })
+        .where(
+          and(
+            eq(bankTransactions.id, txn.id),
+            eq(bankTransactions.companyId, companyId),
+            eq(bankTransactions.matchedType, "processing"),
+            isNull(bankTransactions.processingSince)
+          )
+        );
+      return "none";
+    }
+    const won = await tx
+      .update(bankTransactions)
+      .set({ matchedType: RECOVERY_REVIEW_TYPE, processingSince: null })
+      .where(
+        and(
+          eq(bankTransactions.id, txn.id),
+          eq(bankTransactions.companyId, companyId),
+          eq(bankTransactions.isReconciled, false),
+          eq(bankTransactions.matchedType, "processing"),
+          sql`${bankTransactions.processingSince} < now() - make_interval(mins => ${STALE_PROCESSING_CLAIM_MINUTES})`
+        )
+      )
+      .returning({ id: bankTransactions.id });
+    if (won.length === 0) return "none";
+
+    const notes = `Reconciled from bank statement: ${current.description}`.slice(0, 500);
+    const day = isoDate(current.transactionDate);
+    const sinceInv = sql`AND ip.created_at >= ${since}`;
+    const sinceBill = sql`AND bp.created_at >= ${since}`;
+    const posted = await tx.execute(sql`
+      SELECT ip.id::text AS id FROM invoice_payments ip
+      WHERE ip.company_id = ${companyId}
+        AND ip.method = 'bank_reconciliation'
+        AND ip.notes = ${notes}
+        AND ip.date::date = ${day}::date
+        ${sinceInv}
+        AND NOT EXISTS (
+          SELECT 1 FROM bank_transaction_matches m
+          WHERE m.company_id = ${companyId} AND m.payment_id = ip.id AND m.status = 'active')
+      UNION ALL
+      SELECT bp.id::text AS id FROM bill_payments bp
+      JOIN vendor_bills vb ON vb.id = bp.bill_id
+      WHERE vb.company_id = ${companyId}
+        AND bp.payment_method = 'bank_reconciliation'
+        AND bp.notes = ${notes}
+        AND bp.payment_date::date = ${day}::date
+        ${sinceBill}
+        AND NOT EXISTS (
+          SELECT 1 FROM bank_transaction_matches m
+          WHERE m.company_id = ${companyId} AND m.payment_id = bp.id AND m.status = 'active')
+      LIMIT 20`);
+    const rows = ((posted as unknown as { rows?: Array<{ id: string }> }).rows ??
+      (posted as unknown as Array<{ id: string }>)) as Array<{ id: string }>;
+    if (rows.length > 0) {
+      log.warn(
+        { companyId, lineId: txn.id, paymentIds: rows.map((r) => r.id) },
+        "Stale processing bank line has posted payments: flagged for review"
+      );
+      return "flagged";
+    }
+    await tx
+      .update(bankTransactions)
+      .set({ matchStatus: "unmatched", matchedType: null, processingSince: null })
+      .where(
+        and(
+          eq(bankTransactions.id, txn.id),
+          eq(bankTransactions.companyId, companyId),
+          eq(bankTransactions.matchedType, RECOVERY_REVIEW_TYPE)
+        )
+      );
+    log.warn({ companyId, transactionId: txn.id }, "Stale processing bank line reset to unmatched");
+    return "reset";
+  });
 }
 
 async function audit(
@@ -2008,10 +2319,14 @@ export async function confirmPendingEntry(input: {
   const pending = (await getMatches(companyId, transactionId, ["pending"]))[0];
   if (!pending || !pending.journalEntryId)
     throw new DomainError("NO_PENDING_ENTRY", 409, undefined, "There is no draft entry to post");
+  // T-536: a draft made on a future-dated line before T-532 must not post.
+  assertBankLineDateNotInFuture(txn);
   await assertPeriodNotLocked(companyId, txn.transactionDate);
   const result = await withLedgerTx(async (tx) => {
     const locked = await lockTxn(tx, companyId, transactionId);
     if (locked.isReconciled) throw new DomainError("ALREADY_RECONCILED", 409);
+    // T-570: no approvalThresholdFils on purpose: the maker-checker threshold applies to manual
+    // journals only; this posts a reconciliation-generated entry (no actorMayApprove needed).
     await postDraft(pending.journalEntryId as string, { actorId, tx, companyId, req: input.req });
     const [m] = await tx
       .update(bankTransactionMatches)
@@ -2508,7 +2823,7 @@ export async function unmatchTransaction(input: {
           for (const r of rev) reversedEntryIds.push(r.original.id);
         }
       } else if (m.targetType === "bill" && m.paymentId) {
-        await reverseBillPayment(tx, companyId, m.paymentId, m.targetId, actorId, reason);
+        await reverseBillPayment(tx, companyId, m.paymentId, m.targetId, actorId, reason, true);
         reversedPayments.push(m.paymentId);
         if (m.journalEntryId) reversedEntryIds.push(m.journalEntryId);
       }
@@ -2619,10 +2934,15 @@ export function ruleMatches(
   const value = ruleFieldValue(txn, rule.matchField);
   if (value === null || value === undefined) return false;
   const field = value.toLowerCase();
-  const want =
-    rule.matchField === "amount"
-      ? fromFils(dbFils(rule.matchValue))
-      : rule.matchValue.toLowerCase();
+  let want: string;
+  if (rule.matchField === "amount") {
+    // T-563: a non-numeric amount value (legacy row) is "no match", never a crash.
+    const f = tryToFils(rule.matchValue, { rounding: "halfUp" });
+    if (f === null) return false;
+    want = fromFils(f);
+  } else {
+    want = rule.matchValue.toLowerCase();
+  }
   switch (rule.matchType) {
     case "contains":
       return field.includes(want);
@@ -3268,6 +3588,17 @@ export interface StatementItem {
   id: string;
 }
 
+/**
+ * Non-blocking notes on a reconciliation statement (T-546). They never change the difference or
+ * the sign-off rule; they explain why a new customer's books may not match the statement.
+ */
+export interface ReconciliationWarning {
+  code: "BANK_OPENING_NOT_IN_LEDGER";
+  /** The bank account's statement opening balance (2dp string, in the account currency). */
+  amount: string;
+  currency: string;
+}
+
 export interface ReconciliationStatement {
   companyId: string;
   bankAccountId: string;
@@ -3292,6 +3623,8 @@ export interface ReconciliationStatement {
   differenceFils: number;
   /** Display copies (2dp strings). */
   totals: Record<string, string>;
+  /** T-546: non-blocking notes (empty when there is nothing to flag). */
+  warnings: ReconciliationWarning[];
   generatedAt: string;
 }
 
@@ -3336,6 +3669,11 @@ export async function buildReconciliationStatement(input: {
   let debitExpr = "ROUND(jl.debit * 100)";
   let creditExpr = "ROUND(jl.credit * 100)";
   const dateClause = "((je.date + interval '4 hours')::date) <= $3::date";
+  // T-563: FX revaluation, its next-day reversal and undo post base-only lines (no foreign tags)
+  // on the foreign bank GL by design; they never touch the account-currency balance, so the
+  // foreign check, net and item query skip them (assertGlFitsCurrency exempts them too).
+  const fxSourcesSql = FX_REVALUATION_SOURCES.map((x) => `'${x}'`).join(", ");
+  const notFxRevalSql = isForeign ? `AND je.source NOT IN (${fxSourcesSql})` : "";
   if (isForeign) {
     const { rows: fxCheck } = await pool.query(
       `SELECT COUNT(*) FILTER (WHERE jl.foreign_currency IS DISTINCT FROM $4
@@ -3345,7 +3683,7 @@ export async function buildReconciliationStatement(input: {
                 - COALESCE(SUM(ROUND(COALESCE(jl.foreign_credit, 0) * 100)), 0)::bigint AS net
          FROM journal_lines jl JOIN journal_entries je ON je.id = jl.entry_id
         WHERE je.company_id = $1 AND je.status = 'posted' AND jl.account_id = $2
-          AND (jl.debit <> 0 OR jl.credit <> 0) AND ${dateClause}`,
+          AND (jl.debit <> 0 OR jl.credit <> 0) AND ${dateClause} ${notFxRevalSql}`,
       [companyId, ba.glAccountId, periodEnd, ba.currency]
     );
     if (Number(fxCheck[0]?.bad ?? 0) > 0) {
@@ -3373,7 +3711,12 @@ export async function buildReconciliationStatement(input: {
             COALESCE(SUM(${debitExpr}), 0)::bigint - COALESCE(SUM(${creditExpr}), 0)::bigint AS net
        FROM journal_lines jl JOIN journal_entries je ON je.id = jl.entry_id
       WHERE je.company_id = $1 AND je.status = 'posted' AND jl.account_id = $2
-        AND ${dateClause}
+        AND ${dateClause} ${notFxRevalSql}
+        -- T-563: an opening entry (and the reversal of one) is the books' starting balance, folded
+        -- into the statement's opening figure; it is never matched to a bank line, so it is not a
+        -- timing item. Known limitation: cheques uncleared at cut-over sit inside the opening
+        -- total and cannot be listed here.
+        AND NOT ${OPENING_ENTRY_SQL}
       GROUP BY je.id, je.date, je.memo, je.reference`,
     [companyId, ba.glAccountId, periodEnd]
   );
@@ -3464,6 +3807,32 @@ export async function buildReconciliationStatement(input: {
   const adjustedBank = input.statementClosingBalanceFils + dit - op;
   const adjustedBook = glBalanceFils + ur - up;
   const difference = adjustedBank - adjustedBook;
+
+  // T-546: bank_accounts.opening_balance is the statement figure only (metadata); the books open
+  // only through the opening trial balance / an opening journal. Flag a non-zero figure with no
+  // live opening-kind line on the linked GL account. One aggregate, never lines in Node. The
+  // presence test ignores currency on purpose: it asks whether the books were opened at all, and
+  // the reported amount stays in the account's own currency.
+  const warnings: ReconciliationWarning[] = [];
+  const openingFils = dbFils(ba.openingBalance);
+  if (openingFils !== 0) {
+    const { rows: openRows } = await pool.query(
+      `SELECT EXISTS (
+          SELECT 1 FROM journal_lines jl JOIN journal_entries je ON je.id = jl.entry_id
+           WHERE je.company_id = $1 AND jl.account_id = $2
+             AND je.entry_kind = 'opening' AND je.status = 'posted'
+             AND je.reversed_by_entry_id IS NULL
+             AND (jl.debit <> 0 OR jl.credit <> 0)) AS present`,
+      [companyId, ba.glAccountId]
+    );
+    if (!openRows[0]?.present) {
+      warnings.push({
+        code: "BANK_OPENING_NOT_IN_LEDGER",
+        amount: fromFils(openingFils),
+        currency: ba.currency,
+      });
+    }
+  }
   return {
     companyId,
     bankAccountId,
@@ -3497,6 +3866,7 @@ export async function buildReconciliationStatement(input: {
       adjustedBookBalance: fromFils(adjustedBook),
       difference: fromFils(difference),
     },
+    warnings,
     generatedAt: new Date().toISOString(),
   };
 }

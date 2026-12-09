@@ -81,7 +81,7 @@ import { useOpenInvoiceParam } from "@/hooks/use-open-invoice-param";
 import type { CustomerContact } from "@shared/schema";
 import { ContactForm } from "@/components/contacts/ContactForm";
 import { PortalAccessSheet, type PortalSheetContact } from "@/components/portal/PortalAccessSheet";
-import { portalSummaryKey } from "@/lib/portal-invite";
+import { bulkInviteTargets, portalSummaryKey } from "@/lib/portal-invite";
 import { PortalStatusChip, type PortalSummaryEntry } from "@/components/portal/PortalStatusChip";
 import { BulkPortalInviteDialog } from "@/components/portal/BulkPortalInviteDialog";
 
@@ -651,6 +651,7 @@ export default function CustomerContacts() {
                 <ContactForm
                   onSubmit={(data) => createMutation.mutate(data)}
                   onCancel={() => setShowAddDialog(false)}
+                  pending={createMutation.isPending}
                 />
               </DialogContent>
             </Dialog>
@@ -1292,9 +1293,11 @@ export default function CustomerContacts() {
           </DialogHeader>
           {editContact && (
             <ContactForm
+              key={editContact.id}
               contact={editContact}
               onSubmit={(data) => updateMutation.mutate({ id: editContact.id, data })}
               onCancel={() => setEditContact(null)}
+              pending={updateMutation.isPending}
             />
           )}
         </DialogContent>
@@ -1328,9 +1331,10 @@ export default function CustomerContacts() {
           }
         }}
         companyId={companyId ?? ""}
-        contacts={contacts
-          .filter((c) => c.isCustomer !== false && (!bulkFromSelection || selected.has(c.id)))
-          .map(toPortalContact)}
+        contacts={(bulkFromSelection
+          ? bulkInviteTargets(contacts, selectableIds, selected)
+          : contacts.filter((c) => c.isCustomer !== false)
+        ).map(toPortalContact)}
         summary={portalSummary}
       />
 

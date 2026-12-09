@@ -269,7 +269,13 @@ describe("S2 inbound supplier credit notes", () => {
     const t = await h.createTenant({ companyColumns: { trn_vat_number: BUYER_TRN } });
     const f = PINT_AE_FIXTURES.find((x) => x.name === "credit note") as PintAeFixture;
     const customer = { ...f.customer, trn: BUYER_TRN, endpointId: BUYER_TRN.slice(0, 10) };
-    const { xml } = generateEInvoiceXML(f.invoice, f.lines, fixtureCompany, customer, f.opts);
+    const { xml } = generateEInvoiceXML(
+      { ...f.invoice, date: new Date("2026-08-20T09:30:00.000Z") },
+      f.lines,
+      fixtureCompany,
+      customer,
+      f.opts
+    );
     const ts = String(Math.floor(Date.now() / 1000));
     const raw = Buffer.from(xml, "utf8");
     const received = await h.anon.post(

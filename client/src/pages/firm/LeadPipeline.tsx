@@ -3,8 +3,7 @@ import { PracticeNav } from "@/components/firm/PracticeNav";
 import { PageHeader } from "@/components/ui/page-header";
 import { useState, useRef } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
-import { Plus, ChevronDown, ChevronUp, X, UserPlus, MoreHorizontal, Loader2 } from "lucide-react";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Plus, UserPlus, MoreHorizontal, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Label } from "@/components/ui/label";
@@ -19,10 +18,12 @@ import {
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useTranslation, formatMessage, translateNow } from "@/lib/i18n";
@@ -124,33 +125,67 @@ function LeadCard({
   onEdit: (lead: Lead) => void;
   onDragStart: (e: React.DragEvent, leadId: string) => void;
 }) {
+  const { t } = useTranslation();
+  const trimmedEmail = (lead.userEmail ?? "").trim();
+  const trimmedName = (lead.userName ?? "").trim();
+  const contactName =
+    trimmedName && trimmedName.toLowerCase() !== trimmedEmail.toLowerCase() ? trimmedName : "";
+  const companyName = (lead.companyName ?? "").trim();
+  const primaryTitle = contactName || companyName || lead.userEmail;
+  const titleIsEmail = !contactName && !companyName;
+  const showCompanyLine = Boolean(contactName && companyName && companyName !== contactName);
+  const showEmailLine = Boolean(trimmedEmail && !titleIsEmail);
+
   return (
     <div
       draggable
       onDragStart={(e) => onDragStart(e, lead.id)}
-      className="group bg-background border rounded-lg p-3 cursor-grab active:cursor-grabbing shadow-sm hover:shadow-md transition-shadow space-y-2"
+      onClick={() => onEdit(lead)}
+      className="group bg-background border rounded-lg p-3 cursor-pointer active:cursor-grabbing shadow-sm hover:shadow-md hover:border-foreground/20 transition-shadow space-y-2"
     >
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
-          <p className="text-sm font-medium truncate">{lead.userEmail}</p>
-          {lead.companyName && (
-            <p className="text-xs text-muted-foreground truncate">{lead.companyName}</p>
+          <p className="text-sm font-medium truncate">
+            {titleIsEmail ? <span dir="ltr">{primaryTitle}</span> : primaryTitle}
+          </p>
+          {showCompanyLine && (
+            <p className="text-xs text-muted-foreground truncate">{companyName}</p>
+          )}
+          {showEmailLine && (
+            <p className="text-xs text-muted-foreground truncate">
+              <span dir="ltr">{lead.userEmail}</span>
+            </p>
           )}
         </div>
-        <div className="flex items-center gap-1 shrink-0">
-          <Badge className={`text-xs px-1.5 py-0 border ${SCORE_PILL}`}>{lead.score}</Badge>
-          <Button
-            variant="ghost"
-            size="icon"
-            className="w-6 h-6 opacity-0 group-hover:opacity-100"
-            onClick={() => onEdit(lead)}
-          >
-            <MoreHorizontal className="w-3.5 h-3.5" />
-          </Button>
-        </div>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          className="h-7 w-7 shrink-0 text-muted-foreground hover:text-foreground"
+          aria-label={formatMessage(t["firmOps.leadEditAria"], { name: primaryTitle })}
+          onClick={(e) => {
+            e.stopPropagation();
+            onEdit(lead);
+          }}
+        >
+          <MoreHorizontal className="w-4 h-4" aria-hidden="true" />
+        </Button>
       </div>
 
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-1.5">
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <span
+              tabIndex={0}
+              className="inline-flex rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <Badge className={`text-xs px-1.5 py-0 border ${SCORE_PILL}`}>
+                {formatMessage(t["firmOps.leadScore"], { score: lead.score })}
+              </Badge>
+            </span>
+          </TooltipTrigger>
+          <TooltipContent>{t["firmOps.leadScoreTooltip"]}</TooltipContent>
+        </Tooltip>
         <Badge variant="outline" className="text-xs px-1.5 py-0">
           <T k={SOURCE_LABELS[lead.source] ?? "pages.manual"} />
         </Badge>
@@ -344,15 +379,14 @@ function AddLeadDialog({ open, onClose }: { open: boolean; onClose: () => void }
 
 // ─── Edit Lead dialog ─────────────────────────────────────────────────────────
 
-function EditLeadDialog({ lead, onClose }: { lead: Lead | null; onClose: () => void }) {
+function EditLeadDialog({ lead, onClose }: { lead: Lead; onClose: () => void }) {
   const { t, locale } = useTranslation();
   const { toast } = useToast();
-  const [notes, setNotes] = useState(lead?.notes ?? "");
-  const score = String(lead?.score ?? 50);
-  const [stage, setStage] = useState<Stage>(lead?.stage ?? "prospect");
+  const [notes, setNotes] = useState(lead.notes ?? "");
+  const [stage, setStage] = useState<Stage>(lead.stage);
 
   const updateMutation = useMutation({
-    mutationFn: (data: object) => apiRequest("PUT", `/api/firm/pipeline/leads/${lead!.id}`, data),
+    mutationFn: (data: object) => apiRequest("PUT", `/api/firm/pipeline/leads/${lead.id}`, data),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/firm/pipeline"] });
       toast({ title: t["leadPipeline.leadUpdated"] });
@@ -362,7 +396,7 @@ function EditLeadDialog({ lead, onClose }: { lead: Lead | null; onClose: () => v
   });
 
   const deleteMutation = useMutation({
-    mutationFn: () => apiRequest("DELETE", `/api/firm/pipeline/leads/${lead!.id}`),
+    mutationFn: () => apiRequest("DELETE", `/api/firm/pipeline/leads/${lead.id}`),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/firm/pipeline"] });
       toast({ title: t["leadPipeline.leadRemoved"] });
@@ -371,10 +405,8 @@ function EditLeadDialog({ lead, onClose }: { lead: Lead | null; onClose: () => v
     onError: () => toast({ title: translateNow("toasts.failedToDelete"), variant: "destructive" }),
   });
 
-  if (!lead) return null;
-
   return (
-    <Dialog open={!!lead} onOpenChange={(v) => !v && onClose()}>
+    <Dialog open onOpenChange={(v) => !v && onClose()}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>{t["firmOps.editLead"]}</DialogTitle>
@@ -441,7 +473,7 @@ function EditLeadDialog({ lead, onClose }: { lead: Lead | null; onClose: () => v
             </Button>
             <Button
               onClick={() =>
-                updateMutation.mutate({ stage, notes: notes || null, score: Number(score) })
+                updateMutation.mutate({ stage, notes: notes || null, score: lead.score })
               }
               disabled={updateMutation.isPending}
             >
@@ -455,14 +487,15 @@ function EditLeadDialog({ lead, onClose }: { lead: Lead | null; onClose: () => v
   );
 }
 
-// ─── Auto-discover panel ──────────────────────────────────────────────────────
+// ─── Auto-discover dialog ─────────────────────────────────────────────────────
 
-function AutoDiscoverPanel({ onClose }: { onClose: () => void }) {
+function AutoDiscoverDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { t } = useTranslation();
   const { toast } = useToast();
 
   const { data: prospects = [], isLoading } = useQuery<SaasProspect[]>({
     queryKey: ["/api/firm/pipeline/saas-prospects"],
+    enabled: open,
   });
 
   const addMutation = useMutation({
@@ -482,60 +515,76 @@ function AutoDiscoverPanel({ onClose }: { onClose: () => void }) {
   });
 
   return (
-    <Card>
-      <CardHeader className="pb-3">
-        <div className="flex items-center justify-between">
-          <CardTitle className="text-sm">
+    <Dialog open={open} onOpenChange={(v) => !v && onClose()}>
+      <DialogContent size="md">
+        <DialogHeader>
+          <DialogTitle>
             <T k="pages.autoDiscoveredSaasProspects" />
-          </CardTitle>
-          <Button variant="ghost" size="icon" className="w-7 h-7" onClick={onClose}>
-            <X className="w-4 h-4" />
-          </Button>
+          </DialogTitle>
+          <DialogDescription>{t["firmOps.prospectsHelp"]}</DialogDescription>
+        </DialogHeader>
+        <div className="py-2">
+          {isLoading ? (
+            <div className="flex items-center gap-2 text-sm text-muted-foreground">
+              <Loader2 className="w-4 h-4 animate-spin" /> {t["firmOps.scanning"]}
+            </div>
+          ) : prospects.length === 0 ? (
+            <p className="text-sm text-muted-foreground">
+              <T k="pages.noHighActivityProspectsFoundRightNow" />
+            </p>
+          ) : (
+            <div className="space-y-2">
+              {prospects.map((p) => {
+                const trimmedName = (p.name ?? "").trim();
+                const displayName =
+                  trimmedName && trimmedName.toLowerCase() !== (p.email ?? "").trim().toLowerCase()
+                    ? trimmedName
+                    : "";
+                return (
+                  <div
+                    key={p.userId}
+                    className="flex items-center justify-between bg-background border rounded-lg px-3 py-2 gap-3"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium truncate">
+                        {displayName || <span dir="ltr">{p.email}</span>}
+                      </p>
+                      {displayName && (
+                        <p className="text-xs text-muted-foreground truncate">
+                          <span dir="ltr">{p.email}</span>
+                        </p>
+                      )}
+                      <p className="text-xs text-muted-foreground">
+                        {formatMessage(t["firmOps.prospectStats"], {
+                          transactions: p.transactionCount,
+                          companies: p.companyCount,
+                          score: p.suggestedScore,
+                        })}
+                      </p>
+                    </div>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="shrink-0"
+                      onClick={() => addMutation.mutate(p)}
+                      disabled={addMutation.isPending}
+                    >
+                      <UserPlus className="w-3.5 h-3.5 me-1" />
+                      {t["firmOps.add"]}
+                    </Button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
-        <p className="text-xs text-muted-foreground">{t["firmOps.prospectsHelp"]}</p>
-      </CardHeader>
-      <CardContent>
-        {isLoading ? (
-          <div className="flex items-center gap-2 text-sm text-muted-foreground">
-            <Loader2 className="w-4 h-4 animate-spin" /> {t["firmOps.scanning"]}
-          </div>
-        ) : prospects.length === 0 ? (
-          <p className="text-sm text-muted-foreground">
-            <T k="pages.noHighActivityProspectsFoundRightNow" />
-          </p>
-        ) : (
-          <div className="space-y-2">
-            {prospects.map((p) => (
-              <div
-                key={p.userId}
-                className="flex items-center justify-between bg-background border rounded-lg px-3 py-2 gap-3"
-              >
-                <div className="min-w-0">
-                  <p className="text-sm font-medium truncate">{p.email}</p>
-                  <p className="text-xs text-muted-foreground">
-                    {formatMessage(t["firmOps.prospectStats"], {
-                      transactions: p.transactionCount,
-                      companies: p.companyCount,
-                      score: p.suggestedScore,
-                    })}
-                  </p>
-                </div>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="shrink-0"
-                  onClick={() => addMutation.mutate(p)}
-                  disabled={addMutation.isPending}
-                >
-                  <UserPlus className="w-3.5 h-3.5 me-1" />
-                  {t["firmOps.add"]}
-                </Button>
-              </div>
-            ))}
-          </div>
-        )}
-      </CardContent>
-    </Card>
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>
+            <T k="components.close" />
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -619,13 +668,8 @@ export default function LeadPipeline() {
         }
         actions={
           <>
-            <Button variant="outline" size="sm" onClick={() => setShowDiscover((v) => !v)}>
+            <Button variant="outline" size="sm" onClick={() => setShowDiscover(true)}>
               {t["leadPipeline.autoDiscover"]}
-              {showDiscover ? (
-                <ChevronUp className="w-3.5 h-3.5 ms-1" />
-              ) : (
-                <ChevronDown className="w-3.5 h-3.5 ms-1" />
-              )}
             </Button>
             <Button size="sm" onClick={() => setAddOpen(true)}>
               <Plus className="w-4 h-4 me-1.5" />
@@ -636,29 +680,31 @@ export default function LeadPipeline() {
       />
       <PracticeNav />
 
-      {/* Auto-discover panel */}
-      {showDiscover && <AutoDiscoverPanel onClose={() => setShowDiscover(false)} />}
-
       {/* Kanban board — horizontal scroll on small screens */}
-      <div className="flex gap-3 overflow-x-auto pb-3">
-        {STAGES.map((stage) => (
-          <KanbanColumn
-            key={stage.key}
-            stage={stage}
-            leads={byStage[stage.key] ?? []}
-            onEdit={setEditLead}
-            onDragStart={handleDragStart}
-            onDrop={handleDrop}
-            isDragOver={dragOverStage === stage.key}
-            onDragOver={(e) => handleDragOver(e, stage.key)}
-            onDragLeave={() => setDragOverStage(null)}
-          />
-        ))}
-      </div>
+      <TooltipProvider>
+        <div className="flex gap-3 overflow-x-auto pb-3">
+          {STAGES.map((stage) => (
+            <KanbanColumn
+              key={stage.key}
+              stage={stage}
+              leads={byStage[stage.key] ?? []}
+              onEdit={setEditLead}
+              onDragStart={handleDragStart}
+              onDrop={handleDrop}
+              isDragOver={dragOverStage === stage.key}
+              onDragOver={(e) => handleDragOver(e, stage.key)}
+              onDragLeave={() => setDragOverStage(null)}
+            />
+          ))}
+        </div>
+      </TooltipProvider>
 
       {/* Dialogs */}
+      <AutoDiscoverDialog open={showDiscover} onClose={() => setShowDiscover(false)} />
       <AddLeadDialog open={addOpen} onClose={() => setAddOpen(false)} />
-      <EditLeadDialog lead={editLead} onClose={() => setEditLead(null)} />
+      {editLead && (
+        <EditLeadDialog key={editLead.id} lead={editLead} onClose={() => setEditLead(null)} />
+      )}
     </div>
   );
 }

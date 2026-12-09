@@ -14,7 +14,9 @@ import { Skeleton } from "@/components/ui/skeleton";
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
+  SelectLabel,
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
@@ -112,6 +114,9 @@ const ROLE_ICONS: Record<CompanyRole, React.ReactNode> = {
 };
 
 // One neutral pill for every role (spec 2.3: status/role is not carried by colour fills).
+/** Roles listed first in the invite selector; the others sit under "More roles". */
+const PRIMARY_INVITE_ROLES: CompanyRole[] = ["admin", "accountant", "employee"];
+
 const ROLE_PILL = "border-transparent bg-neutral-subtle text-neutral-subtle-foreground";
 const ROLE_COLORS: Record<CompanyRole, string> = {
   owner: ROLE_PILL,
@@ -177,6 +182,9 @@ export default function TeamManagement() {
   });
   const canManage = canPerform(access, "team.manage");
   const grantable = access?.grantableRoles ?? [];
+  // Display only: the common roles first, the rest under "More roles". Nothing is filtered out.
+  const mainInviteRoles = grantable.filter((role) => PRIMARY_INVITE_ROLES.includes(role));
+  const moreInviteRoles = grantable.filter((role) => !PRIMARY_INVITE_ROLES.includes(role));
 
   // A first fetch with no cached data that is paused (offline) is neither loaded nor empty.
   const teamOffline = teamPending && teamFetchStatus === "paused";
@@ -281,6 +289,18 @@ export default function TeamManagement() {
   const roleLabel = (role: CompanyRole) =>
     tr(COMPANY_ROLE_LABELS[role] ?? COMPANY_ROLE_LABELS.employee);
 
+  const renderInviteRole = (role: CompanyRole) => (
+    <SelectItem key={role} value={role}>
+      <div className="flex items-center gap-2">
+        {ROLE_ICONS[role]}
+        <div>
+          <p>{roleLabel(role)}</p>
+          <p className="text-xs text-muted-foreground">{tr(COMPANY_ROLE_DESCRIPTIONS[role])}</p>
+        </div>
+      </div>
+    </SelectItem>
+  );
+
   const getRoleBadge = (role: CompanyRole) => (
     <Badge variant="secondary" className={ROLE_COLORS[role] || ""}>
       {ROLE_ICONS[role]}
@@ -357,7 +377,8 @@ export default function TeamManagement() {
 
         {access && (
           <p className="text-sm text-muted-foreground" data-testid="text-your-role">
-            {t["pages.teamYourRole"]}: {access.role ? roleLabel(access.role) : "NRA"}
+            {t["pages.teamYourRole"]}:{" "}
+            {access.role ? roleLabel(access.role) : t["pages.teamRoleFallback"]}
             {!canManage && <span className="ms-2">{t["pages.teamReadOnly"]}</span>}
           </p>
         )}
@@ -714,19 +735,13 @@ export default function TeamManagement() {
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    {grantable.map((role) => (
-                      <SelectItem key={role} value={role}>
-                        <div className="flex items-center gap-2">
-                          {ROLE_ICONS[role]}
-                          <div>
-                            <p>{roleLabel(role)}</p>
-                            <p className="text-xs text-muted-foreground">
-                              {tr(COMPANY_ROLE_DESCRIPTIONS[role])}
-                            </p>
-                          </div>
-                        </div>
-                      </SelectItem>
-                    ))}
+                    {mainInviteRoles.map(renderInviteRole)}
+                    {moreInviteRoles.length > 0 && (
+                      <SelectGroup>
+                        <SelectLabel>{t["pages.teamMoreRoles"]}</SelectLabel>
+                        {moreInviteRoles.map(renderInviteRole)}
+                      </SelectGroup>
+                    )}
                   </SelectContent>
                 </Select>
               </div>

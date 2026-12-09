@@ -99,7 +99,7 @@ function headerValue(block: string, name: string): string | null {
 
 /**
  * Parse an RFC 3464 DSN. Identifies the original message by Original-Message-ID / Message-ID
- * (`<outbox-<uuid>@ticked.ae>`) or the X-Muhasib-Outbox-Id header of the returned headers.
+ * (`<outbox-<uuid>@<site domain>>`) or the X-Muhasib-Outbox-Id header of the returned headers.
  */
 export function parseSmtpDsn(raw: string): ParsedDeliveryEvent | null {
   if (!raw || typeof raw !== "string") return null;

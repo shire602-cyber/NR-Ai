@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /**
  * E3 launch fixes, rendered (J1-r3 / J2-r3 / J3-r3 / J4-r3):
- *  - VAT Periods tab and the deadlines card read Filed / Paid from the return lifecycle;
+ *  - VAT Periods tab reads Filed / Paid from the return lifecycle;
  *  - a company that is not VAT registered sees "not registered" on /vat-filing, not figures;
  *  - an employee is not offered the expense-claim Review tab;
  *  - the row "Capitalise" asks for the paid-from account and the input VAT and sends it;
@@ -99,8 +99,8 @@ async function render(
   await flush(5);
 }
 
-describe("[E3][J3-r3] VAT Periods and deadlines follow the return lifecycle", () => {
-  it("a filed and paid Q3 reads Paid with its figures; the card shows the next return, not late", async () => {
+describe("[E3][J3-r3] VAT Periods follow the return lifecycle", () => {
+  it("a filed and paid Q3 reads Paid with its figures; it is not shown late; the open Q4 due date still shows", async () => {
     const lifecycle = {
       returnId: "r1",
       returnStatus: "filed",
@@ -134,13 +134,9 @@ describe("[E3][J3-r3] VAT Periods and deadlines follow the return lifecycle", ()
       [`/api/vat/autopilot/due-dates?companyId=${COMPANY_ID}`]: [
         {
           companyId: COMPANY_ID,
-          companyName: "Synthetic",
-          trnVatNumber: "100000000000003",
           periodEnd: "2026-12-31T23:59:59.999Z",
           dueDate: "2027-01-28T00:00:00.000Z",
-          status: "draft",
           daysUntilDue: 71,
-          level: "ok",
           lifecycle: null,
         },
       ],
@@ -155,6 +151,11 @@ describe("[E3][J3-r3] VAT Periods and deadlines follow the return lifecycle", ()
     expect(row.textContent).toContain("1,300.00");
     expect(byTestId("button-select-vat-period-2026-07-01")?.textContent).not.toMatch(/Prepare/);
     expect(text()).not.toMatch(/\d+d late/);
+    // Q4 is in progress (not in the period list): its due date still shows, once.
+    const next = byTestId("vat-next-return-due")?.textContent ?? "";
+    expect(next).toContain("Next return due");
+    expect(next).toMatch(/28 Jan 2027|Jan 28, 2027|28\/01\/2027/);
+    expect(next).toContain("71d");
   });
 });
 
@@ -315,12 +316,23 @@ describe("[E3][J1-r3] bank reconciliation summary after Find matches", () => {
       totalUnreconciled: 4,
     });
     await render("BankReconciliation", {
-      [`${C}/bank-statements/transactions`]: [
+      [`${C}/bank-statements/transactions?limit=50&offset=0&reconciled=false`]: [
         tx("t1", 100),
         tx("t2", 200),
         tx("t3", 300),
         tx("t4", 5),
       ],
+      // The summary tiles come from the report aggregate (T-732), not from the loaded rows.
+      [`${C}/bank-statements/report?`]: {
+        summary: {
+          totalTransactions: 4,
+          reconciledCount: 0,
+          unreconciledCount: 4,
+          suggestedCount: 0,
+          reconciledPct: 0,
+        },
+        amounts: { netAmount: 605 },
+      },
     });
     expect(text()).toMatch(/0 with a suggested match/);
     await click(byTestId("button-auto-reconcile"));

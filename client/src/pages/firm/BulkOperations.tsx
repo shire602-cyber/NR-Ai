@@ -15,14 +15,12 @@ import {
   MinusCircle,
   Play,
   RefreshCw,
-  Building2,
   Loader2,
   CheckSquare,
   Square,
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -43,11 +41,11 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
-import { SERVER_ERROR_NAMESPACES, serverErrorCopy } from "@/lib/validation-messages";
 import type { Company } from "@shared/schema";
 import { LoadErrorState } from "@/components/ui/load-error-state";
 import { StaleDataNotice } from "@/components/ui/stale-data-notice";
 import { queryReadState } from "@/lib/queryReadState";
+import { countReadyToFile } from "./bulkVatQueueCounts";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -103,15 +101,6 @@ interface VatQueueEntry {
   status: string;
   complete?: boolean;
   issues?: string[];
-}
-
-interface BulkInvoiceResult {
-  companyId: string;
-  companyName: string;
-  success: boolean;
-  invoiceId?: string;
-  invoiceNumber?: string;
-  code?: string;
 }
 
 interface PeriodCloseStatus {
@@ -553,9 +542,7 @@ function VatQueueTab({ clients: _clients }: { clients: ClientWithStats[] }) {
                 <p className="text-sm text-muted-foreground">
                   <T k="pages.readyToFile" />
                 </p>
-                <p className="text-2xl font-bold mt-1">
-                  {queue.filter((e) => e.status === "submitted" || e.status === "filed").length}
-                </p>
+                <p className="text-2xl font-bold mt-1">{countReadyToFile(queue)}</p>
               </CardContent>
             </Card>
           </div>
@@ -673,277 +660,7 @@ function VatQueueTab({ clients: _clients }: { clients: ClientWithStats[] }) {
   );
 }
 
-// ─── Tab 3: Bulk Invoicing ────────────────────────────────────────────────────
-
-function BulkInvoicingTab({ clients }: { clients: ClientWithStats[] }) {
-  const { locale, t } = useTranslation(SERVER_ERROR_NAMESPACES);
-  const { toast } = useToast();
-  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
-  const [serviceDescription, setServiceDescription] = useState("");
-  const [amount, setAmount] = useState("");
-  const [vatRate, setVatRate] = useState("0.05");
-  const [results, setResults] = useState<BulkInvoiceResult[]>([]);
-  const [isGenerating, setIsGenerating] = useState(false);
-
-  const toggleAll = () => {
-    if (selectedIds.size === clients.length) {
-      setSelectedIds(new Set());
-    } else {
-      setSelectedIds(new Set(clients.map((c) => c.id)));
-    }
-  };
-
-  const toggleClient = (id: string) => {
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  };
-
-  const numAmount = parseFloat(amount) || 0;
-  const parsedVatRate = parseFloat(vatRate);
-  const numVatRate = Number.isFinite(parsedVatRate) ? parsedVatRate : 0.05;
-  const vatAmount = parseFloat((numAmount * numVatRate).toFixed(2));
-  const total = numAmount + vatAmount;
-
-  const generate = async () => {
-    if (!serviceDescription.trim()) {
-      toast({ variant: "destructive", title: t["bulkOperations.enterAServiceDescription"] });
-      return;
-    }
-    if (numAmount <= 0) {
-      toast({ variant: "destructive", title: t["bulkOperations.enterAValidAmount"] });
-      return;
-    }
-    if (selectedIds.size === 0) {
-      toast({ variant: "destructive", title: t["bulkOperations.selectAtLeastOneClient"] });
-      return;
-    }
-
-    setIsGenerating(true);
-    try {
-      const data = await apiRequest("POST", "/api/firm/bulk/invoices", {
-        companyIds: Array.from(selectedIds),
-        serviceDescription: serviceDescription.trim(),
-        amount: numAmount,
-        vatRate: numVatRate,
-      });
-      setResults(data.results ?? []);
-      const success = (data.results ?? []).filter((r: BulkInvoiceResult) => r.success).length;
-      toast({ title: formatMessage(translateNow("toasts.generatedInvoiceS"), { success }) });
-    } catch {
-      toast({ variant: "destructive", title: t["bulkOperations.failedToGenerateInvoices"] });
-    } finally {
-      setIsGenerating(false);
-    }
-  };
-
-  const allSelected = clients.length > 0 && selectedIds.size === clients.length;
-
-  return (
-    <div className="space-y-6">
-      <div>
-        <h3 className="text-lg font-semibold">
-          <T k="pages.bulkInvoicing" />
-        </h3>
-        <p className="text-sm text-muted-foreground mt-1">
-          {t["bulkOperations.generateNraServiceInvoicesTo"]}
-        </p>
-      </div>
-
-      <div className="grid md:grid-cols-2 gap-6">
-        {/* Left: form */}
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base">
-              <T k="pages.invoiceDetails" />
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <div>
-              <Label>
-                <T k="pages.serviceDescription" />
-              </Label>
-              <Input
-                className="mt-1"
-                placeholder={t["firmOps.bulkServicePlaceholder"]}
-                value={serviceDescription}
-                onChange={(e) => setServiceDescription(e.target.value)}
-              />
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <Label>{t["firmOps.bulkAmountExcl"]}</Label>
-                <Input
-                  className="mt-1"
-                  type="number"
-                  min="0"
-                  step="0.01"
-                  placeholder="1500"
-                  value={amount}
-                  onChange={(e) => setAmount(e.target.value)}
-                />
-              </div>
-              <div>
-                <Label>
-                  <T k="pages.vatRate" />
-                </Label>
-                <Select value={vatRate} onValueChange={setVatRate}>
-                  <SelectTrigger className="mt-1">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="0.05">{t["firmOps.bulkVat5"]}</SelectItem>
-                    <SelectItem value="0">{t["firmOps.bulkVat0"]}</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
-
-            {numAmount > 0 && (
-              <div className="bg-muted/40 rounded-lg p-3 text-sm space-y-1">
-                <div className="flex justify-between">
-                  <span className="text-muted-foreground">
-                    <T k="pages.subtotal" />
-                  </span>
-                  <span>{formatAed(numAmount)}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-muted-foreground">
-                    VAT ({(numVatRate * 100).toFixed(0)}%)
-                  </span>
-                  <span>{formatAed(vatAmount)}</span>
-                </div>
-                <div className="flex justify-between font-semibold border-t pt-1">
-                  <span>
-                    <T k="pages.totalPerInvoice" />
-                  </span>
-                  <span>{formatAed(total)}</span>
-                </div>
-                {selectedIds.size > 0 && (
-                  <div className="flex justify-between text-primary font-semibold pt-1">
-                    <span>
-                      {formatMessage(t["firmOps.bulkTotalClients"], { count: selectedIds.size })}
-                    </span>
-                    <span>{formatAed(total * selectedIds.size)}</span>
-                  </div>
-                )}
-              </div>
-            )}
-          </CardContent>
-        </Card>
-
-        {/* Right: client selector */}
-        <Card>
-          <CardHeader className="pb-3">
-            <div className="flex items-center justify-between">
-              <CardTitle className="text-base">
-                <T k="pages.selectClients" />
-              </CardTitle>
-              <Button variant="ghost" size="sm" onClick={toggleAll}>
-                {allSelected ? (
-                  <CheckSquare className="w-4 h-4 me-1" />
-                ) : (
-                  <Square className="w-4 h-4 me-1" />
-                )}
-                {allSelected ? t["bulkOperations.deselectAll"] : t["pageLabels.selectAll"]}
-              </Button>
-            </div>
-          </CardHeader>
-          <CardContent className="max-h-64 overflow-y-auto space-y-1 pe-2">
-            {clients.map((client) => (
-              <button
-                key={client.id}
-                type="button"
-                aria-pressed={selectedIds.has(client.id)}
-                className={`flex w-full items-center gap-3 p-2 text-start focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring rounded-md cursor-pointer transition-colors ${
-                  selectedIds.has(client.id) ? "bg-primary/10" : "hover:bg-muted/50"
-                }`}
-                onClick={() => toggleClient(client.id)}
-              >
-                {selectedIds.has(client.id) ? (
-                  <CheckSquare className="w-4 h-4 text-primary flex-shrink-0" />
-                ) : (
-                  <Square className="w-4 h-4 text-muted-foreground flex-shrink-0" />
-                )}
-                <span className="min-w-0 text-sm [overflow-wrap:anywhere]">{client.name}</span>
-              </button>
-            ))}
-          </CardContent>
-        </Card>
-      </div>
-
-      <div className="flex justify-end">
-        <Button onClick={generate} disabled={isGenerating || selectedIds.size === 0}>
-          {isGenerating ? (
-            <Loader2 className="w-4 h-4 me-2 animate-spin" />
-          ) : (
-            <Play className="w-4 h-4 me-2" />
-          )}
-          {selectedIds.size > 0
-            ? formatMessage(t["firmOps.bulkGenerate"], { count: selectedIds.size })
-            : t["firmOps.bulkGenerateEmpty"]}
-        </Button>
-      </div>
-
-      {results.length > 0 && (
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base">
-              <T k="pages.results" />
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>
-                    <T k="pages.company" />
-                  </TableHead>
-                  <TableHead>{t["firmOps.bulkInvoiceNumber"]}</TableHead>
-                  <TableHead>
-                    <T k="pages.status" />
-                  </TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {results.map((r) => (
-                  <TableRow key={r.companyId}>
-                    <TableCell className="font-medium">{r.companyName}</TableCell>
-                    <TableCell className="tabular-nums text-sm">{r.invoiceNumber ?? "—"}</TableCell>
-                    <TableCell>
-                      {r.success ? (
-                        <Badge className="bg-success-subtle text-success">
-                          <CheckCircle2 className="w-3 h-3 me-1" />
-                          <T k="pages.created" />
-                        </Badge>
-                      ) : (
-                        <Badge
-                          variant="destructive"
-                          title={
-                            (r.code && serverErrorCopy(locale, r.code)) ||
-                            t["bulkOperations.failedToGenerateInvoices"]
-                          }
-                        >
-                          <XCircle className="w-3 h-3 me-1" />
-                          <T k="pages.failed" />
-                        </Badge>
-                      )}
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </CardContent>
-        </Card>
-      )}
-    </div>
-  );
-}
-
-// ─── Tab 4: Period Close ──────────────────────────────────────────────────────
+// ─── Tab 3: Period Close ──────────────────────────────────────────────────────
 
 function PeriodCloseTab({ clients }: { clients: ClientWithStats[] }) {
   const { t } = useTranslation();
@@ -1251,10 +968,6 @@ export default function BulkOperations() {
               <FileText className="w-4 h-4 me-2" />
               <T k="pages.vatQueue" />
             </TabsTrigger>
-            <TabsTrigger value="invoices">
-              <Building2 className="w-4 h-4 me-2" />
-              <T k="pages.invoicing" />
-            </TabsTrigger>
             <TabsTrigger value="close">
               <CheckCircle2 className="w-4 h-4 me-2" />
               <T k="pages.periodClose" />
@@ -1267,9 +980,6 @@ export default function BulkOperations() {
         </TabsContent>
         <TabsContent value="vat" className="mt-6">
           <VatQueueTab clients={clients} />
-        </TabsContent>
-        <TabsContent value="invoices" className="mt-6">
-          <BulkInvoicingTab clients={clients} />
         </TabsContent>
         <TabsContent value="close" className="mt-6">
           <PeriodCloseTab clients={clients} />

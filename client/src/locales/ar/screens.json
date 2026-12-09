@@ -169,6 +169,7 @@
   "screens.exportPdf": "تصدير PDF",
   "screens.refresh": "تحديث",
   "screens.showingRange": "عرض {from}–{to} من {total}",
+  "screens.showingRangeFiltered": "عرض {from}–{to} من أصل {total} من القيود المصفّاة",
   "screens.previousPage": "الصفحة السابقة",
   "screens.nextPage": "الصفحة التالية",
   "screens.faAssetName": "اسم الأصل",
@@ -251,5 +252,6 @@
   "screens.searchCreditNotes": "ابحث بالرقم أو العميل أو الفاتورة",
   "screens.searchDebitNotes": "ابحث بالرقم أو المورد أو الفاتورة",
   "screens.noMatchingDocuments": "لا توجد مستندات مطابقة",
-  "screens.noMatchingDocumentsBody": "جرّب كلمة أخرى أو امسح البحث."
+  "screens.noMatchingDocumentsBody": "جرّب كلمة أخرى أو امسح البحث.",
+  "screens.nbvShort": "القيمة الدفترية"
 }

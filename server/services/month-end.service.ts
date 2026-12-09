@@ -489,7 +489,7 @@ export async function getCloseChecklist(
           ? `${revaluations} revaluation entr${revaluations === 1 ? "y" : "ies"} posted`
           : `${fxAccounts} account(s) hold foreign-currency balances; run the revaluation`,
     requiresSignOff: true,
-    actionHref: "/exchange-rates",
+    actionHref: "/exchange-rates?tab=revaluation",
     actionEndpoint: "POST /api/companies/:companyId/exchange-rates/revalue",
   });
 
@@ -502,6 +502,15 @@ export async function getCloseChecklist(
   const list = broken
     .map((t) => `${t.accountCode ?? t.key.toUpperCase()} (${t.difference.toFixed(2)})`)
     .join(", ");
+  // T-771: informational debit-note VAT drift (engine vs 1050 lines); never changes the status.
+  const driftNotes = (ties.find((t) => t.key === "vat")?.sourceDrift ?? []).map(
+    (d) => d.reference ?? d.sourceId
+  );
+  const driftNote = driftNotes.length
+    ? `. VAT engine vs GL differ on debit note(s): ${driftNotes.slice(0, 10).join(", ")}${
+        driftNotes.length > 10 ? ` and ${driftNotes.length - 10} more` : ""
+      }`
+    : "";
   checklist.push({
     id: 11,
     key: "control_accounts",
@@ -511,10 +520,10 @@ export async function getCloseChecklist(
     status: broken.length === 0 ? "complete" : "incomplete",
     details:
       applicable.length === 0
-        ? "No control-account activity in this period"
+        ? `No control-account activity in this period${driftNote}`
         : broken.length === 0
-          ? `${applicable.length} control account(s) tie to their sub-ledgers`
-          : `${broken.length} control account(s) differ from their sub-ledger: ${list}`,
+          ? `${applicable.length} control account(s) tie to their sub-ledgers${driftNote}`
+          : `${broken.length} control account(s) differ from their sub-ledger: ${list}${driftNote}`,
     actionHref: "/reports",
     ties,
   });
@@ -747,7 +756,8 @@ export interface LockOptions {
 /**
  * Lock a period. New locks are lock-through (everything on or before
  * periodEnd) and hard unless told otherwise. Routes enforce the checklist and
- * role policy before calling this.
+ * role policy before calling this. The "period has ended" rule (T-529) is
+ * enforced by the month-end routes, not here: a new non-route caller must enforce it too.
  */
 export async function lockPeriod(
   companyId: string,
@@ -964,6 +974,8 @@ export interface ClosePostingPort {
       /** The entry this one undoes (reopen), recorded as source_id. */
       sourceId?: string | null;
       idempotencyKey?: string | null;
+      /** Reopen mirror only: it undoes a posted entry, so archived accounts are allowed. */
+      allowInactiveAccounts?: boolean;
       lines: Array<{
         accountId: string;
         debit: number;
@@ -999,7 +1011,8 @@ export const ledgerClosePostingPort: ClosePostingPort = {
             ...(l.lineKey ? { lineKey: l.lineKey, lineParams: l.lineParams ?? null } : {}),
           })),
       },
-      { actorId: input.userId, audit: true, tx }
+      { actorId: input.userId, audit: true, tx },
+      { allowInactiveAccounts: input.allowInactiveAccounts === true }
     );
     return { id: entry.id, entryNumber: entry.entryNumber };
   },
@@ -1044,7 +1057,9 @@ export async function assertFiscalYearEnd(companyId: string, fye: string, q: Que
  * (soft, or hard with hardClose). Posts ONE closing entry tagged
  * `year_end_close` to retained earnings only when the company opted in; that
  * entry is excluded from every statement and corporate-tax query so the
- * roll-forward never double counts it. Closing twice -> 409.
+ * roll-forward never double counts it. Closing twice -> 409. The "period has
+ * ended" rule (T-529) is enforced by the month-end routes, not here: a new
+ * non-route caller must enforce it too.
  */
 export async function closeFiscalYear(
   companyId: string,
@@ -1181,7 +1196,8 @@ export async function reopenFiscalYear(
   fiscalYearEndRaw: unknown,
   userId: string,
   reason: string,
-  options: { canReopenHardClose?: boolean } = {}
+  options: { canReopenHardClose?: boolean } = {},
+  outer?: LedgerTx
 ): Promise<FiscalYearCloseRecord> {
   const fye = parseReportDate(fiscalYearEndRaw, "fiscalYearEnd");
   if (!fye) throw new DomainError("FISCAL_YEAR_END_REQUIRED", 400);
@@ -1227,6 +1243,7 @@ export async function reopenFiscalYear(
             ...journalMemo("yearEndCloseReversalRange", { from: row.fys, to: fye }),
             sourceId: row.closing_entry_id,
             idempotencyKey: `year_end_close:${row.closing_entry_id}:reopen`,
+            allowInactiveAccounts: true,
             userId,
             lines: lines.rows.map((l) => ({
               accountId: l.account_id,
@@ -1242,42 +1259,26 @@ export async function reopenFiscalYear(
       }
     }
     return formatYearClose(r.rows[0]);
-  });
+  }, outer);
 }
 
 /**
- * AI-powered validation of month-end readiness.
- * Runs all checks and generates a human-readable summary.
+ * The closed fiscal year whose year end is exactly `date`, if any (same exactYearEnd rule as
+ * unlockPeriod). Used when a reopen request is approved: unlocking the year-end lock alone would
+ * leave the year closed. A mid-year request keeps unlocking only its own month row.
  */
-export async function aiValidation(
+export async function findClosedFiscalYearEndingOn(
   companyId: string,
-  periodStart: string,
-  periodEnd: string
-): Promise<{ ready: boolean; summary: string; checklist: ChecklistItem[] }> {
-  const checklist = await getCloseChecklist(companyId, periodStart, periodEnd);
-
-  const incompleteItems = checklist.filter((item) => item.status === "incomplete");
-  const completeCount = checklist.filter((item) => item.status === "complete").length;
-  const totalCount = checklist.length;
-
-  let summary: string;
-  let ready: boolean;
-
-  if (incompleteItems.length === 0) {
-    ready = true;
-    summary = `Ready to close. All ${totalCount} checks passed. You can proceed with generating closing entries and locking the period.`;
-  } else {
-    ready = false;
-    const issues = incompleteItems.map((item) => {
-      const detail = item.details ? ` (${item.details})` : "";
-      return `${item.title}${detail}`;
-    });
-    summary =
-      `Not ready to close: ${completeCount}/${totalCount} checks passed. Outstanding issues:\n` +
-      issues.map((issue) => `- ${issue}`).join("\n");
-  }
-
-  return { ready, summary, checklist };
+  date: string,
+  tx: LedgerTx
+): Promise<{ fiscalYearEnd: string } | null> {
+  const r = await tx.execute(sql`
+    SELECT fiscal_year_end::text AS fye FROM fiscal_year_closes
+     WHERE company_id = ${companyId} AND status = 'closed'
+       AND fiscal_year_end = ${date}::date
+     LIMIT 1`);
+  const [row] = rowsOf<{ fye: string }>(r);
+  return row ? { fiscalYearEnd: row.fye } : null;
 }
 
 function isoOf(v: unknown): string {

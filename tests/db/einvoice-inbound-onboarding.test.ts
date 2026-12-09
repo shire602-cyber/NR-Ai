@@ -43,8 +43,13 @@ async function incomingXml(number: string, creditNote = false) {
   const f = creditNote
     ? PINT_AE_FIXTURES.find(({ name }) => name === "credit note")!
     : PINT_AE_FIXTURES[0];
-  return generateEInvoiceXML({ ...f.invoice, number }, f.lines, fixtureCompany, f.customer, f.opts)
-    .xml;
+  return generateEInvoiceXML(
+    { ...f.invoice, number, date: new Date("2026-08-20T09:30:00.000Z") },
+    f.lines,
+    fixtureCompany,
+    f.customer,
+    f.opts
+  ).xml;
 }
 
 async function enqueueReceived(companyId: string, payload: Record<string, unknown>) {

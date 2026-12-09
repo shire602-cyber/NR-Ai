@@ -13,11 +13,28 @@ import { storage } from "../storage";
 import { authMiddleware, adminMiddleware, optionalAuthUser } from "../middleware/auth";
 import { asyncHandler } from "../middleware/errorHandler";
 import { createLogger } from "../config/logger";
-import { getPoolStats, pingDb, pool } from "../db";
+import { db, getPoolStats, pingDb, pool } from "../db";
+import { max } from "drizzle-orm";
 import { activeProviderName } from "../outbox/providers";
 import { tokenEncryptionKeyConfigured } from "../services/secret-vault";
 import { countJobFailuresLast24h } from "../platform/job-registry";
-import { monitoringConfigured, monitoringDsnIgnored } from "../services/monitoring";
+import {
+  captureExceptionAndAlert,
+  monitoringConfigured,
+  monitoringDsnIgnored,
+} from "../services/monitoring";
+import { OPS_TEST_INCIDENT_MESSAGE } from "../services/ops-alerts";
+import { buildLimiter } from "../middleware/rateLimit";
+import { recordAudit } from "../services/audit.service";
+import { strictBody } from "../http/strict-body";
+import { parsedBody } from "../http/parsed-body";
+import {
+  emailTestSendBody,
+  opsTestEventBody,
+  type EmailTestSendBody,
+  type OpsTestEventBody,
+} from "../../shared/validators/admin";
+import { enqueueEmail } from "../outbox/outbox";
 import { ssoStatus } from "./auth.routes";
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "../../shared/schema";
@@ -154,10 +171,17 @@ export function registerAdminHealthRoutes(app: Express): void {
     asyncHandler(async (req: Request, res: Response) => {
       const companies = await storage.getAllCompanies();
 
+      // Latest invoice created_at per company, aggregated in SQL (never load every invoice).
+      const lastInvoiceRows = await db
+        .select({ companyId: schema.invoices.companyId, last: max(schema.invoices.createdAt) })
+        .from(schema.invoices)
+        .groupBy(schema.invoices.companyId);
+      const lastInvoiceAt = new Map<string, Date>();
+      for (const r of lastInvoiceRows) if (r.last) lastInvoiceAt.set(r.companyId, new Date(r.last));
+
       const healthData = await Promise.all(
         companies.map(async (company) => {
           try {
-            const invoices = await storage.getInvoicesByCompanyId(company.id);
             const complianceTasksList = await storage.getComplianceTasks(company.id);
 
             // Overdue invoices: Dubai due day before Dubai today with an open balance, by the
@@ -195,9 +219,8 @@ export function registerAdminHealthRoutes(app: Express): void {
 
             // Find last activity (most recent invoice or task update)
             const allDates: Date[] = [];
-            invoices.forEach((inv) => {
-              if (inv.createdAt) allDates.push(new Date(inv.createdAt));
-            });
+            const lastInvoice = lastInvoiceAt.get(company.id);
+            if (lastInvoice) allDates.push(lastInvoice);
             complianceTasksList.forEach((task) => {
               if (task.createdAt) allDates.push(new Date(task.createdAt));
             });
@@ -365,6 +388,104 @@ export function registerAdminHealthRoutes(app: Express): void {
     })
   );
 
+  // =========================================
+  // POST /api/admin/email/test-send (T-542)
+  // One fixed plain message through the durable outbox, so a platform admin can prove the email
+  // provider works without abusing forgot-password. 5 per hour per admin. The address and any
+  // provider response text are never logged or audited.
+  // =========================================
+  router.post(
+    "/admin/email/test-send",
+    strictBody(emailTestSendBody),
+    buildLimiter("admin-email-test-send", {
+      windowMs: 60 * 60 * 1000,
+      max: 5,
+      message: "Too many test emails; try again later",
+    }),
+    asyncHandler(async (req: Request, res: Response) => {
+      const { to } = parsedBody<EmailTestSendBody>(req);
+      const text = "This is a test message from Ticked. Email delivery is working.";
+      const row = await enqueueEmail({
+        to,
+        subject: "Ticked email test",
+        html: `<p>${text}</p>`,
+        text,
+        category: "admin_test",
+      });
+      await recordAudit({
+        userId: req.user!.id,
+        action: "email.test_send",
+        entityType: "email_outbox",
+        entityId: row.id,
+        req,
+      });
+      res.json({ outboxId: row.id, provider: activeProviderName() ?? "none" });
+    })
+  );
+
+  // =========================================
+  // POST /api/admin/monitoring/test-event (P08)
+  // Controlled incident: proves an app error reaches the OPS_ALERT_EMAIL operators. 409 when the
+  // alert path is not active, so a drill can never pass falsely. 3 drills per hour, counted only
+  // when an alert is queued (inactive and capped answers do not burn it).
+  // =========================================
+  router.post(
+    "/admin/monitoring/test-event",
+    strictBody(opsTestEventBody),
+    // Loose flood guard for the audit log; the real 3 per hour drill cap counts only queued drills.
+    buildLimiter("admin-monitoring-test-event", {
+      windowMs: 60 * 60 * 1000,
+      max: 30,
+      message: "Too many test incident requests; try again later",
+    }),
+    asyncHandler(async (req: Request, res: Response) => {
+      const { note } = parsedBody<OpsTestEventBody>(req);
+      const incident = new Error(OPS_TEST_INCIDENT_MESSAGE);
+      incident.name = "OpsTestIncident";
+      const outcome = await captureExceptionAndAlert(
+        incident,
+        { requestId: req.id, method: req.method, route: "/api/admin/monitoring/test-event" },
+        { drill: true, test: true }
+      );
+      await recordAudit({
+        userId: req.user!.id,
+        action: "ops.test_incident",
+        entityType: "monitoring",
+        entityId: outcome.status === "queued" ? outcome.outboxIds[0] : null,
+        req,
+        extra: { outcome: outcome.status, note: note ?? null },
+      });
+      if (outcome.status === "queued") {
+        res.status(202).json({
+          status: "queued",
+          outboxId: outcome.outboxIds[0],
+          outboxIds: outcome.outboxIds,
+        });
+        return;
+      }
+      if (outcome.status === "inactive") {
+        res.status(409).json({
+          message:
+            "The alert path is not active: set OPS_ALERT_EMAIL and configure an email provider (RESEND_API_KEY or SMTP_HOST)",
+          code: "ALERT_PATH_INACTIVE",
+          reason: outcome.reason,
+        });
+        return;
+      }
+      if (outcome.status === "throttled") {
+        res.status(429).json({
+          message: "The hourly test-incident cap was reached; no test alert was queued",
+          code: "ALERT_RATE_CAPPED",
+        });
+        return;
+      }
+      res.status(500).json({
+        message: "The test alert could not be queued; see the server log",
+        code: "ALERT_NOT_QUEUED",
+      });
+    })
+  );
+
   // Mount under /api
   app.use("/api", router);
 }
@@ -435,9 +556,16 @@ export function createHealthHandler(environment: string) {
         // In-memory per process (job state is not stored): failures in the last 24h since boot.
         jobsFailed: countJobFailuresLast24h(),
         tokenEncryptionKeyConfigured: tokenEncryptionKeyConfigured(),
-        errorTracking: monitoringConfigured() ? "configured" : "logs-only",
+        // "dedicated" = TOKEN_ENCRYPTION_KEY (32+ chars); "derived-fallback" = the vault key is
+        // derived from SESSION_SECRET. Boot does not refuse (production may rely on the fallback).
+        tokenEncryptionKey: tokenEncryptionKeyConfigured() ? "dedicated" : "derived-fallback",
+        tokenEncryptionKeyWarning: tokenEncryptionKeyConfigured()
+          ? undefined
+          : "TOKEN_ENCRYPTION_KEY is not set (or shorter than 32 characters): the secret vault uses a key derived from SESSION_SECRET. Set a dedicated key before real data; see docs/release/DEPLOY-RUNBOOK.md.",
+        // "email" = OPS_ALERT_EMAIL is set and a mail provider exists (P08).
+        errorTracking: monitoringConfigured() ? "email" : "logs-only",
         errorTrackingNote: monitoringDsnIgnored()
-          ? "DSN is set but no error forwarder is wired; errors are logged only"
+          ? "A DSN is set but nothing consumes it; only OPS_ALERT_EMAIL forwards errors"
           : undefined,
       },
     });

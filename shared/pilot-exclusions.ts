@@ -3,7 +3,7 @@ import { PLAN_FEATURES, type PlanFeature } from "./plans";
 /**
  * Deployment-level feature exclusions (T-320, tracker P03 "Keep excluded features out of reach").
  *
- * `DISABLED_FEATURES` is a comma list of ids. The five pilot groups below name whole product
+ * `DISABLED_FEATURES` is a comma list of ids. The pilot groups below name whole product
  * areas; any plan-feature id from shared/plans.ts is also accepted (the routes of that feature in
  * the plan gate table, server/middleware/featureGate.ts PLAN_FEATURE_RULES, are then refused for
  * every method). `bookkeeping` and `einvoiceCore` are the core and cannot be disabled.
@@ -21,8 +21,35 @@ export const PILOT_GROUP_IDS = [
   "einvoiceTransmission",
   /** Email intake and document chasing. */
   "documentIntake",
+  /**
+   * Every SMS send: dunning SMS through Twilio (scheduler channel `sms`) and the SMS reminder
+   * switch in the reminder rules. Email and in-app reminders stay.
+   */
+  "smsMessaging",
+  /**
+   * Outbound webhooks: endpoint management routes (`/webhooks`), and the delivery worker, so no
+   * HTTP request is ever made to a customer webhook URL. Inbound provider callbacks under
+   * `/api/webhooks/<provider>` are not touched.
+   */
+  "outboundWebhooks",
+  /**
+   * Third-party connectors that move books data to or from another vendor: e-commerce connect and
+   * sync (Shopify, Stripe payouts), Google Sheets export/import and the Sheets delivery channel.
+   * The OAuth accounting/POS connectors (Xero, QuickBooks, Zoho, Foodics, Salla) have no connect
+   * or sync route and no job today (status and CSV migration import only); the group is what a
+   * future connect route must be added to.
+   */
+  "thirdPartyConnectors",
+  /**
+   * Google and Microsoft sign-in (`/api/auth/oauth/**`). The sign-in page hides the buttons when
+   * the providers endpoint answers 404. Password sign-in is unaffected.
+   */
+  "socialLogin",
 ] as const;
 export type PilotGroupId = (typeof PILOT_GROUP_IDS)[number];
+
+/** The full recommended pilot `DISABLED_FEATURES` value (every group; docs/release/DEPLOY-RUNBOOK.md). */
+export const RECOMMENDED_PILOT_DISABLED_FEATURES = PILOT_GROUP_IDS.join(",");
 
 /** Plan features that make up the core and may never be switched off. */
 export const PILOT_PROTECTED_FEATURES: readonly PlanFeature[] = ["bookkeeping", "einvoiceCore"];
@@ -102,6 +129,8 @@ export const PILOT_ROUTE_GROUPS: ReadonlyArray<readonly [prefix: string, id: Dis
   ["/portal/einvoicing-approve", "einvoiceTransmission"],
   ["/client-portal", "customerPortal"],
   ["/portal", "customerPortal"],
+  ["/integrations-hub", "thirdPartyConnectors"],
+  ["/integrations", "thirdPartyConnectors"],
 ];
 
 /** The disabled id that hides this client route, or null. `featureOf` maps a route to a plan feature. */

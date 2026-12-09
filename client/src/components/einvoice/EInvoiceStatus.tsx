@@ -20,6 +20,7 @@ import {
   CircleDashed,
   Download,
   History,
+  Info,
   Loader2,
   Lock,
   MinusCircle,
@@ -67,6 +68,7 @@ import "./einvoice-theme.css";
 
 const EInvoiceHistory = lazy(() => import("./EInvoiceHistory"));
 const EInvoiceTrackingNotice = lazy(() => import("./EInvoiceTrackingNotice"));
+const NeedsLinkActions = lazy(() => import("./NeedsLinkActions"));
 
 // ─── Checklist ─────────────────────────────────────────────────────────
 
@@ -550,6 +552,17 @@ export function EInvoicePanel({ invoiceId, onEdit, compact, className }: EInvoic
         </Suspense>
       )}
 
+      {view.buyerEndpointDefaulted ? (
+        <p
+          className="flex items-start gap-2 rounded-lg border border-border bg-muted/40 p-3 text-small text-muted-foreground"
+          data-testid="einvoice-buyer-endpoint-defaulted"
+          role="note"
+        >
+          <Info aria-hidden className="mt-0.5 h-4 w-4 shrink-0" />
+          <span>{t[`einvoicing.buyerEndpointDefaulted_${view.buyerEndpointDefaulted}`]}</span>
+        </p>
+      ) : null}
+
       {/* Validate-on-save: named missing fields with an in-place re-check. */}
       {issues.length > 0 ? (
         <div
@@ -685,6 +698,11 @@ export function EInvoicePanel({ invoiceId, onEdit, compact, className }: EInvoic
               { provider: providerName || "ASP" }
             )}
           </p>
+          {delivery.status === "needs_link" && transmission.operatorRecoveryAvailable && (
+            <Suspense>
+              <NeedsLinkActions invoiceId={invoiceId} onDone={invalidate} />
+            </Suspense>
+          )}
         </div>
       )}
 

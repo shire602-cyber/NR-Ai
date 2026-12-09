@@ -1,13 +1,13 @@
-# Deploy runbook: integration branch `claude/eloquent-maxwell-kjxxjc` to `main` (migrations 0089 through 0173)
+# Deploy runbook: integration branch `claude/eloquent-maxwell-kjxxjc` to `main` (migrations 0089 through 0179)
 
 Hosting on your own server instead of Railway: see [SELF-HOSTING.md](SELF-HOSTING.md).
 
-For the Vercel production deployment, follow the [Vercel and UAE PostgreSQL runbook](vercel-uae-production-config.md).
+A Vercel and UAE PostgreSQL option is described in the [Vercel and UAE PostgreSQL runbook](vercel-uae-production-config.md). It is a plan, not the confirmed production setup: the live host and database region are not confirmed, and no public page may name a provider or region.
 
 Owner-run. The former branch `claude/eloquent-maxwell-kjxxjc` is now the integration branch: features merge into it,
 release PRs merge it into `main`, and `main` deploys. It reached `main` once already (#67, #285). The migration journal
-head on the integration branch is 0173 (`0173_einvoice_transaction_details`, 173 journal entries in total; number 0163 is unused).
-The first production deploy applies 85 journal entries (0089 through 0173) that rewrite some production data
+head on the integration branch is 0179 (`0179_employees_status_changed_at`, 179 journal entries in total; number 0163 is unused).
+The first production deploy applies 91 journal entries (0089 through 0179) that rewrite some production data
 (users, roles, FX rates, bank GL links and reconciliation rules, portal tokens, audit chain, subscriptions). Production
 deploy is still gated on sections 1 to 3 being complete and signed off. Doc-derived or external items
 (A-Cube, email, Stripe, WPS, GPSSA, FAF) are listed in section 9 and stay off until proven.
@@ -20,7 +20,7 @@ owner; Platform means whoever runs the Railway project. Sections 1 to 9 below ho
 Ready to verify (Platform unless stated):
 
 - [ ] Verified backup taken and restored to a scratch database: [section 1](#1-pre-deploy-verified-backup), [BACKUP_RESTORE_DRILL.md](../BACKUP_RESTORE_DRILL.md).
-- [ ] Migration rehearsal (0089 through 0173) passed on a restored snapshot and the findings are signed off by the Owner: [section 2](#2-migration-rehearsal-on-a-restored-production-snapshot), [MIGRATION-REHEARSAL.md](MIGRATION-REHEARSAL.md).
+- [ ] Migration rehearsal (0089 through 0179) passed on a restored snapshot and the findings are signed off by the Owner: [section 2](#2-migration-rehearsal-on-a-restored-production-snapshot), [MIGRATION-REHEARSAL.md](MIGRATION-REHEARSAL.md).
 - [ ] Production env set: [section 3](#3-environment-to-set-on-railway-before-the-deploy) (`TRUST_PROXY_HOPS`, `RBAC_ENFORCE=enforce`, `AUTO_MIGRATE_ON_BOOT=false`, `TOKEN_ENCRYPTION_KEY`, Redis, `FRONTEND_URL`, durable storage with `STORAGE_STRICT=true`). With PR #324 a missing `FRONTEND_URL`, or no Redis (`REDIS_URL`, or `UPSTASH_REDIS_REST_URL` plus `UPSTASH_REDIS_REST_TOKEN`), stops production boot (`server/config/env.ts`, `validateEnv`); a missing `AUTH_PUBLIC_URL` only logs a warning, but set it too.
 - [ ] Feature variables for unproven items (`EINVOICE_PROVIDER`, `ACUBE_*`, Stripe, email) are unset: section 9.
 - [ ] Release phase runs `node dist/migrate.js`: check Settings > Deploy against `deploy/railway-service-settings.json`.
@@ -34,7 +34,7 @@ Ready to verify (Platform unless stated):
 Open owner items (no-go until done; each is outside the code):
 
 - [ ] Owner: branch protection on `main` with the required CI checks. Verify: repository Settings > Branches shows the rule.
-- [ ] Owner: an error-tracking provider connected. `server/services/monitoring.ts` is a stub (the Sentry forward is commented out). Verify: a test error reaches the provider.
+- [ ] Owner: operator error alerts on. Set `OPS_ALERT_EMAIL` (comma-separated addresses) with an email provider (`RESEND_API_KEY` or SMTP). App errors (5xx, unhandled, failed jobs, dead emails) then email those addresses through the outbox, one per error and route per 15 minutes, 20 per hour at most. There is no third-party error processor (`SENTRY_DSN` is ignored). Verify: as a platform admin, `POST /api/admin/monitoring/test-event` (3 per hour) answers 202 with an `outboxId` and the mail arrives; 409 `ALERT_PATH_INACTIVE` means `OPS_ALERT_EMAIL` or the provider is missing; `/health` (admin) shows `errorTracking: "email"`. Recovery notices come from the uptime watchdog closing its issue ([UPTIME-WATCHDOG.md](UPTIME-WATCHDOG.md)) or the external uptime monitor.
 - [ ] Owner and Platform: staging redeployed to current `main` with smoke credentials. Verify: staging `/api/version` equals the `main` SHA and `npm run smoke:prod:routes` passes ([section 5](#5-post-deploy-checks); last record: [STAGING-VERIFY-2026-11-26.md](STAGING-VERIFY-2026-11-26.md)).
 - [ ] Owner: ASP sandbox credentials received and a first live dry run done. Verify: the sandbox run log in [asp-sandbox-runbook.md](asp-sandbox-runbook.md) has an entry per ASP.
 - [ ] Owner: the Peppol scheme for buyers without a TRN confirmed with each ASP ([asp-sandbox-runbook.md](asp-sandbox-runbook.md), checklist item "Buyer without a TRN").
@@ -44,7 +44,12 @@ Release state and remaining defects: [RELEASE-REGISTER-2026-11-25.md](RELEASE-RE
 
 ## 1. Pre-deploy: verified backup
 
-1. Confirm Railway Postgres snapshots are enabled; note the retention window.
+1. Confirm Railway Postgres snapshots are enabled; note the retention window. A snapshot
+   restore is in place (it overwrites the live volume), so it is not an isolated test:
+   verify restorability with the dump below, restored into a separate scratch database
+   (`scripts/ops/railway-restore-drill.sh`, see the "Railway restore drill" section of
+   [docs/BACKUP_RESTORE_DRILL.md](../BACKUP_RESTORE_DRILL.md)). `scripts/ops/restore-drill.sh`
+   is for the self-hosted stack only.
 2. Immediately before deploy take a manual dump and verify it restores (see
    [docs/BACKUP_RESTORE_DRILL.md](../BACKUP_RESTORE_DRILL.md)):
    ```
@@ -53,6 +58,14 @@ Release state and remaining defects: [RELEASE-REGISTER-2026-11-25.md](RELEASE-RE
      pg_restore --list "$archive" > archive.list
    ```
    Verify the restore on the disposable cluster using section 2e.
+   **Client version.** `pg_dump` refuses a server newer than itself. The nightly backup
+   (`.github/workflows/nightly-db-backup.yml`), the rehearsal (`backup-rehearsal.yml`) and
+   `scripts/ops/railway-backup.sh` take the client major from one setting: the repository variable
+   `PG_CLIENT_MAJOR` (Settings, Secrets and variables, Actions, Variables), default `16` when unset; the
+   script reads the environment variable of the same name. Before each dump a pre-flight compares
+   `pg_dump --version` with `SHOW server_version_num` and fails naming `PG_CLIENT_MAJOR` if the server is
+   newer. When Railway Postgres is upgraded to a new major, set the variable to that major first, then run
+   the rehearsal workflow. Never put connection strings in the variable or in logs.
 3. Record the dump name, size, checksum and the production row counts for `companies`, `users`,
    `company_users`, `journal_entries`, `invoices`. Keep the dump until the post-deploy smoke passes
    and the findings review (section 3) is signed off. Never commit dumps.
@@ -374,6 +387,33 @@ means no transaction flags, so every existing invoice generates the same XML as 
 second run a no-op. Post-migrate check: `SELECT count(*) FROM invoices WHERE einvoice_transaction IS NOT NULL;` is 0 right
 after the migration. Rehearsal status: not yet rehearsed on a restored snapshot; the Owner rehearsal in section 2 must cover it.
 
+#### Stripe payout account key column (0177)
+
+`0177_bank_accounts_provider_key` adds the nullable `bank_accounts.provider_account_key` and the partial unique index
+`uq_bank_accounts_provider_key (company_id, provider_account_key, currency) WHERE provider_account_key IS NOT NULL`. It
+rewrites rows: every `bank_accounts` row whose `account_number` is exactly `stripe:<uuid>` (the old Stripe payout key) gets
+`provider_account_key = account_number` and `account_number = NULL`, so the key no longer shows on Bank Accounts. The next
+Stripe sync rewrites the mode-less key to `stripe:<integrationId>:<live|test>`. Duplicates of the same key and currency in
+one company (a hand-copied number) are not moved except the oldest, so the index cannot fail. Re-running is a no-op.
+
+Pre-flight, on production before migrating (expected: one row per Stripe integration and currency):
+
+```sql
+SELECT count(*) FROM bank_accounts WHERE account_number ~ '^stripe:[0-9a-fA-F-]{36}$';
+```
+
+Locking: the column add and the row rewrite take brief row and table locks on `bank_accounts` (small table); the migration
+sets `lock_timeout = '5s'`, so it fails fast and can simply be re-run. Post-migrate check: the same query returns 0 and
+`SELECT count(*) FROM bank_accounts WHERE provider_account_key LIKE 'stripe:%'` equals the pre-flight count.
+
+#### Needs-review index on payment gateway events (0178)
+
+`0178_payment_gateway_events_needs_review_idx` creates the partial index `payment_gateway_events_needs_review_idx` on `payment_gateway_events (payment_link_id) WHERE outcome = 'needs_review'` so the Invoices needs-review list (T-782, T-791) does not scan the whole table. It changes no rows. `CREATE INDEX IF NOT EXISTS` makes a second run a no-op; the build briefly blocks writes to `payment_gateway_events`, which is small.
+
+#### Employee status-change timestamp (0179)
+
+`0179_employees_status_changed_at` adds the nullable `employees.status_changed_at timestamp` (T-761). Payroll run approval refuses a run when an employee in it is now inactive or archived and the status changed after the run was calculated. Existing rows stay NULL (unknown) and never block approval; only changes made after the deploy are tracked. `ADD COLUMN IF NOT EXISTS` makes a second run a no-op; adding a nullable column with no default is a metadata-only change.
+
 #### Skipped `uq_employees_*` unique indexes (0118)
 
 Migration `0118_x4_payroll.sql` can skip a partial unique index when it finds duplicate
@@ -443,21 +483,38 @@ before signing off. The earlier production-like run and its findings are in
 
 ## 3. Environment to set on Railway BEFORE the deploy
 
-| Variable                                                                | Value / reason                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| ----------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `TOKEN_ENCRYPTION_KEY`                                                  | Random 32+ byte secret, **separate from `SESSION_SECRET`**. See "First-time TOKEN_ENCRYPTION_KEY setup" below. If unset, production boots with a warning and the vault uses `SESSION_SECRET`.                                                                                                                                                                                                                                                                                                                                                                                     |
-| `TRUST_PROXY_HOPS`                                                      | Number of proxies in front of the app (Railway: normally `1`). Needed for `req.ip` and per-IP rate limits; the server warns in production when unset and refuses `true`.                                                                                                                                                                                                                                                                                                                                                                                                          |
-| `RBAC_ENFORCE`                                                          | `enforce` (default). Do not start on `report`: it reopens the audited R01-02 role hole. Keep `report` only as the rollback in section 7.                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN`, or `REDIS_URL` | Required on every production instance. Prefer the HTTPS REST URL and writable token (Upstash-compatible). Railway can use the TCP Redis URL (`redis://` or `rediss://`, for example `${{ Redis.REDIS_URL }}`). Missing configuration blocks startup. A Redis outage causes throttled requests to fail closed. Memory fallback is available only in development and test.                                                                                                                                                                                                          |
-| Durable file storage                                                    | Configure a private object store as described below and set `STORAGE_STRICT=true` to require durable storage at startup.                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| `JWT_SECRET`, `SESSION_SECRET`, `DATABASE_URL`                          | Already required. `JWT_SECRET_ROTATED_AFTER_BACKDOOR=true` only after rotation.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| `AUTH_PUBLIC_URL`                                                       | Public base URL used in emails and webhooks.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| `FRONTEND_URL`                                                          | The public origin of the app (for example `https://app.example.com`), comma-separated extras in `CORS_ORIGIN`. In production the server refuses any request whose `Origin` is not listed (403 `ORIGIN_NOT_ALLOWED`), and browsers send `Origin` for module scripts, so **unset means every page loads blank** (all JS/CSS assets 403). `curl`-based checks do not catch it; open the site in a browser after deploy.                                                                                                                                                              |
-| `READY_SKIP_MIGRATION_CHECK`                                            | Unset in production. `/health/ready` returns 503 (`checks.migrations: "pending"`) while the Drizzle ledger is behind `migrations/meta/_journal.json`, so a missed or failed `node dist/migrate.js` stops the new release going live (checked on first probe, then cached 60 s). If the ledger table or journal cannot be read the check logs one warning and passes. Set `1` only for PGlite or tests (reports `skipped`, still ready). `checks.migrations` values: `ok` (ledger current), `pending` (503), `unknown` (check failed open; key omitted), `skipped` (env override). |
-| `AUTO_MIGRATE_ON_BOOT`                                                  | Keep `false` and run `node dist/migrate.js` in the release phase.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| `BACKGROUND_JOBS_ENABLED`                                               | Unset (on) in production. Only the exact value `false` stops the cron scheduler and the outbox pollers. Staging sets it to `false` (with Serverless enabled in the staging dashboard) so the service can sleep when idle; the first request after sleeping takes a few seconds. HTTP serving is unaffected.                                                                                                                                                                                                                                                                       |
-| `DISABLED_FEATURES`                                                     | Unset in normal production. For a supervised pilot set a comma list of `aiAssistant`, `payroll`, `customerPortal`, `einvoiceTransmission`, `documentIntake` (or a plan-feature id other than `bookkeeping`/`einvoiceCore`): those areas answer 404 `FEATURE_DISABLED` on every method and vanish from the UI; their background jobs do not start. An unknown id stops boot. Details: docs/platform-rules.md.                                                                                                                                                                      |
-| Commit SHA on `/api/version`                                            | See below.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| Variable                                                                | Value / reason                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| ----------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `TOKEN_ENCRYPTION_KEY`                                                  | Random 32+ byte secret, **separate from `SESSION_SECRET`**. See "First-time TOKEN_ENCRYPTION_KEY setup" below. If unset, production boots with a warning and the vault uses `SESSION_SECRET`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `TRUST_PROXY_HOPS`                                                      | Number of proxies in front of the app (Railway: normally `1`). Needed for `req.ip` and per-IP rate limits; the server warns in production when unset and refuses `true`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `RBAC_ENFORCE`                                                          | `enforce` (default). Do not start on `report`: it reopens the audited R01-02 role hole. Keep `report` only as the rollback in section 7.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN`, or `REDIS_URL` | Required on every production instance. Prefer the HTTPS REST URL and writable token (Upstash-compatible). Railway can use the TCP Redis URL (`redis://` or `rediss://`, for example `${{ Redis.REDIS_URL }}`). Missing configuration blocks startup. A Redis outage causes throttled requests to fail closed. Memory fallback is available only in development and test.                                                                                                                                                                                                                                                                                                         |
+| Durable file storage                                                    | Configure a private object store as described below and set `STORAGE_STRICT=true` to require durable storage at startup.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `JWT_SECRET`, `SESSION_SECRET`, `DATABASE_URL`                          | Already required. `JWT_SECRET_ROTATED_AFTER_BACKDOOR=true` only after rotation.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `SUPPORT_INBOX_EMAIL`                                                   | Optional. The named person or shared inbox that receives callback requests, public enquiries and signed-in feedback (default `support@ticked.ae`). Notifications go through the email outbox: with no Resend/SMTP provider they are held as `blocked_no_provider` and released when one is set, so set a provider before the pilot. Must be a valid email or the server will not start.                                                                                                                                                                                                                                                                                          |
+| `AUTH_PUBLIC_URL`                                                       | Public base URL used in emails and webhooks.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `FRONTEND_URL`                                                          | The public origin of the app (for example `https://app.example.com`), comma-separated extras in `CORS_ORIGIN`. In production the server refuses any request whose `Origin` is not listed (403 `ORIGIN_NOT_ALLOWED`), and browsers send `Origin` for module scripts, so **unset means every page loads blank** (all JS/CSS assets 403). `curl`-based checks do not catch it; open the site in a browser after deploy.                                                                                                                                                                                                                                                             |
+| `READY_SKIP_MIGRATION_CHECK`                                            | Unset in production. `/health/ready` returns 503 (`checks.migrations: "pending"`) while the Drizzle ledger is behind `migrations/meta/_journal.json`, so a missed or failed `node dist/migrate.js` stops the new release going live (checked on first probe, then cached 60 s). If the ledger table or journal cannot be read the check logs one warning and passes. Set `1` only for PGlite or tests (reports `skipped`, still ready). `checks.migrations` values: `ok` (ledger current), `pending` (503), `unknown` (check failed open; key omitted), `skipped` (env override).                                                                                                |
+| `AUTO_MIGRATE_ON_BOOT`                                                  | Keep `false` and run `node dist/migrate.js` in the release phase.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `BACKGROUND_JOBS_ENABLED`                                               | Unset (on) in production. Only the exact value `false` stops the cron scheduler and the outbox pollers. Staging sets it to `false` (with Serverless enabled in the staging dashboard) so the service can sleep when idle; the first request after sleeping takes a few seconds. HTTP serving is unaffected.                                                                                                                                                                                                                                                                                                                                                                      |
+| `DISABLED_FEATURES`                                                     | Unset in normal production. For a supervised pilot set a comma list of `aiAssistant`, `payroll`, `customerPortal`, `einvoiceTransmission`, `documentIntake`, `smsMessaging`, `outboundWebhooks`, `thirdPartyConnectors`, `socialLogin` (or a plan-feature id other than `bookkeeping`/`einvoiceCore`): those areas answer 404 `FEATURE_DISABLED` on every method and vanish from the UI; their background jobs do not start. An unknown id stops boot. Recommended full pilot value: `DISABLED_FEATURES=aiAssistant,payroll,customerPortal,einvoiceTransmission,documentIntake,smsMessaging,outboundWebhooks,thirdPartyConnectors,socialLogin`. Details: docs/platform-rules.md. |
+| Commit SHA on `/api/version`                                            | See below.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+
+**Behaviour of the pilot exclusion ids when switched off and on again.** `outboundWebhooks`: webhook
+events raised while it is disabled are dropped, not backfilled; deliveries queued before the disable
+are held and sent on re-enable with no age cap, so expect a burst. `smsMessaging`: dunning SMS levels
+skipped while disabled are settled `skipped` and are not resent after re-enable (the same trade-off
+as an email "blocked" level). `socialLogin`: a user who only ever signed in with Google or Microsoft
+must use password reset to sign in while it is disabled. This works: such accounts are created with a
+random password hash (`auth.routes.ts`), and `/auth/forgot-password` and `/auth/reset-password` do not
+exclude them; it needs a configured email provider, otherwise the owner must reset it by hand.
+
+**Set `TOKEN_ENCRYPTION_KEY` before real data.** Admin `GET /health` reports
+`checks.tokenEncryptionKey: "dedicated"` when it is set and `"derived-fallback"` (with
+`tokenEncryptionKeyWarning`) when the vault falls back to a `SESSION_SECRET`-derived key. Boot does
+not refuse the fallback. Moving off it later needs a re-encryption step: ciphertext written under the
+fallback is not rewritten on read, so run `scripts/ops/reencrypt-vault.ts` (dry run, then `--apply`)
+as described below before rotating `SESSION_SECRET`.
 
 **First-time TOKEN_ENCRYPTION_KEY setup.** Generate a key with
 `node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"` and set it as
@@ -468,8 +525,15 @@ boot logs a `TOKEN_ENCRYPTION_KEY is unset` warning and `/health` (authenticated
 with the `SESSION_SECRET` fallback (same cipher, tried second), and new writes use the new key.
 Old ciphertext is **not** re-encrypted automatically (values already prefixed `enc:v1:` are kept as
 they are, and MFA TOTP secrets, webhook secrets, backup snapshots and e-invoice credentials are written
-once). After the key is set, run the re-encrypt script inside the deployed environment (for example
-`railway run npx tsx scripts/ops/reencrypt-vault.ts`) so it sees the same variables as the app. It is
+once). After the key is set, run the re-encrypt script **inside the running Railway service**: `railway ssh`
+into the app service, then `node dist/reencrypt-vault.js` (dry run) and later `node dist/reencrypt-vault.js --apply`.
+`npm run build` bundles the script to `dist/reencrypt-vault.js` (tsx is a devDependency and the image ships
+only `dist`), so no checkout or `npx tsx` is needed there. Inside the service it uses the service's private
+`DATABASE_URL` and its own `TOKEN_ENCRYPTION_KEY`, so it sees exactly what the app sees. Do **not** use
+`railway run` from a laptop: it injects the private `*.railway.internal` `DATABASE_URL`, which does not
+resolve outside Railway (switching to `DATABASE_PUBLIC_URL` would work, but only from a checkout of the exact
+deployed commit, with the production key on a laptop; avoid it). After each deploy that should carry it, run the
+dry run on **staging** first and record the counts (evidence row below), then repeat on production. It is
 read-only by default: it prints the database host and name and which keys are present (booleans
 only), then counts. Run that dry run first and check the mix looks right (some `reencrypted`, and
 `failed=0`), then repeat with `--apply`. `--apply` is refused when neither
@@ -590,6 +654,45 @@ SMOKE_READ_ONLY=true SMOKE_EXPECTED_COMMIT=<short-sha> npm run smoke:prod -- htt
 SMOKE_BASE_URL=https://<host> SMOKE_EMAIL=<smoke user> SMOKE_PASSWORD=<password> \
   SMOKE_EXPECTED_COMMIT=<short-sha> npm run smoke:prod:routes
 ```
+
+Pilot candidate check (optional, writes a few synthetic rows into a pilot test company, never a
+customer's): `BASE_URL=https://<host> PROBE_COMPANY_ID=<id> PROBE_OWNER_EMAIL=... node scripts/pilot/probe-p04-p06.mjs`
+(plus the `PROBE_*` account variables listed in its header; credentials are never printed). It
+covers reconciliation roles, duplicate receipts, disabled intake routes and firm-staff access
+(rehearsed in CI by `tests/db/pilot-p04-p06-rehearsal.test.ts`).
+
+### Vault re-encrypt dry run (T-716, staging first)
+
+Needs a deployed commit that contains `dist/reencrypt-vault.js` (T-716) and `TOKEN_ENCRYPTION_KEY` set on the
+service. On the **staging** app service run `railway ssh`, then `node dist/reencrypt-vault.js` (no `--apply`).
+It prints the target host and database name, which keys are present (booleans only) and counts per column,
+never values. Paste the `total:` line into the table, then repeat on production before launch. `--apply` is
+a separate, later step (see section 3); it must be finished before any `SESSION_SECRET` rotation.
+
+| Date | Environment | Commit | scanned | reencrypted (would rewrite) | alreadyPrimary | failed | conflict | By  |
+| ---- | ----------- | ------ | ------- | --------------------------- | -------------- | ------ | -------- | --- |
+| \_   | staging     |        |         |                             |                |        |          |     |
+| \_   | production  |        |         |                             |                |        |          |     |
+
+### Pilot exclusion probe (P03)
+
+Proves the pilot exclusions (`DISABLED_FEATURES`) are active on the deployed candidate. No credentials
+are needed: the exclusion gate answers `404 FEATURE_DISABLED` before authentication, and the probe only
+sends GET requests that cannot mutate anything.
+
+```
+node scripts/ops/pilot-exclusion-probe.mjs --base https://<host> --expect-sha <deployed candidate sha> [--json out.json]
+```
+
+It probes representative routes (plain, row-id, percent-encoded, mixed-case and a malformed path that must
+answer `400 BAD_PATH_ENCODING`) for each of the nine groups, plus core routes that must stay up
+(`/health/live` 200, `/api/version` 200, bookkeeping routes 401 not 404). It prints a table
+(group, method, path, expected, actual, PASS/FAIL/SKIPPED), prints the deployed commit from `/api/version`
+and fails the run when it does not match `--expect-sha` (required: the `release/pilot-1` commit you deployed). Exit code 1 on any FAIL or a commit mismatch.
+On Railway the malformed-path row is reported SKIPPED: the Railway edge answers 502 to a malformed percent sequence before the app sees it (checked against production on 5 Dec 2026; the app does not restart). `smsMessaging` has no HTTP surface and is reported SKIPPED: confirm it is in the deployed
+`DISABLED_FEATURES`. Optionally set `PROBE_BEARER_TOKEN` (environment variable only; never printed or
+written) to also check that an authenticated core route answers 200; without it that row is SKIPPED.
+Unit coverage: `tests/unit/pilot-exclusion-probe.test.ts`.
 
 Ongoing monitoring: [UPTIME-WATCHDOG.md](UPTIME-WATCHDOG.md) (5-minute GitHub Actions check that opens a `PRODUCTION DOWN` issue).
 

@@ -20,6 +20,7 @@ import crypto from "node:crypto";
 import { pool } from "../db";
 import { pq } from "./connectors/pq";
 import { createLogger } from "../config/logger";
+import { isFeatureDisabled } from "../config/pilot-exclusions";
 import {
   safeOutboundFetch,
   OutboundUrlBlockedError,
@@ -225,6 +226,11 @@ export async function enqueueWebhookEvent(
   eventId: string = crypto.randomUUID(),
   opts: { durable?: boolean; signal?: AbortSignal } = {}
 ): Promise<string[]> {
+  // T-pilot: DISABLED_FEATURES=outboundWebhooks queues nothing and sends nothing.
+  if (isFeatureDisabled("outboundWebhooks")) {
+    log.debug({ companyId, type }, "Webhooks disabled by DISABLED_FEATURES; event not queued");
+    return [];
+  }
   const { rows: endpoints } = await pq<EndpointRow>(
     `SELECT id, company_id, url, secret, events, is_active
        FROM webhook_endpoints WHERE company_id = $1 AND is_active = true`,
@@ -298,6 +304,8 @@ export async function attemptWebhookDelivery(
   opts: { force?: boolean; signal?: AbortSignal } = {}
 ): Promise<"delivered" | "retrying" | "dead" | "skipped"> {
   if (opts.signal?.aborted) return "skipped";
+  // T-pilot: the one gate in front of every send (immediate, retry job, test, replay).
+  if (isFeatureDisabled("outboundWebhooks")) return "skipped";
   const { rows } = await pq<ClaimedDelivery>(
     `WITH ready AS (
        SELECT d.id, d.status, d.last_error, e.url, e.secret
@@ -471,6 +479,8 @@ export async function attemptWebhookDelivery(
 
 /** Attempt every due delivery (retry job). */
 export async function processDueWebhookDeliveries(limit = 100): Promise<Record<string, number>> {
+  if (isFeatureDisabled("outboundWebhooks"))
+    return { delivered: 0, retrying: 0, dead: 0, skipped: 0 };
   // A pre-send claim can be recovered. After the write boundary (or with no
   // marker from an older worker), retrying could deliver an event twice.
   const {

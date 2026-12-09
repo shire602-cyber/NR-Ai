@@ -66,6 +66,41 @@ async function fundTotals(
   return out;
 }
 
+/**
+ * T-626: refuse to reverse a run's pension accrual when posted payments to a fund would then
+ * exceed what remains accrued (the 2032 liability would go negative). Call it inside the
+ * caller's transaction, under the run row lock, while the run is still approved (its
+ * contributions are still counted in `accrued`).
+ */
+export async function assertPensionAccrualCoversPayments(
+  tx: LedgerTx,
+  companyId: string,
+  runId: string
+): Promise<void> {
+  // Same lock payPension takes, so a payment cannot slip in between this check and the reversal.
+  await q(`SELECT pg_advisory_xact_lock(hashtext('pension-pay:' || $1::text))`, [companyId], tx);
+  const mine = await q<{ fund: PensionFund; total: string }>(
+    `SELECT COALESCE(pension_fund, 'gpssa') AS fund,
+            COALESCE(SUM(pension_employee + pension_employer), 0)::text AS total
+       FROM payroll_items WHERE payroll_run_id = $1 GROUP BY 1`,
+    [runId],
+    tx
+  );
+  if (mine.length === 0) return;
+  const totals = await fundTotals(companyId, tx);
+  for (const r of mine) {
+    const t = totals.get(r.fund)!;
+    if (fils(r.total) > 0 && t.accrued - fils(r.total) < t.paid) {
+      throw new DomainError(
+        "PENSION_PAYMENT_EXISTS",
+        409,
+        { fund: r.fund },
+        "Pension contributions for this run have already been paid. Reverse those payments before unapproving the run."
+      );
+    }
+  }
+}
+
 export async function pensionLiability(companyId: string): Promise<{
   funds: PensionFundBalance[];
   totalOutstanding: string;

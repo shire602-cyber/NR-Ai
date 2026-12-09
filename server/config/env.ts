@@ -52,7 +52,9 @@ const envSchema = z.object({
   AI_MODEL_ADVISORY: z.string().optional(), // strong model for CFO advice / forecasting
   AI_MODEL_NL: z.string().optional(), // natural-language assistant / gateway
   // Default per-company monthly metering caps (R05-26); rows in ai_usage_limits override.
-  // 0 = unlimited. Blank = default. Invalid stops boot (T-285).
+  // Cost cap precedence (T-719): row > plan aiCostCapUsdPerMonth > this value > built-in default,
+  // so AI_MONTHLY_COST_CAP_USD is the fallback for companies without a plan figure.
+  // 0 = unlimited (operator choice). Blank = default. Invalid stops boot (T-285).
   AI_MONTHLY_TOKEN_CAP: z.preprocess(
     (v) => (typeof v === "string" && v.trim() === "" ? undefined : v),
     z.coerce.number().int().min(0).default(AI_CAP_DEFAULTS.companyTokens)
@@ -79,6 +81,8 @@ const envSchema = z.object({
 
   // === AI / Anthropic (used for OCR vision if set) ===
   ANTHROPIC_API_KEY: z.string().optional(),
+  // Chat provider when both keys exist (default: OpenAI if its key is usable, else Anthropic).
+  AI_PROVIDER: z.string().optional(),
 
   // === Google Sheets Integration ===
   GOOGLE_SERVICE_ACCOUNT_EMAIL: z.string().email().optional(),
@@ -141,9 +145,39 @@ const envSchema = z.object({
   SMTP_PASS: z.string().optional(),
   SMTP_FROM: z.string().optional(),
 
+  // Default Reply-To for outbox email whose caller gives none (default: the brand support address).
+  EMAIL_REPLY_TO: z.preprocess(
+    (v) => (typeof v === "string" && v.trim() === "" ? undefined : v),
+    z.string().trim().email("EMAIL_REPLY_TO must be an email address").max(254).optional()
+  ),
+
   // === Email / Resend (preferred over SMTP when set) ===
   RESEND_API_KEY: z.string().optional(),
   RESEND_FROM: z.string().optional(),
+
+  // === Support inbox (optional; defaults to the brand support address) ===
+  // Where callback requests, public enquiries and signed-in feedback notifications go.
+  SUPPORT_INBOX_EMAIL: z.preprocess(
+    (v) => (typeof v === "string" && v.trim() === "" ? undefined : v),
+    z.string().trim().email("SUPPORT_INBOX_EMAIL must be an email address").max(254).optional()
+  ),
+
+  // === Operator alerts (P08) ===
+  // Comma-separated operator addresses that receive an email (through the durable outbox) when
+  // the app captures a 5xx, an unhandled error or a failed job. Blank = alerting off.
+  OPS_ALERT_EMAIL: z
+    .string()
+    .optional()
+    .refine(
+      (v) =>
+        !v ||
+        v
+          .split(",")
+          .map((a) => a.trim())
+          .filter(Boolean)
+          .every((a) => z.string().email().safeParse(a).success),
+      { message: "OPS_ALERT_EMAIL must be a comma-separated list of email addresses" }
+    ),
 
   // === Google Sheets (shared platform credential, OFF by default) ===
   // The connector uses one platform credential for every tenant. Only "true" turns it on (T-338).
@@ -274,6 +308,16 @@ export function getEnv(): Env {
  */
 export function isProduction(): boolean {
   return getEnv().NODE_ENV === "production";
+}
+
+/**
+ * Whether dev-only credential exposure (e.g. the forgot-password `devResetUrl`) is allowed.
+ * Explicit allowlist read from the raw process env: the schema defaults an unset NODE_ENV to
+ * "development", which must not count, and any other value (staging, typos) is denied.
+ */
+export function isDevCredentialExposureAllowed(): boolean {
+  const raw = process.env.NODE_ENV;
+  return raw === "development" || raw === "test";
 }
 
 /**

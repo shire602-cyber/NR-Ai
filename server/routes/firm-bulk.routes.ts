@@ -28,9 +28,12 @@ import {
   zBulkCompanyIds,
   zBulkPeriod,
 } from "../services/firm/bulk.service";
-import { listAccessibleClientIds } from "../services/firm/scope";
+import { assertFirmLinkAllowsWrite, listAccessibleClientIds } from "../services/firm/scope";
 import type { VerifiedVatGroup } from "../ledger/vat-group-scope";
+import { tagNrTableEligibility } from "../services/firm/nr-vat-group-scope";
+import { nrTableEligibleSql } from "../services/firm/nr-table-eligibility";
 import { firmMfaRequirement } from "../services/security/firm-company-mfa";
+import { resolveBulkOcrVatAmount } from "../services/firm/bulk-ocr-vat";
 import { requireFirmCompanyMfa } from "../services/security/policy";
 import { asyncHandler } from "../middleware/errorHandler";
 import { db } from "../db";
@@ -58,6 +61,7 @@ import {
   summarizeOcrProviderError,
 } from "../services/ocr-provider-clients";
 import { AppError, DomainError, errorCode, errorMessage } from "../errors";
+import { ANTHROPIC_EFFORT, resolveOcrModel } from "../services/ai/model-router";
 import {
   AiNotConfiguredError,
   assertAiQuota,
@@ -227,10 +231,7 @@ function validateBulkOcrMime(imageData: string): void {
   }
 }
 
-const BULK_OCR_ANTHROPIC_MODEL = "claude-sonnet-4-6";
-const BULK_OCR_OPENAI_MODEL = "gpt-4o";
-
-async function runOCR(
+export async function runOCR(
   dataUrl: string,
   anthropic: Anthropic | null,
   openai: OpenAI | null,
@@ -244,6 +245,8 @@ async function runOCR(
   currency: string;
   category: string;
 }> {
+  const anthropicModel = resolveOcrModel("anthropic");
+  const openaiModel = resolveOcrModel("openai");
   let rawText = "";
   const failures: Array<{ provider: "Anthropic" | "OpenAI"; error: unknown }> = [];
   if (anthropic) {
@@ -255,8 +258,9 @@ async function runOCR(
       const base64Data = match[2];
       const response = await anthropic.messages.create(
         {
-          model: BULK_OCR_ANTHROPIC_MODEL,
+          model: anthropicModel,
           max_tokens: 1000,
+          output_config: { effort: ANTHROPIC_EFFORT.ocr },
           messages: [
             {
               role: "user",
@@ -272,12 +276,15 @@ async function runOCR(
         },
         { signal }
       );
-      await recordAiUsage(ctx, "anthropic", BULK_OCR_ANTHROPIC_MODEL, {
+      await recordAiUsage(ctx, "anthropic", anthropicModel, {
         inputTokens: response?.usage?.input_tokens,
         outputTokens: response?.usage?.output_tokens,
       });
-      const block = response.content[0];
-      if (block.type !== "text") throw new Error("Unexpected Anthropic response type");
+      if (response.stop_reason === "refusal" || response.stop_reason === "max_tokens") {
+        throw new Error(`Anthropic stopped early (${response.stop_reason})`);
+      }
+      const block = response.content.find((b) => b.type === "text");
+      if (!block || block.type !== "text") throw new Error("Unexpected Anthropic response type");
       rawText = block.text;
     } catch (err) {
       signal.throwIfAborted();
@@ -296,7 +303,7 @@ async function runOCR(
     try {
       const aiResponse = await openai.chat.completions.create(
         {
-          model: BULK_OCR_OPENAI_MODEL,
+          model: openaiModel,
           messages: [
             {
               role: "user",
@@ -311,7 +318,7 @@ async function runOCR(
         },
         { signal }
       );
-      await recordAiUsage(ctx, "openai", BULK_OCR_OPENAI_MODEL, {
+      await recordAiUsage(ctx, "openai", openaiModel, {
         inputTokens: aiResponse?.usage?.prompt_tokens,
         outputTokens: aiResponse?.usage?.completion_tokens,
       });
@@ -344,8 +351,7 @@ async function runOCR(
   const subtotal = parseFloat(String(result.subtotal)) || 0;
   const parsedVatPercent = parseFloat(String(result.vatPercent));
   const vatPercent = Number.isFinite(parsedVatPercent) ? parsedVatPercent : 5;
-  const vatAmount =
-    parseFloat(String(result.vatAmount)) || parseFloat(((subtotal * vatPercent) / 100).toFixed(2));
+  const vatAmount = resolveBulkOcrVatAmount(result.vatAmount, subtotal, vatPercent);
   const category =
     typeof result.category === "string" && BULK_VALID_CATEGORIES.includes(result.category)
       ? result.category
@@ -393,7 +399,7 @@ router.post(
       resolveBulkTargets(
         firmContextOf(res),
         items.map((item) => item.companyId),
-        { required: true }
+        { required: true, write: "documents.write" }
       )
     );
 
@@ -585,9 +591,11 @@ router.post(
     const scope = parsedBody<z.output<typeof bulkScopeSchema>>(req);
     const targetIds = await resolveBulkTargets(firmContextOf(res), scope.companyIds);
     if (!(await requireFirmCompanyMfa(req.user!, res, targetIds))) return;
-    const clientCompanies: (typeof companies.$inferSelect)[] = targetIds.length
-      ? await db.select().from(companies).where(inArray(companies.id, targetIds))
-      : [];
+    const clientCompanies = await tagNrTableEligibility(
+      targetIds.length
+        ? await db.select().from(companies).where(inArray(companies.id, targetIds))
+        : []
+    );
 
     // Figures come only from the VAT 201 engine (credit notes, bad-debt relief, zero-rated, exempt,
     // out-of-scope, reverse charge and tax-point rules). With no period given each company is read
@@ -798,6 +806,7 @@ router.post(
       parsedBody<z.output<typeof bulkInvoicesSchema>>(req);
     const companyIds = await resolveBulkTargets(firmContextOf(res), scope.companyIds, {
       required: true,
+      write: "documents.write",
     });
 
     const targetCompanies = await db
@@ -880,10 +889,9 @@ router.post(
     const companyIds = await resolveBulkTargets(firmContextOf(res), scope.companyIds);
     if (companyIds.length === 0) return res.json([]);
 
-    const targetCompanies = await db
-      .select()
-      .from(companies)
-      .where(inArray(companies.id, companyIds));
+    const targetCompanies = await tagNrTableEligibility(
+      await db.select().from(companies).where(inArray(companies.id, companyIds))
+    );
 
     // T-115: every check is scoped to the period being closed ([first day, day after last day)).
     const periodFrom = dayStart(resolved.start);
@@ -918,23 +926,26 @@ router.post(
       vatFilingFrequency: string | null;
       vatPeriodStartMonth: number | null;
       companyType: string | null;
+      nrTableEligible: boolean;
     };
     const staggerLookups = new Map<string, Promise<StaggerSource | undefined>>();
     const staggerOwner = (id: string) => {
       let lookup = staggerLookups.get(id);
       if (!lookup) {
-        lookup = (async () =>
-          (
-            await db
-              .select({
-                name: companies.name,
-                vatFilingFrequency: companies.vatFilingFrequency,
-                vatPeriodStartMonth: companies.vatPeriodStartMonth,
-                companyType: companies.companyType,
-              })
-              .from(companies)
-              .where(eq(companies.id, id))
-          )[0])();
+        lookup = (async () => {
+          const [row] = await db
+            .select({
+              id: companies.id,
+              name: companies.name,
+              vatFilingFrequency: companies.vatFilingFrequency,
+              vatPeriodStartMonth: companies.vatPeriodStartMonth,
+              companyType: companies.companyType,
+              nrTableEligible: sql<boolean>`${nrTableEligibleSql("companies.id")}`,
+            })
+            .from(companies)
+            .where(eq(companies.id, id));
+          return row;
+        })();
         staggerLookups.set(id, lookup);
       }
       return lookup;
@@ -1021,7 +1032,8 @@ router.post(
             resolveNrClientVatPeriodStartMonth(
               stagger.name,
               stagger.vatPeriodStartMonth,
-              stagger.companyType ?? "client"
+              stagger.companyType ?? "client",
+              stagger.nrTableEligible
             ),
             resolved.start,
             resolved.end
@@ -1226,6 +1238,7 @@ router.post(
     const body = parsedBody<z.output<typeof journalImportSchema>>(req);
     const ctx = firmContextOf(res);
     const plan = await prepareJournalImport(ctx, body.csv);
+    await assertFirmLinkAllowsWrite(ctx, plan.companyIds, "ledger.post");
     if (!(await requireFirmCompanyMfa(req.user!, res, plan.companyIds))) return;
     const result = await importJournalsAcrossClients(ctx, plan, {
       dryRun: body.dryRun,

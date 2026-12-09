@@ -7,10 +7,11 @@ import { useTranslation, translateNow } from "@/lib/i18n";
 import { PageHeader } from "@/components/ui/page-header";
 import { useState, useEffect, useRef } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
-import { useLocation } from "wouter";
+import { Link, useLocation } from "wouter";
 import { useForm, useWatch } from "react-hook-form";
 import { z } from "zod";
 import { zodResolver } from "@/lib/zod-resolver";
+import { Alert } from "@/components/ui/alert";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -44,8 +45,8 @@ import { companyLogoFileError, companyLogoSrc, uploadCompanyLogo } from "@/lib/c
 import type { Company } from "@shared/schema";
 import { companyPreferencesSchema } from "@shared/schema-values";
 import { Building2, Save, Upload } from "lucide-react";
-import { WpsSettingsCard } from "./payroll/WpsTab";
 import { CompanyTaxIdentityCard } from "@/components/einvoice/CompanyTaxIdentityCard";
+import type { IdentityGroup } from "@/components/einvoice/TaxIdentityFields";
 
 const CURRENCY_OPTIONS = [
   { value: "AED", label: "AED — UAE dirham" },
@@ -105,6 +106,17 @@ const DATE_FORMAT_OPTIONS = [
   { value: "DD/MM/YYYY", label: "DD/MM/YYYY (e.g. 27/04/2026)" },
   { value: "MM/DD/YYYY", label: "MM/DD/YYYY (e.g. 04/27/2026)" },
   { value: "YYYY-MM-DD", label: "YYYY-MM-DD (e.g. 2026-04-27)" },
+];
+
+// Legal name, street and city are edited in the main company form above (same columns on
+// `companies`), and so is the emirate (VAT 201 attributes by it): the main form keeps a NULL
+// emirate as an empty placeholder, so this card hides its own emirate select.
+const COMPANY_SETTINGS_TAX_IDENTITY_GROUPS: IdentityGroup[] = [
+  "arabic",
+  "tin",
+  "sellerId",
+  "addressDistrict",
+  "poBox",
 ];
 
 /**
@@ -195,7 +207,7 @@ export default function CompanySettings() {
       defaultVatRate: 0.05,
       addressStreet: "",
       addressCity: "",
-      emirate: "dubai",
+      emirate: undefined,
       addressCountry: "AE",
       contactPhone: "",
       contactEmail: "",
@@ -229,7 +241,7 @@ export default function CompanySettings() {
       defaultVatRate: company.defaultVatRate ?? 0.05,
       addressStreet: company.addressStreet ?? "",
       addressCity: company.addressCity ?? "",
-      emirate: (company.emirate as FormValues["emirate"]) ?? "dubai",
+      emirate: (company.emirate as FormValues["emirate"]) ?? undefined,
       addressCountry: company.addressCountry ?? "AE",
       contactPhone: company.contactPhone ?? "",
       contactEmail: company.contactEmail ?? "",
@@ -827,10 +839,17 @@ export default function CompanySettings() {
                     render={({ field }) => (
                       <FormItem>
                         <FormLabel>{t["pageLabels.companySettings.emirate"]}</FormLabel>
-                        <Select onValueChange={field.onChange} value={field.value ?? "dubai"}>
+                        <Select
+                          onValueChange={(v) => {
+                            if (v) field.onChange(v);
+                          }}
+                          value={field.value || undefined}
+                        >
                           <FormControl>
                             <SelectTrigger data-testid="select-emirate">
-                              <SelectValue />
+                              <SelectValue
+                                placeholder={t["pageLabels.companySettings.emiratePlaceholder"]}
+                              />
                             </SelectTrigger>
                           </FormControl>
                           <SelectContent>
@@ -1115,11 +1134,33 @@ export default function CompanySettings() {
           </form>
         </Form>
 
-        {/* WQ5: e-invoicing identity (TIN, seller ID, structured and Arabic address). */}
-        {companyId && <CompanyTaxIdentityCard companyId={companyId} />}
+        {/* WQ5: e-invoicing identity (TIN, seller ID, district, PO box and Arabic fields). */}
+        {companyId && (
+          <CompanyTaxIdentityCard
+            companyId={companyId}
+            groups={COMPANY_SETTINGS_TAX_IDENTITY_GROUPS}
+          />
+        )}
 
-        {/* W3-D: WPS / MOL settings used by the payroll SIF (SCR record). */}
-        {companyId && <WpsSettingsCard companyId={companyId} />}
+        {/* W3-D: WPS / MOL settings live in Payroll > WPS. */}
+        {companyId && (
+          <Alert
+            tone="neutral"
+            role="note"
+            title={t["pageLabels.companySettings.wpsTitle"]}
+            className="flex-wrap sm:flex-nowrap"
+            data-testid="company-settings-wps-notice"
+            action={
+              <Button asChild size="sm" variant="outline">
+                <Link href="/payroll?tab=wps" data-testid="link-company-settings-wps">
+                  {t["pageLabels.companySettings.wpsLink"]}
+                </Link>
+              </Button>
+            }
+          >
+            {t["pageLabels.companySettings.wpsDescription"]}
+          </Alert>
+        )}
       </div>
       {leaveGuard.pending && (
         <LeaveWithoutSavingDialog

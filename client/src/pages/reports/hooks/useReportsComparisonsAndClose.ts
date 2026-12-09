@@ -29,6 +29,7 @@ import {
 } from "@/lib/reportCatalog";
 import { buildComparisonRows } from "../comparisons/buildComparisonRows";
 import { useMemo } from "react";
+import { computeBudgetVarianceTotals } from "../model/budgetVarianceTotals";
 import { activityLogsCapped } from "../model/activityLogCap";
 import type { ReportsDataQueriesState } from "./useReportsDataQueries";
 import type { ReportsDerivedReportsState } from "./useReportsDerivedReports";
@@ -45,8 +46,8 @@ type UseReportsComparisonsAndCloseDeps = Pick<
   | "advancedPeriodComparisonLoading"
   | "agingReportLoading"
   | "balancesLoading"
-  | "bankTransactions"
-  | "bankTransactionsLoading"
+  | "bankComparison"
+  | "bankComparisonLoading"
   | "billAgingLoading"
   | "budgetPlans"
   | "budgetPlansLoading"
@@ -125,8 +126,8 @@ export function useReportsComparisonsAndClose({
   advancedPeriodComparisonLoading,
   agingReportLoading,
   balancesLoading,
-  bankTransactions,
-  bankTransactionsLoading,
+  bankComparison,
+  bankComparisonLoading,
   billAgingLoading,
   budgetPlans,
   budgetPlansLoading,
@@ -201,6 +202,9 @@ export function useReportsComparisonsAndClose({
   const comparisonRows = useMemo<ComparisonMetricRow[]>(
     () =>
       buildComparisonRows({
+        reportCurrency:
+          comparisonCurrentProfitLoss?.reportCurrency ??
+          comparisonCurrentBalanceSheet?.reportCurrency,
         comparisonCurrentProfitLoss: {
           netProfit: comparisonCurrentProfitLoss?.netProfit,
           totalExpenses: comparisonCurrentProfitLoss?.totalExpenses,
@@ -265,7 +269,7 @@ export function useReportsComparisonsAndClose({
         },
         serverGroupConsolidation,
         activityLogs,
-        bankTransactions,
+        bankComparison,
         cashFlowForecast: {
           currentBalance: cashFlowForecast?.currentBalance,
           projections: cashFlowForecast?.projections,
@@ -303,6 +307,8 @@ export function useReportsComparisonsAndClose({
         vendorBills,
       }),
     [
+      comparisonCurrentProfitLoss?.reportCurrency,
+      comparisonCurrentBalanceSheet?.reportCurrency,
       comparisonCurrentProfitLoss?.netProfit,
       comparisonCurrentProfitLoss?.totalExpenses,
       comparisonCurrentProfitLoss?.totalRevenue,
@@ -337,7 +343,7 @@ export function useReportsComparisonsAndClose({
       consolidatedStatementsReport.currency,
       serverGroupConsolidation,
       activityLogs,
-      bankTransactions,
+      bankComparison,
       cashFlowForecast?.currentBalance,
       cashFlowForecast?.projections,
       cashFlowStatement,
@@ -441,7 +447,7 @@ export function useReportsComparisonsAndClose({
     journalLoading ||
     monthEndCloseLoading ||
     receiptsLoading ||
-    bankTransactionsLoading ||
+    bankComparisonLoading ||
     vendorBillsLoading;
   const reportJournalEntries = useMemo(() => {
     return journalEntries.filter(
@@ -673,10 +679,8 @@ export function useReportsComparisonsAndClose({
   );
   const planningReport = useMemo(() => {
     const varianceLines = varianceReport?.varianceLines ?? [];
-    const budgetTotal = varianceLines.reduce((sum, line) => sum + line.totals.budget, 0);
-    const actualTotal = varianceLines.reduce((sum, line) => sum + line.totals.actual, 0);
-    const variance = budgetTotal - actualTotal;
-    const variancePercent = budgetTotal !== 0 ? (variance / budgetTotal) * 100 : 0;
+    const { budgetTotal, actualTotal, variance, variancePercent } =
+      computeBudgetVarianceTotals(varianceLines);
     // W3-E: variance is "positive = favourable" by account type, so a negative income
     // variance is under target, not over budget. Over budget = spend above its budget.
     const overBudgetLines = varianceLines.filter(isOverBudgetLine).length;

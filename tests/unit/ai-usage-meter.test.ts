@@ -22,6 +22,7 @@ import {
   estimateCostUsd,
   recordAiUsage,
   setUsageStore,
+  wasServedFromCache,
   aiErrorBody,
   type UsageEvent,
   type UsageStore,
@@ -379,6 +380,62 @@ describe("R05-26 usage metering and caps", () => {
     expect(create).toHaveBeenCalledTimes(2);
   });
 
+  it("T-498 only a completion served from the prompt cache is marked as cache-served", async () => {
+    setUsageStore(memoryStore({}).store);
+    const { client } = fakeOpenAI("hello");
+    const ai = createMeteredOpenAI(client, { companyId: COMPANY, task: "categorize" });
+    const params = {
+      model: "gpt-4o-mini",
+      messages: [{ role: "user", content: "T-498 marker" }],
+      temperature: 0.2,
+    };
+    const live = await ai.chat.completions.create(params);
+    const hit = await ai.chat.completions.create(params);
+    expect(wasServedFromCache(live)).toBe(false);
+    expect(wasServedFromCache(hit)).toBe(true);
+    expect(wasServedFromCache(null)).toBe(false);
+  });
+
+  it("T-237 a JSON-mode answer that does not parse is not cached, a good one still is", async () => {
+    const { store } = memoryStore({});
+    setUsageStore(store);
+    const bad = fakeOpenAI("this is not json");
+    const params = {
+      model: "gpt-4o-mini",
+      messages: [{ role: "user", content: "categorize DEWA" }],
+      temperature: 0.2,
+      response_format: { type: "json_object" as const },
+    };
+    const ai = createMeteredOpenAI(bad.client, { companyId: COMPANY, task: "categorize" });
+    await ai.chat.completions.create(params);
+    await ai.chat.completions.create(params);
+    expect(bad.create).toHaveBeenCalledTimes(2);
+
+    const good = fakeOpenAI('{"ok":true}');
+    const ai2 = createMeteredOpenAI(good.client, { companyId: COMPANY, task: "categorize" });
+    await ai2.chat.completions.create(params);
+    await ai2.chat.completions.create(params);
+    expect(good.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("T-493 JSON-mode answers that are null, a string or an array are not cached", async () => {
+    for (const text of ["null", '"hello"', "[1,2]", "42"]) {
+      const { store } = memoryStore({});
+      setUsageStore(store);
+      const bad = fakeOpenAI(text);
+      const params = {
+        model: "gpt-4o-mini",
+        messages: [{ role: "user", content: `categorize ${text}` }],
+        temperature: 0.2,
+        response_format: { type: "json_object" as const },
+      };
+      const ai = createMeteredOpenAI(bad.client, { companyId: COMPANY, task: "categorize" });
+      await ai.chat.completions.create(params);
+      await ai.chat.completions.create(params);
+      expect(bad.create, text).toHaveBeenCalledTimes(2);
+    }
+  });
+
   it("R05-26 streamed calls are metered after the stream is consumed", async () => {
     const { store, events } = memoryStore({});
     setUsageStore(store);
@@ -429,7 +486,7 @@ describe("R05-21 per-task model routing", () => {
   });
 
   it("R05-21 AI_MODEL_OCR routes to the provider its name belongs to", () => {
-    expect(resolveOcrModel("anthropic", {})).toBe("claude-sonnet-4-6");
+    expect(resolveOcrModel("anthropic", {})).toBe("claude-haiku-5-5");
     expect(resolveOcrModel("openai", {})).toBe("gpt-4o");
     expect(resolveOcrModel("anthropic", { AI_MODEL_OCR: "claude-opus-9" })).toBe("claude-opus-9");
     expect(resolveOcrModel("openai", { AI_MODEL_OCR: "claude-opus-9" })).toBe("gpt-4o");

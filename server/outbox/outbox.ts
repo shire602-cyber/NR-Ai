@@ -24,6 +24,7 @@ import {
   type EmailOutboxStatus,
 } from "../../shared/schema";
 import { createLogger } from "../config/logger";
+import { MARKETING_BRAND } from "../../shared/marketing-brand";
 import { captureException } from "../services/monitoring";
 import { reconcileClientCommunication } from "./comms-reconcile";
 import { RETIRED_BANK_NOTIFICATION_PREFIX } from "../../shared/notification-copy";
@@ -97,6 +98,109 @@ export function backoffMs(attempts: number): number {
   return Math.min(MAX_BACKOFF_MS, BASE_BACKOFF_MS * 2 ** Math.max(0, attempts - 1));
 }
 
+/**
+ * A quota/auth retry does not use up max_attempts, so the token lifetime bounds it, by category
+ * (not by `sensitive`): a password-reset link ("auth") lives 1h, a portal sign-in code
+ * ("portal_login") 10 min, verification/lockout mail ("security") 48h, so 24h for the rest.
+ * Retrying past the bound would send a dead link or an unrequested, expired code.
+ */
+export const MAX_THROTTLED_AGE_MS = 24 * 60 * 60 * 1000;
+const THROTTLED_AGE_BY_CATEGORY: Record<string, number> = {
+  auth: 60 * 60 * 1000,
+  portal_login: 10 * 60 * 1000,
+};
+
+export function throttledAgeBoundMs(category: string | null | undefined): number {
+  return (category && THROTTLED_AGE_BY_CATEGORY[category]) || MAX_THROTTLED_AGE_MS;
+}
+
+const AUTH_CAPTURE_INTERVAL_MS = 60 * 60 * 1000;
+let lastAuthCaptureAt = 0;
+
+/** At most one monitoring capture per hour for SMTP auth failures (every queued row would hit it). */
+export function shouldCaptureAuthFailure(now = Date.now()): boolean {
+  if (now - lastAuthCaptureAt < AUTH_CAPTURE_INTERVAL_MS) return false;
+  lastAuthCaptureAt = now;
+  return true;
+}
+
+/** Tests only: forget the last auth capture. */
+export function resetAuthCaptureThrottle(): void {
+  lastAuthCaptureAt = 0;
+}
+
+/**
+ * What a failed attempt does to the row. A permanent error, or running out of max_attempts, is
+ * dead. A quota/auth error (retryAfterMs set) is the mailbox's problem, not the message's: it
+ * keeps the attempt count, waits at least retryAfterMs, and goes dead when the next try would fall
+ * past createdAt + the category bound. A staff requeue resets attempts but not createdAt, so a
+ * requeued row keeps its original bound (accepted).
+ */
+export function planDeliveryFailure(input: {
+  err: unknown;
+  previousAttempts: number;
+  maxAttempts: number;
+  createdAt: Date | null;
+  category?: string | null;
+  now?: number;
+}): { dead: boolean; attempts: number; nextAttemptAt: Date; throttled: boolean } {
+  const now = input.now ?? Date.now();
+  const transportErr = input.err instanceof EmailTransportError ? input.err : null;
+  const permanent = !!transportErr?.permanent;
+  const retryAfterMs = !permanent ? (transportErr?.retryAfterMs ?? 0) : 0;
+  const throttled = retryAfterMs > 0;
+  const attempts = throttled ? input.previousAttempts : input.previousAttempts + 1;
+  const wait = Math.max(backoffMs(Math.max(1, attempts)), retryAfterMs);
+  const nextAttemptAt = new Date(now + wait);
+  const tooOld =
+    throttled &&
+    !!input.createdAt &&
+    nextAttemptAt.getTime() > input.createdAt.getTime() + throttledAgeBoundMs(input.category);
+  const dead = permanent || tooOld || (!throttled && attempts >= input.maxAttempts);
+  return { dead, attempts, nextAttemptAt, throttled };
+}
+
+/** Set on the first mailbox-wide failure of a tick so the rest of the tick does not log in again. */
+interface TickBreaker {
+  tripped?: { nextAttemptAt: Date; provider: string };
+}
+
+const DEFERRED_DEAD_REASON = "Mailbox throttled past the message lifetime";
+
+/** Move a claimed-but-unsent row to retrying (or dead past its bound) at the tripped time. */
+async function deferClaimedRow(
+  row: EmailOutboxRow,
+  until: Date,
+  provider: string
+): Promise<OutboxResult> {
+  const dead =
+    !!row.createdAt &&
+    until.getTime() > row.createdAt.getTime() + throttledAgeBoundMs(row.category);
+  const [moved] = await db
+    .update(emailOutbox)
+    .set({
+      status: dead ? "dead" : "retrying",
+      nextAttemptAt: until,
+      lockedUntil: null,
+      deadAt: dead ? new Date() : null,
+      ...(dead ? { lastError: DEFERRED_DEAD_REASON, provider } : {}),
+      updatedAt: new Date(),
+    })
+    .where(and(eq(emailOutbox.id, row.id), eq(emailOutbox.status, "sending")))
+    .returning();
+  if (dead && moved) {
+    await recordEvent(row.id, "dead", DEFERRED_DEAD_REASON, provider);
+    await reconcileClientCommunication(row.id, "dead");
+    // Same context as attempt()'s dead capture: the kind only, never an address or SMTP text.
+    captureException(new Error("Email outbox row dead"), {
+      messageKind: row.category ?? "unknown",
+    });
+  }
+  if (moved) return toResult(moved as EmailOutboxRow);
+  const [settled] = await db.select().from(emailOutbox).where(eq(emailOutbox.id, row.id));
+  return toResult(settled as EmailOutboxRow);
+}
+
 function toResult(row: EmailOutboxRow, duplicate = false): OutboxResult {
   return {
     id: row.id,
@@ -129,6 +233,18 @@ async function recordEvent(
 }
 
 /** Insert a message (and its attachments). Never sends. */
+/**
+ * Reply-to stored on a row: the caller's value (null = none), else EMAIL_REPLY_TO, else the brand support
+ * address, so replies to the (unread) sending mailbox reach a person.
+ */
+export function resolveReplyTo(callerValue: string | null | undefined): string | null {
+  // null is an explicit opt-out (mail to our own inbox with no customer contact): no reply-to.
+  if (callerValue === null) return null;
+  const caller = callerValue?.trim();
+  if (caller) return caller;
+  return process.env.EMAIL_REPLY_TO?.trim() || MARKETING_BRAND.supportEmail;
+}
+
 export async function enqueueEmail(input: EnqueueEmailInput, executor = db): Promise<OutboxResult> {
   if (!input.to || !input.to.includes("@")) {
     throw new Error("enqueueEmail: a recipient address is required");
@@ -156,7 +272,7 @@ export async function enqueueEmail(input: EnqueueEmailInput, executor = db): Pro
         companyId: input.companyId ?? null,
         toAddress: input.to.trim(),
         cc: input.cc ?? null,
-        replyTo: input.replyTo ?? null,
+        replyTo: resolveReplyTo(input.replyTo),
         fromName: input.fromName ?? null,
         subject: input.subject.slice(0, 998),
         // R5-9 / STEP5 N-1: with no provider a sensitive message (portal invitation, email
@@ -238,7 +354,9 @@ async function claim(ids: string[] | null, limit: number): Promise<EmailOutboxRo
                 OR (status = 'sending' AND locked_until < (now() AT TIME ZONE 'UTC'))`;
   if (ids) {
     params.push(ids);
-    filter = `id = ANY($3::uuid[]) AND (status IN ('queued','retrying')
+    // A retrying row waits for its next_attempt_at; a queued row is sent at once.
+    filter = `id = ANY($3::uuid[]) AND (status = 'queued'
+              OR (status = 'retrying' AND next_attempt_at <= (now() AT TIME ZONE 'UTC'))
               OR (status = 'sending' AND locked_until < (now() AT TIME ZONE 'UTC')))`;
   }
   const { rows } = await pool.query(
@@ -251,18 +369,22 @@ async function claim(ids: string[] | null, limit: number): Promise<EmailOutboxRo
     params
   );
   if (!rows.length) return [];
-  return (await db
-    .select()
-    .from(emailOutbox)
-    .where(
-      inArray(
-        emailOutbox.id,
-        rows.map((r: { id: string }) => r.id)
+  return (
+    (await db
+      .select()
+      .from(emailOutbox)
+      .where(
+        inArray(
+          emailOutbox.id,
+          rows.map((r: { id: string }) => r.id)
+        )
       )
-    )) as EmailOutboxRow[];
+      // Oldest due first, as the claim picked them, so a tick works through rows in a stable order.
+      .orderBy(emailOutbox.nextAttemptAt, emailOutbox.createdAt)) as EmailOutboxRow[]
+  );
 }
 
-async function attempt(row: EmailOutboxRow): Promise<OutboxResult> {
+async function attempt(row: EmailOutboxRow, breaker?: TickBreaker): Promise<OutboxResult> {
   let refreshed =
     row.category === "notification"
       ? refreshQueuedNotificationEmail(row.subject, row.textBody)
@@ -378,8 +500,19 @@ async function attempt(row: EmailOutboxRow): Promise<OutboxResult> {
     const message = row.sensitive
       ? "Sensitive email delivery failed"
       : (err as Error)?.message || "Email provider error";
-    const permanent = err instanceof EmailTransportError && err.permanent;
-    const dead = permanent || attempts >= row.maxAttempts;
+    const plan = planDeliveryFailure({
+      err,
+      previousAttempts: row.attempts,
+      maxAttempts: row.maxAttempts,
+      createdAt: row.createdAt,
+      category: row.category,
+    });
+    const dead = plan.dead;
+    // Only a mailbox-wide failure (auth, the sender's daily cap) stops the tick: a bare 452 or a
+    // "rate limit" answer is about this message and must not hold up the healthy rows.
+    if (plan.throttled && breaker && err instanceof EmailTransportError && err.mailboxWide) {
+      breaker.tripped = { nextAttemptAt: plan.nextAttemptAt, provider: transport.name };
+    }
     // Only a row this attempt still owns is marked for retry; one a provider webhook already
     // settled (delivered / bounced ...) keeps that outcome and is not resent.
     const [failed] = await db
@@ -387,11 +520,11 @@ async function attempt(row: EmailOutboxRow): Promise<OutboxResult> {
       .set({
         ...refreshed,
         status: dead ? "dead" : "retrying",
-        attempts,
+        attempts: plan.attempts,
         provider: transport.name,
         lastError: message.slice(0, 2000),
         lockedUntil: null,
-        nextAttemptAt: new Date(Date.now() + backoffMs(attempts)),
+        nextAttemptAt: plan.nextAttemptAt,
         deadAt: dead ? new Date() : null,
         updatedAt: new Date(),
       })
@@ -399,7 +532,20 @@ async function attempt(row: EmailOutboxRow): Promise<OutboxResult> {
       .returning();
     await recordEvent(row.id, dead ? "dead" : "failed", message, transport.name);
     if (dead && failed) await reconcileClientCommunication(row.id, "dead");
-    log.warn({ outboxId: row.id, attempts, dead, err: message }, "Email delivery failed");
+    const authFailure = err instanceof EmailTransportError && err.kind === "auth";
+    const failureLog = { outboxId: row.id, attempts: plan.attempts, dead, err: message };
+    if (authFailure) {
+      // The mailbox credentials are wrong or revoked: every queued message fails until fixed.
+      log.error(failureLog, "Email delivery failed: SMTP authentication rejected");
+      if (shouldCaptureAuthFailure()) {
+        captureException(new Error("SMTP authentication rejected"), {
+          route: "email-outbox/smtp-auth",
+          messageKind: row.category ?? "unknown",
+        });
+      }
+    } else {
+      log.warn(failureLog, "Email delivery failed");
+    }
     // Counted once, when this attempt moved the row to dead. Only the kind is tagged: the error
     // may embed the recipient, so captureException is given a bare Error with no message.
     if (dead && failed) {
@@ -488,8 +634,13 @@ export async function processOutbox(limit = 50): Promise<Record<string, number>>
   }
   const counts: Record<string, number> = {};
   const rows = await claim(null, limit);
+  const breaker: TickBreaker = {};
   for (const row of rows) {
-    const r = await attempt(row);
+    // After a quota/auth failure the mailbox refuses the rest too, and more logins only invite
+    // Gmail's "too many login attempts": defer them unsent, attempts untouched.
+    const r = breaker.tripped
+      ? await deferClaimedRow(row, breaker.tripped.nextAttemptAt, breaker.tripped.provider)
+      : await attempt(row, breaker);
     counts[r.status] = (counts[r.status] ?? 0) + 1;
   }
   return counts;

@@ -8,7 +8,7 @@ import { authenticateAccessToken } from "../middleware/auth";
 import { resolveAllowedOrigins } from "../middleware/security";
 import { registerSocketServer, sessionRoom, tokenRoom, userRoom } from "./socket-revocation";
 import { hashToken } from "./auth-tokens.service";
-import { getAccessTokenFromRequest } from "./auth-cookies.service";
+import { getAccessTokenFromRequest, hasMalformedCookie } from "./auth-cookies.service";
 import { createLogger } from "../config/logger";
 import type { InsertNotification, Notification } from "../../shared/schema";
 import { withNotificationCopy } from "../../shared/server-copy";
@@ -38,28 +38,37 @@ export function initSocketServer(httpServer: HttpServer): SocketServer {
     // Same credential order as HTTP (httpOnly cookie, then Bearer), plus the
     // explicit handshake auth token for non-browser clients.
     const authToken = (socket.handshake.auth as Record<string, unknown> | undefined)?.token;
-    let rawToken: string | null;
-    try {
-      // A malformed cookie (bad percent-encoding) makes the cookie parser throw.
-      rawToken =
-        getAccessTokenFromRequest(socket.request as Request) ||
-        (typeof authToken === "string" && authToken ? authToken : null) ||
-        socket.handshake.headers.authorization?.replace(/^Bearer /, "") ||
-        null;
-    } catch {
-      return next(new Error("Invalid token"));
+    // T-788: try the candidates in order like HTTP authenticateRequest (T-721): a stale cookie
+    // must not shadow a valid handshake token or Bearer header.
+    const candidates = [
+      getAccessTokenFromRequest(socket.request as Request),
+      typeof authToken === "string" && authToken ? authToken : null,
+      socket.handshake.headers.authorization?.replace(/^Bearer /, "") || null,
+    ].filter((t, i, all): t is string => !!t && all.indexOf(t) === i);
+    // A present but undecodable cookie is a bad credential, not a missing one (T-078): with no
+    // other credential to fall through to, it is refused as invalid rather than as absent.
+    const malformedCookie = hasMalformedCookie(socket.request.headers.cookie);
+
+    if (candidates.length === 0) {
+      return next(new Error(malformedCookie ? "Invalid token" : "Authentication required"));
     }
 
-    if (!rawToken) {
-      return next(new Error("Authentication required"));
-    }
-
     try {
-      const result = await authenticateAccessToken(rawToken);
-      if ("code" in result) {
-        return next(
-          new Error(result.code === "USER_NOT_FOUND" ? "User not found" : "Invalid token")
-        );
+      let rawToken = "";
+      let result: Awaited<ReturnType<typeof authenticateAccessToken>> | null = null;
+      let firstFailure: Awaited<ReturnType<typeof authenticateAccessToken>> | null = null;
+      for (const candidate of candidates) {
+        const attempt = await authenticateAccessToken(candidate);
+        if (!("code" in attempt)) {
+          result = attempt;
+          rawToken = candidate;
+          break;
+        }
+        firstFailure ??= attempt;
+      }
+      if (!result) {
+        const code = firstFailure && "code" in firstFailure ? firstFailure.code : null;
+        return next(new Error(code === "USER_NOT_FOUND" ? "User not found" : "Invalid token"));
       }
       socket.data.userId = result.user.id;
       socket.data.sessionId = result.sessionId;

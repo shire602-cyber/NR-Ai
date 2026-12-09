@@ -393,7 +393,12 @@ export function normalizeEntry(
   if (input.lines.length > MAX_LINES) fail("TOO_MANY_LINES", `At most ${MAX_LINES} lines`);
   const rounding: Rounding = input.amountRounding === "halfUp" ? "halfUp" : "reject";
   const allowForeignOnly =
-    input.allowForeignOnlyLines && input.source === "invoice" && status === "posted";
+    input.allowForeignOnlyLines &&
+    (input.source === "invoice" ||
+      input.source === "payment" ||
+      input.source === "customer_credit" ||
+      input.source === "invoice_write_off") &&
+    status === "posted";
   const lines = input.lines.map((l, i) => normalizeLine(l, i, rounding, allowForeignOnly));
   const totals = assertLinesBalanced(lines, {
     allowSameAccount: input.allowSameAccount,

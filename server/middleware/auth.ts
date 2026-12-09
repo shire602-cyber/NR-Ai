@@ -50,6 +50,8 @@ declare global {
       companyRoleCompanyId?: string;
       /** W5-E: epoch ms of the last MFA verification on this session (null = none). */
       authMfaAt?: number | null;
+      /** users.token_version the access token was issued under (T-602). */
+      authTokenVersion?: number;
     }
   }
 }
@@ -95,10 +97,15 @@ export interface AuthSuccess {
   user: Express.User;
   sessionId: string | null;
   mfaAt?: number | null;
+  tokenVersion?: number;
 }
 
 const AUTH_RESULT = Symbol.for("muhasib.authResult");
-type AuthMemo = { [AUTH_RESULT]?: AuthSuccess | AuthFailure | null };
+const AUTH_TOKEN = Symbol.for("muhasib.authToken");
+type AuthMemo = {
+  [AUTH_RESULT]?: AuthSuccess | AuthFailure | null;
+  [AUTH_TOKEN]?: string | null;
+};
 
 function isFailure(r: AuthSuccess | AuthFailure): r is AuthFailure {
   return "code" in r;
@@ -106,9 +113,12 @@ function isFailure(r: AuthSuccess | AuthFailure): r is AuthFailure {
 
 /** The credential this request presents: httpOnly cookie first, then Bearer. */
 export function getRequestToken(req: Request): string | null {
+  return getAccessTokenFromRequest(req) || getBearerToken(req);
+}
+
+function getBearerToken(req: Request): string | null {
   const authHeader = req.headers.authorization;
-  const bearerToken = authHeader?.startsWith("Bearer ") ? authHeader.substring(7) : null;
-  return getAccessTokenFromRequest(req) || bearerToken;
+  return authHeader?.startsWith("Bearer ") ? authHeader.substring(7) || null : null;
 }
 
 async function verifyAccessCredential(token: string): Promise<AuthSuccess | AuthFailure> {
@@ -160,6 +170,7 @@ async function verifyAccessCredential(token: string): Promise<AuthSuccess | Auth
     },
     sessionId: decoded.sid ?? null,
     mfaAt: typeof decoded.mfa === "number" ? decoded.mfa : null,
+    tokenVersion: decoded.tv ?? 0,
   };
 }
 
@@ -185,18 +196,44 @@ export async function authenticateAccessToken(token: string): Promise<AuthSucces
 export async function authenticateRequest(req: Request): Promise<AuthSuccess | AuthFailure | null> {
   const cached = (req as unknown as AuthMemo)[AUTH_RESULT];
   if (cached !== undefined) return cached;
-  const token = getRequestToken(req);
   let result: AuthSuccess | AuthFailure | null = null;
-  if (token) {
+  const cookieToken = getAccessTokenFromRequest(req);
+  const bearerToken = getBearerToken(req);
+  // T-721: a cookie that fails to verify (malformed, stale) must not shadow a valid Bearer header.
+  const candidates = [cookieToken, bearerToken].filter(
+    (t, i, all): t is string => !!t && all.indexOf(t) === i
+  );
+  let firstFailure: AuthFailure | null = null;
+  let winningToken: string | null = null;
+  for (const token of candidates) {
+    let attempt: AuthSuccess | AuthFailure;
     try {
-      result = await verifyAccessCredential(token);
+      attempt = await verifyAccessCredential(token);
     } catch (error) {
       log.error({ error }, "Auth middleware error");
-      result = { status: 401, code: "AUTH_FAILED", message: "Authentication failed" };
+      attempt = { status: 401, code: "AUTH_FAILED", message: "Authentication failed" };
     }
+    if (!isFailure(attempt)) {
+      result = attempt;
+      winningToken = token;
+      break;
+    }
+    // Keep the first failure (the cookie's) when every candidate fails.
+    firstFailure ??= attempt;
   }
+  result ??= firstFailure;
   (req as unknown as AuthMemo)[AUTH_RESULT] = result;
+  (req as unknown as AuthMemo)[AUTH_TOKEN] = winningToken;
   return result;
+}
+
+/**
+ * The token that actually authenticated this request (after authenticateRequest ran), so a junk
+ * cookie next to a valid Bearer does not hide the live credential. Falls back to the presented
+ * token when nothing verified.
+ */
+export function getAuthenticatedToken(req: Request): string | null {
+  return (req as unknown as AuthMemo)[AUTH_TOKEN] ?? getRequestToken(req);
 }
 
 /** The authenticated user, or null (no credential, or a rejected one). */
@@ -208,6 +245,7 @@ export async function optionalAuthUser(req: Request): Promise<Express.User | nul
 /** Forget a memoised authentication result (after issuing new tokens). */
 export function clearAuthenticationCache(req: Request): void {
   delete (req as unknown as AuthMemo)[AUTH_RESULT];
+  delete (req as unknown as AuthMemo)[AUTH_TOKEN];
 }
 
 /**
@@ -260,6 +298,7 @@ export async function authMiddleware(
   req.user = result.user;
   req.authSessionId = result.sessionId;
   req.authMfaAt = result.mfaAt ?? null;
+  req.authTokenVersion = result.tokenVersion ?? 0;
   next();
 }
 

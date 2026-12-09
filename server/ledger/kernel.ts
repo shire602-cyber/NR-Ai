@@ -404,7 +404,8 @@ export async function postJournal(
 /** Post the fiscal service's sweep or mirrored sweep inside its close/reopen transaction. */
 export function postFiscalYearCloseJournal(
   input: Omit<PostJournalInput, "kind" | "source" | "status">,
-  ctx: LedgerContext & { tx: LedgerTx }
+  ctx: LedgerContext & { tx: LedgerTx },
+  opts: { allowInactiveAccounts?: boolean } = {}
 ): Promise<PostJournalResult> {
   const n = normalizeEntry({
     ...input,
@@ -412,7 +413,12 @@ export function postFiscalYearCloseJournal(
     kind: "year_end_close",
     status: "posted",
   });
-  return postNormalized(n, ctx, { fiscalYearClose: true });
+  // Only the reopen mirror passes allowInactiveAccounts (it undoes an entry already posted,
+  // like a kernel reversal); the original close still refuses archived accounts.
+  return postNormalized(n, ctx, {
+    fiscalYearClose: true,
+    allowInactiveAccounts: opts.allowInactiveAccounts === true,
+  });
 }
 
 export async function postNormalized(
@@ -564,13 +570,25 @@ export async function postDraft(
       updatedAt: new Date(),
     };
     const threshold = opts.approvalThresholdFils;
-    if (threshold != null && totals.debitFils > threshold && pre.approvalStatus !== "approved") {
+    // A pending draft needs a checker whatever the threshold; above the threshold likewise.
+    const needsApproval =
+      pre.approvalStatus !== "approved" &&
+      (pre.approvalStatus === "pending" || (threshold != null && totals.debitFils > threshold));
+    if (opts.actorMayApprove === false && pre.createdBy !== actorId && needsApproval) {
+      throw new DomainError(
+        "APPROVER_ROLE_REQUIRED",
+        403,
+        { thresholdFils: threshold ?? null, totalFils: totals.debitFils },
+        "Only an approver role can approve and post this entry"
+      );
+    }
+    if (needsApproval) {
       if (pre.createdBy === actorId) {
         throw new DomainError(
           "APPROVAL_REQUIRED",
           409,
-          { thresholdFils: threshold, totalFils: totals.debitFils },
-          "This entry is above the approval threshold and must be approved by another user"
+          { thresholdFils: threshold ?? null, totalFils: totals.debitFils },
+          "This entry needs approval and must be approved by another user"
         );
       }
       patch.approvalStatus = "approved";

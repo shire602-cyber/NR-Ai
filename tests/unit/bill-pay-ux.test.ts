@@ -106,20 +106,13 @@ describe("bill pay search", () => {
     await type(search, "AOS-1");
     expect(document.querySelector("tbody")?.textContent).toContain("Atlas Office Supplies");
 
-    // "Paid" is the fifth tab, so ScrollTabs (maxVisible 5) keeps it in the "More" menu.
-    const more = document.querySelector<HTMLElement>('[data-testid="scroll-tabs-more"]')!;
-    expect(more).toBeTruthy();
-    await act(async () => {
-      more.dispatchEvent(
-        new PointerEvent("pointerdown", { bubbles: true, button: 0, ctrlKey: false })
-      );
-    });
-    await flush();
+    // All five status tabs are visible (no "More" menu); Radix tabs activate on mousedown.
     const paidItem = document.querySelector<HTMLElement>('[data-testid="bill-tab-paid"]')!;
     expect(paidItem).toBeTruthy();
     await act(async () => {
-      paidItem.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, button: 0 }));
-      paidItem.click();
+      paidItem.dispatchEvent(
+        new MouseEvent("mousedown", { bubbles: true, button: 0, ctrlKey: false })
+      );
     });
     await flush();
 

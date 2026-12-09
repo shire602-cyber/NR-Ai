@@ -39,10 +39,29 @@ export function readFormat(value: unknown): ExportFormat {
   );
 }
 
-export function toCsv(sheet: GenericExportSheet): string {
+function csvBody(sheet: GenericExportSheet): string {
   const header = sheet.columns.map((c) => csvCell(c.header)).join(",");
   const body = sheet.rows.map((r) => sheet.columns.map((c) => csvCell(r[c.key])).join(","));
-  return "﻿" + [header, ...body].join("\r\n") + "\r\n";
+  return [header, ...body].join("\r\n") + "\r\n";
+}
+
+const CSV_BOM = "﻿";
+
+export function toCsv(sheet: GenericExportSheet): string {
+  return CSV_BOM + csvBody(sheet);
+}
+
+/**
+ * One CSV for one or more sheets. The BOM is written once; with several sheets each
+ * block starts with its name as a title line and blocks are separated by a blank line.
+ * A single sheet is byte-identical to `toCsv`.
+ */
+export function tabularCsv(sheets: GenericExportSheet[]): string {
+  if (sheets.length === 1) return toCsv(sheets[0]);
+  const blocks = sheets.map(
+    (s, i) => csvCell(s.sheetName ?? `Sheet ${i + 1}`) + "\r\n" + csvBody(s)
+  );
+  return CSV_BOM + blocks.join("\r\n");
 }
 
 export async function sendTabular(
@@ -55,7 +74,7 @@ export async function sendTabular(
   if (format === "csv") {
     res.setHeader("Content-Type", "text/csv; charset=utf-8");
     res.setHeader("Content-Disposition", `attachment; filename="${safe}.csv"`);
-    res.send(sheets.map(toCsv).join("\r\n"));
+    res.send(tabularCsv(sheets));
     return;
   }
   const buf = await buildGenericWorkbook(sheets, { title: filenameBase });

@@ -38,6 +38,10 @@ vi.mock("../../server/services/ai/grounding", async () => {
   return { ...actual, buildGroundedContext: vi.fn(async () => grounding.current) };
 });
 
+import {
+  INSUFFICIENT_DATA_ANSWER,
+  INSUFFICIENT_DATA_ANSWER_AR,
+} from "../../server/services/ai/grounding";
 import { registerAIRoutes } from "../../server/routes/ai.routes";
 import { setUsageStore, clearPromptCache } from "../../server/services/ai/usage-meter";
 
@@ -273,6 +277,30 @@ describe("R05-09 / R05-25 nl-gateway is grounded in server figures", () => {
       })
     );
     expect(res.body).not.toHaveProperty("model");
+  });
+
+  it("T-538 an empty model answer falls back to Arabic text for an Arabic request", async () => {
+    const { client } = mockClient("");
+    const res = await call(appWith(client), "/api/ai/nl-gateway", {
+      companyId: COMPANY,
+      message: "كم ربحي هذا العام؟",
+      locale: "ar",
+    });
+    expect(res.status).toBe(200);
+    expect(res.body.response).toBe(INSUFFICIENT_DATA_ANSWER_AR);
+    expect(res.body.segments).toEqual([{ type: "text", text: INSUFFICIENT_DATA_ANSWER_AR }]);
+  });
+
+  it("T-538 an empty model answer keeps the English fallback for an English request", async () => {
+    const { client } = mockClient("");
+    const res = await call(appWith(client), "/api/ai/nl-gateway", {
+      companyId: COMPANY,
+      message: "How much profit have I made this year?",
+      locale: "en",
+    });
+    expect(res.status).toBe(200);
+    expect(res.body.response).toBe(INSUFFICIENT_DATA_ANSWER);
+    expect(res.body.segments).toEqual([{ type: "text", text: INSUFFICIENT_DATA_ANSWER }]);
   });
 });
 

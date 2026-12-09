@@ -7,8 +7,27 @@ import { classifyOcrReceipt } from "../../services/receipt-autopilot.service";
 
 import { resolveModel } from "../../services/ai/model-router";
 import { storage } from "../../storage";
+import { db } from "../../db";
+import { sql, type SQL } from "drizzle-orm";
 import { errorMessage } from "../../errors";
 import { AiHandlerContext, ProviderCallTracker, log, sendAiError } from "./shared";
+
+const MAX_DESCRIPTION_LIMIT = 100;
+
+/** Escape LIKE metacharacters so user input is matched literally. */
+function escapeLike(v: string): string {
+  return v.replace(/[\\%_]/g, (ch) => "\\" + ch);
+}
+
+/** Clamp the requested row count to 0..MAX_DESCRIPTION_LIMIT (default 10 when unparsable). */
+function clampLimit(limit: unknown): number {
+  const n = Math.floor(Number(limit));
+  return Math.min(Math.max(Number.isFinite(n) ? n : 10, 0), MAX_DESCRIPTION_LIMIT);
+}
+
+function rowsOf<R>(result: unknown): R[] {
+  return ((result as { rows?: R[] }).rows ?? (result as R[])) as R[];
+}
 
 /** GET /api/autocomplete/accounts */
 export const handleGetAutocompleteAccounts = async (req: Request, res: Response) => {
@@ -84,42 +103,32 @@ export const handleGetAutocompleteCustomers = async (req: Request, res: Response
       return res.status(404).json({ code: "COMPANY_NOT_FOUND", message: "Company not found" });
     }
 
-    // Get unique customers from invoices
-    const invoices = await storage.getInvoicesByCompanyId(companyId as string);
-    const customerMap = new Map<string, { name: string; trn: string | null; count: number }>();
-
-    for (const invoice of invoices) {
-      const key = invoice.customerName.toLowerCase();
-      const existing = customerMap.get(key);
-      if (existing) {
-        existing.count++;
-      } else {
-        customerMap.set(key, {
-          name: invoice.customerName,
-          trn: invoice.customerTrn,
-          count: 1,
-        });
-      }
-    }
-
-    let customers = Array.from(customerMap.values());
-
-    // Filter by query if specified
-    if (query) {
-      const q = (query as string).toLowerCase();
-      customers = customers.filter(
-        (c) => c.name.toLowerCase().includes(q) || c.trn?.toLowerCase().includes(q)
-      );
-    }
-
-    // Sort by frequency and limit
-    customers.sort((a, b) => b.count - a.count);
+    // T-731: one scoped, grouped, limited query (the T-660 pattern) instead of loading every
+    // invoice per keystroke. Same grouping (case-insensitive name), same name/TRN shown (the most
+    // recent invoice's), same match (name or TRN contains the text), frequency ranking.
+    const q = query ? String(query).toLowerCase() : "";
+    const filter = q
+      ? sql`WHERE lower(name) LIKE ${"%" + escapeLike(q) + "%"} ESCAPE '\\'
+              OR lower(coalesce(trn, '')) LIKE ${"%" + escapeLike(q) + "%"} ESCAPE '\\'`
+      : sql``;
+    const rows = await db.execute(sql`
+      SELECT name, trn, count FROM (
+        SELECT (array_agg(customer_name ORDER BY date DESC, id))[1] AS name,
+               (array_agg(customer_trn ORDER BY date DESC, id))[1] AS trn,
+               count(*)::int AS count
+        FROM invoices
+        WHERE company_id = ${companyId as string}
+        GROUP BY lower(customer_name)
+      ) c
+      ${filter}
+      ORDER BY count DESC, lower(name) ASC
+      LIMIT ${clampLimit(limit)}`);
 
     res.json(
-      customers.slice(0, Number(limit)).map((c) => ({
+      rowsOf<{ name: string; trn: string | null; count: number }>(rows).map((c) => ({
         name: c.name,
         trn: c.trn,
-        invoiceCount: c.count,
+        invoiceCount: Number(c.count),
       }))
     );
   } catch (error: unknown) {
@@ -145,48 +154,33 @@ export const handleGetAutocompleteMerchants = async (req: Request, res: Response
       return res.status(404).json({ code: "COMPANY_NOT_FOUND", message: "Company not found" });
     }
 
-    // Get unique merchants from receipts
-    const receipts = await storage.getReceiptsByCompanyId(companyId as string);
-    const merchantMap = new Map<
-      string,
-      { name: string; category: string | null; count: number; lastAmount: number }
-    >();
-
-    for (const receipt of receipts) {
-      if (!receipt.merchant) continue;
-      const key = receipt.merchant.toLowerCase();
-      const existing = merchantMap.get(key);
-      const receiptTotal = (Number(receipt.amount) || 0) + (Number(receipt.vatAmount) || 0);
-      if (existing) {
-        existing.count++;
-        existing.lastAmount = receiptTotal;
-      } else {
-        merchantMap.set(key, {
-          name: receipt.merchant,
-          category: receipt.category,
-          count: 1,
-          lastAmount: receiptTotal,
-        });
-      }
-    }
-
-    let merchants = Array.from(merchantMap.values());
-
-    // Filter by query if specified
-    if (query) {
-      const q = (query as string).toLowerCase();
-      merchants = merchants.filter((m) => m.name.toLowerCase().includes(q));
-    }
-
-    // Sort by frequency and limit
-    merchants.sort((a, b) => b.count - a.count);
+    // T-731: scoped, grouped, limited SQL (T-660 pattern). The category and last amount come
+    // from the most recent receipt of each merchant (case-insensitive).
+    const q = query ? String(query).toLowerCase() : "";
+    const filter = q ? sql`WHERE lower(name) LIKE ${"%" + escapeLike(q) + "%"} ESCAPE '\\'` : sql``;
+    const rows = await db.execute(sql`
+      SELECT name, category, count, last_amount FROM (
+        SELECT (array_agg(merchant ORDER BY created_at DESC, id))[1] AS name,
+               (array_agg(category ORDER BY created_at DESC, id))[1] AS category,
+               count(*)::int AS count,
+               (array_agg(coalesce(amount, 0) + coalesce(vat_amount, 0)
+                          ORDER BY created_at DESC, id))[1] AS last_amount
+        FROM receipts
+        WHERE company_id = ${companyId as string} AND merchant IS NOT NULL AND merchant <> ''
+        GROUP BY lower(merchant)
+      ) m
+      ${filter}
+      ORDER BY count DESC, lower(name) ASC
+      LIMIT ${clampLimit(limit)}`);
 
     res.json(
-      merchants.slice(0, Number(limit)).map((m) => ({
+      rowsOf<{ name: string; category: string | null; count: number; last_amount: string }>(
+        rows
+      ).map((m) => ({
         name: m.name,
         category: m.category,
-        receiptCount: m.count,
-        lastAmount: m.lastAmount,
+        receiptCount: Number(m.count),
+        lastAmount: Math.round((Number(m.last_amount) || 0) * 100) / 100,
       }))
     );
   } catch (error: unknown) {
@@ -212,44 +206,43 @@ export const handleGetAutocompleteDescriptions = async (req: Request, res: Respo
       return res.status(404).json({ code: "COMPANY_NOT_FOUND", message: "Company not found" });
     }
 
-    const descriptions = new Map<string, number>();
-
-    // Collect descriptions from journal entries
+    // T-660: aggregate in SQL (one grouped, filtered, limited query) instead of loading the
+    // whole journal/invoice history into Node on every keystroke. Same sources, same
+    // normalisation (lower + trim), same ranking (frequency desc) as the old in-memory pass.
+    const sources: SQL[] = [];
     if (!type || type === "journal") {
-      const entries = await storage.getJournalEntriesByCompanyId(companyId as string);
-      for (const entry of entries) {
-        if (entry.memo) {
-          const key = entry.memo.toLowerCase().trim();
-          descriptions.set(key, (descriptions.get(key) || 0) + 1);
-        }
-      }
+      sources.push(
+        sql`SELECT lower(btrim(memo)) AS text FROM journal_entries
+            WHERE company_id = ${companyId as string} AND memo IS NOT NULL AND memo <> ''`
+      );
     }
-
-    // Collect descriptions from invoice lines — single batched query.
     if (!type || type === "invoice") {
-      const invoices = await storage.getInvoicesByCompanyId(companyId as string);
-      const allLines = await storage.getInvoiceLinesByInvoiceIds(invoices.map((i) => i.id));
-      for (const line of allLines) {
-        if (line.description) {
-          const key = line.description.toLowerCase().trim();
-          descriptions.set(key, (descriptions.get(key) || 0) + 1);
-        }
-      }
+      sources.push(
+        sql`SELECT lower(btrim(il.description)) AS text FROM invoice_lines il
+            JOIN invoices i ON i.id = il.invoice_id
+            WHERE i.company_id = ${companyId as string} AND il.description <> ''`
+      );
     }
 
-    let results = Array.from(descriptions.entries()).map(([text, count]) => ({ text, count }));
-
-    // Filter by query if specified
-    if (query) {
-      const q = (query as string).toLowerCase();
-      results = results.filter((d) => d.text.includes(q));
+    let results: Array<{ text: string; count: number }> = [];
+    if (sources.length > 0) {
+      const q = query ? String(query).toLowerCase() : "";
+      const filter = q ? sql`WHERE text LIKE ${"%" + escapeLike(q) + "%"} ESCAPE '\\'` : sql``;
+      const max = Math.min(Math.max(Math.floor(Number(limit)) || 0, 0), MAX_DESCRIPTION_LIMIT);
+      const rows = await db.execute(sql`
+        SELECT text, count(*)::int AS count FROM (${sql.join(sources, sql` UNION ALL `)}) d
+        ${filter}
+        GROUP BY text
+        ORDER BY count(*) DESC, text ASC
+        LIMIT ${max}`);
+      results = (
+        (rows as unknown as { rows?: Array<{ text: string; count: number }> }).rows ??
+        (rows as unknown as Array<{ text: string; count: number }>)
+      ).map((r) => ({ text: r.text, count: Number(r.count) }));
     }
-
-    // Sort by frequency and limit
-    results.sort((a, b) => b.count - a.count);
 
     res.json(
-      results.slice(0, Number(limit)).map((d) => ({
+      results.map((d) => ({
         text: d.text.charAt(0).toUpperCase() + d.text.slice(1),
         usageCount: d.count,
       }))

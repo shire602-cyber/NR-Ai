@@ -24,7 +24,12 @@ function walk(dir: string, out: string[] = []): string[] {
 
 describe("activity action label coverage", () => {
   const codes = new Set<string>();
-  for (const file of walk(path.resolve(__dirname, "../../server"))) {
+  // Ops scripts (scripts/ops) also write audit rows, so their action codes are scanned too.
+  const scanRoots = [
+    path.resolve(__dirname, "../../server"),
+    path.resolve(__dirname, "../../scripts/ops"),
+  ];
+  for (const file of scanRoots.flatMap((root) => walk(root))) {
     const text = readFileSync(file, "utf8");
     for (const m of text.matchAll(/\baction: "([A-Za-z_]+(?:\.[A-Za-z_]+)*)"/g)) codes.add(m[1]);
     // Codes held in a module constant: `const SCOPE_ACTION = "company.x"` (T-093).

@@ -410,7 +410,10 @@ export type NotificationPreferences = typeof notificationPreferences.$inferSelec
 export const stripeEvents = pgTable("stripe_events", {
   id: text("id").primaryKey(), // Stripe event id (evt_...)
   type: text("type").notNull(),
+  // Lease token while status = 'processing' (set at claim, compared exactly on takeover); the
+  // completion time once status = 'processed' (T-653).
   processedAt: timestamp("processed_at").defaultNow().notNull(),
+  status: text("status").notNull().default("processed"), // processing | processed
 });
 
 export type StripeEvent = typeof stripeEvents.$inferSelect;

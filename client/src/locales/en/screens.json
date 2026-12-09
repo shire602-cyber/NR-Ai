@@ -169,6 +169,7 @@
   "screens.exportPdf": "Export PDF",
   "screens.refresh": "Refresh",
   "screens.showingRange": "Showing {from}–{to} of {total}",
+  "screens.showingRangeFiltered": "Showing {from}–{to} of {total} filtered entries",
   "screens.previousPage": "Previous page",
   "screens.nextPage": "Next page",
   "screens.faAssetName": "Asset name",
@@ -251,5 +252,6 @@
   "screens.searchCreditNotes": "Search by number, customer or invoice",
   "screens.searchDebitNotes": "Search by number, supplier or bill",
   "screens.noMatchingDocuments": "No matching documents",
-  "screens.noMatchingDocumentsBody": "Try a different keyword or clear the search."
+  "screens.noMatchingDocumentsBody": "Try a different keyword or clear the search.",
+  "screens.nbvShort": "NBV"
 }

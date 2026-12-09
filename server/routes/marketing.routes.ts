@@ -2,9 +2,12 @@ import type { Express } from "express";
 import { buildLimiter, clientIp } from "../middleware/rateLimit";
 import { z } from "zod";
 import { normalizeCallbackPhone } from "../../shared/demo-callback";
-import { supportEmail } from "../../shared/marketing-brand";
 import { asyncHandler } from "../middleware/errorHandler";
-import { hasEmailProvider, sendEmail } from "../services/email.service";
+import { sendEmail } from "../services/email.service";
+import { getSupportInboxEmail } from "../services/support-inbox";
+import { createLogger } from "../config/logger";
+
+const logger = createLogger("marketing");
 
 const callbackRequest = z.object({
   requestId: z.string().uuid(),
@@ -37,11 +40,9 @@ export function registerMarketingRoutes(app: Express) {
           ...(invalidPhone ? { field: "phone" } : {}),
         });
       }
-      if (!hasEmailProvider())
-        return res.status(503).json({ message: "Callback requests unavailable" });
       const { name, email, phone, availability, requestId } = parsed.data;
       const result = await sendEmail(
-        supportEmail,
+        getSupportInboxEmail(),
         "Website demo callback request",
         [
           `Name: ${name}`,
@@ -56,13 +57,13 @@ export function registerMarketingRoutes(app: Express) {
           idempotencyKey: `marketing-demo:${requestId}`,
         }
       );
-      if (
-        !result.sent &&
-        !(result.queued && ["queued", "sending", "retrying"].includes(result.status))
-      ) {
+      // The outbox stores the request even with no provider (status blocked_no_provider) and
+      // releases it when one is configured, so only a failure to store it is an error here.
+      if (!result.sent && !result.queued) {
+        logger.error({ status: result.status }, "Callback request could not be stored");
         return res.status(503).json({ message: "Callback requests unavailable" });
       }
-      return res.status(202).json({ accepted: true });
+      return res.status(202).json({ accepted: true, delivered: result.sent });
     })
   );
 }

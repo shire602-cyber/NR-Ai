@@ -90,6 +90,14 @@ const ALLOWED: Record<string, Allowance> = {
       "Sums an invoice's line VAT (and a credit note's against its original) to build posting legs; no VAT-due figure.",
     hits: [/^aggregate: /],
   },
+  "server/services/bill-payment.service.ts": {
+    reason:
+      "T-745: per-document debit-note VAT cap against its bill (sums the bill's and its notes' own VAT, and the new note's line VAT); not a VAT 201 payable or VAT-due figure.",
+    hits: [
+      /^aggregate: SUM\(ROUND\(vat_amount/,
+      /^aggregate: sumFils\(lineCalcs\.map\(\(l\) => l\.vatFils/,
+    ],
+  },
   "server/services/debit-note-vat.ts": {
     reason:
       "Splits one debit note's own line VAT into recoverable and non-recoverable shares; a document split, not a return.",
@@ -129,11 +137,6 @@ const ALLOWED: Record<string, Allowance> = {
   },
   "server/routes/receipts.routes.ts": {
     reason: "Receipt header totals from the receipt's own lines on save; no payable figure.",
-    hits: [/^aggregate: /],
-  },
-  "server/services/pdf-receipt.service.ts": {
-    reason:
-      "Footer totals of the exported receipts list (subtotal, VAT, amount); a list total, not a VAT due.",
     hits: [/^aggregate: /],
   },
   "server/services/vat-workpaper-export.service.ts": {

@@ -15,22 +15,13 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import {
-  amountInAed,
-  formatReportDate,
-  invoiceStatusLabel,
-  invoiceStatusVariant,
-  reportCodeLabel,
-} from "../shared";
+import { invoiceStatusLabel, invoiceStatusVariant, reportCodeLabel } from "../shared";
 import { formatMessage } from "@/lib/i18n";
-import { evidenceSourceHref } from "@/lib/evidenceLinks";
-import { format } from "date-fns";
-import { formatDateRange } from "@/lib/format-date";
 import { Money } from "@/components/ui/money";
 import { useReportsPageContext } from "../context";
+import { useReportBaseCurrency } from "../useReportBaseCurrency";
 import { ReportBasisCaption } from "../ReportBasisCaption";
 import { SecondaryQueryError } from "../ReportQueryNotice";
-import { StatementDownloads } from "../StatementParts";
 import { AgingTiesToGl } from "@/components/reports/TiesToGlBadge";
 
 export default function SalesTab() {
@@ -38,15 +29,12 @@ export default function SalesTab() {
   const {
     agingReportLoading,
     customerRevenue,
-    dateRange,
     invoiceStatusReport,
     locale,
-    overdueCustomerRows,
     productServiceSalesRows,
     productServiceTopShare,
     receivableAgingRows,
     receivableAgingSummary,
-    reportInvoices,
     reportSectionClass,
     salesLoading,
     salesProductServiceLoading,
@@ -54,13 +42,15 @@ export default function SalesTab() {
     statusSummary,
     selectedCompanyId,
   } = useReportsPageContext();
+  const baseCurrency = useReportBaseCurrency();
   return (
     <>
       <div
         className={reportSectionClass(
-          ["ar-aging", "invoice-status", "revenue-customer", "sales-product-service"],
+          ["invoice-status", "revenue-customer", "sales-product-service"],
           "grid grid-cols-1 gap-6 md:grid-cols-4"
         )}
+        data-testid="sales-kpi-strip"
       >
         <Card>
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2 gap-2">
@@ -73,7 +63,7 @@ export default function SalesTab() {
               <Skeleton className="h-8 w-32" />
             ) : (
               <div className="tabular-nums text-kpi">
-                <Money amount={invoiceStatusReport.invoiceValueAed} currency={"AED"} />
+                <Money amount={invoiceStatusReport.invoiceValueAed} currency={baseCurrency} />
               </div>
             )}
           </CardContent>
@@ -118,16 +108,16 @@ export default function SalesTab() {
           <CardContent>
             {salesLoading ? (
               <Skeleton className="h-8 w-32" />
-            ) : invoiceStatusReport.overdueCurrency ? (
+            ) : invoiceStatusReport.overdueOutstanding !== null ? (
               <div className="tabular-nums text-kpi">
                 <Money
                   amount={invoiceStatusReport.overdueOutstanding}
-                  currency={invoiceStatusReport.overdueCurrency}
+                  currency={invoiceStatusReport.overdueBaseCurrency}
                 />
               </div>
             ) : (
-              <div className="text-sm font-medium">
-                <T k="reportCenter.mixedCurrencies" />
+              <div className="text-sm font-medium" data-testid="overdue-outstanding-unavailable">
+                <T k="reportCenter.overdueOutstandingNoRate" />
               </div>
             )}
           </CardContent>
@@ -157,19 +147,11 @@ export default function SalesTab() {
                 <AgingTiesToGl companyId={selectedCompanyId ?? undefined} kind="receivables" />
               </div>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <StatementDownloads
-                companyId={selectedCompanyId}
-                kind="ar-aging"
-                from={dateRange.from ? format(dateRange.from, "yyyy-MM-dd") : undefined}
-                to={dateRange.to ? format(dateRange.to, "yyyy-MM-dd") : undefined}
-              />
-              <Button asChild size="sm" variant="outline">
-                <Link href="/payment-chasing">
-                  <T k="reportCenter.openCollections" />
-                </Link>
-              </Button>
-            </div>
+            <Button asChild size="sm" variant="outline">
+              <Link href="/payment-chasing">
+                <T k="reportCenter.openCollections" />
+              </Link>
+            </Button>
           </div>
         </CardHeader>
         <CardContent>
@@ -183,7 +165,7 @@ export default function SalesTab() {
                     <T k="reportCenter.current" />
                   </div>
                   <div className="tabular-nums text-2xl font-semibold">
-                    <Money amount={receivableAgingSummary.current} currency={"AED"} />
+                    <Money amount={receivableAgingSummary.current} currency={baseCurrency} />
                   </div>
                 </div>
                 <div className="rounded-md border p-4">
@@ -191,13 +173,13 @@ export default function SalesTab() {
                     <T k="reportCenter.overdue" />
                   </div>
                   <div className="tabular-nums text-2xl font-semibold">
-                    <Money amount={receivableAgingSummary.overdue} currency={"AED"} />
+                    <Money amount={receivableAgingSummary.overdue} currency={baseCurrency} />
                   </div>
                 </div>
                 <div className="rounded-md border p-4">
                   <div className="text-xs text-muted-foreground">{t["screens.aging90plus"]}</div>
                   <div className="tabular-nums text-2xl font-semibold">
-                    <Money amount={receivableAgingSummary.over90} currency={"AED"} />
+                    <Money amount={receivableAgingSummary.over90} currency={baseCurrency} />
                   </div>
                 </div>
                 <div className="rounded-md border p-4">
@@ -205,7 +187,7 @@ export default function SalesTab() {
                     <T k="reportCenter.totalReceivable" />
                   </div>
                   <div className="tabular-nums text-2xl font-semibold">
-                    <Money amount={receivableAgingSummary.total} currency={"AED"} />
+                    <Money amount={receivableAgingSummary.total} currency={baseCurrency} />
                   </div>
                 </div>
               </div>
@@ -234,22 +216,22 @@ export default function SalesTab() {
                       <TableRow key={row.id}>
                         <TableCell className="font-medium">{row.name}</TableCell>
                         <TableCell data-numeric>
-                          <Money amount={row.current} currency={"AED"} />
+                          <Money amount={row.current} currency={baseCurrency} />
                         </TableCell>
                         <TableCell data-numeric>
-                          <Money amount={row.days30} currency={"AED"} />
+                          <Money amount={row.days30} currency={baseCurrency} />
                         </TableCell>
                         <TableCell data-numeric>
-                          <Money amount={row.days60} currency={"AED"} />
+                          <Money amount={row.days60} currency={baseCurrency} />
                         </TableCell>
                         <TableCell data-numeric>
-                          <Money amount={row.days90} currency={"AED"} />
+                          <Money amount={row.days90} currency={baseCurrency} />
                         </TableCell>
                         <TableCell data-numeric>
-                          <Money amount={row.over90} currency={"AED"} />
+                          <Money amount={row.over90} currency={baseCurrency} />
                         </TableCell>
                         <TableCell data-numeric className=" font-medium">
-                          <Money amount={row.total} currency={"AED"} />
+                          <Money amount={row.total} currency={baseCurrency} />
                         </TableCell>
                       </TableRow>
                     ))}
@@ -350,13 +332,13 @@ export default function SalesTab() {
                         {row.quantity.toLocaleString(locale, { maximumFractionDigits: 2 })}
                       </TableCell>
                       <TableCell data-numeric className=" font-medium">
-                        <Money amount={row.amountAed} currency={"AED"} />
+                        <Money amount={row.amountAed} currency={baseCurrency} />
                       </TableCell>
                       <TableCell data-numeric>
-                        <Money amount={row.vatAed} currency={"AED"} />
+                        <Money amount={row.vatAed} currency={baseCurrency} />
                       </TableCell>
                       <TableCell data-numeric>
-                        <Money amount={row.averageUnitPriceAed} currency={"AED"} />
+                        <Money amount={row.averageUnitPriceAed} currency={baseCurrency} />
                       </TableCell>
                     </TableRow>
                   ))}
@@ -410,7 +392,7 @@ export default function SalesTab() {
                       </TableCell>
                       <TableCell data-numeric>{row.count}</TableCell>
                       <TableCell data-numeric className=" font-medium">
-                        <Money amount={row.amountAed} currency={"AED"} />
+                        <Money amount={row.amountAed} currency={baseCurrency} />
                       </TableCell>
                     </TableRow>
                   ))}
@@ -459,7 +441,7 @@ export default function SalesTab() {
                         <TableCell className="font-medium">{row.customerName}</TableCell>
                         <TableCell data-numeric>{row.invoiceCount}</TableCell>
                         <TableCell data-numeric className=" font-medium">
-                          <Money amount={row.amountAed} currency={"AED"} />
+                          <Money amount={row.amountAed} currency={baseCurrency} />
                         </TableCell>
                       </TableRow>
                     ))}
@@ -475,170 +457,46 @@ export default function SalesTab() {
         </Card>
       </div>
 
-      <Card className={reportSectionClass(["invoice-status"])}>
-        <CardHeader>
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-            <div>
-              <CardTitle>
-                <T k="reportCenter.reminderRouting" />
-              </CardTitle>
-              <CardDescription>
-                <T k="reportCenter.overdueCustomerBalancesGroupedByRecommendedChase" />
-              </CardDescription>
-            </div>
+      <div
+        className={reportSectionClass(["invoice-status"], "grid grid-cols-1 gap-6 md:grid-cols-2")}
+        data-testid="invoice-status-links"
+      >
+        <Card>
+          <CardHeader>
+            <CardTitle>
+              <T k="reportCenter.reminderRouting" />
+            </CardTitle>
+            <CardDescription>
+              <T k="reportCenter.invoiceStatusChasingLinkHint" />
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
             <Button asChild size="sm" variant="outline">
               <Link href="/payment-chasing">
                 <T k="reportCenter.openChasingQueue" />
               </Link>
             </Button>
-          </div>
-        </CardHeader>
-        <CardContent>
-          {salesLoading ? (
-            <Skeleton className="h-64" />
-          ) : overdueCustomerRows.length ? (
-            <div className="max-h-[420px] overflow-auto rounded-md border">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>
-                      <T k="reportCenter.customer" />
-                    </TableHead>
-                    <TableHead data-numeric>
-                      <T k="reportCenter.invoices" />
-                    </TableHead>
-                    <TableHead data-numeric>
-                      <T k="reportCenter.outstanding" />
-                    </TableHead>
-                    <TableHead data-numeric>
-                      <T k="reportCenter.oldest" />
-                    </TableHead>
-                    <TableHead data-numeric>
-                      <T k="reportCenter.nextLevel" />
-                    </TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {overdueCustomerRows.map((row) => (
-                    <TableRow key={`${row.customerName}-${row.currency}`}>
-                      <TableCell className="font-medium">{row.customerName}</TableCell>
-                      <TableCell data-numeric>{row.invoiceCount}</TableCell>
-                      <TableCell data-numeric className=" font-medium">
-                        <Money amount={row.outstanding} currency={row.currency} />
-                      </TableCell>
-                      <TableCell data-numeric>
-                        {formatMessage(t["reportCenter.text.daysCount"], {
-                          count: row.maxDaysOverdue,
-                        })}
-                      </TableCell>
-                      <TableCell data-numeric>
-                        <Badge variant="warning">
-                          {formatMessage(t["reportCenter.text.levelN"], {
-                            level: row.recommendedLevel,
-                          })}
-                        </Badge>
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </div>
-          ) : (
-            <div className="rounded-md border border-dashed p-8 text-center text-sm text-muted-foreground">
-              <T k="reportCenter.noOverdueInvoicesInTheReminderQueue" />
-            </div>
-          )}
-        </CardContent>
-      </Card>
+          </CardContent>
+        </Card>
 
-      <Card className={reportSectionClass(["invoice-status"])}>
-        <CardHeader>
-          <CardTitle>
-            <T k="reportCenter.invoiceDetail" />
-          </CardTitle>
-          <CardDescription>
-            {dateRange.from && dateRange.to
-              ? formatDateRange(dateRange.from, dateRange.to, locale)
-              : t["reportCenter.allInvoiceDates"]}
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          {salesLoading ? (
-            <Skeleton className="h-96" />
-          ) : reportInvoices.length ? (
-            <div className="max-h-[520px] overflow-auto rounded-md border">
-              <Table className="min-w-[900px]">
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>
-                      <T k="reportCenter.invoice" />
-                    </TableHead>
-                    <TableHead>
-                      <T k="reportCenter.customer" />
-                    </TableHead>
-                    <TableHead>
-                      <T k="reportCenter.issueDate" />
-                    </TableHead>
-                    <TableHead>
-                      <T k="reportCenter.dueDate" />
-                    </TableHead>
-                    <TableHead>
-                      <T k="reportCenter.status" />
-                    </TableHead>
-                    <TableHead data-numeric>
-                      <T k="reportCenter.amount" />
-                    </TableHead>
-                    <TableHead data-numeric>
-                      <T k="reportCenter.aedValue" />
-                    </TableHead>
-                    <TableHead data-numeric>
-                      <T k="reportCenter.proof" />
-                    </TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {reportInvoices.map((invoice) => (
-                    <TableRow key={invoice.id}>
-                      <TableCell className="tabular-nums font-medium">{invoice.number}</TableCell>
-                      <TableCell>
-                        {invoice.customerName || t["reportCenter.tabs.unknownCustomer"]}
-                      </TableCell>
-                      <TableCell className="text-muted-foreground">
-                        {formatReportDate(invoice.date)}
-                      </TableCell>
-                      <TableCell className="text-muted-foreground">
-                        {formatReportDate(invoice.dueDate)}
-                      </TableCell>
-                      <TableCell>
-                        <Badge variant={invoiceStatusVariant(invoice.status)} dot>
-                          {invoiceStatusLabel(invoice.status)}
-                        </Badge>
-                      </TableCell>
-                      <TableCell data-numeric>
-                        <Money amount={invoice.total ?? 0} currency={invoice.currency || "AED"} />
-                      </TableCell>
-                      <TableCell data-numeric className=" font-medium">
-                        <Money amount={amountInAed(invoice)} currency={"AED"} />
-                      </TableCell>
-                      <TableCell data-numeric>
-                        <Button asChild size="sm" variant="outline">
-                          <Link href={evidenceSourceHref("invoice", invoice.id)}>
-                            <T k="reportCenter.proof" />
-                          </Link>
-                        </Button>
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </div>
-          ) : (
-            <div className="rounded-md border border-dashed p-8 text-center text-sm text-muted-foreground">
-              <T k="reportCenter.noInvoicesFoundForThisPeriod" />
-            </div>
-          )}
-        </CardContent>
-      </Card>
+        <Card>
+          <CardHeader>
+            <CardTitle>
+              <T k="reportCenter.invoiceDetail" />
+            </CardTitle>
+            <CardDescription>
+              <T k="reportCenter.invoiceStatusInvoicesLinkHint" />
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <Button asChild size="sm" variant="outline">
+              <Link href="/invoices">
+                <T k="reportCenter.openInvoicesList" />
+              </Link>
+            </Button>
+          </CardContent>
+        </Card>
+      </div>
     </>
   );
 }

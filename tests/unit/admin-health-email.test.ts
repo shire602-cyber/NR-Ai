@@ -64,7 +64,13 @@ describe("health email provider status (T-072)", () => {
       process.env.TOKEN_ENCRYPTION_KEY = "z".repeat(40);
       const body = await call();
       expect(body.checks.tokenEncryptionKeyConfigured).toBe(true);
+      expect(body.checks.tokenEncryptionKey).toBe("dedicated");
+      expect(body.checks.tokenEncryptionKeyWarning).toBeUndefined();
       expect(JSON.stringify(body)).not.toContain("z".repeat(40));
+      delete process.env.TOKEN_ENCRYPTION_KEY;
+      const fallback = await call();
+      expect(fallback.checks.tokenEncryptionKey).toBe("derived-fallback");
+      expect(fallback.checks.tokenEncryptionKeyWarning).toMatch(/TOKEN_ENCRYPTION_KEY/);
     } finally {
       if (saved === undefined) delete process.env.TOKEN_ENCRYPTION_KEY;
       else process.env.TOKEN_ENCRYPTION_KEY = saved;

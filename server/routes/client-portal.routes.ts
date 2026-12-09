@@ -364,7 +364,15 @@ export function registerClientPortalRoutes(app: Express): void {
       if (!invoice)
         return res.status(404).json({ message: "Invoice not found", code: "INVOICE_NOT_FOUND" });
       const lines = await storage.getInvoiceLinesByInvoiceId(invoice.id);
-      const pdfBuffer = await generateInvoicePDF(invoice, lines, scope.company);
+      // Same options as the share-link portal: amount settled (payments + credits) so the PDF
+      // shows the real AMOUNT DUE, from the settlement rule (T-582).
+      const { invoicePdfOptions } = await import("./invoices.routes");
+      const pdfBuffer = await generateInvoicePDF(
+        invoice,
+        lines,
+        scope.company,
+        await invoicePdfOptions(invoice)
+      );
       res.set({
         "Content-Type": "application/pdf",
         "Content-Disposition": `attachment; filename="invoice-${invoice.number}.pdf"`,

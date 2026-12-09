@@ -170,17 +170,17 @@ describe("VAT return settlement", () => {
     }
   );
 
-  it("clears each USD member's own controls and translates group cash at the settlement rate", async () => {
-    const representative = await vatTenant("USD");
-    const member = await vatTenant("USD");
-    for (const company of [representative, member]) await setAedRate(company, "USD", 0.25);
-    await foreignSale(representative, "USD", 1000);
-    await foreignSale(member, "USD", 200);
+  it("clears each EUR member's own controls and translates group cash at the settlement rate", async () => {
+    const representative = await vatTenant("EUR");
+    const member = await vatTenant("EUR");
+    for (const company of [representative, member]) await setAedRate(company, "EUR", 0.25);
+    await foreignSale(representative, "EUR", 1000);
+    await foreignSale(member, "EUR", 200);
     await vatGroup(representative, member);
     const ret = await generate(representative, "2026-01-01", "2026-03-31");
     await submit(ret.id, representative);
     for (const company of [representative, member])
-      await setAedRate(company, "USD", 0.3, "2026-04-20");
+      await setAedRate(company, "EUR", 0.3, "2026-04-20");
     const bank = await accountByCode(representative, "1020");
     const url = `/api/vat-returns/${ret.id}/settlement`;
     const payment = { date: "2026-04-20", paymentAccountId: bank.id, reference: "GROUP-1" };
@@ -212,7 +212,7 @@ describe("VAT return settlement", () => {
       reason: "Include the member's additional sale",
     });
     expect(amendment.status, amendment.text).toBe(201);
-    await foreignSale(member, "USD", 200, "2026-02-10");
+    await foreignSale(member, "EUR", 200, "2026-02-10");
     const amendmentId = amendment.body.id as string;
     expect(await generate(representative, "2026-01-01", "2026-03-31")).toMatchObject({
       id: amendmentId,
@@ -299,9 +299,9 @@ describe("VAT return settlement", () => {
     expect(await glBalance(member, "1050")).toBe(50);
   });
 
-  it("requires posted evidence before settling USD workpaper figures with no VAT controls", async () => {
-    const t = await vatTenant("USD");
-    await setAedRate(t, "USD", 0.25);
+  it("requires posted evidence before settling EUR workpaper figures with no VAT controls", async () => {
+    const t = await vatTenant("EUR");
+    await setAedRate(t, "EUR", 0.25);
     const bank = await accountByCode(t, "1020");
     const ret = await generate(t, "2026-01-01", "2026-03-31");
     // Workpaper generation writes the approved aggregate boxes without an engine version.
@@ -341,11 +341,11 @@ describe("VAT return settlement", () => {
   });
 
   it("retains the ready override and settles current carrying values with unchanged AED VAT", async () => {
-    const t = await vatTenant("USD");
-    await setAedRate(t, "USD", 0.25);
+    const t = await vatTenant("EUR");
+    await setAedRate(t, "EUR", 0.25);
     const bank = await accountByCode(t, "1020");
     const output = await accountByCode(t, "2020");
-    const invoice = await foreignSale(t, "USD", 1000);
+    const invoice = await foreignSale(t, "EUR", 1000);
     const { postJournal } = await import("../../server/ledger");
     await postJournal(
       {
@@ -371,8 +371,8 @@ describe("VAT return settlement", () => {
     });
     const voided = await t.as.patch(`/api/invoices/${invoice}/status`, { status: "void" });
     expect(voided.status, voided.text).toBe(200);
-    await setAedRate(t, "USD", 0.2, "2026-03-01");
-    await foreignSale(t, "USD", 800, "2026-03-01");
+    await setAedRate(t, "EUR", 0.2, "2026-03-01");
+    await foreignSale(t, "EUR", 800, "2026-03-01");
     await submit(ret.id, t);
     const filed = await getSettledReturn(t, ret.id);
     expect(filed.reconciliationSnapshot).toMatchObject({
@@ -427,11 +427,40 @@ describe("VAT return settlement", () => {
     expect((await getSettledReturn(t, ret.id)).status).toBe("submitted");
   });
 
-  it("pays AED 200 from a USD ledger as USD 50 at the configured rate", async () => {
+  it("pays the peg-filed AED 183.63 from a USD ledger at the company cash rate", async () => {
     const t = await vatTenant("USD");
     const bank = await accountByCode(t, "1020");
     await setAedRate(t, "USD", 0.25);
     await foreignSale(t, "USD", 1000);
+    const ret = await generate(t, "2026-01-01", "2026-03-31");
+    await submit(ret.id, t);
+
+    const url = `/api/vat-returns/${ret.id}/settlement`;
+    const payment = { date: "2026-04-20", paymentAccountId: bank.id };
+    const paid = await t.as.post(url, payment);
+    expect(paid.status, paid.text).toBe(201);
+    // USD books file at the 3.6725 peg: 50 USD VAT = AED 183.63.
+    expect(paid.body).toMatchObject({ outputVat: 183.63, inputVat: 0, netPayable: 183.63 });
+    // Cash: 183.63 x 0.25 = 45.9075 -> 45.91; the control clears at carrying value (50.00);
+    // the 4.09 difference is realised FX.
+    expect(await linesOf(paid.body.journalEntryId)).toEqual({
+      "2020": [50, 0],
+      "1020": [0, 45.91],
+      "4090": [0, 4.09],
+    });
+    expect(await glBalance(t, "2020")).toBe(0);
+
+    await setAedRate(t, "USD", 0.2, payment.date);
+    const replay = await t.as.post(url, payment);
+    expect(replay.status, replay.text).toBe(201);
+    expect(replay.body).toEqual(paid.body);
+  });
+
+  it("pays AED 200 from a EUR ledger as EUR 50 at the configured rate", async () => {
+    const t = await vatTenant("EUR");
+    const bank = await accountByCode(t, "1020");
+    await setAedRate(t, "EUR", 0.25);
+    await foreignSale(t, "EUR", 1000);
     const ret = await generate(t, "2026-01-01", "2026-03-31");
     await submit(ret.id, t);
 
@@ -447,7 +476,7 @@ describe("VAT return settlement", () => {
     expect(await glBalance(t, "2020")).toBe(0);
     expect(Number((await getSettledReturn(t, ret.id)).paymentAmount)).toBe(200);
 
-    await setAedRate(t, "USD", 0.2, payment.date);
+    await setAedRate(t, "EUR", 0.2, payment.date);
     const replay = await t.as.post(url, payment);
     expect(replay.status, replay.text).toBe(201);
     expect(replay.body).toEqual(paid.body);
@@ -460,7 +489,7 @@ describe("VAT return settlement", () => {
       reason: "Report the remaining taxable supply",
     });
     expect(amendment.status, amendment.text).toBe(201);
-    await foreignSale(t, "USD", 200, "2026-03-01");
+    await foreignSale(t, "EUR", 200, "2026-03-01");
     expect(await generate(t, "2026-01-01", "2026-03-31")).toEqual(
       expect.objectContaining({ id: amendment.body.id })
     );
@@ -485,11 +514,11 @@ describe("VAT return settlement", () => {
     expect(await glBalance(t, "2020")).toBe(0);
   });
 
-  it("settles and reverses a USD carrying-value change with unchanged AED VAT and no cash", async () => {
-    const t = await vatTenant("USD");
+  it("settles and reverses a EUR carrying-value change with unchanged AED VAT and no cash", async () => {
+    const t = await vatTenant("EUR");
     const bank = await accountByCode(t, "1020");
-    await setAedRate(t, "USD", 0.25);
-    const originalInvoice = await foreignSale(t, "USD", 1000);
+    await setAedRate(t, "EUR", 0.25);
+    const originalInvoice = await foreignSale(t, "EUR", 1000);
     const ret = await generate(t, "2026-01-01", "2026-03-31");
     await submit(ret.id, t);
     const payment = { date: "2026-04-20", paymentAccountId: bank.id };
@@ -503,8 +532,8 @@ describe("VAT return settlement", () => {
     expect(amendment.status, amendment.text).toBe(201);
     const voided = await t.as.patch(`/api/invoices/${originalInvoice}/status`, { status: "void" });
     expect(voided.status, voided.text).toBe(200);
-    await setAedRate(t, "USD", 0.2, "2026-03-01");
-    await foreignSale(t, "USD", 800, "2026-03-01");
+    await setAedRate(t, "EUR", 0.2, "2026-03-01");
+    await foreignSale(t, "EUR", 800, "2026-03-01");
     const id = amendment.body.id as string;
     expect(await generate(t, "2026-01-01", "2026-03-31")).toMatchObject({ id });
     await submit(id, t);
@@ -541,22 +570,22 @@ describe("VAT return settlement", () => {
     expect((await getSettledReturn(t, id)).paymentAmount).toBeNull();
   });
 
-  it("refunds at the dated rate, clears the USD carrying amount, and reverses both currencies", async () => {
-    const t = await vatTenant("USD");
+  it("refunds at the dated rate, clears the EUR carrying amount, and reverses both currencies", async () => {
+    const t = await vatTenant("EUR");
     const bank = await accountByCode(t, "1020");
     await h.sql(
       `INSERT INTO bank_accounts (company_id, name_en, bank_name, currency, gl_account_id)
        VALUES ($1, 'AED current account', 'FAB', 'AED', $2)`,
       [t.company.id, bank.id]
     );
-    await setAedRate(t, "USD", 0.25);
+    await setAedRate(t, "EUR", 0.25);
     const bill = await t.as.post(`${base(t)}/bills`, {
       vendor_name: "Supplier",
       vendor_trn: "100000000000029",
-      bill_number: "USD-BILL-1",
+      bill_number: "EUR-BILL-1",
       bill_date: "2026-03-10",
       due_date: "2026-12-31",
-      currency: "USD",
+      currency: "EUR",
       line_items: [{ description: "Taxable purchase", quantity: 1, unit_price: 1000, vat_rate: 5 }],
     });
     expect(bill.status, bill.text).toBe(200);
@@ -565,8 +594,8 @@ describe("VAT return settlement", () => {
     const ret = await generate(t, "2026-01-01", "2026-03-31");
     await submit(ret.id, t);
 
-    await setAedRate(t, "USD", 0.3, "2026-04-20");
-    await setAedRate(t, "USD", 0.2, "2026-04-21");
+    await setAedRate(t, "EUR", 0.3, "2026-04-20");
+    await setAedRate(t, "EUR", 0.2, "2026-04-21");
     const url = `/api/vat-returns/${ret.id}/settlement`;
     const refunded = await t.as.post(url, { date: "2026-04-20", paymentAccountId: bank.id });
     expect(refunded.status, refunded.text).toBe(201);
@@ -623,12 +652,12 @@ describe("VAT return settlement", () => {
     expect(await glBalance(t, "1050")).toBe(0);
   });
 
-  it("rounds the net AED remittance and clears the frozen gross USD controls", async () => {
-    const t = await vatTenant("USD");
+  it("rounds the net AED remittance and clears the frozen gross EUR controls", async () => {
+    const t = await vatTenant("EUR");
     const bank = await accountByCode(t, "1020");
-    await setAedRate(t, "USD", 0.25);
+    await setAedRate(t, "EUR", 0.25);
     const ret = await generate(t, "2026-01-01", "2026-03-31");
-    // Snapshot fixture carries both controls in USD, even when a gross AED amount
+    // Snapshot fixture carries both controls in EUR, even when a gross AED amount
     // is too small to translate to a cent at the later settlement rate.
     const setFiledAmounts = (outputAedFils: number) =>
       h.sql(
@@ -644,7 +673,7 @@ describe("VAT return settlement", () => {
               members: [
                 {
                   companyId: t.company.id,
-                  baseCurrency: "USD",
+                  baseCurrency: "EUR",
                   outputAedFils,
                   inputAedFils: 1,
                   outputBaseFils: 2,

@@ -206,7 +206,7 @@ function TrialRecoveryLayout({
         </div>
         {companies.length > 1 && (
           <div className="w-full sm:max-w-56">
-            <CompanySwitcher variant="compact" allowCreate={false} />
+            <CompanySwitcher variant="compact" />
           </div>
         )}
       </header>

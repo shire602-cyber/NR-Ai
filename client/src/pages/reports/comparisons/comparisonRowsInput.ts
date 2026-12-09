@@ -2,7 +2,7 @@
 // Split from the Reports page comparisonRows memo (R20-09); behaviour unchanged.
 import type {
   ActivityLogReportRow,
-  BankTransactionReportRow,
+  BankComparisonAggregate,
   CashFlowProjection,
   CashFlowStatementRow,
   ComparisonRange,
@@ -23,6 +23,8 @@ import type {
  * builder reads exactly the values the memo tracks.
  */
 export interface ComparisonRowsInput {
+  /** Report (base) currency of the statements; money rows are labelled with it (default AED). */
+  reportCurrency?: string;
   /** comparisonCurrentProfitLoss?.netProfit, comparisonCurrentProfitLoss?.totalExpenses, comparisonCurrentProfitLoss?.totalRevenue */
   comparisonCurrentProfitLoss: {
     netProfit: number | undefined;
@@ -116,8 +118,8 @@ export interface ComparisonRowsInput {
   } | null;
   /** activityLogs */
   activityLogs: ActivityLogReportRow[];
-  /** bankTransactions */
-  bankTransactions: BankTransactionReportRow[];
+  /** bankComparison (per-period SQL aggregate; null while loading or on error) */
+  bankComparison: BankComparisonAggregate | null;
   /** cashFlowForecast?.currentBalance, cashFlowForecast?.projections */
   cashFlowForecast: {
     currentBalance: number | undefined;

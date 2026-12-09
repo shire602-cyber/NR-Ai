@@ -87,6 +87,9 @@ export const bankAccounts = pgTable(
     nameEn: text("name_en").notNull(), // Display name e.g. "Emirates NBD Current"
     bankName: text("bank_name").notNull(), // Emirates NBD | ADCB | FAB | Mashreq | Other
     accountNumber: text("account_number"),
+    // T-743 (migration 0177): integration-owned key, never user-editable. Stripe payouts use
+    // `stripe:<integrationId>:<live|test>`; unique per company + currency when set.
+    providerAccountKey: text("provider_account_key"),
     iban: text("iban"),
     currency: text("currency").notNull().default("AED"),
     glAccountId: uuid("gl_account_id").references(() => accounts.id), // Linked GL account
@@ -151,6 +154,8 @@ export const bankTransactions = pgTable(
     deletedBy: uuid("deleted_by"),
     importBatchId: uuid("import_batch_id"),
     externalId: text("external_id"),
+    // T-628 (migration 0174): when a bank match claimed the line (matched_type = 'processing').
+    processingSince: timestamp("processing_since"),
     createdAt: timestamp("created_at").defaultNow().notNull(),
   },
   (table) => ({

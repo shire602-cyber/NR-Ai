@@ -99,6 +99,18 @@ export function documentSubmissionMetadata(
       typeof metadata?.environmentVerifiedAt === "string" ? metadata.environmentVerifiedAt : null,
     providerAttempted:
       typeof metadata?.providerAttempted === "boolean" ? metadata.providerAttempted : null,
+    // T-709: sticky. A dispatched attempt ended without an answer (timeout, 5xx, worker died), so the
+    // ASP may hold the document. Only the operator release clears it; a later 401/402 never does.
+    mayHaveLanded: metadata?.mayHaveLanded === true,
+    // T-709: consecutive "provider does not know this id" polls, reset by any successful poll.
+    notFoundPolls:
+      typeof metadata?.notFoundPolls === "number" && metadata.notFoundPolls > 0
+        ? Math.floor(metadata.notFoundPolls)
+        : 0,
+    previousProviderMessageId:
+      typeof metadata?.previousProviderMessageId === "string"
+        ? metadata.previousProviderMessageId
+        : null,
     correctableRejection: metadata?.correctableRejection === true,
     verifiedEmailRequired: metadata?.verifiedEmailRequired === true,
     correctionBlocked: metadata?.correctionBlocked === true,
@@ -252,6 +264,25 @@ export function documentProviderEnvironment(
 export function submissionTriedProvider(doc: EInvoiceDocument | undefined): boolean {
   if (!doc?.provider) return false;
   return documentSubmissionMetadata(doc)?.providerAttempted ?? doc.attempts > 0;
+}
+
+/** A dispatched attempt ended without an answer, so the ASP may hold this document (T-709). */
+export function submissionMayHaveLanded(doc: EInvoiceDocument | null | undefined): boolean {
+  return documentSubmissionMetadata(doc)?.mayHaveLanded === true;
+}
+
+/** The document's validation JSON with `patch` merged into its submission metadata. */
+export function withSubmissionPatch(
+  doc: Pick<EInvoiceDocument, "validation"> | null | undefined,
+  patch: Record<string, unknown>
+) {
+  const validation = doc?.validation;
+  return {
+    ...(validation && typeof validation === "object" && !Array.isArray(validation)
+      ? validation
+      : {}),
+    submission: { ...documentSubmissionSnapshot(doc), ...patch },
+  };
 }
 
 /** Unsettled, attempted, and handed-over documents keep their recorded provider. */

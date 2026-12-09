@@ -74,7 +74,7 @@ The owner does not merge, push or release. Every agent finishes its own commits 
   exceeds 1,500 lines.
 - `migrations/` Drizzle migrations (`migrations/meta/` is generated; never edit by hand).
 - `tests/` Vitest unit tests (`tests/unit`), DB-backed tests (`tests/db`) and smoke/E2E scripts.
-- `docs/release/DEPLOY-RUNBOOK.md` deploy runbook: backup, migration 0089-0173 rehearsal, env,
+- `docs/release/DEPLOY-RUNBOOK.md` deploy runbook: backup, migration 0089-0179 rehearsal, env,
   smoke, rollback.
 - `docs/` engineering notes. Do not edit `dist/` or `node_modules/`; `.claude/` and `.claire/`
   worktrees are excluded from Vitest/ESLint and are not a source of truth.
@@ -187,6 +187,7 @@ Detail: [docs/testing-runtime.md](docs/testing-runtime.md).
 
 ## Docs index
 
+- [docs/release/BUILD-SERVER.md](docs/release/BUILD-SERVER.md): self-hosted GitHub Actions runners and the `CI_RUNNER` variable that switches CI onto them.
 - [docs/reporting-metrics.md](docs/reporting-metrics.md): report catalog rules, comparison metric
   definitions, statements kernel, VAT/CT/inventory/e-invoicing/communications/delivery engines.
 - [docs/platform-rules.md](docs/platform-rules.md): ledger, reporting, tenancy, RBAC, payroll,

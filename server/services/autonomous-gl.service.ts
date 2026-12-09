@@ -1,11 +1,11 @@
 import type OpenAI from "openai";
-import { createOpenAI } from "./ai/openai-client";
+import { createChatClient } from "./ai/chat-client";
 import { journalMemo } from "@shared/journal-memo";
 import { pool } from "../db";
 import { storage } from "../storage";
 import { getEnv } from "../config/env";
 import { resolveModel } from "./ai/model-router";
-import { createMeteredOpenAI } from "./ai/usage-meter";
+import { createMeteredOpenAI, wasServedFromCache } from "./ai/usage-meter";
 import { loadCompanyRedactNames } from "./ai/redact-names";
 import { DATA_BLOCK_INSTRUCTION, wrapUserData } from "./ai/data-blocks";
 import { createLogger } from "../config/logger";
@@ -16,8 +16,8 @@ import { sql } from "drizzle-orm";
 import { deleteDraft, postDraft, postJournal, type LedgerTx } from "../ledger";
 import { controlAccountsAmong } from "../ledger/control-accounts";
 import { AI_QUEUE_STILL_OPEN_SQL } from "./ai-gl-queue-sql";
-import { categorisationReasonCopy } from "../../shared/server-copy";
-import { DomainError, errorCode, errorMessage } from "../errors";
+import { categorisationReasonCopy, safeCategorisationReason } from "../../shared/server-copy";
+import { DomainError, errorCode, errorMessage, errorStatus } from "../errors";
 import {
   applyMatch,
   confirmPendingEntry,
@@ -36,6 +36,8 @@ const log = createLogger("autonomous-gl");
 export const MAX_CLASSIFY_ATTEMPTS = 3;
 /** At most this many failed rows are retried per scan, so one outage cannot fan out a whole backlog. */
 export const MAX_RESCANS_PER_SCAN = 25;
+/** A scan stops after this many provider failures in a row that are not the transaction's fault. */
+export const MAX_CONSECUTIVE_PROVIDER_FAILURES = 3;
 /**
  * T-294: at most this many model calls per scan (new lines and rescans together), so one company
  * with a large import cannot run thousands of sequential calls in one request or scheduler tick.
@@ -106,6 +108,8 @@ interface BankTransactionRow {
   is_reconciled: boolean;
   /** Set when the scan picked up a failed / no-key queue row to classify in place (T-220). */
   queue_id?: string | null;
+  /** Model calls already used by that queue row (T-237). */
+  attempts?: number | null;
 }
 
 interface FewShotExample {
@@ -129,13 +133,13 @@ interface AICategorizationResult {
 // =============================================
 
 function createOpenAIClient(companyId: string): OpenAI | null {
-  const apiKey = getEnv().OPENAI_API_KEY;
-  if (!apiKey) {
-    log.warn("OPENAI_API_KEY not set — autonomous GL AI features disabled");
+  const chat = createChatClient(getEnv());
+  if (!chat) {
+    log.warn("No usable AI key — autonomous GL AI features disabled");
     return null;
   }
   // Quota-checked and recorded in ai_usage_events (R05-26).
-  return createMeteredOpenAI(createOpenAI(apiKey), {
+  return createMeteredOpenAI(chat.client, {
     companyId,
     task: "categorize",
     resolveRedactNames: loadCompanyRedactNames,
@@ -158,6 +162,8 @@ export async function scanAndClassifyTransactions(
   classified: number;
   ruleMatched: number;
   aiClassified: number;
+  /** True when the provider-failure circuit breaker stopped the model calls (T-237). */
+  stoppedEarly: boolean;
   /** Lines the model-call cap or the failed-row rescan cap left for the next scan (T-294). */
   remaining: number;
 }> {
@@ -167,7 +173,7 @@ export async function scanAndClassifyTransactions(
   // 1. Find unreconciled bank transactions that are NOT already in ai_gl_queue
   const _unreconciledResult = await pool.query(
     `SELECT bt.id, bt.company_id, bt.transaction_date, bt.description, bt.amount, bt.reference,
-            q.id AS queue_id
+            q.id AS queue_id, q.few_shot_examples_used AS attempts
      FROM bank_transactions bt
      LEFT JOIN ai_gl_queue q ON q.bank_transaction_id = bt.id AND q.company_id = bt.company_id
      WHERE bt.company_id = $1
@@ -181,13 +187,21 @@ export async function scanAndClassifyTransactions(
              AND q.claimed_at IS NULL
              AND COALESCE(q.few_shot_examples_used, 0) < $2)
        )
-     ORDER BY bt.transaction_date DESC, bt.id`,
+     ORDER BY (q.id IS NOT NULL), q.reviewed_at NULLS FIRST, COALESCE(q.few_shot_examples_used, 0),
+              bt.transaction_date DESC, bt.id`,
     [companyId, MAX_CLASSIFY_ATTEMPTS]
   );
   const unreconciledTxns: BankTransactionRow[] = _unreconciledResult.rows;
 
   if (unreconciledTxns.length === 0) {
-    return { scanned: 0, classified: 0, ruleMatched: 0, aiClassified: 0, remaining: 0 };
+    return {
+      scanned: 0,
+      classified: 0,
+      ruleMatched: 0,
+      aiClassified: 0,
+      remaining: 0,
+      stoppedEarly: false,
+    };
   }
 
   // 2. Load company rules and chart of accounts
@@ -245,167 +259,333 @@ export async function scanAndClassifyTransactions(
   let rescanned = 0;
   let modelCalls = 0;
   let remaining = 0;
+  let providerFailures = 0;
+  let breakerOpen = false;
+  let modelAnswerSeen = false;
+  // 400/422 rejections are held back until the streak is understood: a model answer afterwards
+  // (or a scan end with the breaker closed) makes them item-specific and they count; if the
+  // breaker trips they were systemic (wrong model id, bad request shape) and count for nobody.
+  const heldCounted: Array<{ txn: BankTransactionRow; err: unknown }> = [];
+  const flushHeld = async (count: boolean) => {
+    for (const h of heldCounted.splice(0)) await recordFailure(companyId, h.txn, h.err, count);
+  };
+  // Once open, only the model call is skipped; rule matches below still run for later rows.
+  const tripBreaker = async () => {
+    if (breakerOpen || providerFailures < MAX_CONSECUTIVE_PROVIDER_FAILURES) return;
+    breakerOpen = true;
+    await flushHeld(false);
+    log.warn({ companyId, providerFailures }, "AI provider failing repeatedly; scan stopped early");
+  };
 
-  for (const txn of unreconciledTxns) {
-    const descLower = txn.description.toLowerCase();
+  let loopThrew = false;
+  let loopError: unknown;
+  try {
+    for (const txn of unreconciledTxns) {
+      const descLower = txn.description.toLowerCase();
 
-    // 3a. Check ai_company_rules for matching merchant/description pattern
-    let matchedRule: AICompanyRule | null = null;
-    for (const rule of rules) {
-      // A rule pointing at a control account is skipped so a later valid rule can still match.
-      if (controlIds.has(rule.account_id)) continue;
-      if (rule.merchant_pattern) {
-        const pattern = rule.merchant_pattern.toLowerCase();
-        if (descLower.includes(pattern)) {
-          matchedRule = rule;
-          break;
+      // 3a. Check ai_company_rules for matching merchant/description pattern
+      let matchedRule: AICompanyRule | null = null;
+      for (const rule of rules) {
+        // A rule pointing at a control account is skipped so a later valid rule can still match.
+        if (controlIds.has(rule.account_id)) continue;
+        if (rule.merchant_pattern) {
+          const pattern = rule.merchant_pattern.toLowerCase();
+          if (descLower.includes(pattern)) {
+            matchedRule = rule;
+            break;
+          }
+        }
+        if (rule.description_pattern) {
+          const pattern = rule.description_pattern.toLowerCase();
+          if (descLower.includes(pattern)) {
+            matchedRule = rule;
+            break;
+          }
         }
       }
-      if (rule.description_pattern) {
-        const pattern = rule.description_pattern.toLowerCase();
-        if (descLower.includes(pattern)) {
-          matchedRule = rule;
-          break;
-        }
+
+      // 3b. If rule found with confidence > 0.85, use it directly
+      if (matchedRule && parseFloat(matchedRule.confidence) > 0.85) {
+        const matchedAccount = accounts.find((a) => a.id === matchedRule!.account_id);
+        const stored = await saveSuggestion(companyId, txn, {
+          accountId: matchedRule.account_id,
+          category: matchedAccount?.type || "expense",
+          confidence: matchedRule.confidence,
+          reason: categorisationReasonCopy("categorise.matchedRule", {
+            pattern: matchedRule.merchant_pattern || matchedRule.description_pattern || "",
+            applied: matchedRule.times_applied,
+            accepted: matchedRule.times_accepted,
+          }).text,
+          fewShotUsed: 0,
+        });
+        if (!stored) continue;
+
+        // Increment times_applied for the rule
+        await pool.query(
+          `UPDATE ai_company_rules SET times_applied = times_applied + 1, updated_at = now() WHERE id = $1`,
+          [matchedRule.id]
+        );
+
+        ruleMatched++;
+        continue;
       }
-    }
 
-    // 3b. If rule found with confidence > 0.85, use it directly
-    if (matchedRule && parseFloat(matchedRule.confidence) > 0.85) {
-      const matchedAccount = accounts.find((a) => a.id === matchedRule!.account_id);
-      const stored = await saveSuggestion(companyId, txn, {
-        accountId: matchedRule.account_id,
-        category: matchedAccount?.type || "expense",
-        confidence: matchedRule.confidence,
-        reason: categorisationReasonCopy("categorise.matchedRule", {
-          pattern: matchedRule.merchant_pattern || matchedRule.description_pattern || "",
-          applied: matchedRule.times_applied,
-          accepted: matchedRule.times_accepted,
-        }).text,
-        fewShotUsed: 0,
-      });
-      if (!stored) continue;
-
-      // Increment times_applied for the rule
-      await pool.query(
-        `UPDATE ai_company_rules SET times_applied = times_applied + 1, updated_at = now() WHERE id = $1`,
-        [matchedRule.id]
-      );
-
-      ruleMatched++;
-      continue;
-    }
-
-    // 3c. If no high-confidence rule, call OpenAI
-    if (!openai) {
-      // An existing no-key row already says so; leave it for the scan after a key is set.
-      if (txn.queue_id) continue;
-      // No OpenAI available — store with zero confidence
-      await pool.query(
-        `INSERT INTO ai_gl_queue
+      // 3c. If no high-confidence rule, call OpenAI
+      if (!openai) {
+        // An existing no-key row already says so; leave it for the scan after a key is set.
+        if (txn.queue_id) continue;
+        // No OpenAI available — store with zero confidence
+        await insertQueueRowOnce(
+          `INSERT INTO ai_gl_queue
          (company_id, bank_transaction_id, description, amount, transaction_date,
           ai_confidence, ai_reason, few_shot_examples_used, status)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-        [
-          companyId,
-          txn.id,
-          txn.description,
-          Math.abs(txn.amount),
-          txn.transaction_date,
-          0,
-          categorisationReasonCopy("categorise.operator.notConfigured").text,
-          0,
-          "pending_review",
-        ]
-      );
-      continue;
-    }
-
-    // Retry a bounded number of failed rows per scan (the rest wait for the next one).
-    if (txn.queue_id && rescanned++ >= MAX_RESCANS_PER_SCAN) {
-      remaining++;
-      continue;
-    }
-
-    // T-294: past the cap the line gets no queue row (or keeps its failed one) and waits for the
-    // next scan; rule matches above keep running, so they are never starved.
-    if (modelCalls >= maxModelCalls) {
-      remaining++;
-      continue;
-    }
-    modelCalls++;
-
-    try {
-      const result = await classifyWithOpenAI(
-        openai,
-        txn,
-        accounts,
-        fewShotExamples,
-        companyLocale,
-        fullChart,
-        controlIds
-      );
-
-      const stored = await saveSuggestion(companyId, txn, {
-        accountId: result.accountId,
-        category: result.category,
-        confidence: result.confidence,
-        reason: result.reason,
-        fewShotUsed: fewShotExamples.length,
-      });
-
-      if (stored) aiClassified++;
-    } catch (err: unknown) {
-      // Over the monthly AI cap: stop the scan and surface 429 instead of queueing every row blank.
-      if (errorCode(err) === "AI_QUOTA_EXCEEDED") throw err;
-      // T-418: privacy masking is down, so no model call can be made for any line: stop the scan
-      // (every row keeps its state and is tried again next scan) instead of burning attempts.
-      if (errorCode(err) === "AI_REDACTION_UNAVAILABLE") throw err;
-      log.error({ err, txnId: txn.id }, "Failed to classify transaction with OpenAI");
-
-      // A row that already failed counts this attempt and gets the fixed reason, guarded like the
-      // success update; it is tried again on a later scan until MAX_CLASSIFY_ATTEMPTS.
-      if (txn.queue_id) {
-        await pool.query(
-          `UPDATE ai_gl_queue
-              SET few_shot_examples_used = COALESCE(few_shot_examples_used, 0) + 1, ai_reason = $1
-            WHERE id = $2 AND company_id = $3
-              AND status = 'pending_review'
-              AND suggested_account_id IS NULL
-              AND journal_entry_id IS NULL
-              AND claimed_at IS NULL`,
-          [categorisationReasonCopy("categorise.operator.error").text, txn.queue_id, companyId]
+          [
+            companyId,
+            txn.id,
+            txn.description,
+            Math.abs(txn.amount),
+            txn.transaction_date,
+            0,
+            categorisationReasonCopy("categorise.operator.notConfigured").text,
+            0,
+            "pending_review",
+          ]
         );
         continue;
       }
-      // Store with zero confidence on error; the reason never carries the provider's error text.
-      await pool.query(
-        `INSERT INTO ai_gl_queue
-         (company_id, bank_transaction_id, description, amount, transaction_date,
-          ai_confidence, ai_reason, few_shot_examples_used, status)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-        [
-          companyId,
-          txn.id,
-          txn.description,
-          Math.abs(txn.amount),
-          txn.transaction_date,
-          0,
-          categorisationReasonCopy("categorise.operator.error").text,
-          1,
-          "pending_review",
-        ]
-      );
+
+      if (breakerOpen) {
+        remaining++;
+        continue;
+      }
+
+      // Retry a bounded number of failed rows per scan (the rest wait for the next one).
+      if (txn.queue_id && rescanned++ >= MAX_RESCANS_PER_SCAN) {
+        remaining++;
+        continue;
+      }
+
+      // T-294: past the cap the line gets no queue row (or keeps its failed one) and waits for the
+      // next scan; rule matches above keep running, so they are never starved.
+      if (modelCalls >= maxModelCalls) {
+        remaining++;
+        continue;
+      }
+      modelCalls++;
+
+      // Held rejections are flushed after the try/catch, never inside it: a flush that throws after
+      // saveSuggestion's INSERT would otherwise land in the catch and insert this row a second time.
+      let answeredThisRow = false;
+      const probe = { answered: false, cached: false };
+      try {
+        const result = await classifyWithOpenAI(
+          openai,
+          txn,
+          accounts,
+          fewShotExamples,
+          companyLocale,
+          fullChart,
+          controlIds,
+          probe
+        );
+        // A live model answer: the provider works, so held 400/422 rejections were about their
+        // rows. An answer served from the prompt cache made no provider call and proves nothing.
+        if (probe.answered) {
+          providerFailures = 0;
+          modelAnswerSeen = true;
+          answeredThisRow = true;
+        }
+
+        const stored = await saveSuggestion(companyId, txn, {
+          accountId: result.accountId,
+          category: result.category,
+          confidence: result.confidence,
+          reason: result.reason,
+          fewShotUsed: fewShotExamples.length,
+        });
+        if (stored) aiClassified++;
+      } catch (err: unknown) {
+        // Over the monthly AI cap: stop the scan and surface 429 instead of queueing every row blank.
+        if (errorCode(err) === "AI_QUOTA_EXCEEDED") throw err;
+        // T-418: privacy masking is down, so no model call can be made for any line: stop the scan
+        // (every row keeps its state and is tried again next scan) instead of burning attempts.
+        if (errorCode(err) === "AI_REDACTION_UNAVAILABLE") throw err;
+        log.error({ err, txnId: txn.id }, "Failed to classify transaction with OpenAI");
+
+        // Only a real model outcome (unparseable or malformed output) uses up an attempt. Provider
+        // auth/5xx/network/timeout errors and a missing key say nothing about the transaction, so
+        // they leave the count alone and the row is tried again on a later scan. The stored reason
+        // is always a fixed code, never the provider's text (that went to the logger above).
+        const counted = isCountedFailure(err);
+        // Circuit breaker: consecutive provider failures (not the row's fault) end the scan, so an
+        // outage or a revoked key cannot cost one model call per backlog row.
+        // Only a real model answer (parseable-or-not output) resets the streak: a 400/422 says the
+        // provider is refusing our requests, like a 404 from a wrong model id, so it adds to it.
+        // A parse/shape error only counts as an answer when a live completion arrived first: a
+        // TypeError from our own code before the call says nothing about the provider.
+        const modelAnswered =
+          probe.answered && (err instanceof SyntaxError || err instanceof TypeError);
+        // A cache-served completion made no provider call: it neither resets nor adds to the streak.
+        if (modelAnswered) providerFailures = 0;
+        else if (!probe.cached) providerFailures++;
+        if (counted && !modelAnswered) {
+          // A 400/422 may be systemic: hold it until a model answer or the scan end shows it was
+          // about this row, so a tripped breaker never burns an attempt for every queued item.
+          heldCounted.push({ txn, err });
+        } else {
+          await recordFailure(companyId, txn, err, counted);
+          if (modelAnswered) {
+            modelAnswerSeen = true;
+            answeredThisRow = true;
+          }
+        }
+        await tripBreaker();
+      }
+      if (answeredThisRow) await flushHeld(true);
     }
+  } catch (err) {
+    loopThrew = true;
+    loopError = err;
   }
+  // Every exit (including a thrown quota error) settles the held rejections: they count only
+  // when a model answer was seen this run and the breaker stayed closed, because a run where
+  // every call is rejected is a config or key problem, not a row problem (T-493).
+  try {
+    await flushHeld(!breakerOpen && modelAnswerSeen);
+  } catch (flushErr) {
+    // Another error is already in flight: log this one and let that one surface. On a normal
+    // exit the flush error is the only one, so it must not be swallowed (T-498).
+    if (!loopThrew) throw flushErr;
+    log.error({ err: flushErr, companyId }, "Failed to settle held AI rejections");
+  }
+  if (loopThrew) throw loopError;
 
   return {
     scanned: unreconciledTxns.length,
     classified: ruleMatched + aiClassified,
     ruleMatched,
     aiClassified,
+    stoppedEarly: breakerOpen,
     remaining,
   };
+}
+
+/**
+ * T-498: mark an unreviewed failed row as tried now, using the existing reviewed_at column (set
+ * by a human review, so null here). On a failed, unsuggested row reviewed_at means "last tried";
+ * any reader must also require reviewed_by IS NOT NULL to treat it as a human review. The scan orders failed rows by it (oldest try first),
+ * which rotates a row that keeps getting 400 behind its peers. Same guards as the count update.
+ */
+async function stampTried(companyId: string, queueId: string): Promise<void> {
+  await pool.query(
+    `UPDATE ai_gl_queue SET reviewed_at = now()
+      WHERE id = $1 AND company_id = $2
+        AND status = 'pending_review'
+        AND suggested_account_id IS NULL
+        AND journal_entry_id IS NULL
+        AND claimed_at IS NULL
+        AND reviewed_by IS NULL`,
+    [queueId, companyId]
+  );
+}
+
+/**
+ * Store one failed classification. A queue row gets its count and reason in one statement (CASE on
+ * the new count), so concurrent scans can never leave the last count with a "will be retried"
+ * reason; a line with no row gets a zero-confidence row. `counted` false leaves attempts alone.
+ * The reason is a fixed code, never the provider's text (that went to the logger).
+ */
+async function recordFailure(
+  companyId: string,
+  txn: BankTransactionRow,
+  err: unknown,
+  counted: boolean
+): Promise<void> {
+  if (txn.queue_id) {
+    if (!counted) {
+      // Nothing to count, but stamp the try (reviewed_at is null on every unreviewed row) so the
+      // scan order rotates this row behind its peers instead of re-trying it first forever.
+      await stampTried(companyId, txn.queue_id);
+      return;
+    }
+    await pool.query(
+      `UPDATE ai_gl_queue
+          SET few_shot_examples_used = COALESCE(few_shot_examples_used, 0) + 1,
+              reviewed_at = now(),
+              ai_reason = CASE WHEN COALESCE(few_shot_examples_used, 0) + 1 >= $4
+                               THEN $5 ELSE $1 END
+        WHERE id = $2 AND company_id = $3
+          AND status = 'pending_review'
+          AND suggested_account_id IS NULL
+          AND journal_entry_id IS NULL
+          AND claimed_at IS NULL
+          AND reviewed_by IS NULL`,
+      [
+        categorisationReasonCopy("categorise.operator.error").text,
+        txn.queue_id,
+        companyId,
+        MAX_CLASSIFY_ATTEMPTS,
+        categorisationReasonCopy("categorise.operator.maxAttemptsReached").text,
+      ]
+    );
+    return;
+  }
+  await insertQueueRowOnce(
+    `INSERT INTO ai_gl_queue
+     (company_id, bank_transaction_id, description, amount, transaction_date,
+      ai_confidence, ai_reason, few_shot_examples_used, status)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+    [
+      companyId,
+      txn.id,
+      txn.description,
+      Math.abs(txn.amount),
+      txn.transaction_date,
+      0,
+      failureReason(counted ? 1 : 0, err),
+      counted ? 1 : 0,
+      "pending_review",
+    ]
+  );
+}
+
+/**
+ * T-649: insert a new ai_gl_queue row for a bank line unless the company already has one.
+ * The route scan and the scheduler can scan the same company at once; both see "no queue row"
+ * and both would insert. The insert runs in its own short transaction under a per-company
+ * advisory lock, and re-checks for a row for that bank line inside the lock, so exactly one
+ * wins. The lock covers only this insert (never the model call), and the transaction holds a
+ * single dedicated client with no nested pool query. Writes ai_gl_queue only; no ledger
+ * posting. `insertSql` takes ($1 company_id, $2 bank_transaction_id, ...). Returns whether a
+ * row was inserted.
+ */
+async function insertQueueRowOnce(insertSql: string, params: unknown[]): Promise<boolean> {
+  const companyId = params[0];
+  const bankTransactionId = params[1];
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [
+      `ai-gl-scan:${String(companyId)}`,
+    ]);
+    const existing = await client.query(
+      `SELECT 1 FROM ai_gl_queue WHERE company_id = $1 AND bank_transaction_id = $2 LIMIT 1`,
+      [companyId, bankTransactionId]
+    );
+    if ((existing.rowCount ?? 0) > 0) {
+      await client.query("COMMIT");
+      return false;
+    }
+    await client.query(insertSql, params);
+    await client.query("COMMIT");
+    return true;
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => undefined);
+    throw err;
+  } finally {
+    client.release();
+  }
 }
 
 /**
@@ -433,7 +613,7 @@ async function saveSuggestion(
     const res = await pool.query(
       `UPDATE ai_gl_queue
           SET suggested_account_id = $1, suggested_category = $2, ai_confidence = $3,
-              ai_reason = $4, few_shot_examples_used = $5
+              ai_reason = $4, few_shot_examples_used = $5, reviewed_at = NULL
         WHERE id = $6 AND company_id = $7
           AND status = 'pending_review'
           AND suggested_account_id IS NULL
@@ -443,7 +623,7 @@ async function saveSuggestion(
     );
     return (res.rowCount ?? 0) > 0;
   }
-  await pool.query(
+  const inserted = await insertQueueRowOnce(
     `INSERT INTO ai_gl_queue
      (company_id, bank_transaction_id, description, amount, transaction_date,
       suggested_account_id, suggested_category, ai_confidence, ai_reason,
@@ -463,7 +643,31 @@ async function saveSuggestion(
       "pending_review",
     ]
   );
-  return true;
+  return inserted;
+}
+
+/**
+ * True when the failure is the model's outcome for this transaction and so uses an attempt:
+ * output that is not JSON or not the shape we need, or a client-side 4xx the provider rejected the
+ * request with (400/422, e.g. context overflow). Auth (401/403), 404 (wrong model id), timeout/
+ * rate-limit (408/429), 5xx and network errors are the provider's state, not the row's, and are
+ * not counted.
+ */
+function isCountedFailure(err: unknown): boolean {
+  if (err instanceof SyntaxError || err instanceof TypeError) return true;
+  const status = errorStatus(err);
+  return status === 400 || status === 422;
+}
+
+/** Fixed operator reason for a failed classification; never contains the provider's text. */
+function failureReason(attempts: number, err: unknown): string {
+  if (attempts >= MAX_CLASSIFY_ATTEMPTS) {
+    return categorisationReasonCopy("categorise.operator.maxAttemptsReached").text;
+  }
+  if (errorCode(err) === "AI_NOT_CONFIGURED") {
+    return categorisationReasonCopy("categorise.operator.notConfigured").text;
+  }
+  return categorisationReasonCopy("categorise.operator.error").text;
 }
 
 /** Language the model is asked to write the customer-facing reason in. */
@@ -482,7 +686,8 @@ async function classifyWithOpenAI(
   fewShotExamples: FewShotExample[],
   locale = "en",
   fullChart: ChartOfAccountRow[] = accounts,
-  controlIds: ReadonlySet<string> = new Set()
+  controlIds: ReadonlySet<string> = new Set(),
+  probe: { answered: boolean; cached: boolean } = { answered: false, cached: false }
 ): Promise<AICategorizationResult> {
   const AI_MODEL = resolveModel("categorize");
 
@@ -545,6 +750,8 @@ Date: ${txn.transaction_date}${txn.reference ? `\n${wrapUserData("reference", tx
     temperature: 0.2,
   });
 
+  probe.cached = wasServedFromCache(completion);
+  probe.answered = !probe.cached;
   const responseText = completion.choices[0].message.content || "{}";
   const parsed = JSON.parse(responseText);
 
@@ -627,8 +834,8 @@ Date: ${txn.transaction_date}${txn.reference ? `\n${wrapUserData("reference", tx
   };
 }
 
-// Stored as plain English; shown unlocalised (it is not a categorise.* copy template).
-const DEMOTED_REASON = "Suggested account is a control account; review manually";
+// Stored as the English sentence; the route maps it to categorise.controlAccount for the client.
+const DEMOTED_REASON = categorisationReasonCopy("categorise.controlAccount").text;
 
 /**
  * Create draft journal entries for high-confidence items from the queue.
@@ -720,7 +927,7 @@ export async function autoPostHighConfidence(companyId: string): Promise<{
         extra: {
           queueItemId: item.id,
           confidence: Number(item.ai_confidence),
-          reason: item.ai_reason,
+          reason: safeCategorisationReason(item.ai_reason),
           description: item.description,
           amount: Number(item.amount),
         },
@@ -1152,6 +1359,8 @@ async function postQueueDraft(
       return;
     }
   }
+  // T-570: no approvalThresholdFils on purpose: the maker-checker threshold applies to manual
+  // journals only, and this posts a system-generated entry (so actorMayApprove is not needed).
   await postDraft(journalEntryId, { actorId: userId, companyId });
 }
 
@@ -1337,7 +1546,7 @@ async function applyClaimedFeedback(
         item.suggested_account_id,
         item.suggested_category,
         parseFloat(item.ai_confidence),
-        item.ai_reason,
+        safeCategorisationReason(item.ai_reason),
       ]
     );
 
@@ -1442,7 +1651,7 @@ async function applyClaimedFeedback(
         item.suggested_account_id,
         item.suggested_category,
         parseFloat(item.ai_confidence),
-        item.ai_reason,
+        safeCategorisationReason(item.ai_reason),
         userAccountId,
       ]
     );

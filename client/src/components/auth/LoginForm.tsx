@@ -16,13 +16,17 @@ import {
 import { useToast } from "@/hooks/use-toast";
 import { formatMessage, useTranslation, translateNow } from "@/lib/i18n";
 import { apiUrl } from "@/lib/api";
-import { serverErrorMessage, VALIDATION_NAMESPACES } from "@/lib/validation-messages";
+import {
+  isNetworkFailure,
+  serverErrorMessage,
+  VALIDATION_NAMESPACES,
+} from "@/lib/validation-messages";
 import { OAuthButtons } from "./OAuthButtons";
 import { AUTH_BUTTON, AUTH_INPUT, AuthAlert, AuthHeader, AuthSwitch } from "./AuthBlocks";
 
 const loginSchema = z.object({
   email: z.string().email("components.validation.emailInvalid"),
-  password: z.string().min(6, "components.validation.passwordMin6"),
+  password: z.string().min(1, "components.validation.required"),
 });
 
 type LoginFormData = z.infer<typeof loginSchema>;
@@ -94,7 +98,8 @@ export function LoginForm({ onSuccess, notice }: LoginFormProps) {
       });
 
       if (!response.ok) {
-        const error = await response.json();
+        // A 502/504 gateway page is HTML: treat a non-JSON body as {} so the fallback copy shows.
+        const error = await response.json().catch(() => ({}));
         if (response.status === 429) {
           const retryAfter = Number(
             error?.details?.retryAfterSeconds ?? response.headers.get("Retry-After") ?? 60
@@ -122,7 +127,11 @@ export function LoginForm({ onSuccess, notice }: LoginFormProps) {
       });
     } catch (failure: any) {
       // Spec 3.2: wrong credentials appear inline above the form, not as a corner toast.
-      setError(failure?.message || t["components.authInvalidCredentials"]);
+      setError(
+        isNetworkFailure(failure)
+          ? t["components.authNetworkError"]
+          : failure?.message || t["components.authInvalidCredentials"]
+      );
     } finally {
       setIsLoading(false);
     }

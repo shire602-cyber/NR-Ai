@@ -3,7 +3,7 @@
 import { ReportWorkspaceTab, reportsWorkspaceHref } from "../shared";
 import { translateNow, formatMessage, useI18n } from "@/lib/i18n";
 import { reportExportBaseName } from "@/lib/export-file-name";
-import { formatDateRange } from "@/lib/format-date";
+import { formatDate, formatDateRange } from "@/lib/format-date";
 import {
   exportToExcel,
   exportToGoogleSheets,
@@ -24,6 +24,7 @@ import {
   type ExportData,
 } from "@/lib/export";
 import { format } from "date-fns";
+import { ledgerExportBlocked, packSourcesPending, packSourcesReady } from "../model/exportGuards";
 import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import type { ReportsWorkspaceStateState } from "./useReportsWorkspaceState";
 import type { ReportsComparisonsAndCloseState } from "./useReportsComparisonsAndClose";
@@ -45,6 +46,7 @@ type UseReportsExportsDeps = Pick<
   | "auditTrailReport"
   | "balanceReport"
   | "balanceSheet"
+  | "balanceSheetAsOf"
   | "buildWorkspaceReportPack"
   | "consolidatedStatementsReport"
   | "reportLoadErrors"
@@ -55,6 +57,7 @@ type UseReportsExportsDeps = Pick<
   | "expenseReport"
   | "exportDateRangeSuffix"
   | "invoiceStatusReport"
+  | "journalHasMore"
   | "ledgerReport"
   | "monthEndCloseExportReport"
   | "monthEndPeriod"
@@ -78,6 +81,7 @@ export function useReportsExports({
   auditTrailReport,
   balanceReport,
   balanceSheet,
+  balanceSheetAsOf,
   buildWorkspaceReportPack,
   consolidatedStatementsReport,
   reportLoadErrors,
@@ -87,6 +91,7 @@ export function useReportsExports({
   expenseReport,
   exportDateRangeSuffix,
   invoiceStatusReport,
+  journalHasMore,
   ledgerReport,
   monthEndCloseExportReport,
   monthEndPeriod,
@@ -104,9 +109,26 @@ export function useReportsExports({
   vatSummary,
 }: UseReportsExportsDeps) {
   const { can: canExportSheets } = useCompanyPermission();
+  const packSourcesLoading = packSourcesPending({
+    reportLoadErrors,
+    profitLoss,
+    balanceSheet,
+    vatSummary,
+    trialBalance,
+  });
   const handleExportWorkspacePack = async (
     workspace: ReportsWorkspaceSummariesState["workspaceSummaries"][number]
   ) => {
+    if (
+      !packSourcesReady({ reportLoadErrors, profitLoss, balanceSheet, vatSummary, trialBalance })
+    ) {
+      toast({
+        variant: "destructive",
+        title: translateNow("toasts.exportFailed"),
+        description: translateNow("reportCenter.dataLoadError"),
+      });
+      return;
+    }
     setIsExporting(true);
     try {
       await exportToExcel(
@@ -134,6 +156,16 @@ export function useReportsExports({
     workspace: ReportsWorkspaceSummariesState["workspaceSummaries"][number]
   ) => {
     if (!selectedCompanyId || !canExportSheets("settings.company")) return;
+    if (
+      !packSourcesReady({ reportLoadErrors, profitLoss, balanceSheet, vatSummary, trialBalance })
+    ) {
+      toast({
+        variant: "destructive",
+        title: translateNow("toasts.exportFailed"),
+        description: translateNow("reportCenter.dataLoadError"),
+      });
+      return;
+    }
 
     setIsExporting(true);
     const dateRangeTitle =
@@ -185,12 +217,23 @@ export function useReportsExports({
       });
       return;
     }
+    if (ledgerExportBlocked(activeTab, journalHasMore)) {
+      toast({
+        variant: "destructive",
+        title: translateNow("toasts.exportFailed"),
+        description: translateNow("reportCenter.ledgerCap.exportBlocked"),
+      });
+      return;
+    }
     setIsExporting(true);
     try {
+      // The balance sheet is a snapshot: its file is named for the as-of date on screen.
       const dateRangeStr =
-        dateRange.from && dateRange.to
-          ? `_${format(dateRange.from, "yyyy-MM-dd")}_to_${format(dateRange.to, "yyyy-MM-dd")}`
-          : "";
+        activeTab === "bs" && balanceSheetAsOf
+          ? `_as_of_${balanceSheetAsOf}`
+          : dateRange.from && dateRange.to
+            ? `_${format(dateRange.from, "yyyy-MM-dd")}_to_${format(dateRange.to, "yyyy-MM-dd")}`
+            : "";
 
       const download = async (sheets: ExportData[], filename: string, descriptionKey: string) => {
         await exportToExcel(sheets, `${filename}${dateRangeStr}`);
@@ -314,11 +357,24 @@ export function useReportsExports({
       return;
     }
 
+    if (ledgerExportBlocked(activeTab, journalHasMore)) {
+      toast({
+        variant: "destructive",
+        title: translateNow("toasts.exportFailed"),
+        description: translateNow("reportCenter.ledgerCap.exportBlocked"),
+      });
+      return;
+    }
+
     setIsExporting(true);
     const dateRangeStr =
-      dateRange.from && dateRange.to
-        ? ` (${formatDateRange(dateRange.from, dateRange.to, useI18n.getState().locale, { plain: true })})`
-        : "";
+      activeTab === "bs" && balanceSheetAsOf
+        ? ` (${formatMessage(translateNow("reportCenter.tabs.asOf"), {
+            date: formatDate(balanceSheetAsOf, useI18n.getState().locale),
+          })})`
+        : dateRange.from && dateRange.to
+          ? ` (${formatDateRange(dateRange.from, dateRange.to, useI18n.getState().locale, { plain: true })})`
+          : "";
 
     let result;
     if (activeTab === "pl" && profitLoss) {
@@ -429,6 +485,7 @@ export function useReportsExports({
   });
 
   return {
+    packSourcesLoading,
     handleExportWorkspacePack,
     handleExportWorkspacePackToSheets,
     handleExportExcel,

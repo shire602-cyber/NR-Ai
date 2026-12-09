@@ -96,6 +96,8 @@ export type SubmitErr = {
   message: string;
   issues?: EInvoiceIssue[];
   validation?: EInvoiceValidationSummary;
+  /** The provider answered that it does not know the document id (a poll, not a verdict). */
+  providerNotFound?: boolean;
 };
 
 /** Generate a fresh PINT AE document from the current data (no rule checks, nothing stored). */
@@ -401,6 +403,9 @@ export async function submitEInvoice(args: {
 /** Provider error codes that mean "could not ask", not "the document failed". */
 const TRANSIENT_POLL_CODES = new Set([
   "TRANSPORT_ERROR",
+  "PROVIDER_AUTH",
+  "PROVIDER_ENDPOINT",
+  "PROVIDER_THROTTLED",
   "ACUBE_UNAVAILABLE",
   "ACUBE_AUTH_FAILED",
   "ACUBE_RATE_LIMITED",
@@ -433,8 +438,12 @@ export async function refreshEInvoiceStatus(args: {
     };
   }
   const result = await provider.getStatus(messageId, args.ref);
+  // T-709: "the provider does not know this id" is not a verdict on the document either, but the
+  // caller counts consecutive ones (refreshAndPersist) to find a document the ASP lost.
+  const providerNotFound = result.errorCode === "PROVIDER_DOCUMENT_NOT_FOUND";
   if (
     result.providerMessageId !== messageId ||
+    providerNotFound ||
     (result.errorCode && TRANSIENT_POLL_CODES.has(result.errorCode))
   ) {
     // E1: a failed poll says nothing about the document; keep its status.
@@ -443,6 +452,7 @@ export async function refreshEInvoiceStatus(args: {
       status: 502,
       code: "EINVOICE_PROVIDER_UNAVAILABLE",
       message: result.detail ?? "The service provider could not be reached.",
+      ...(providerNotFound ? { providerNotFound: true } : {}),
     };
   }
   const current = (invoice.einvoiceStatus as string) || "not_generated";

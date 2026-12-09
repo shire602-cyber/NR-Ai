@@ -29,7 +29,7 @@ import { partiesMatch } from "./credit-party";
 import { storage } from "../storage";
 import { createLogger } from "../config/logger";
 import { ACCOUNT_CODES } from "../constants";
-import { fromFils, mulRate, sumFils } from "../../shared/money";
+import { allocate, fromFils, mulRate, sumFils } from "../../shared/money";
 import { csvCell } from "../../shared/csv";
 import {
   postJournal,
@@ -64,6 +64,7 @@ import {
   isForeign,
   isoDateOf,
   legacyBillEditError,
+  BILL_JE_SOURCE,
   rateTextOf,
   requireApAccount,
   sumBillTotals,
@@ -76,12 +77,18 @@ import {
 import { resolveVendor } from "./vendor.service";
 import { assertNotOwnTrn } from "./bill-capture.service";
 import { recostBillAssetsForDebitNote } from "./fixed-assets/index";
+import { companyIsVatRegisteredOn } from "../tax/vat-registration";
 import {
   afterBillPosted,
   lockDocumentProducts,
   planPurchaseReturnStock,
 } from "./inventory/documents";
-import { planDebitNoteVat, type DebitNoteBillVat } from "./debit-note-vat";
+import { clearApprovalDecisions } from "./approval-rules.service";
+import {
+  DEBIT_NOTE_VAT_FIX_SOURCE,
+  planDebitNoteVat,
+  type DebitNoteBillVat,
+} from "./debit-note-vat";
 import { debitNoteCreateSchema, inboundBillSchema } from "../../shared/validators/bills";
 import { parseStrict } from "../http/strict-body";
 import type {
@@ -94,7 +101,7 @@ import type {
   PrepaymentCreateInput,
   RecurringBillCreateInput,
 } from "../../shared/validators/bills";
-import type { Account } from "../../shared/schema";
+import { accounts as accountsTable, type Account } from "../../shared/schema";
 import { advanceRunDate } from "../../shared/recurrence-date";
 
 const log = createLogger("bill-payment");
@@ -167,9 +174,13 @@ export async function resolvePaymentAccount(
   companyId: string,
   paymentAccountId: string | null | undefined,
   method?: string | null,
-  currency?: string | null
+  currency?: string | null,
+  tx?: LedgerTx
 ): Promise<Account> {
-  const accounts = await storage.getAccountsByCompanyId(companyId);
+  // Inside a caller's transaction the chart is read through it (one connection, no second pool).
+  const accounts = tx
+    ? await tx.select().from(accountsTable).where(eq(accountsTable.companyId, companyId))
+    : await storage.getAccountsByCompanyId(companyId);
   if (paymentAccountId) {
     const a = accounts.find((x) => x.id === paymentAccountId);
     if (!a) throw new DomainError("ACCOUNT_NOT_FOUND", 404, { paymentAccountId });
@@ -662,9 +673,9 @@ async function linkPurchaseOrderLines(
   const { rows } = await ledgerQueryable(tx).query(
     `SELECT pol.id FROM purchase_order_lines pol
        JOIN purchase_orders po ON po.id = pol.purchase_order_id
-      WHERE pol.id = ANY($1::uuid[]) AND po.company_id = $2
+      WHERE pol.id = ANY(string_to_array($1, ',')::uuid[]) AND po.company_id = $2
         AND ($3::uuid IS NULL OR po.id = $3)`,
-    [explicit, companyId, poId]
+    [explicit.join(","), companyId, poId]
   );
   const found = new Set(rows.map((r) => String(r.id)));
   const missing = explicit.find((id) => !found.has(id));
@@ -719,7 +730,7 @@ async function writeLines(tx: LedgerTx, billId: string, lines: Array<Record<stri
   // re-written lines. A line pairs with its predecessor only when (description, account) is
   // unique on both sides; anything else keeps the name fallback in syncBillAssets.
   const key = (l: { description: string; account_id: string | null }) =>
-    `${l.account_id ?? ""} ${l.description}`;
+    `${l.account_id ?? ""}\u0000${l.description}`;
   const count = (arr: Array<{ description: string; account_id: string | null }>) => {
     const m = new Map<string, number>();
     for (const l of arr) m.set(key(l), (m.get(key(l)) ?? 0) + 1);
@@ -897,6 +908,13 @@ async function prepareBillCreate(args: CreateBillArgs) {
       await updateHeader(tx, bill.id, a1Header);
       bill = { ...bill, ...a1Header };
     }
+    await lockPoForLines(
+      tx,
+      companyId,
+      [],
+      newPoLineIds(prepared.lines ?? []),
+      args.purchaseOrderId
+    );
     await writeLines(tx, bill.id, prepared.lines ?? []);
     const lines = await txRows(
       tx,
@@ -909,7 +927,184 @@ async function prepareBillCreate(args: CreateBillArgs) {
 }
 
 export async function createBill(args: CreateBillArgs): Promise<BillWriteResult> {
-  return withLedgerTx(await prepareBillCreate(args), args.tx);
+  const write = await prepareBillCreate(args);
+  return withLedgerTx(async (tx) => {
+    const out = await write(tx);
+    // T-629: a bill created with PO-line links takes that quantity (refused when over-ordered).
+    await recomputePoBilledForBill(tx, args.companyId, String(out.bill.id), {
+      enforce: true,
+      refuseCancelled: true,
+    });
+    return out;
+  }, args.tx);
+}
+
+/** PO lines a bill's lines link to. */
+async function billPoLineIds(tx: LedgerTx, billId: string): Promise<string[]> {
+  const rows = await txRows<{ id: string }>(
+    tx,
+    `SELECT DISTINCT purchase_order_line_id AS id FROM bill_line_items
+      WHERE bill_id = $1 AND purchase_order_line_id IS NOT NULL`,
+    [billId]
+  );
+  return rows.map((r) => String(r.id));
+}
+
+/** PO line ids a prepared bill's lines link to (the lines writeLines will insert). */
+function newPoLineIds(lines: Array<Record<string, unknown>>): string[] {
+  return lines
+    .map((l) => l.purchase_order_line_id)
+    .filter((v): v is string => typeof v === "string" && v.length > 0);
+}
+
+/**
+ * T-766: lock order is bill, then PO rows (id order), then their lines (id order). Cancel and
+ * convert-to-bill take the PO row first but never wait on an existing bill row (cancel reads bills
+ * without a lock, convert only inserts a new one), so the order is cycle free. Taking the PO rows
+ * before writeLines inserts bill lines (an FK key-share on each PO line) keeps those inserts
+ * behind cancel's lock instead of deadlocking with it. The lock set comes from the PO lines the
+ * bill links (line level, a bill may link lines with no header PO). When newLineIds name a
+ * cancelled PO the call is refused (PO_NOT_APPROVED) under the lock.
+ */
+async function lockPoForLines(
+  tx: LedgerTx,
+  companyId: string,
+  lineIds: string[],
+  newLineIds: string[],
+  headerPoId?: string | null
+): Promise<void> {
+  const all = [...new Set([...lineIds, ...newLineIds])];
+  if (all.length === 0 && !headerPoId) return;
+  const pos = await txRows<{ id: string }>(
+    tx,
+    `SELECT DISTINCT po.id FROM purchase_orders po
+       LEFT JOIN purchase_order_lines pol ON pol.purchase_order_id = po.id
+      WHERE po.company_id = $2
+        AND (pol.id = ANY(string_to_array($1, ',')::uuid[]) OR po.id = $3::uuid)`,
+    [all.join(","), companyId, headerPoId ?? null]
+  );
+  const poIds = pos.map((r) => r.id).sort();
+  if (poIds.length === 0) return;
+  await txRows(
+    tx,
+    `SELECT id, status FROM purchase_orders
+      WHERE id = ANY(string_to_array($1, ',')::uuid[]) AND company_id = $2
+      ORDER BY id FOR UPDATE`,
+    [poIds.join(","), companyId]
+  );
+  await txRows(
+    tx,
+    `SELECT id FROM purchase_order_lines
+      WHERE purchase_order_id = ANY(string_to_array($1, ',')::uuid[]) ORDER BY id FOR UPDATE`,
+    [poIds.join(",")]
+  );
+  if (newLineIds.length > 0) {
+    const cancelled = await txRows<{ status: string }>(
+      tx,
+      `SELECT po.status FROM purchase_order_lines pol
+         JOIN purchase_orders po ON po.id = pol.purchase_order_id
+        WHERE pol.id = ANY(string_to_array($1, ',')::uuid[]) AND po.company_id = $2
+          AND po.status = 'cancelled' LIMIT 1`,
+      [newLineIds.join(","), companyId]
+    );
+    if (cancelled.length > 0) {
+      throw new DomainError(
+        "PO_NOT_APPROVED",
+        409,
+        { status: "cancelled" },
+        "Only approved purchase orders can be billed"
+      );
+    }
+  }
+}
+
+/**
+ * T-629: purchase_order_lines.quantity_billed is recomputed, never kept by deltas: the sum of the
+ * quantities of every bill line linked to the PO line whose bill is not rejected or void. Run after
+ * the bill status or lines changed, in the same tx. PO lines are locked in id order first so
+ * multi-line updates cannot deadlock. With `enforce`, a line pushed over its ordered quantity
+ * throws 409 PO_OVER_BILLED (the tx rolls back); void, reject and delete run with enforce off.
+ */
+export async function recomputePoBilledQuantity(
+  tx: LedgerTx,
+  companyId: string,
+  poLineIds: Array<string | null | undefined>,
+  opts: { enforce: boolean; refuseCancelled?: boolean }
+): Promise<void> {
+  const ids = [...new Set(poLineIds.filter((v): v is string => !!v))].sort();
+  if (ids.length === 0) return;
+  await lockPoForLines(tx, companyId, ids, opts.refuseCancelled ? ids : []);
+  await txRows(
+    tx,
+    `SELECT pol.id FROM purchase_order_lines pol
+       JOIN purchase_orders po ON po.id = pol.purchase_order_id
+      WHERE pol.id = ANY(string_to_array($1, ',')::uuid[]) AND po.company_id = $2
+      ORDER BY pol.id FOR UPDATE OF pol`,
+    [ids.join(","), companyId]
+  );
+  const rows = await txRows<{ id: string; quantity: string; quantity_billed: string }>(
+    tx,
+    `UPDATE purchase_order_lines pol
+        SET quantity_billed = COALESCE((
+          SELECT SUM(bli.quantity) FROM bill_line_items bli
+            JOIN vendor_bills vb ON vb.id = bli.bill_id
+           WHERE bli.purchase_order_line_id = pol.id AND vb.company_id = $2
+             AND vb.status NOT IN ('rejected', 'void')), 0)
+       FROM purchase_orders po
+      WHERE po.id = pol.purchase_order_id AND po.company_id = $2 AND pol.id = ANY(string_to_array($1, ',')::uuid[])
+      RETURNING pol.id, pol.quantity, pol.quantity_billed`,
+    [ids.join(","), companyId]
+  );
+  if (!opts.enforce) return;
+  const over = rows.filter((r) => Number(r.quantity_billed) > Number(r.quantity));
+  if (over.length > 0) {
+    throw new DomainError(
+      "PO_OVER_BILLED",
+      409,
+      { lineId: over[0].id, lineIds: over.map((r) => r.id) },
+      "Billed quantity exceeds the ordered quantity"
+    );
+  }
+}
+
+/** Recompute every PO line a bill links to (after its status changed). */
+export async function recomputePoBilledForBill(
+  tx: LedgerTx,
+  companyId: string,
+  billId: string,
+  opts: { enforce: boolean; refuseCancelled?: boolean }
+): Promise<void> {
+  await recomputePoBilledQuantity(tx, companyId, await billPoLineIds(tx, billId), opts);
+}
+
+/** Delete a never-posted (or retention-expired void) bill and recompute its PO lines. */
+export async function deleteBillReleasingPo(companyId: string, billId: string): Promise<void> {
+  await withLedgerTx(async (tx) => {
+    // lockBill selects * from vendor_bills, so approved_at is present at runtime; BillRow omits it.
+    const bill = (await lockBill(tx, billId, companyId)) as BillRow & {
+      approved_at?: Date | string | null;
+    };
+    const posted = await txRows(
+      tx,
+      `SELECT 1 FROM journal_entries WHERE company_id = $1 AND source = 'bill' AND source_id = $2
+       UNION ALL SELECT 1 FROM bill_payments WHERE bill_id = $2 LIMIT 1`,
+      [companyId, billId]
+    );
+    if ((posted.length > 0 || bill.approved_at) && String(bill.status) !== "void") {
+      throw new DomainError(
+        "BILL_POSTED",
+        409,
+        { status: bill.status },
+        "This bill was posted to the ledger; void it instead of deleting it"
+      );
+    }
+    const poLineIds = await billPoLineIds(tx, billId);
+    await txRows(tx, `DELETE FROM vendor_bills WHERE id = $1 AND company_id = $2`, [
+      billId,
+      companyId,
+    ]);
+    await recomputePoBilledQuantity(tx, companyId, poLineIds, { enforce: false });
+  });
 }
 
 /** Edit a bill that has no journal yet (draft / pending / rejected). */
@@ -932,8 +1127,27 @@ export async function updateBillInPlace(args: {
     await assertPeriodNotLocked(args.companyId, existing.bill_date, tx);
     if (args.input.bill_date) await assertPeriodNotLocked(args.companyId, args.input.bill_date, tx);
     const prepared = await prepareBill(args.companyId, args.input, existing, { tx, savedLines });
+    if (prepared.lines) {
+      await lockPoForLines(
+        tx,
+        args.companyId,
+        await billPoLineIds(tx, args.billId),
+        newPoLineIds(prepared.lines)
+      );
+    }
     await updateHeader(tx, args.billId, prepared.header);
-    if (prepared.lines) await writeLines(tx, args.billId, prepared.lines);
+    if (prepared.lines) {
+      const before = await billPoLineIds(tx, args.billId);
+      await writeLines(tx, args.billId, prepared.lines);
+      await recomputePoBilledQuantity(
+        tx,
+        args.companyId,
+        [...before, ...(await billPoLineIds(tx, args.billId))],
+        { enforce: true }
+      );
+    }
+    // An edit changes what the approvers signed off: earlier partial step decisions no longer apply.
+    await clearApprovalDecisions(tx, args.companyId, "bill", args.billId);
     const bill = (
       await txRows<BillRow & Record<string, unknown>>(
         tx,
@@ -994,7 +1208,32 @@ export async function prepareBillRevision(
 /** Apply a prepared revision inside `tx` (header + lines + revision bump). */
 export async function applyBillRevision(tx: LedgerTx, billId: string, prepared: PreparedBill) {
   await updateHeader(tx, billId, prepared.header, "revision = revision + 1");
-  if (prepared.lines) await writeLines(tx, billId, prepared.lines);
+  if (prepared.lines) {
+    // T-629: a revised (posted) bill still holds PO quantity; recompute old and new PO lines.
+    const owner = await txRows<{ company_id: string }>(
+      tx,
+      `SELECT company_id FROM vendor_bills WHERE id = $1`,
+      [billId]
+    );
+    const companyId = owner[0]?.company_id;
+    if (companyId)
+      await lockPoForLines(
+        tx,
+        companyId,
+        await billPoLineIds(tx, billId),
+        newPoLineIds(prepared.lines)
+      );
+    const before = await billPoLineIds(tx, billId);
+    await writeLines(tx, billId, prepared.lines);
+    if (companyId) {
+      await recomputePoBilledQuantity(
+        tx,
+        companyId,
+        [...before, ...(await billPoLineIds(tx, billId))],
+        { enforce: true }
+      );
+    }
+  }
   return (
     await txRows<BillRow & Record<string, unknown>>(
       tx,
@@ -1025,6 +1264,11 @@ export interface RecordBillPaymentArgs {
   notes?: string | null;
   actorId: string;
   req?: Request;
+  /**
+   * T-625: run inside the caller's ledger transaction (reverse + re-record in one unit). Reads
+   * see the caller's uncommitted rows; the audit row is written after the caller commits.
+   */
+  tx?: LedgerTx;
 }
 
 export interface RecordBillPaymentResult {
@@ -1052,11 +1296,13 @@ async function fxAccounts(companyId: string, tx?: LedgerTx) {
 export async function recordBillPayment(
   args: RecordBillPaymentArgs
 ): Promise<RecordBillPaymentResult> {
-  const pre = await pool.query(
-    `SELECT * FROM vendor_bills WHERE id = $1 AND ($2::uuid IS NULL OR company_id = $2)`,
-    [args.billId, args.companyId ?? null]
-  );
-  const billPre = pre.rows[0] as BillRow | undefined;
+  const preSql = `SELECT * FROM vendor_bills WHERE id = $1 AND ($2::uuid IS NULL OR company_id = $2)`;
+  const preParams = [args.billId, args.companyId ?? null];
+  const billPre = (
+    args.tx
+      ? (await txRows<BillRow>(args.tx, preSql, preParams))[0]
+      : (await pool.query(preSql, preParams)).rows[0]
+  ) as BillRow | undefined;
   if (!billPre) throw new DomainError("BILL_NOT_FOUND", 404, undefined, "Bill not found");
   const companyId = billPre.company_id;
   if (!PAYABLE_BILL_STATES.includes(String(billPre.status) as BillState)) {
@@ -1079,18 +1325,26 @@ export async function recordBillPayment(
     companyId,
     args.paymentAccountId,
     args.method,
-    billPre.currency
+    billPre.currency,
+    args.tx
   );
-  const ap = await requireApAccount(companyId);
-  const companyBase = await loadBaseCurrency(companyId);
+  const ap = await requireApAccount(companyId, args.tx);
+  const companyBase = await loadBaseCurrency(companyId, args.tx);
   const foreign = isForeign(billPre, companyBase);
   const billRate = rateTextOf(billPre, companyBase);
   const payRate = foreign
-    ? await resolveDocRate(companyId, billPre.currency, args.date, args.exchangeRate ?? null)
+    ? await resolveDocRate(
+        companyId,
+        billPre.currency,
+        args.date,
+        args.exchangeRate ?? null,
+        args.tx
+      )
     : "1";
   const currency = documentCurrency(billPre.currency, companyBase);
   // A2 (C4, IAS 21): the cash line is measured in the bank account's own currency.
-  const bankCurrency = (await bankCurrencyOf(companyId, cash.id)) ?? companyBase;
+  const bankCurrency =
+    (await bankCurrencyOf(companyId, cash.id, ledgerQueryable(args.tx))) ?? companyBase;
   const leg = await cashLegFor({
     companyId,
     base: companyBase,
@@ -1101,8 +1355,9 @@ export async function recordBillPayment(
     date: args.date,
     bankAmountFils: args.bankAmountFils ?? null,
     bankRate: args.bankExchangeRate ?? null,
+    tx: args.tx,
   });
-  const fx = foreign || bankCurrency !== companyBase ? await fxAccounts(companyId) : null;
+  const fx = foreign || bankCurrency !== companyBase ? await fxAccounts(companyId, args.tx) : null;
 
   let paidEvent = false;
   const result = await withLedgerTx(async (tx) => {
@@ -1226,7 +1481,8 @@ export async function recordBillPayment(
       journalEntryId: entry.id,
       fxDifference: Number(fromFils(fxDiff)),
     };
-  });
+  }, args.tx);
+  // Inside a caller's transaction the audit row is written in it (savepoint) and rolls back with it.
   await recordAudit({
     userId: args.actorId,
     companyId,
@@ -1241,6 +1497,7 @@ export async function recordBillPayment(
       fxDifference: result.fxDifference,
     },
     req: args.req,
+    ...(args.tx ? { tx: args.tx } : {}),
   });
   log.info({ billId: args.billId, paymentId: result.payment.id }, "Bill payment recorded");
   return result;
@@ -1281,6 +1538,14 @@ export async function voidBillPayment(args: {
     if (p.kind === "reversal") throw new DomainError("PAYMENT_IS_REVERSAL", 409);
     if (p.status !== "active") throw new DomainError("PAYMENT_ALREADY_VOIDED", 409);
     if (!args.allowBankMatched) {
+      // T-713: lock the payment's journal entry before the claims query so a concurrent journal
+      // match (which locks the same entry) cannot commit between this check and the reversal.
+      await txRows(
+        tx,
+        `SELECT id FROM journal_entries
+          WHERE company_id = $1 AND source = $3 AND source_id = $2 ORDER BY id FOR UPDATE`,
+        [args.companyId, args.paymentId, BILL_PAYMENT_JE_SOURCE]
+      );
       // T-437: a payment matched to a bank line is released only by unmatching that line, else the
       // reconciled line is stranded on a voided payment and the later unmatch fails with 409.
       const claims = await txRows<{ id: string }>(
@@ -1621,6 +1886,9 @@ export async function applyPrepayment(args: {
 
 // ─── Debit notes / vendor credits ───────────────────────────────────────────
 
+/** T-745: a note's VAT above the bill's remaining VAT by at most this is rounding, capped quietly. */
+const VAT_CAP_ROUNDING_FILS = 5;
+
 /**
  * Issue a debit note (vendor credit): Dr A/P total, Cr expense lines, Cr Input VAT (R04-18).
  * It reduces A/P immediately; applying it to a bill settles that bill's open balance.
@@ -1632,15 +1900,29 @@ export async function createDebitNote(args: {
   req?: Request;
   /** Run inside the caller's ledger transaction (inbound credit note conversion). */
   tx?: LedgerTx;
-}) {
+}): Promise<{ debitNote: Record<string, unknown> & { id: string }; journalEntryId: string }> {
   const { companyId, input } = args;
+  // T-701: a linked note reads the bill's VAT and posted entry under the bill's row lock, so a
+  // concurrent bill edit / re-post cannot change them between the read and the note's posting.
+  // Open the transaction here and re-enter with it; the bill is locked before the first read.
+  if (input.bill_id && !args.tx) {
+    return withLedgerTx((tx) => createDebitNote({ ...args, tx }));
+  }
   // Inside a caller's transaction (inbound credit note conversion) every read below runs on that
   // transaction: a pool read would wait on the connection the caller holds (T-077).
   const readTx = args.tx;
+  if (input.bill_id && readTx) await lockBill(readTx, input.bill_id, companyId);
   let vendorName = input.vendor_name ?? null;
   let vendorId = input.vendor_id ?? null;
   let billVat: DebitNoteBillVat | null = null;
   let billCurrencyRaw: string | null = null;
+  // T-615: set from the bill's posted entry for a linked note; null means use the company flag.
+  let postedRegistered: boolean | null = null;
+  // T-745: a bill with both VAT-bearing and untaxed lines ("mixed") cannot tell which of its
+  // lines a note line returns, so a note line must say its vat_rate. billRemainingVatFils caps
+  // the VAT of all notes on a supplier-VAT bill at the VAT the bill posted (document fils).
+  let billMixed = false;
+  let billRemainingVatFils: number | null = null;
   if (input.bill_id) {
     const b = await ledgerQueryable(readTx).query(
       `SELECT vendor_id, vendor_name, currency, exchange_rate, vat_amount,
@@ -1655,7 +1937,14 @@ export async function createDebitNote(args: {
                   AND l.reverse_charge IS NOT TRUE
                   AND l.vat_supply_type IS DISTINCT FROM 'reverse_charge'
                   AND l.vat_amount > 0
-              ) AS has_supplier_vat_lines
+              ) AS has_supplier_vat_lines,
+              EXISTS (
+                SELECT 1 FROM bill_line_items l WHERE l.bill_id = b.id
+                  AND l.reverse_charge IS NOT TRUE
+                  AND l.vat_supply_type IS DISTINCT FROM 'reverse_charge'
+                  AND COALESCE(l.vat_amount, 0) <= 0
+                  AND COALESCE(l.amount, 0) <> 0
+              ) AS has_untaxed_lines
          FROM vendor_bills b WHERE id = $1 AND company_id = $2`,
       [input.bill_id, companyId]
     );
@@ -1684,19 +1973,57 @@ export async function createDebitNote(args: {
       rateTextOf(br as BillRow, billBase),
       isForeign(br as BillRow, billBase)
     );
+    // T-615: the note mirrors how the bill actually posted, not today's registration flag. The
+    // bill's live entry says whether Input VAT 1050 was debited (and the self-assessed output VAT
+    // credited); a bill posted while unregistered has neither, whatever the company is now.
+    const posted = await ledgerQueryable(readTx).query(
+      `SELECT je.id,
+              COALESCE(SUM(CASE WHEN a.vat_type = 'input' THEN ROUND(jl.debit*100) - ROUND(jl.credit*100) END), 0)::bigint AS input_fils,
+              COALESCE(SUM(CASE WHEN a.vat_type = 'output' THEN ROUND(jl.credit*100) - ROUND(jl.debit*100) END), 0)::bigint AS output_fils
+         FROM journal_entries je
+         LEFT JOIN journal_lines jl ON jl.entry_id = je.id
+         LEFT JOIN accounts a ON a.id = jl.account_id AND a.is_vat_account IS TRUE
+        WHERE je.company_id = $1 AND je.source = $2 AND je.source_id = $3
+          AND je.status = 'posted' AND je.reversed_by_entry_id IS NULL
+        GROUP BY je.id
+        ORDER BY je.created_at DESC
+        LIMIT 1`,
+      [companyId, BILL_JE_SOURCE, input.bill_id]
+    );
+    const livePosting = posted.rows[0];
+    let postedInputFils: number | null = null;
+    if (livePosting) {
+      postedInputFils = Math.max(0, Number(livePosting.input_fils));
+      postedRegistered = postedInputFils > 0 || Number(livePosting.output_fils) > 0;
+    }
+    if (!br.is_import && !br.reverse_charge && !br.has_reverse_charge_lines) {
+      billMixed = br.has_supplier_vat_lines === true && br.has_untaxed_lines === true;
+      const usedVat = await ledgerQueryable(readTx).query(
+        `SELECT COALESCE(SUM(ROUND(vat_amount * 100)), 0)::bigint AS fils
+           FROM vendor_debit_notes
+          WHERE bill_id = $1 AND company_id = $2 AND status <> 'void'`,
+        [input.bill_id, companyId]
+      );
+      billRemainingVatFils = Math.max(
+        0,
+        filsOf(br.vat_amount) - Number(usedVat.rows[0]?.fils ?? 0)
+      );
+    }
     const pct = Number(br.recoverable_pct);
     billVat = {
       reverseCharge: br.reverse_charge === true || br.has_reverse_charge_lines === true,
       isImport: br.is_import === true,
       vatFils: billVatBase,
       recoverableFils:
-        br.recoverable_vat_base !== null && br.recoverable_vat_base !== undefined
-          ? filsOf(br.recoverable_vat_base)
-          : pct >= 100
-            ? null
-            : pct <= 0
-              ? 0
-              : mulRate(billVatBase, String(pct / 100)),
+        postedInputFils !== null
+          ? postedInputFils
+          : br.recoverable_vat_base !== null && br.recoverable_vat_base !== undefined
+            ? filsOf(br.recoverable_vat_base)
+            : pct >= 100
+              ? null
+              : pct <= 0
+                ? 0
+                : mulRate(billVatBase, String(pct / 100)),
     };
   }
   const vendor = await resolveVendor(
@@ -1732,13 +2059,55 @@ export async function createDebitNote(args: {
   const accounts = await loadCompanyAccounts(companyId, readTx);
   const inputVat = accounts.find((a) => a.isVatAccount && a.vatType === "input" && usable(a));
   const general = await ensureAccountByCode(companyId, ACCOUNT_CODES.GENERAL_EXPENSE, readTx);
-  const lineCalcs = input.lines.map((l) => {
-    const vat = l.vat_rate === 0 ? 0 : mulRate(l.amount, "0.05");
+  // T-701: a supplier-VAT bill that posted no VAT (zero-rated, exempt, or booked while the
+  // company was unregistered) has no VAT to reverse, so a note line never defaults to 5% on it.
+  // Reverse-charge and import bills keep their own treatment in planDebitNoteVat.
+  const billPostedNoSupplierVat =
+    !!billVat &&
+    !billVat.reverseCharge &&
+    !billVat.isImport &&
+    billVat.vatFils <= 0 &&
+    postedRegistered !== true;
+  if (billMixed && input.lines.some((l) => l.vat_rate === undefined || l.vat_rate === null)) {
+    throw new DomainError(
+      "DEBIT_NOTE_VAT_RATE_REQUIRED",
+      422,
+      undefined,
+      "This bill has both taxed and untaxed lines: set the VAT rate on every debit note line"
+    );
+  }
+  let lineCalcs = input.lines.map((l) => {
+    const vat = l.vat_rate === 0 || billPostedNoSupplierVat ? 0 : mulRate(l.amount, "0.05");
     if (l.account_id && !usable(accounts.find((a) => a.id === l.account_id))) {
       throw new DomainError("ACCOUNT_NOT_FOUND", 404, { accountId: l.account_id });
     }
     return { ...l, vatFils: vat, accountId: l.account_id ?? general.id };
   });
+  // T-745: the notes on a supplier-VAT bill together never reverse more VAT than the bill posted,
+  // whatever vat_rate they carry (an explicit rate is capped too, pro rata across the lines).
+  // The refusal is raised after the total-amount cap below (T-452 first, under the same bill lock):
+  // a note over the amount cap is DEBIT_NOTE_EXCEEDS_BILL; the VAT cap covers only notes within it.
+  let vatCapError: DomainError | null = null;
+  if (billRemainingVatFils !== null) {
+    const noteVat = sumFils(lineCalcs.map((l) => l.vatFils));
+    if (noteVat > billRemainingVatFils) {
+      // A few fils of rounding are capped silently; a real excess is refused, never rewritten.
+      if (noteVat - billRemainingVatFils > VAT_CAP_ROUNDING_FILS) {
+        vatCapError = new DomainError(
+          "DEBIT_NOTE_VAT_EXCEEDS_BILL",
+          422,
+          { remainingVat: fromFils(billRemainingVatFils) },
+          `The VAT on this debit note exceeds the VAT left on the bill (${fromFils(billRemainingVatFils)}). Lower the VAT rate or amount.`
+        );
+      } else {
+        const capped = allocate(
+          billRemainingVatFils,
+          lineCalcs.map((l) => l.vatFils)
+        );
+        lineCalcs = lineCalcs.map((l, i) => ({ ...l, vatFils: capped[i] }));
+      }
+    }
+  }
   // C1 (RM1): a debit-note line credits the expense / asset it reverses, never a control account.
   await assertChosenAccountsNotControl(
     companyId,
@@ -1746,9 +2115,14 @@ export async function createDebitNote(args: {
     { tx: readTx }
   );
   const subtotal = sumFils(lineCalcs.map((l) => l.amount));
+  // T-615: a linked note mirrors its bill's posting; a stand-alone note uses the registration
+  // predicate bill posting uses (planBillJournal).
+  const vatRegistered =
+    postedRegistered ?? (await companyIsVatRegisteredOn(companyId, input.note_date, readTx));
   const vatPlan = planDebitNoteVat(
     lineCalcs.map((l) => ({ amountFils: l.amount, vatFils: l.vatFils })),
-    billVat
+    billVat,
+    vatRegistered
   );
   const vatFils = vatPlan.vatFils;
   const total = vatPlan.apFils;
@@ -1806,6 +2180,7 @@ export async function createDebitNote(args: {
         });
       }
     }
+    if (vatCapError) throw vatCapError;
     const number =
       input.debit_note_number ??
       `DN-${String(await nextDocNumber(tx, companyId, "debit_note")).padStart(4, "0")}`;
@@ -1952,7 +2327,8 @@ export async function createVendorCreditFromInbound(args: {
   const { companyId, inboundId } = args;
   const row = (
     await pool.query(
-      `SELECT id, status, archive_id, debit_note_id, document_type, document_number
+      `SELECT id, status, archive_id, debit_note_id, document_type, document_number,
+              supplier_trn, supplier_name
          FROM einvoice_inbound_documents WHERE id = $1 AND company_id = $2`,
       [inboundId, companyId]
     )
@@ -1963,6 +2339,8 @@ export async function createVendorCreditFromInbound(args: {
         archive_id: string | null;
         debit_note_id: string | null;
         document_number: string;
+        supplier_trn: string | null;
+        supplier_name: string | null;
       }
     | undefined;
   if (!row) throw new DomainError("INBOUND_DOCUMENT_NOT_FOUND", 404);
@@ -2001,35 +2379,112 @@ export async function createVendorCreditFromInbound(args: {
   }
   // T-475: an AE line on a note against a reverse-charge bill carries the 5% self-assessed VAT, so
   // planDebitNoteVat reduces Box 3 / Box 10 with the consideration. A stand-alone note, or one
-  // against a bill that is not reverse charge, has no self-assessed VAT to reduce: AE stays at 0
-  // (the supplier charged none, and standard treatment would wrongly reduce input VAT).
+  // against a bill that is not reverse charge, has no self-assessed VAT to reduce, so an AE line
+  // there is refused below (T-481); AE stays at 0 only for an RC bill that self-assessed nothing.
   let billIsReverseCharge = false;
   let billSelfAssessed = false;
-  if (args.input.bill_id) {
+  let billIsImport = false;
+  let linkedFound = false;
+  // T-481: with no bill chosen (bill_id absent), the credit note's own BillingReference names the
+  // invoice it corrects. Use it only when exactly one posted bill of this company and this supplier
+  // has that number; anything else stays unlinked. An explicit `bill_id: null` means "record it
+  // stand-alone": the reviewer declined a bill, so nothing is auto-linked.
+  const docSupplierTrn = (row.supplier_trn || parsed.supplierTrn || "").trim() || null;
+  const docSupplierName = (row.supplier_name ?? parsed.supplierName ?? "").trim();
+  // A bill's TRN: the one on the bill (e-invoice bills often have no vendor-master row), else the vendor's.
+  const billTrnSql = `COALESCE(NULLIF(TRIM(b.vendor_trn), ''), NULLIF(TRIM(v.trn), ''))`;
+  let linkedBillId: string | null = args.input.bill_id ?? null;
+  if (args.input.bill_id === undefined && parsed.referencedDocumentNumber) {
+    const matches = (
+      await pool.query(
+        `SELECT b.id FROM vendor_bills b
+           LEFT JOIN vendors v ON v.id = b.vendor_id AND v.company_id = b.company_id
+          WHERE b.company_id = $1 AND b.bill_number = $2 AND b.status = ANY($3::text[])
+            AND ($4::text IS NOT NULL AND ${billTrnSql} = $4::text
+                 OR ${billTrnSql} IS NULL AND lower(trim(b.vendor_name)) = lower($5::text))
+          LIMIT 2`,
+        [
+          companyId,
+          parsed.referencedDocumentNumber,
+          [...POSTED_BILL_STATES],
+          docSupplierTrn,
+          docSupplierName,
+        ]
+      )
+    ).rows as Array<{ id: string }>;
+    if (matches.length === 1) linkedBillId = matches[0].id;
+  }
+  let linkedBillNumber: string | null = null;
+  if (linkedBillId) {
     const linked = (
       await pool.query(
-        `SELECT COALESCE(reverse_charge, false) AS reverse_charge,
+        `SELECT COALESCE(b.reverse_charge, false) AS reverse_charge,
                 EXISTS (SELECT 1 FROM bill_line_items l WHERE l.bill_id = b.id
                   AND (l.reverse_charge IS TRUE OR l.vat_supply_type = 'reverse_charge')) AS has_rc_lines,
                 (COALESCE(b.vat_amount, 0) > 0 OR EXISTS (SELECT 1 FROM bill_line_items l
                   WHERE l.bill_id = b.id AND COALESCE(l.vat_amount, 0) > 0
                     AND (l.reverse_charge IS TRUE OR l.vat_supply_type = 'reverse_charge'))
-                ) AS self_assessed
-           FROM vendor_bills b WHERE b.id = $1 AND b.company_id = $2`,
-        [args.input.bill_id, companyId]
+                ) AS self_assessed,
+                COALESCE(b.is_import, false) AS is_import,
+                b.bill_number, b.vendor_name, ${billTrnSql} AS bill_trn
+           FROM vendor_bills b
+           LEFT JOIN vendors v ON v.id = b.vendor_id AND v.company_id = b.company_id
+          WHERE b.id = $1 AND b.company_id = $2`,
+        [linkedBillId, companyId]
       )
     ).rows[0] as
-      | { reverse_charge: boolean; has_rc_lines: boolean; self_assessed: boolean }
+      | {
+          reverse_charge: boolean;
+          has_rc_lines: boolean;
+          self_assessed: boolean;
+          is_import: boolean;
+          bill_number: string | null;
+          vendor_name: string | null;
+          bill_trn: string | null;
+        }
       | undefined;
+    linkedFound = linked !== undefined;
+    if (linked) {
+      // The bill must belong to the note's supplier: TRN when both sides carry one, else the
+      // exact name (trimmed, case-insensitive). createDebitNote stores bill_id without this check.
+      const sameParty =
+        docSupplierTrn && linked.bill_trn
+          ? linked.bill_trn.trim() === docSupplierTrn
+          : (linked.vendor_name ?? "").trim().toLowerCase() === docSupplierName.toLowerCase();
+      if (!sameParty) {
+        throw new DomainError(
+          "CREDIT_PARTY_MISMATCH",
+          409,
+          undefined,
+          "This credit note belongs to a different supplier than the bill it is linked to."
+        );
+      }
+      linkedBillNumber = linked.bill_number;
+    }
+    billIsImport = linked?.is_import === true;
     billIsReverseCharge = linked?.reverse_charge === true || linked?.has_rc_lines === true;
     // A reverse-charge flag with no self-assessed VAT booked leaves nothing for the note to reduce.
     billSelfAssessed = billIsReverseCharge && linked?.self_assessed === true;
+  }
+  if (linkedBillId && !linkedFound) throw new DomainError("BILL_NOT_FOUND", 404);
+  const hasAeLines = parsed.lines.some((l) => Math.abs(l.netFils) > 0 && l.category === "AE");
+  // T-481 (a): an AE line corrects a self-assessed supply, so it needs the reverse-charge bill it
+  // corrects. Without one nothing self-assessed would be reversed and nobody would be told. The
+  // document is not claimed (it stays "received"), so the reviewer can link the bill and retry;
+  // receiving the e-invoice itself never reaches this function and is unaffected.
+  if (hasAeLines && !billIsReverseCharge) {
+    throw new DomainError(
+      "INBOUND_CREDIT_AE_NEEDS_RC_BILL",
+      422,
+      undefined,
+      "This credit note has reverse-charge lines. Link the reverse-charge bill this note corrects."
+    );
   }
   // collectVendorDebitNotes puts a note's whole subtotal into one treatment, so a note mixing AE
   // lines with other categories against a reverse-charge bill would over-reduce Box 3 / Box 10.
   if (
     billIsReverseCharge &&
-    parsed.lines.some((l) => Math.abs(l.netFils) > 0 && l.category === "AE") &&
+    hasAeLines &&
     parsed.lines.some((l) => Math.abs(l.netFils) > 0 && l.category !== "AE")
   ) {
     throw new DomainError(
@@ -2037,6 +2492,31 @@ export async function createVendorCreditFromInbound(args: {
       422,
       undefined,
       "This credit note mixes reverse-charge lines with other lines against a reverse-charge bill. Ask your accountant to record it manually."
+    );
+  }
+  // T-481 (b): against a reverse-charge bill the debit note books A/P at the net only (the bill's
+  // supplier charged no VAT), while a note whose lines are not AE carries the supplier's own tax
+  // in its XML payable. Booking it would under-reduce A/P and wrongly cut the self-assessed
+  // Box 3 / 10. (AE + other lines was refused above with INBOUND_CREDIT_MIXED_RC_LINES.)
+  if (
+    billIsReverseCharge &&
+    parsed.lines.some((l) => Math.abs(l.netFils) > 0 && l.category !== "AE")
+  ) {
+    throw new DomainError(
+      "INBOUND_CREDIT_NON_RC_AGAINST_RC_BILL",
+      422,
+      undefined,
+      "This credit note has lines that are not reverse charge but the linked bill is. Link the bill this note corrects, or ask your accountant to record it manually."
+    );
+  }
+  // planDebitNoteVat books an import bill's note with no VAT (customs assessed it), which would
+  // drop the supplier VAT a standard-rated line carries and leave A/P short of the XML payable.
+  if (billIsImport && parsed.lines.some((l) => Math.abs(l.netFils) > 0 && l.category === "S")) {
+    throw new DomainError(
+      "INBOUND_CREDIT_STANDARD_AGAINST_IMPORT_BILL",
+      422,
+      undefined,
+      "This credit note has standard-rated lines but the linked bill is an import. Link the bill this note corrects, or ask your accountant to record it manually."
     );
   }
   const lines = parsed.lines
@@ -2054,7 +2534,7 @@ export async function createVendorCreditFromInbound(args: {
   const input = parseStrict(debitNoteCreateSchema, {
     vendor_name: parsed.supplierName.slice(0, 255),
     debit_note_number: parsed.documentNumber.slice(0, 64),
-    bill_id: args.input.bill_id ?? null,
+    bill_id: linkedBillId,
     note_date: parsed.issueDate,
     currency: parsed.currency,
     exchange_rate: parsed.exchangeRate ?? null,
@@ -2098,7 +2578,7 @@ export async function createVendorCreditFromInbound(args: {
     });
     return created;
   });
-  return { ...out, inboundId };
+  return { ...out, inboundId, billId: linkedBillId, billNumber: linkedBillNumber };
 }
 
 /** Apply an open debit note to an approved bill (no cash; FX difference posted when rates differ). */
@@ -2359,6 +2839,23 @@ function advance(dateIso: string, frequency: string): string {
   return advanceRunDate(dateIso, frequency) ?? (advanceRunDate(dateIso, "monthly") as string);
 }
 
+/**
+ * T-707: a recurring template never links to a purchase-order line, so a run cannot re-bill one.
+ * Stripped on save and again on run (rows saved before this change may still carry the link).
+ */
+function stripPoLineLinks<T extends Record<string, unknown>>(template: T): T {
+  const items = template.line_items;
+  if (!Array.isArray(items)) return template;
+  return {
+    ...template,
+    line_items: items.map((l) => {
+      if (!l || typeof l !== "object") return l;
+      const { purchase_order_line_id: _po, ...rest } = l as Record<string, unknown>;
+      return rest;
+    }),
+  };
+}
+
 export async function createRecurringBill(
   companyId: string,
   actorId: string,
@@ -2374,7 +2871,7 @@ export async function createRecurringBill(
   );
   // T-464: the template keeps an offset (due_in_days), not a fixed due date, so each occurrence
   // gets its own due date. The template JSON holds it; there is no column.
-  const template: Record<string, unknown> = { ...input.template };
+  const template: Record<string, unknown> = stripPoLineLinks({ ...input.template });
   if (input.template.due_date && input.template.due_in_days === undefined) {
     const offset = daysBetween(input.next_run_on, input.template.due_date);
     if (offset < 0) {
@@ -2388,6 +2885,8 @@ export async function createRecurringBill(
     template.due_in_days = offset;
   }
   delete template.due_date;
+  // T-477: every run resolves the rate for its own date, so a stored rate would only mislead.
+  delete template.exchange_rate;
   const r = await pool.query(
     `INSERT INTO recurring_bills (company_id, name, template, frequency, next_run_on, end_on, created_by)
      VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
@@ -2426,7 +2925,8 @@ export async function runRecurringBill(
   const dueInDays = typeof t.due_in_days === "number" ? t.due_in_days : null;
   // T-464: the stored rate is the day the template was saved; resolveDocRate fetches the rate for
   // runOn (and the run fails and retries when a foreign currency has none).
-  const { due_in_days: _drop, exchange_rate: _staleRate, ...template } = t;
+  const { due_in_days: _drop, exchange_rate: _staleRate, ...rawTemplate } = t;
+  const template = stripPoLineLinks(rawTemplate);
   let due: string | null = (template.due_date as string | null) ?? null;
   let needsTerms = false;
   if (dueInDays !== null) {
@@ -2439,17 +2939,9 @@ export async function runRecurringBill(
       due = addDays(runOn, daysBetween(billDate, due));
     else needsTerms = due < runOn;
   }
-  if (needsTerms) {
-    let days: number | null = null;
-    if (typeof template.vendor_id === "string") {
-      const v = await pool.query(
-        `SELECT payment_terms_days FROM vendors WHERE id = $1 AND company_id = $2`,
-        [template.vendor_id, rec.company_id]
-      );
-      if (v.rows[0]) days = Number(v.rows[0].payment_terms_days);
-    }
-    due = days !== null && days >= 0 ? addDays(runOn, days) : runOn;
-  }
+  // T-477: a stale fixed date is dropped so createBill applies the terms of the vendor that
+  // prepareBill resolves (by id, name or TRN); onCreated falls back to the run date below.
+  if (needsTerms) due = null;
   const alreadyClaimed = new Error("Recurring occurrence already claimed");
   try {
     return await createBill({
@@ -2460,6 +2952,13 @@ export async function runRecurringBill(
       originRef: rec.id,
       input: { ...(template as unknown as BillCreateInput), bill_date: runOn, due_date: due },
       onCreated: async (tx, bill) => {
+        if (needsTerms && !bill.due_date) {
+          await txRows(
+            tx,
+            `UPDATE vendor_bills SET due_date = $2 WHERE id = $1 AND company_id = $3`,
+            [bill.id, runOn, rec.company_id]
+          );
+        }
         const claimed = await txRows(
           tx,
           `UPDATE recurring_bills SET next_run_on = $2, last_bill_id = $4
@@ -2678,11 +3177,32 @@ export async function voidDebitNote(args: {
       sourceType: "vendor_debit_note",
       sourceId: note.id,
     });
+    // T-696: a correction posted by the T-696 ops script (input VAT moved back to cost) goes with
+    // the note. Lock the note's entries and any correction in id order before reversing.
+    await txRows(
+      tx,
+      `SELECT id FROM journal_entries
+        WHERE company_id = $1 AND source_id = $2 AND source IN ('vendor_debit_note', $3)
+        ORDER BY id FOR UPDATE`,
+      [companyId, note.id, DEBIT_NOTE_VAT_FIX_SOURCE]
+    );
     await reverseBySource(
       companyId,
       "vendor_debit_note",
       note.id,
       { void: true, reason: args.reason, source: "vendor_debit_note_void", sourceId: note.id },
+      { actorId: args.actorId, tx }
+    );
+    await reverseBySource(
+      companyId,
+      DEBIT_NOTE_VAT_FIX_SOURCE,
+      note.id,
+      {
+        void: true,
+        reason: args.reason,
+        source: `${DEBIT_NOTE_VAT_FIX_SOURCE}_void`,
+        sourceId: note.id,
+      },
       { actorId: args.actorId, tx }
     );
     if (has("inventory.onDebitNoteVoided")) {

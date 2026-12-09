@@ -14,7 +14,8 @@ import { eq, and, desc, gte, lte, sql, type SQL } from "drizzle-orm";
 import { activityLogs } from "../../shared/schema";
 import { uaeTrnFieldMessage, validateUaeTrn } from "../../shared/uae-trn";
 import { createSpreadsheetBuffer, parseSpreadsheet } from "../services/spreadsheet.service";
-import { errorMessage } from "../errors";
+import { DomainError, errorMessage } from "../errors";
+import { recordAudit } from "../services/audit.service";
 import { z } from "zod";
 import { strictBody } from "../http/strict-body";
 import { adminIntegrationStatus } from "../services/admin-integrations";
@@ -99,6 +100,25 @@ function companyUpdates(body: AdminUpdateCompanyBody): Record<string, unknown> {
     if (value !== undefined && key !== "vatRegistered") out[key] = value;
   }
   return out;
+}
+
+/** Same freeze as the owner route (R14-08): base currency is fixed once books exist. */
+async function assertBaseCurrencyUnlocked(
+  companyId: string,
+  currentBaseCurrency: string,
+  updates: Record<string, unknown>
+): Promise<void> {
+  if (typeof updates.baseCurrency !== "string" || updates.baseCurrency === currentBaseCurrency) {
+    return;
+  }
+  if (await storage.companyHasPostedJournal(companyId)) {
+    throw new DomainError(
+      "BASE_CURRENCY_LOCKED",
+      409,
+      { currentBaseCurrency },
+      "Base currency cannot change after journal entries have been posted."
+    );
+  }
 }
 
 // =============================================
@@ -240,7 +260,19 @@ export function registerAdminRoutes(app: Express): void {
       }
       if (Object.keys(updates).length === 0) return res.json(company);
 
+      await assertBaseCurrencyUnlocked(companyId, company.baseCurrency, updates);
+
       const updatedCompany = await storage.updateCompany(companyId, updates);
+      await recordAudit({
+        userId: req.user!.id,
+        companyId,
+        action: "admin.company.update",
+        entityType: "company",
+        entityId: companyId,
+        before: company,
+        after: updatedCompany,
+        req,
+      });
       res.json(updatedCompany);
     })
   );
@@ -469,6 +501,7 @@ export function registerAdminRoutes(app: Express): void {
       const existing = await storage.getCompany(clientId);
       if (!existing) return res.status(404).json({ message: "Client not found" });
       if (Object.keys(updates).length === 0) return res.json(existing);
+      await assertBaseCurrencyUnlocked(clientId, existing.baseCurrency, updates);
       const company = await storage.updateCompany(clientId, updates);
 
       // Log activity
@@ -639,16 +672,20 @@ export function registerAdminRoutes(app: Express): void {
       const expiresAt = new Date();
       expiresAt.setDate(expiresAt.getDate() + 7); // 7 days expiry
 
-      const invitation = await storage.createInvitation({
-        email: body.email,
-        companyId: body.companyId || null,
-        role: body.role || "client",
-        userType: body.userType || "client", // admin | client | customer
-        token,
-        invitedBy: adminUserId,
-        status: "pending",
-        expiresAt,
-      });
+      // T-787: refused (401 TOKEN_REVOKED) if a pre-hijack reset bumped the admin's token_version.
+      const invitation = await storage.createInvitation(
+        {
+          email: body.email,
+          companyId: body.companyId || null,
+          role: body.role || "client",
+          userType: body.userType || "client", // admin | client | customer
+          token,
+          invitedBy: adminUserId,
+          status: "pending",
+          expiresAt,
+        },
+        { requireTokenVersion: req.authTokenVersion ?? 0 }
+      );
 
       // Log activity
       await storage.createActivityLog({
@@ -900,16 +937,19 @@ export function registerAdminRoutes(app: Express): void {
               const expiresAt = new Date();
               expiresAt.setDate(expiresAt.getDate() + 7); // 7 days expiry
 
-              const _invitation = await storage.createInvitation({
-                email: row.email.trim(),
-                companyId: company.id,
-                role: "client",
-                userType: "client",
-                token,
-                expiresAt,
-                invitedBy: userId,
-                status: "pending",
-              });
+              const _invitation = await storage.createInvitation(
+                {
+                  email: row.email.trim(),
+                  companyId: company.id,
+                  role: "client",
+                  userType: "client",
+                  token,
+                  expiresAt,
+                  invitedBy: userId,
+                  status: "pending",
+                },
+                { requireTokenVersion: req.authTokenVersion ?? 0 }
+              );
 
               results.invitations.push({
                 email: row.email,
@@ -917,6 +957,8 @@ export function registerAdminRoutes(app: Express): void {
                 inviteLink: `/register?invite=${token}`,
               });
             } catch (invErr: unknown) {
+              // A revoked session must stop the import, not be logged as one failed invitation.
+              if (invErr instanceof DomainError && invErr.code === "TOKEN_REVOKED") throw invErr;
               // Don't fail the whole import if invitation fails
               logger.error(
                 { email: row.email, err: errorMessage(invErr) },
@@ -925,6 +967,7 @@ export function registerAdminRoutes(app: Express): void {
             }
           }
         } catch (rowError: unknown) {
+          if (rowError instanceof DomainError && rowError.code === "TOKEN_REVOKED") throw rowError;
           results.errors.push({ row, error: errorMessage(rowError) });
         }
       }

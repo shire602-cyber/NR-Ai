@@ -20,7 +20,7 @@ import {
 describe("firm-clients.service: import mapping", () => {
   describe("mapImportRow", () => {
     it("extracts the company name from a canonical column", () => {
-      const result = mapImportRow({ name: "Al Majid Trading LLC" });
+      const result = mapImportRow({ name: "Al Majid Trading LLC" }, true);
       if ("error" in result) throw new Error("expected mapped row");
       expect(result.name).toBe("Al Majid Trading LLC");
     });
@@ -33,14 +33,14 @@ describe("firm-clients.service: import mapping", () => {
         { "Business Name": "Acme LLC" },
       ];
       for (const row of cases) {
-        const result = mapImportRow(row);
+        const result = mapImportRow(row, true);
         if ("error" in result) throw new Error(`mapping failed for ${JSON.stringify(row)}`);
         expect(result.name).toBe("Acme LLC");
       }
     });
 
     it("returns an error when the name is missing", () => {
-      const result = mapImportRow({ email: "a@b.com" });
+      const result = mapImportRow({ email: "a@b.com" }, true);
       expect("error" in result).toBe(true);
       if ("error" in result) {
         expect(result.error).toMatch(/name is required/i);
@@ -48,30 +48,33 @@ describe("firm-clients.service: import mapping", () => {
     });
 
     it("returns an error for whitespace-only names", () => {
-      const result = mapImportRow({ name: "   " });
+      const result = mapImportRow({ name: "   " }, true);
       expect("error" in result).toBe(true);
     });
 
     it("trims whitespace from extracted values", () => {
-      const result = mapImportRow({ name: "  Acme LLC  ", email: "  a@b.com  " });
+      const result = mapImportRow({ name: "  Acme LLC  ", email: "  a@b.com  " }, true);
       if ("error" in result) throw new Error("expected mapped row");
       expect(result.name).toBe("Acme LLC");
       expect(result.contactEmail).toBe("a@b.com");
     });
 
     it("maps the broad column-header alias set", () => {
-      const result = mapImportRow({
-        "Company Name": "Acme LLC",
-        TRN: "100200300400500",
-        Phone: "+971501234567",
-        "E-mail": "ops@acme.ae",
-        Address: "Dubai",
-        Industry: "Construction",
-        Website: "https://acme.ae",
-        "VAT Close Group": "Jan / Apr / Jul / Oct",
-        "Financial Year Start": "April",
-        "Corporate Tax ID": "CT-1002345678",
-      });
+      const result = mapImportRow(
+        {
+          "Company Name": "Acme LLC",
+          TRN: "100200300400500",
+          Phone: "+971501234567",
+          "E-mail": "ops@acme.ae",
+          Address: "Dubai",
+          Industry: "Construction",
+          Website: "https://acme.ae",
+          "VAT Close Group": "Jan / Apr / Jul / Oct",
+          "Financial Year Start": "April",
+          "Corporate Tax ID": "CT-1002345678",
+        },
+        true
+      );
       if ("error" in result) throw new Error("expected mapped row");
       expect(result).toMatchObject({
         name: "Acme LLC",
@@ -88,27 +91,36 @@ describe("firm-clients.service: import mapping", () => {
     });
 
     it("maps engagement service scope columns for NR service classification", () => {
-      const result = mapImportRow({
-        "Company Name": "Scoped Client LLC",
-        "Services Included": "VAT, bookkeeping, corporate tax",
-      });
+      const result = mapImportRow(
+        {
+          "Company Name": "Scoped Client LLC",
+          "Services Included": "VAT, bookkeeping, corporate tax",
+        },
+        true
+      );
       if ("error" in result) throw new Error("expected mapped row");
       expect(result.serviceScope).toEqual(["vat", "bookkeeping", "corporate_tax"]);
     });
 
     it("auto-assigns submitted NR clients to their VAT group when no close group is supplied", () => {
-      const result = mapImportRow({
-        "Company Name": "AL INTIFA BUILDING MATERIALS LLC",
-      });
+      const result = mapImportRow(
+        {
+          "Company Name": "AL INTIFA BUILDING MATERIALS LLC",
+        },
+        true
+      );
       if ("error" in result) throw new Error("expected mapped row");
       expect(result.vatPeriodStartMonth).toBe(1);
     });
 
     it("keeps an explicit import close group ahead of the NR name mapping", () => {
-      const result = mapImportRow({
-        "Company Name": "AL INTIFA BUILDING MATERIALS LLC",
-        "VAT Close Group": "Feb / May / Aug / Nov",
-      });
+      const result = mapImportRow(
+        {
+          "Company Name": "AL INTIFA BUILDING MATERIALS LLC",
+          "VAT Close Group": "Feb / May / Aug / Nov",
+        },
+        true
+      );
       if ("error" in result) throw new Error("expected mapped row");
       expect(result.vatPeriodStartMonth).toBe(2);
     });
@@ -216,11 +228,11 @@ describe("firm-clients.service: import mapping", () => {
     });
 
     it("falls back to the configured VAT period start for clients outside the submitted list", () => {
-      expect(resolveNrClientVatPeriodStartMonth("Acme LLC", 12)).toBe(12);
+      expect(resolveNrClientVatPeriodStartMonth("Acme LLC", 12, null, true)).toBe(12);
     });
 
     it("does not apply submitted NR grouping to self-service customer companies", () => {
-      expect(resolveNrClientVatPeriodStartMonth("Shabelli", 1, "customer")).toBe(1);
+      expect(resolveNrClientVatPeriodStartMonth("Shabelli", 1, "customer", true)).toBe(1);
     });
   });
 

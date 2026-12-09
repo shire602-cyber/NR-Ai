@@ -3,6 +3,7 @@ import { YearEndFailure } from "@/pages/month-end/YearEndFailure";
 import { errorHeading } from "@/lib/error-heading";
 import { defaultLockType } from "@/pages/month-end/lockDefaults";
 import { T } from "@/components/layout/T";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { PageHeader } from "@/components/ui/page-header";
 import {
   formatDate as formatDisplayDate,
@@ -57,7 +58,6 @@ import {
   Circle,
   Lock,
   Unlock,
-  Sparkles,
   FileText,
   RefreshCw,
   Clock,
@@ -116,13 +116,6 @@ interface ChecklistResponse {
   period: string;
   periodStart: string;
   periodEnd: string;
-  checklist: ChecklistItem[];
-}
-
-interface ValidationResponse {
-  period: string;
-  ready: boolean;
-  summary: string;
   checklist: ChecklistItem[];
 }
 
@@ -417,6 +410,9 @@ export default function MonthEndClose() {
         queryKey: [`/api/companies/${companyId}/month-end/reopen-requests`],
       });
       invalidateClose();
+      for (const key of ["month-end/year-end-close", "period-lock"]) {
+        queryClient.invalidateQueries({ queryKey: [`/api/companies/${companyId}/${key}`] });
+      }
     },
     onError: (error: Error) => {
       toast({ title: errorHeading(error), description: error?.message, variant: "destructive" });
@@ -446,22 +442,6 @@ export default function MonthEndClose() {
   };
 
   // ---- Mutations ----
-
-  const validationMutation = useMutation<ValidationResponse>({
-    mutationFn: async () => {
-      return apiRequest(
-        "GET",
-        `/api/companies/${companyId}/month-end/ai-validation?period=${period}`
-      );
-    },
-    onError: (error: Error) => {
-      toast({
-        title: t["monthEnd.validationError"],
-        description: error?.message,
-        variant: "destructive",
-      });
-    },
-  });
 
   const closingEntriesMutation = useMutation<ClosingEntry>({
     mutationFn: async () => {
@@ -550,27 +530,6 @@ export default function MonthEndClose() {
 
   const years = Array.from({ length: 5 }, (_, i) => String(now.getFullYear() - i));
 
-  function validationSummary(data: ValidationResponse): string {
-    const list = data.checklist ?? [];
-    const total = list.length;
-    const open = list.filter((item) => item.status === "incomplete");
-    if (data.ready || open.length === 0) {
-      return formatMessage(t["monthEnd.summaryReady"], { total });
-    }
-    const issues = open.map((item) => {
-      const title = localizeServerText(item.title, t, item.copy?.title);
-      // F3: server details carry ISO dates ("the VAT period ends 2026-12-31").
-      const detail = item.details
-        ? formatEmbeddedDates(localizeServerText(item.details, t, item.copy?.details), locale)
-        : "";
-      return `- ${title}${detail ? ` (${detail})` : ""}`;
-    });
-    return [
-      formatMessage(t["monthEnd.summaryNotReady"], { done: total - open.length, total }),
-      ...issues,
-    ].join("\n");
-  }
-
   function formatPeriodLabel(p: string): string {
     const [y, m] = p.split("-").map(Number);
     return formatMonthYear(new Date(y, m - 1, 1), locale);
@@ -593,6 +552,7 @@ export default function MonthEndClose() {
 
   // Lock-through semantics: a lock covers every date on or before its period end.
   const lockThroughDate = closeSettings?.lockThroughDate ?? null;
+  const canLockClose = closeSettings?.permissions.canLock === true;
   const isCurrentPeriodLocked =
     (lockThroughDate !== null && periodDates.periodEnd <= lockThroughDate) ||
     historyData?.some(
@@ -656,692 +616,666 @@ export default function MonthEndClose() {
         }
       />
 
-      {/* Period Selector */}
-      <Card>
-        <CardContent className="pt-6">
-          <div className="flex items-center gap-4 flex-wrap">
-            <span className="text-sm font-medium">{t["monthEnd.periodLabel"]}</span>
-            <Select value={selectedMonth} onValueChange={setSelectedMonth}>
-              <SelectTrigger className="w-[160px]" aria-label={t["hr.month"]}>
-                <SelectValue placeholder={t["hr.month"]} />
-              </SelectTrigger>
-              <SelectContent>
-                {months.map((m) => (
-                  <SelectItem key={m.value} value={m.value}>
-                    {m.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <Select value={selectedYear} onValueChange={setSelectedYear}>
-              <SelectTrigger className="w-[120px]" aria-label={t["hr.year"]}>
-                <SelectValue placeholder={t["hr.year"]} />
-              </SelectTrigger>
-              <SelectContent>
-                {years.map((y) => (
-                  <SelectItem key={y} value={y}>
-                    {y}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => refetchChecklist()}
-              disabled={isLoadingChecklist || checklistStatus.state === "waiting"}
-            >
-              <RefreshCw className={`h-4 w-4 me-2 ${isLoadingChecklist ? "animate-spin" : ""}`} />
-              <T k="pages.refresh" />
-            </Button>
-          </div>
-        </CardContent>
-      </Card>
-
-      {/* Checklist */}
-      <Card>
-        <CardHeader>
-          <div className="flex items-center justify-between">
-            <div>
-              <CardTitle className="text-lg">
-                <T k="pageLabels.closeChecklist" />
-              </CardTitle>
-              <CardDescription>
-                {checklistStatus.state === "loading" || checklistUnknown
-                  ? formatPeriodLabel(period)
-                  : formatMessage(t["monthEnd.itemsCompleteFor"], {
-                      done: completedCount,
-                      total: totalCount,
-                      period: formatPeriodLabel(period),
-                    })}
-              </CardDescription>
-            </div>
-            {checklistStatus.state !== "loading" && (
-              <Badge variant={checklistAllClear ? "default" : "secondary"}>
-                {checklistAllClear
-                  ? t["pages.allClear"]
-                  : checklistUnknown || checklistStatus.state === "complete"
-                    ? t["monthEnd.checklistUnavailable"]
-                    : formatMessage(t["monthEnd.remainingCount"], {
-                        count: checklistStatus.remaining,
-                      })}
-              </Badge>
-            )}
-          </div>
-        </CardHeader>
-        <CardContent>
-          {showChecklistRetry ? (
-            <CloseRetryNotice testId="checklist-error" scope="checklist" query={checklistQuery} />
-          ) : isLoadingChecklist ? (
-            <div className="space-y-3">
-              {Array.from({ length: 7 }).map((_, i) => (
-                <Skeleton key={i} className="h-14" />
-              ))}
-            </div>
-          ) : checklistStatus.state === "waiting" ? (
-            checklistWaiting
-          ) : checklistStatus.state === "error" ? (
-            <CloseRetryNotice testId="checklist-error" scope="checklist" query={checklistQuery} />
-          ) : checklistData ? (
-            <div className="space-y-2">
-              {checklistWaiting}
-              {checklistStale && (
-                <CloseRetryNotice
-                  testId="checklist-refresh-error"
-                  scope="checklist"
-                  stale={checklistData.checklist.length > 0}
-                  query={checklistQuery}
-                />
-              )}
-              {checklistStatus.state === "empty" && !checklistStale && !isChecklistPaused && (
-                <p
-                  className="text-muted-foreground text-sm text-center py-6"
-                  data-testid="checklist-empty"
-                >
-                  {t["monthEnd.checklistEmpty"]}
-                </p>
-              )}
-              {checklistData.checklist.map((item) => (
-                <div
-                  key={item.id}
-                  className="flex items-center justify-between rounded-lg border border-border bg-card p-3"
-                >
-                  <div className="flex items-center gap-3">
-                    {stepDone(item) ? (
-                      <CheckCircle2 className="h-5 w-5 text-success shrink-0" />
-                    ) : (
-                      // Spec 3.10: not yet done is neutral; red is reserved for failed checks.
-                      <Circle className="h-5 w-5 text-muted-foreground shrink-0" aria-hidden />
-                    )}
-                    <div>
-                      <p className="text-sm font-medium">
-                        {localizeServerText(item.title, t, item.copy?.title)}
-                      </p>
-                      <p className="text-xs text-muted-foreground">
-                        {formatEmbeddedDates(
-                          item.details
-                            ? localizeServerText(item.details, t, item.copy?.details)
-                            : localizeServerText(item.description, t, item.copy?.description),
-                          locale
-                        )}
-                      </p>
-                      {item.signOff && (
-                        <p className="text-xs text-success" data-testid={`signoff-${item.key}`}>
-                          {formatMessage(t["compliance.closeSignedOffBy"], {
-                            user: item.signOff.signedOffByEmail ?? item.signOff.signedOffBy,
-                            time: formatDate(item.signOff.signedOffAt),
-                          })}
-                        </p>
-                      )}
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-1">
-                    {item.key && closeSettings?.permissions.canLock && (
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() =>
-                          signOffMutation.mutate({
-                            stepKey: item.key!,
-                            withdraw: Boolean(item.signOff),
-                          })
-                        }
-                        disabled={signOffMutation.isPending}
-                        data-testid={`button-signoff-${item.key}`}
-                      >
-                        {item.signOff
-                          ? t["compliance.closeWithdrawSignOff"]
-                          : t["compliance.closeSignOff"]}
-                      </Button>
-                    )}
-                    {item.status === "incomplete" && (item.actionHref ?? fixRoutes[item.id]) && (
-                      <a href={item.actionHref ?? fixRoutes[item.id]}>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          className="text-destructive hover:text-destructive"
-                        >
-                          <T k="monthEnd.fix" />{" "}
-                          <ArrowRight className="h-3 w-3 ms-1 rtl:rotate-180" />
-                        </Button>
-                      </a>
-                    )}
-                  </div>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <p className="text-muted-foreground text-sm text-center py-6">
-              <T k="pageLabels.selectAPeriodToLoadThe" />
-            </p>
-          )}
-        </CardContent>
-      </Card>
-
-      {/* AI Validation Card */}
-      <Card>
-        <CardHeader>
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <Sparkles className="h-5 w-5 text-warning" />
-              <CardTitle className="text-lg">
-                <T k="pageLabels.aiValidation" />
-              </CardTitle>
-            </div>
-            <Button
-              onClick={() => validationMutation.mutate()}
-              disabled={validationMutation.isPending}
-              variant="outline"
-            >
-              {validationMutation.isPending ? (
-                <RefreshCw className="h-4 w-4 me-2 animate-spin" />
-              ) : (
-                <Sparkles className="h-4 w-4 me-2" />
-              )}
-              {t["monthEnd.runValidation"]}
-            </Button>
-          </div>
-        </CardHeader>
-        <CardContent>
-          {validationMutation.data ? (
-            <div
-              className={`p-4 rounded-lg border ${
-                validationMutation.data.ready
-                  ? "border-border bg-card"
-                  : "border-warning/40 bg-warning-subtle/40"
-              }`}
-            >
-              <div className="flex items-start gap-3">
-                {validationMutation.data.ready ? (
-                  <CheckCircle2 className="h-5 w-5 text-success mt-0.5 shrink-0" />
-                ) : (
-                  <AlertTriangle className="h-5 w-5 text-warning mt-0.5 shrink-0" />
-                )}
-                <div className="space-y-1">
-                  <p className="font-medium text-sm">
-                    {validationMutation.data.ready
-                      ? t["monthEnd.readyToClose"]
-                      : t["monthEnd.notReady"]}
-                  </p>
-                  <pre className="text-sm text-muted-foreground whitespace-pre-wrap font-sans">
-                    {validationSummary(validationMutation.data)}
-                  </pre>
-                </div>
-              </div>
-            </div>
-          ) : validationMutation.isPending ? (
-            <div className="flex items-center justify-center py-8 gap-2 text-muted-foreground">
-              <RefreshCw className="h-4 w-4 animate-spin" />
-              <span className="text-sm">
-                <T k="pageLabels.runningAiValidation" />
-              </span>
-            </div>
-          ) : (
-            <p className="text-muted-foreground text-sm text-center py-6">
-              {t["monthEnd.runValidationHint"]}
-            </p>
-          )}
-        </CardContent>
-      </Card>
-
-      {/* Action Buttons */}
-      <div className="flex items-center gap-4 flex-wrap">
-        {/* Generate Closing Entries */}
-        <AlertDialog>
-          <AlertDialogTrigger asChild>
-            <Button
-              className="bg-info hover:bg-info"
-              {...gate("ledger.post")}
-              disabled={closingEntriesMutation.isPending || "disabled" in gate("ledger.post")}
-            >
-              {closingEntriesMutation.isPending ? (
-                <RefreshCw className="h-4 w-4 me-2 animate-spin" />
-              ) : (
-                <FileText className="h-4 w-4 me-2" />
-              )}
-              <T k="monthEnd.computeClose" />
-            </Button>
-          </AlertDialogTrigger>
-          <AlertDialogContent>
-            <AlertDialogHeader>
-              <AlertDialogTitle>
-                <T k="monthEnd.computeCloseTitle" />
-              </AlertDialogTitle>
-              <AlertDialogDescription>
-                {formatMessage(t["monthEnd.computeCloseBody"], {
-                  period: formatPeriodLabel(period),
-                })}
-              </AlertDialogDescription>
-            </AlertDialogHeader>
-            <AlertDialogFooter>
-              <AlertDialogCancel>
-                <T k="pages.cancel" />
-              </AlertDialogCancel>
-              <AlertDialogAction onClick={() => closingEntriesMutation.mutate()}>
-                <T k="monthEnd.computeCloseAction" />
-              </AlertDialogAction>
-            </AlertDialogFooter>
-          </AlertDialogContent>
-        </AlertDialog>
-
-        {/* Lock Period */}
-        <AlertDialog onOpenChange={(open) => !open && setLockOverrideScope(null)}>
-          <AlertDialogTrigger asChild>
-            <Button
-              variant="destructive"
-              disabled={
-                lockPeriodMutation.isPending ||
-                isCurrentPeriodLocked ||
-                closeSettings?.permissions.canLock === false
-              }
-            >
-              {lockPeriodMutation.isPending ? (
-                <RefreshCw className="h-4 w-4 me-2 animate-spin" />
-              ) : (
-                <Lock className="h-4 w-4 me-2" />
-              )}
-              <T k="pages.lockPeriod" />
-            </Button>
-          </AlertDialogTrigger>
-          <AlertDialogContent>
-            <AlertDialogHeader>
-              <AlertDialogTitle>
-                <T k="pages.lockPeriod" />
-              </AlertDialogTitle>
-              <AlertDialogDescription>
-                {formatMessage(t["monthEnd.lockBody"], { date: periodDates.periodEnd })}
-              </AlertDialogDescription>
-            </AlertDialogHeader>
-            <div className="space-y-3">
-              <div className="space-y-1">
-                <Label htmlFor="lock-type">
-                  <T k="monthEnd.lockType" />
-                </Label>
-                <Select value={lockType} onValueChange={(v) => setLockType(v as "soft" | "hard")}>
-                  <SelectTrigger id="lock-type">
-                    <SelectValue />
+      <Tabs defaultValue="month-end">
+        {canLockClose && (
+          <TabsList>
+            <TabsTrigger value="month-end" data-testid="tab-month-end">
+              {t["monthEnd.tabMonthEnd"]}
+            </TabsTrigger>
+            <TabsTrigger value="year-end" data-testid="tab-year-end">
+              {t["monthEnd.tabYearEnd"]}
+            </TabsTrigger>
+          </TabsList>
+        )}
+        <TabsContent value="month-end" className="mt-4 space-y-6">
+          {/* Period Selector */}
+          <Card>
+            <CardContent className="pt-6">
+              <div className="flex items-center gap-4 flex-wrap">
+                <span className="text-sm font-medium">{t["monthEnd.periodLabel"]}</span>
+                <Select value={selectedMonth} onValueChange={setSelectedMonth}>
+                  <SelectTrigger className="w-[160px]" aria-label={t["hr.month"]}>
+                    <SelectValue placeholder={t["hr.month"]} />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="soft">{t["monthEnd.softLock"]}</SelectItem>
-                    <SelectItem value="hard">{t["monthEnd.hardLock"]}</SelectItem>
+                    {months.map((m) => (
+                      <SelectItem key={m.value} value={m.value}>
+                        {m.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <Select value={selectedYear} onValueChange={setSelectedYear}>
+                  <SelectTrigger className="w-[120px]" aria-label={t["hr.year"]}>
+                    <SelectValue placeholder={t["hr.year"]} />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {years.map((y) => (
+                      <SelectItem key={y} value={y}>
+                        {y}
+                      </SelectItem>
+                    ))}
                   </SelectContent>
                 </Select>
               </div>
-              {(checklistKnownIncomplete || checklistUnknown || checklistStale) && (
-                <p className="text-sm text-warning flex items-center gap-2">
-                  <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  {checklistKnownIncomplete
-                    ? t["monthEnd.checklistIncomplete"]
-                    : t["monthEnd.lockChecklistUnavailable"]}
-                </p>
-              )}
-              {checklistKnownIncomplete && (
-                <label className="flex items-center gap-2 text-sm">
-                  <input
-                    type="checkbox"
-                    checked={lockChecklistOverride}
-                    onChange={(e) => setLockOverrideScope(e.target.checked ? lockScope : null)}
-                    data-testid="checkbox-override-checklist"
-                  />
-                  <T k="monthEnd.overrideChecklist" />
-                </label>
-              )}
-              <div className="space-y-1">
-                <Label htmlFor="lock-reason">
-                  <T k="monthEnd.reason" />
-                </Label>
-                <Input
-                  id="lock-reason"
-                  value={lockReason}
-                  onChange={(e) => setLockReason(e.target.value)}
-                  placeholder={t["monthEnd.reasonPlaceholder"]}
-                />
-                {!lockReasonValid && (
-                  <p className="text-xs text-destructive">
-                    <T k="monthEnd.reasonRequired" />
-                  </p>
-                )}
+            </CardContent>
+          </Card>
+
+          {/* Checklist */}
+          <Card>
+            <CardHeader>
+              <div className="flex items-center justify-between">
+                <div>
+                  <CardTitle className="text-lg">
+                    <T k="pageLabels.closeChecklist" />
+                  </CardTitle>
+                  <CardDescription>
+                    {checklistStatus.state === "loading" || checklistUnknown
+                      ? formatPeriodLabel(period)
+                      : formatMessage(t["monthEnd.itemsCompleteFor"], {
+                          done: completedCount,
+                          total: totalCount,
+                          period: formatPeriodLabel(period),
+                        })}
+                  </CardDescription>
+                </div>
+                <div className="flex items-center gap-2">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => refetchChecklist()}
+                    disabled={isLoadingChecklist || checklistStatus.state === "waiting"}
+                  >
+                    <RefreshCw
+                      className={`h-4 w-4 me-2 ${isLoadingChecklist ? "animate-spin" : ""}`}
+                    />
+                    {t["monthEnd.rerunChecks"]}
+                  </Button>
+                  {checklistStatus.state !== "loading" && (
+                    <Badge variant={checklistAllClear ? "default" : "secondary"}>
+                      {checklistAllClear
+                        ? t["pages.allClear"]
+                        : checklistUnknown || checklistStatus.state === "complete"
+                          ? t["monthEnd.checklistUnavailable"]
+                          : formatMessage(t["monthEnd.remainingCount"], {
+                              count: checklistStatus.remaining,
+                            })}
+                    </Badge>
+                  )}
+                </div>
               </div>
-            </div>
-            <AlertDialogFooter>
-              <AlertDialogCancel>
-                <T k="pages.cancel" />
-              </AlertDialogCancel>
-              <AlertDialogAction
-                onClick={() =>
-                  lockPeriodMutation.mutate({
-                    companyId,
-                    periodEnd: periodDates.periodEnd,
-                    lockType,
-                    overrideChecklist: lockChecklistOverride,
-                    reason: lockReason.trim(),
-                  })
-                }
-                disabled={!lockReasonValid}
-                className="bg-destructive hover:bg-destructive"
-              >
-                <T k="pages.lockPeriod" />
-              </AlertDialogAction>
-            </AlertDialogFooter>
-          </AlertDialogContent>
-        </AlertDialog>
-      </div>
-
-      {/* Closing Entry Result */}
-      {closingEntriesMutation.data && (
-        <Card>
-          <CardHeader>
-            <div className="flex items-center gap-2">
-              <BookOpen className="h-5 w-5 text-info" />
-              <CardTitle className="text-lg">
-                <T k="monthEnd.computedCloseTitle" />
-              </CardTitle>
-            </div>
-            <CardDescription>
-              {localizeServerText(
-                closingEntriesMutation.data.memo,
-                t,
-                closingEntriesMutation.data.copy?.memo
-              )}
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>
-                    <T k="pages.account" />
-                  </TableHead>
-                  <TableHead data-numeric>
-                    <T k="monthEnd.debitAed" />
-                  </TableHead>
-                  <TableHead data-numeric>
-                    <T k="monthEnd.creditAed" />
-                  </TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {closingEntriesMutation.data.lines.map((line, idx) => (
-                  <TableRow key={idx}>
-                    <TableCell>
-                      <span className="tabular-nums text-xs me-2">{line.accountCode}</span>
-                      {accountDisplayName(
-                        { nameEn: line.accountName, nameAr: line.accountNameAr },
-                        locale
-                      )}
-                    </TableCell>
-                    <TableCell data-numeric>
-                      {line.debit > 0
-                        ? line.debit.toLocaleString("en-AE", { minimumFractionDigits: 2 })
-                        : ""}
-                    </TableCell>
-                    <TableCell data-numeric>
-                      {line.credit > 0
-                        ? line.credit.toLocaleString("en-AE", { minimumFractionDigits: 2 })
-                        : ""}
-                    </TableCell>
-                  </TableRow>
-                ))}
-                <TableRow className="font-bold border-t-2">
-                  <TableCell>
-                    <T k="pages.total2" />
-                  </TableCell>
-                  <TableCell data-numeric>
-                    {closingEntriesMutation.data.totalDebits.toLocaleString("en-AE", {
-                      minimumFractionDigits: 2,
-                    })}
-                  </TableCell>
-                  <TableCell data-numeric>
-                    {closingEntriesMutation.data.totalCredits.toLocaleString("en-AE", {
-                      minimumFractionDigits: 2,
-                    })}
-                  </TableCell>
-                </TableRow>
-              </TableBody>
-            </Table>
-          </CardContent>
-        </Card>
-      )}
-
-      <Separator />
-
-      {/* History Table */}
-      <Card>
-        <CardHeader>
-          <div className="flex items-center gap-2">
-            <Clock className="h-5 w-5 text-muted-foreground" />
-            <CardTitle className="text-lg">
-              <T k="pageLabels.closeHistory" />
-            </CardTitle>
-          </div>
-          <CardDescription>
-            <T k="pageLabels.pastMonthEndClosingsForThis" />
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          {/* A retry without cached history stays pending while it fetches or waits offline. */}
-          {historyUncachedProblem ? (
-            <CloseRetryNotice testId="history-error" scope="history" query={historyQuery} />
-          ) : isLoadingHistory ||
-            (historyData === undefined && !isHistoryFetched && !isHistoryPaused) ? (
-            <div className="space-y-3">
-              {Array.from({ length: 3 }).map((_, i) => (
-                <Skeleton key={i} className="h-12" />
-              ))}
-            </div>
-          ) : historyData && historyData.length > 0 ? (
-            <div className="space-y-3">
-              {historyWaiting}
-              {isHistoryError && (
+            </CardHeader>
+            <CardContent>
+              {showChecklistRetry ? (
                 <CloseRetryNotice
-                  testId="history-refresh-error"
-                  scope="history"
-                  stale
-                  query={historyQuery}
+                  testId="checklist-error"
+                  scope="checklist"
+                  query={checklistQuery}
                 />
-              )}
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>
-                      <T k="pages.period" />
-                    </TableHead>
-                    <TableHead>
-                      <T k="pages.status" />
-                    </TableHead>
-                    <TableHead>
-                      <T k="pageLabels.closedBy" />
-                    </TableHead>
-                    <TableHead>
-                      <T k="pageLabels.closedAt" />
-                    </TableHead>
-                    <TableHead />
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {historyData.map((record) => (
-                    <TableRow key={record.id}>
-                      <TableCell className="font-medium">
-                        {(() => {
-                          try {
-                            const d = parseCalendarDate(record.periodEnd);
-                            return formatMonthYear(d, locale);
-                          } catch {
-                            return record.periodEnd;
-                          }
-                        })()}
-                      </TableCell>
-                      <TableCell>
-                        {record.status === "locked" ? (
-                          <Badge variant="destructive" className="flex items-center gap-1 w-fit">
-                            <Lock className="h-3 w-3" />
-                            <T k="pageLabels.locked" />
-                          </Badge>
+              ) : isLoadingChecklist ? (
+                <div className="space-y-3">
+                  {Array.from({ length: 7 }).map((_, i) => (
+                    <Skeleton key={i} className="h-14" />
+                  ))}
+                </div>
+              ) : checklistStatus.state === "waiting" ? (
+                checklistWaiting
+              ) : checklistStatus.state === "error" ? (
+                <CloseRetryNotice
+                  testId="checklist-error"
+                  scope="checklist"
+                  query={checklistQuery}
+                />
+              ) : checklistData ? (
+                <div className="space-y-2">
+                  {checklistWaiting}
+                  {checklistStale && (
+                    <CloseRetryNotice
+                      testId="checklist-refresh-error"
+                      scope="checklist"
+                      stale={checklistData.checklist.length > 0}
+                      query={checklistQuery}
+                    />
+                  )}
+                  {checklistStatus.state === "empty" && !checklistStale && !isChecklistPaused && (
+                    <p
+                      className="text-muted-foreground text-sm text-center py-6"
+                      data-testid="checklist-empty"
+                    >
+                      {t["monthEnd.checklistEmpty"]}
+                    </p>
+                  )}
+                  {checklistData.checklist.map((item) => (
+                    <div
+                      key={item.id}
+                      className="flex items-center justify-between rounded-lg border border-border bg-card p-3"
+                    >
+                      <div className="flex items-center gap-3">
+                        {stepDone(item) ? (
+                          <CheckCircle2 className="h-5 w-5 text-success shrink-0" />
                         ) : (
-                          <Badge variant="secondary" className="flex items-center gap-1 w-fit">
-                            <Unlock className="h-3 w-3" />
-                            <T k="monthEnd.statusOpen" />
-                          </Badge>
+                          // Spec 3.10: not yet done is neutral; red is reserved for failed checks.
+                          <Circle className="h-5 w-5 text-muted-foreground shrink-0" aria-hidden />
                         )}
-                      </TableCell>
-                      <TableCell className="text-sm text-muted-foreground">
-                        {record.closedByEmail || record.closedBy || "-"}
-                      </TableCell>
-                      <TableCell className="text-sm text-muted-foreground">
-                        {formatDate(record.closedAt)}
-                      </TableCell>
-                      <TableCell>
-                        {record.status === "locked" && closeSettings?.permissions.canLock && (
+                        <div>
+                          <p className="text-sm font-medium">
+                            {localizeServerText(item.title, t, item.copy?.title)}
+                          </p>
+                          <p className="text-xs text-muted-foreground">
+                            {formatEmbeddedDates(
+                              item.details
+                                ? localizeServerText(item.details, t, item.copy?.details)
+                                : localizeServerText(item.description, t, item.copy?.description),
+                              locale
+                            )}
+                          </p>
+                          {item.signOff && (
+                            <p className="text-xs text-success" data-testid={`signoff-${item.key}`}>
+                              {formatMessage(t["compliance.closeSignedOffBy"], {
+                                user: item.signOff.signedOffByEmail ?? item.signOff.signedOffBy,
+                                time: formatDate(item.signOff.signedOffAt),
+                              })}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1">
+                        {item.key && closeSettings?.permissions.canLock && (
                           <Button
-                            size="sm"
                             variant="ghost"
-                            className="me-2"
-                            onClick={() => setReopenTarget(String(record.periodEnd).slice(0, 10))}
-                            data-testid={`button-reopen-${String(record.periodEnd).slice(0, 10)}`}
+                            size="sm"
+                            onClick={() =>
+                              signOffMutation.mutate({
+                                stepKey: item.key!,
+                                withdraw: Boolean(item.signOff),
+                              })
+                            }
+                            disabled={signOffMutation.isPending}
+                            data-testid={`button-signoff-${item.key}`}
                           >
-                            <T k="compliance.closeRequestReopen" />
+                            {item.signOff
+                              ? t["compliance.closeWithdrawSignOff"]
+                              : t["compliance.closeSignOff"]}
                           </Button>
                         )}
-                        {record.status === "locked" && closeSettings?.permissions.canUnlock && (
+                        {item.status === "incomplete" &&
+                          (item.actionHref ?? fixRoutes[item.id]) && (
+                            <a href={item.actionHref ?? fixRoutes[item.id]}>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                className="text-destructive hover:text-destructive"
+                              >
+                                <T k="monthEnd.fix" />{" "}
+                                <ArrowRight className="h-3 w-3 ms-1 rtl:rotate-180" />
+                              </Button>
+                            </a>
+                          )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-muted-foreground text-sm text-center py-6">
+                  <T k="pageLabels.selectAPeriodToLoadThe" />
+                </p>
+              )}
+            </CardContent>
+          </Card>
+
+          {/* Action Buttons */}
+          <div className="flex items-center gap-4 flex-wrap">
+            {/* Generate Closing Entries */}
+            <AlertDialog>
+              <AlertDialogTrigger asChild>
+                <Button
+                  className="bg-info hover:bg-info"
+                  {...gate("ledger.post")}
+                  disabled={closingEntriesMutation.isPending || "disabled" in gate("ledger.post")}
+                >
+                  {closingEntriesMutation.isPending ? (
+                    <RefreshCw className="h-4 w-4 me-2 animate-spin" />
+                  ) : (
+                    <FileText className="h-4 w-4 me-2" />
+                  )}
+                  <T k="monthEnd.computeClose" />
+                </Button>
+              </AlertDialogTrigger>
+              <AlertDialogContent>
+                <AlertDialogHeader>
+                  <AlertDialogTitle>
+                    <T k="monthEnd.computeCloseTitle" />
+                  </AlertDialogTitle>
+                  <AlertDialogDescription>
+                    {formatMessage(t["monthEnd.computeCloseBody"], {
+                      period: formatPeriodLabel(period),
+                    })}
+                  </AlertDialogDescription>
+                </AlertDialogHeader>
+                <AlertDialogFooter>
+                  <AlertDialogCancel>
+                    <T k="pages.cancel" />
+                  </AlertDialogCancel>
+                  <AlertDialogAction onClick={() => closingEntriesMutation.mutate()}>
+                    <T k="monthEnd.computeCloseAction" />
+                  </AlertDialogAction>
+                </AlertDialogFooter>
+              </AlertDialogContent>
+            </AlertDialog>
+
+            {/* Lock Period */}
+            <AlertDialog onOpenChange={(open) => !open && setLockOverrideScope(null)}>
+              <AlertDialogTrigger asChild>
+                <Button
+                  variant="destructive"
+                  disabled={
+                    lockPeriodMutation.isPending ||
+                    isCurrentPeriodLocked ||
+                    closeSettings?.permissions.canLock === false
+                  }
+                >
+                  {lockPeriodMutation.isPending ? (
+                    <RefreshCw className="h-4 w-4 me-2 animate-spin" />
+                  ) : (
+                    <Lock className="h-4 w-4 me-2" />
+                  )}
+                  <T k="pages.lockPeriod" />
+                </Button>
+              </AlertDialogTrigger>
+              <AlertDialogContent>
+                <AlertDialogHeader>
+                  <AlertDialogTitle>
+                    <T k="pages.lockPeriod" />
+                  </AlertDialogTitle>
+                  <AlertDialogDescription>
+                    {formatMessage(t["monthEnd.lockBody"], { date: periodDates.periodEnd })}
+                  </AlertDialogDescription>
+                </AlertDialogHeader>
+                <div className="space-y-3">
+                  <div className="space-y-1">
+                    <Label htmlFor="lock-type">
+                      <T k="monthEnd.lockType" />
+                    </Label>
+                    <Select
+                      value={lockType}
+                      onValueChange={(v) => setLockType(v as "soft" | "hard")}
+                    >
+                      <SelectTrigger id="lock-type">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="soft">{t["monthEnd.softLock"]}</SelectItem>
+                        <SelectItem value="hard">{t["monthEnd.hardLock"]}</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  {(checklistKnownIncomplete || checklistUnknown || checklistStale) && (
+                    <p className="text-sm text-warning flex items-center gap-2">
+                      <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
+                      {checklistKnownIncomplete
+                        ? t["monthEnd.checklistIncomplete"]
+                        : t["monthEnd.lockChecklistUnavailable"]}
+                    </p>
+                  )}
+                  {checklistKnownIncomplete && (
+                    <label className="flex items-center gap-2 text-sm">
+                      <input
+                        type="checkbox"
+                        checked={lockChecklistOverride}
+                        onChange={(e) => setLockOverrideScope(e.target.checked ? lockScope : null)}
+                        data-testid="checkbox-override-checklist"
+                      />
+                      <T k="monthEnd.overrideChecklist" />
+                    </label>
+                  )}
+                  <div className="space-y-1">
+                    <Label htmlFor="lock-reason">
+                      <T k="monthEnd.reason" />
+                    </Label>
+                    <Input
+                      id="lock-reason"
+                      value={lockReason}
+                      onChange={(e) => setLockReason(e.target.value)}
+                      placeholder={t["monthEnd.reasonPlaceholder"]}
+                    />
+                    {!lockReasonValid && (
+                      <p className="text-xs text-destructive">
+                        <T k="monthEnd.reasonRequired" />
+                      </p>
+                    )}
+                  </div>
+                </div>
+                <AlertDialogFooter>
+                  <AlertDialogCancel>
+                    <T k="pages.cancel" />
+                  </AlertDialogCancel>
+                  <AlertDialogAction
+                    onClick={() =>
+                      lockPeriodMutation.mutate({
+                        companyId,
+                        periodEnd: periodDates.periodEnd,
+                        lockType,
+                        overrideChecklist: lockChecklistOverride,
+                        reason: lockReason.trim(),
+                      })
+                    }
+                    disabled={!lockReasonValid}
+                    className="bg-destructive hover:bg-destructive"
+                  >
+                    <T k="pages.lockPeriod" />
+                  </AlertDialogAction>
+                </AlertDialogFooter>
+              </AlertDialogContent>
+            </AlertDialog>
+          </div>
+
+          {/* Closing Entry Result */}
+          {closingEntriesMutation.data && (
+            <Card>
+              <CardHeader>
+                <div className="flex items-center gap-2">
+                  <BookOpen className="h-5 w-5 text-info" />
+                  <CardTitle className="text-lg">
+                    <T k="monthEnd.computedCloseTitle" />
+                  </CardTitle>
+                </div>
+                <CardDescription>
+                  {localizeServerText(
+                    closingEntriesMutation.data.memo,
+                    t,
+                    closingEntriesMutation.data.copy?.memo
+                  )}
+                </CardDescription>
+              </CardHeader>
+              <CardContent>
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>
+                        <T k="pages.account" />
+                      </TableHead>
+                      <TableHead data-numeric>
+                        <T k="monthEnd.debitAed" />
+                      </TableHead>
+                      <TableHead data-numeric>
+                        <T k="monthEnd.creditAed" />
+                      </TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {closingEntriesMutation.data.lines.map((line, idx) => (
+                      <TableRow key={idx}>
+                        <TableCell>
+                          <span className="tabular-nums text-xs me-2">{line.accountCode}</span>
+                          {accountDisplayName(
+                            { nameEn: line.accountName, nameAr: line.accountNameAr },
+                            locale
+                          )}
+                        </TableCell>
+                        <TableCell data-numeric>
+                          {line.debit > 0
+                            ? line.debit.toLocaleString("en-AE", { minimumFractionDigits: 2 })
+                            : ""}
+                        </TableCell>
+                        <TableCell data-numeric>
+                          {line.credit > 0
+                            ? line.credit.toLocaleString("en-AE", { minimumFractionDigits: 2 })
+                            : ""}
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                    <TableRow className="font-bold border-t-2">
+                      <TableCell>
+                        <T k="pages.total2" />
+                      </TableCell>
+                      <TableCell data-numeric>
+                        {closingEntriesMutation.data.totalDebits.toLocaleString("en-AE", {
+                          minimumFractionDigits: 2,
+                        })}
+                      </TableCell>
+                      <TableCell data-numeric>
+                        {closingEntriesMutation.data.totalCredits.toLocaleString("en-AE", {
+                          minimumFractionDigits: 2,
+                        })}
+                      </TableCell>
+                    </TableRow>
+                  </TableBody>
+                </Table>
+              </CardContent>
+            </Card>
+          )}
+
+          <Separator />
+
+          {/* History Table */}
+          <Card>
+            <CardHeader>
+              <div className="flex items-center gap-2">
+                <Clock className="h-5 w-5 text-muted-foreground" />
+                <CardTitle className="text-lg">
+                  <T k="pageLabels.closeHistory" />
+                </CardTitle>
+              </div>
+              <CardDescription>
+                <T k="pageLabels.pastMonthEndClosingsForThis" />
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              {/* A retry without cached history stays pending while it fetches or waits offline. */}
+              {historyUncachedProblem ? (
+                <CloseRetryNotice testId="history-error" scope="history" query={historyQuery} />
+              ) : isLoadingHistory ||
+                (historyData === undefined && !isHistoryFetched && !isHistoryPaused) ? (
+                <div className="space-y-3">
+                  {Array.from({ length: 3 }).map((_, i) => (
+                    <Skeleton key={i} className="h-12" />
+                  ))}
+                </div>
+              ) : historyData && historyData.length > 0 ? (
+                <div className="space-y-3">
+                  {historyWaiting}
+                  {isHistoryError && (
+                    <CloseRetryNotice
+                      testId="history-refresh-error"
+                      scope="history"
+                      stale
+                      query={historyQuery}
+                    />
+                  )}
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>
+                          <T k="pages.period" />
+                        </TableHead>
+                        <TableHead>
+                          <T k="pages.status" />
+                        </TableHead>
+                        <TableHead>
+                          <T k="pageLabels.closedBy" />
+                        </TableHead>
+                        <TableHead>
+                          <T k="pageLabels.closedAt" />
+                        </TableHead>
+                        <TableHead />
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {historyData.map((record) => (
+                        <TableRow key={record.id}>
+                          <TableCell className="font-medium">
+                            {(() => {
+                              try {
+                                const d = parseCalendarDate(record.periodEnd);
+                                return formatMonthYear(d, locale);
+                              } catch {
+                                return record.periodEnd;
+                              }
+                            })()}
+                          </TableCell>
+                          <TableCell>
+                            {record.status === "locked" ? (
+                              <Badge
+                                variant="destructive"
+                                className="flex items-center gap-1 w-fit"
+                              >
+                                <Lock className="h-3 w-3" />
+                                <T k="pageLabels.locked" />
+                              </Badge>
+                            ) : (
+                              <Badge variant="secondary" className="flex items-center gap-1 w-fit">
+                                <Unlock className="h-3 w-3" />
+                                <T k="monthEnd.statusOpen" />
+                              </Badge>
+                            )}
+                          </TableCell>
+                          <TableCell className="text-sm text-muted-foreground">
+                            {record.closedByEmail || record.closedBy || "-"}
+                          </TableCell>
+                          <TableCell className="text-sm text-muted-foreground">
+                            {formatDate(record.closedAt)}
+                          </TableCell>
+                          <TableCell>
+                            {record.status === "locked" && closeSettings?.permissions.canLock && (
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                className="me-2"
+                                onClick={() =>
+                                  setReopenTarget(String(record.periodEnd).slice(0, 10))
+                                }
+                                data-testid={`button-reopen-${String(record.periodEnd).slice(0, 10)}`}
+                              >
+                                <T k="compliance.closeRequestReopen" />
+                              </Button>
+                            )}
+                            {record.status === "locked" && closeSettings?.permissions.canUnlock && (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={() =>
+                                  setUnlockTarget(String(record.periodEnd).slice(0, 10))
+                                }
+                                data-testid={`button-unlock-${String(record.periodEnd).slice(0, 10)}`}
+                              >
+                                <Unlock className="h-3 w-3 me-1" />
+                                <T k="monthEnd.unlock" />
+                              </Button>
+                            )}
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
+              ) : historyWaiting ? (
+                historyWaiting
+              ) : (
+                <p
+                  className="text-muted-foreground text-sm text-center py-8"
+                  data-testid="history-empty"
+                >
+                  <T k="pageLabels.noPeriodClosingsRecordedYet" />
+                </p>
+              )}
+            </CardContent>
+          </Card>
+
+          {/* Reopen workflow (W4-A, R08-23) */}
+          {(reopenTarget || (reopenRequests ?? []).some((r) => r.status === "pending")) && (
+            <Card data-testid="reopen-requests">
+              <CardHeader>
+                <CardTitle className="text-lg">
+                  <T k="compliance.closeReopenTitle" />
+                </CardTitle>
+                <CardDescription>
+                  <T k="compliance.closeReopenDescription" />
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                {reopenTarget && (
+                  <div className="flex flex-wrap items-end gap-2">
+                    <div className="space-y-1 flex-1 min-w-[240px]">
+                      <Label htmlFor="reopen-reason">
+                        {formatMessage(t["compliance.closeReopenReasonLabel"], {
+                          date: reopenTarget,
+                        })}
+                      </Label>
+                      <Input
+                        id="reopen-reason"
+                        value={reopenReason}
+                        onChange={(e) => setReopenReason(e.target.value)}
+                      />
+                    </div>
+                    <Button
+                      size="sm"
+                      disabled={reopenReason.trim().length < 3 || reopenRequestMutation.isPending}
+                      onClick={() =>
+                        reopenRequestMutation.mutate({
+                          periodEnd: reopenTarget,
+                          reason: reopenReason.trim(),
+                        })
+                      }
+                    >
+                      <T k="compliance.closeSubmitReopen" />
+                    </Button>
+                    <Button size="sm" variant="ghost" onClick={() => setReopenTarget(null)}>
+                      <T k="pages.cancel" />
+                    </Button>
+                  </div>
+                )}
+                {(reopenRequests ?? [])
+                  .filter((r) => r.status === "pending")
+                  .map((r) => (
+                    <div
+                      key={r.id}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-md border p-3 text-sm"
+                    >
+                      <span>
+                        {String(r.periodEnd).slice(0, 10)} · {r.reason}
+                      </span>
+                      {closeSettings?.permissions.canUnlock && (
+                        <span className="flex gap-2">
+                          <Button
+                            size="sm"
+                            onClick={() =>
+                              reopenDecisionMutation.mutate({ id: r.id, decision: "approve" })
+                            }
+                            disabled={reopenDecisionMutation.isPending}
+                          >
+                            <T k="compliance.closeApproveReopen" />
+                          </Button>
                           <Button
                             size="sm"
                             variant="outline"
-                            onClick={() => setUnlockTarget(String(record.periodEnd).slice(0, 10))}
-                            data-testid={`button-unlock-${String(record.periodEnd).slice(0, 10)}`}
+                            onClick={() =>
+                              reopenDecisionMutation.mutate({ id: r.id, decision: "reject" })
+                            }
+                            disabled={reopenDecisionMutation.isPending}
                           >
-                            <Unlock className="h-3 w-3 me-1" />
-                            <T k="monthEnd.unlock" />
+                            <T k="compliance.closeRejectReopen" />
                           </Button>
-                        )}
-                      </TableCell>
-                    </TableRow>
+                        </span>
+                      )}
+                    </div>
                   ))}
-                </TableBody>
-              </Table>
-            </div>
-          ) : historyWaiting ? (
-            historyWaiting
-          ) : (
-            <p
-              className="text-muted-foreground text-sm text-center py-8"
-              data-testid="history-empty"
-            >
-              <T k="pageLabels.noPeriodClosingsRecordedYet" />
-            </p>
+              </CardContent>
+            </Card>
           )}
-        </CardContent>
-      </Card>
-
-      {/* Reopen workflow (W4-A, R08-23) */}
-      {(reopenTarget || (reopenRequests ?? []).some((r) => r.status === "pending")) && (
-        <Card data-testid="reopen-requests">
-          <CardHeader>
-            <CardTitle className="text-lg">
-              <T k="compliance.closeReopenTitle" />
-            </CardTitle>
-            <CardDescription>
-              <T k="compliance.closeReopenDescription" />
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-3">
-            {reopenTarget && (
-              <div className="flex flex-wrap items-end gap-2">
-                <div className="space-y-1 flex-1 min-w-[240px]">
-                  <Label htmlFor="reopen-reason">
-                    {formatMessage(t["compliance.closeReopenReasonLabel"], { date: reopenTarget })}
-                  </Label>
-                  <Input
-                    id="reopen-reason"
-                    value={reopenReason}
-                    onChange={(e) => setReopenReason(e.target.value)}
-                  />
-                </div>
-                <Button
-                  size="sm"
-                  disabled={reopenReason.trim().length < 3 || reopenRequestMutation.isPending}
-                  onClick={() =>
-                    reopenRequestMutation.mutate({
-                      periodEnd: reopenTarget,
-                      reason: reopenReason.trim(),
-                    })
-                  }
-                >
-                  <T k="compliance.closeSubmitReopen" />
-                </Button>
-                <Button size="sm" variant="ghost" onClick={() => setReopenTarget(null)}>
-                  <T k="pages.cancel" />
-                </Button>
-              </div>
-            )}
-            {(reopenRequests ?? [])
-              .filter((r) => r.status === "pending")
-              .map((r) => (
-                <div
-                  key={r.id}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-md border p-3 text-sm"
-                >
-                  <span>
-                    {String(r.periodEnd).slice(0, 10)} · {r.reason}
-                  </span>
-                  {closeSettings?.permissions.canUnlock && (
-                    <span className="flex gap-2">
-                      <Button
-                        size="sm"
-                        onClick={() =>
-                          reopenDecisionMutation.mutate({ id: r.id, decision: "approve" })
-                        }
-                        disabled={reopenDecisionMutation.isPending}
-                      >
-                        <T k="compliance.closeApproveReopen" />
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() =>
-                          reopenDecisionMutation.mutate({ id: r.id, decision: "reject" })
-                        }
-                        disabled={reopenDecisionMutation.isPending}
-                      >
-                        <T k="compliance.closeRejectReopen" />
-                      </Button>
-                    </span>
-                  )}
-                </div>
-              ))}
-          </CardContent>
-        </Card>
-      )}
-
-      {/* Year-end close (R11-14) */}
-      {closeSettings?.permissions.canLock && (
-        <Suspense fallback={<Skeleton className="h-64 w-full" aria-busy="true" />}>
-          <YearEndCloseCard
-            companyId={companyId}
-            fyStartMonth={fyStartMonth}
-            postYearEndClosingEntry={closeSettings.postYearEndClosingEntry}
-          />
-        </Suspense>
-      )}
+        </TabsContent>
+        {canLockClose && (
+          // forceMount keeps the typed year-end reason and date when the user switches tabs.
+          <TabsContent value="year-end" forceMount className="data-[state=inactive]:hidden">
+            <Suspense fallback={<Skeleton className="h-64 w-full" aria-busy="true" />}>
+              <YearEndCloseCard
+                companyId={companyId}
+                fyStartMonth={fyStartMonth}
+                postYearEndClosingEntry={closeSettings?.postYearEndClosingEntry ?? false}
+              />
+            </Suspense>
+          </TabsContent>
+        )}
+      </Tabs>
 
       {/* Unlock with reason (R02-11) */}
       <AlertDialog

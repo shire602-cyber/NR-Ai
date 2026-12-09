@@ -41,6 +41,7 @@ import {
 import { salesLinesSchema, zPaymentTerms } from "../../shared/validators/invoices";
 import { createDraftInvoice } from "../services/connectors/draft-documents";
 import { recordInvoicePayment } from "../services/invoice-payment.service";
+import { idempotencyKeyOf } from "../services/billing/invoice-quota";
 import { markPaymentReversals } from "../services/payment-reversal-markers";
 import { PAYMENT_REVERSAL_METHOD } from "../reporting/settlement";
 import { emitDomainEvent } from "../platform/domain-events";
@@ -138,7 +139,10 @@ const OPERATIONS: OpenApiOperation[] = [
     scope: "write:payments",
     pathParams: ["id"],
     body: v1CreatePaymentBody,
-    responseDescription: "The payment",
+    responseDescription:
+      "The payment. Optional Idempotency-Key header (8-128 characters: letters, digits, . _ : -): a retry on the same invoice replays the stored receipt with the response header Idempotent-Replayed: true; keys are remembered for 72 hours (the window matters only for a voided payment). A payment moved to another account by the payment-account repair keeps its key, so a retry still replays it.",
+    conflictDescription:
+      "IDEMPOTENCY_KEY_REUSED (the key was used with a different amount or payment account) or IDEMPOTENCY_KEY_VOIDED (a same-day void deleted the payment under the key, within 72 hours: check the invoice's payments, then use a new key).",
   },
   {
     method: "get",
@@ -327,8 +331,24 @@ export function registerPublicApiRoutes(app: Express) {
         .from(invoices)
         .where(and(eq(invoices.id, req.params.id), eq(invoices.companyId, companyId)));
       if (!inv) notFound();
+      // T-646: optional Idempotency-Key; a retry replays the stored receipt (same body, no second
+      // payment). Absent header keeps the old behaviour.
+      const rawKey = req.get("Idempotency-Key");
+      let idempotencyKey: string | null = null;
+      if (rawKey !== undefined) {
+        idempotencyKey = idempotencyKeyOf(rawKey) ?? null;
+        if (!idempotencyKey) {
+          throw new DomainError(
+            "INVALID_IDEMPOTENCY_KEY",
+            400,
+            undefined,
+            "Idempotency-Key must be 8-128 characters: letters, digits, . _ : -"
+          );
+        }
+      }
       const actor = await keyActor(req);
       const result = await recordInvoicePayment({
+        idempotencyKey,
         invoiceId: inv.id,
         companyId,
         amount: Number(body.amount),
@@ -338,6 +358,12 @@ export function registerPublicApiRoutes(app: Express) {
         paymentAccountId: body.paymentAccountId,
         createdBy: actor,
       });
+      if ("idempotentReplay" in result && result.idempotentReplay) {
+        const { idempotentReplay: _replay, ...stored } = result;
+        res.setHeader("Idempotent-Replayed", "true");
+        res.status(201).json(stored);
+        return;
+      }
       res.status(201).json(result);
     })
   );

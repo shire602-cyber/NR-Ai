@@ -4,7 +4,6 @@ import {
   BarChart3,
   ChevronDown,
   Languages,
-  LogOut,
   FolderArchive,
   FileStack,
   CalendarDays,
@@ -30,14 +29,12 @@ import {
 import { cn } from "@/lib/utils";
 import { useTranslation, useI18n } from "@/lib/i18n";
 import { useRTL } from "@/components/RTLProvider";
-import { removeToken } from "@/lib/auth";
-import { apiRequest } from "@/lib/queryClient";
-import { useQueryClient } from "@tanstack/react-query";
 import { CompanySwitcher } from "@/components/CompanySwitcher";
 import { BrandMark, ProductWordmark } from "@/components/BrandMark";
 import { useCurrentUser } from "@/hooks/useCurrentUser";
 import { useSubscription } from "@/hooks/useSubscription";
 import { featureForRoute } from "@/lib/plan-routes";
+import { TrialSidebarPill } from "@/components/TrialBanner";
 import {
   ALL_NAV_GROUPS,
   getGroupForRoute,
@@ -91,7 +88,6 @@ export function AppSidebar() {
   };
   const { setLocale } = useI18n();
   const { isRTL } = useRTL();
-  const queryClient = useQueryClient();
   const { data: currentUser } = useCurrentUser();
 
   const userType = currentUser?.userType || "customer";
@@ -137,17 +133,6 @@ export function AppSidebar() {
       }
       return next;
     });
-  };
-
-  const handleLogout = async () => {
-    try {
-      await apiRequest("POST", "/api/auth/logout");
-    } catch {
-      // Network failure shouldn't block local sign-out; cookies still expire.
-    }
-    removeToken();
-    queryClient.clear();
-    setLocation("/");
   };
 
   const toggleLanguage = () => {
@@ -417,6 +402,7 @@ export function AppSidebar() {
       </SidebarContent>
 
       <SidebarFooter className="space-y-1 border-t border-sidebar-border px-3.5 py-2 lg:py-4">
+        {userType !== "client" ? <TrialSidebarPill onNavigate={closeMobileNav} /> : null}
         <button
           type="button"
           onClick={toggleLanguage}
@@ -428,16 +414,6 @@ export function AppSidebar() {
             {locale === "en" ? "العربية" : "English"}
           </span>
           <span className="ms-auto kbd">{locale === "en" ? "AR" : "EN"}</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={handleLogout}
-          data-testid="button-logout"
-          className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-sidebar-foreground hover:text-danger hover:bg-danger/10 transition-colors duration-base"
-        >
-          <LogOut className="w-4 h-4 text-sidebar-muted rtl:-scale-x-100" />
-          <span className="text-[13.5px]">{t.logout}</span>
         </button>
       </SidebarFooter>
     </Sidebar>

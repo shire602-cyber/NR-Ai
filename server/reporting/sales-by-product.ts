@@ -384,26 +384,28 @@ function docRate(doc: Invoice, baseCurrency: string): string | null {
  * income account. Every credit with a posted entry is in the result, so one that booked no income
  * is an empty map (it must not fall back to a recomputed conversion).
  */
-async function postedRevenue(companyId: string, ids: string[]) {
+export async function postedRevenue(companyId: string, ids: string[]) {
   const out = new Map<string, PostedRevenue>();
   if (!ids.length) return out;
   const res = await pool.query(
-    `SELECT je.source_id::text AS id, a.id::text AS account_id, a.code AS code,
+    `SELECT je.source_id::text AS id, a.id::text AS account_id, a.code AS code, a.is_system_account AS sys,
             COALESCE(jl.cost_center_id::text, '') AS cc,
             ROUND(SUM(jl.debit - jl.credit) * 100)::text AS fils
        FROM journal_entries je
-       LEFT JOIN (journal_lines jl JOIN accounts a ON a.id = jl.account_id AND a.type = 'income')
+       LEFT JOIN (journal_lines jl JOIN accounts a ON a.id = jl.account_id AND a.type = 'income'
+                                                AND jl.line_key IS DISTINCT FROM 'realisedFxGain')
               ON jl.entry_id = je.id
       WHERE je.company_id = $1 AND je.source = 'invoice' AND je.status = 'posted'
         AND je.entry_kind <> 'reversal' AND je.reversed_by_entry_id IS NULL
         AND je.source_id = ANY($2::uuid[])
-      GROUP BY 1, 2, 3, 4`,
+      GROUP BY 1, 2, 3, 4, 5`,
     [companyId, ids]
   );
   for (const r of res.rows as Array<{
     id: string;
     account_id: string | null;
     code: string | null;
+    sys: boolean | null;
     cc: string;
     fils: string | null;
   }>) {
@@ -411,7 +413,7 @@ async function postedRevenue(companyId: string, ids: string[]) {
     out.set(r.id, byRole);
     const fils = Number(r.fils ?? 0);
     if (r.code === null || r.account_id === null || fils === 0) continue;
-    const role = revenueRoleForCode(r.code);
+    const role = revenueRoleForCode(r.code, r.sys === true);
     // The default standard account is the line's unnamed one ("" in lineAccount).
     const account =
       role === "standard_sales" && r.code !== REVENUE_ACCOUNT_CODES.standard_sales

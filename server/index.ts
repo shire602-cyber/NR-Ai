@@ -22,10 +22,11 @@ import { setupVite, serveStatic } from "./vite";
 import { initScheduler } from "./services/scheduler.service";
 import { runMigrations, closePool, ensureCriticalSchema } from "./db";
 import { installGracefulShutdown } from "./shutdown";
-import { captureException } from "./services/monitoring";
+import { captureException, captureExceptionAndAlert } from "./services/monitoring";
 import { assessStorageDurability } from "./services/fileStorage";
 import { artefactFilesPresent } from "./services/einvoice/validate";
 import { unavailableProviderSetting } from "./services/einvoice/providers/registry";
+import { aiBootSummaryLines } from "./services/ai/boot-summary";
 
 // ─── Validate environment on startup ─────────────────────────
 const env = validateEnv();
@@ -186,7 +187,8 @@ async function bootstrap() {
   server.listen(port, "0.0.0.0", () => {
     log.info(`✓ Server running at http://localhost:${port}`);
     log.info(`✓ Database: ${env.DATABASE_URL ? "Connected" : "Not configured"}`);
-    log.info(`✓ AI: ${env.OPENAI_API_KEY ? "Configured" : "Not configured"}`);
+    // Provider names only, never key values or prefixes.
+    for (const line of aiBootSummaryLines(env)) log.info(`✓ ${line}`);
     logBillingEnforcementStatus();
     const emailProvider = activeProviderName();
     if (emailProvider) {
@@ -254,7 +256,17 @@ process.on("unhandledRejection", (reason) => {
 });
 
 process.on("uncaughtException", (error) => {
-  captureException(error, { source: "uncaughtException", fatal: true });
   log.fatal({ error }, "Uncaught exception");
-  process.exit(1);
+  // Stop taking new connections while the alert is queued; in-flight requests are cut by the exit.
+  try {
+    httpServer?.close();
+  } catch {
+    // not listening yet
+  }
+  // Give the alert email a moment to reach the outbox before the process exits (the poller sends
+  // it on the next boot if delivery does not finish).
+  void Promise.race([
+    captureExceptionAndAlert(error, { source: "uncaughtException", fatal: true }),
+    new Promise((resolve) => setTimeout(resolve, 3000)),
+  ]).finally(() => process.exit(1));
 });

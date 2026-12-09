@@ -96,8 +96,13 @@ function present(row: EndpointRow) {
   };
 }
 
+const CANONICAL_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
 /** Endpoint owned by a company the caller belongs to, else 404. */
 async function endpointForUser(id: string, userId: string): Promise<EndpointRow> {
+  // Defence in depth: Postgres accepts non-canonical uuid spellings that the feature gates might
+  // not recognise; only the canonical lower-case form names an endpoint.
+  if (!CANONICAL_UUID.test(id)) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
   const { rows } = await pq<EndpointRow>(
     `SELECT ${ENDPOINT_COLUMNS} FROM webhook_endpoints
       WHERE id = $1 AND company_id IN (SELECT company_id FROM company_users cu WHERE user_id = $2 AND ${membershipInForceRaw("cu")})`,
@@ -260,6 +265,9 @@ export function registerWebhookRoutes(app: Express) {
     requireFeature("webhooks"),
     asyncHandler(async (req: Request, res: Response) => {
       const existing = await endpointForUser(req.params.id, req.user!.id);
+      if (!CANONICAL_UUID.test(req.params.deliveryId)) {
+        throw new DomainError("NOT_FOUND", 404, undefined, "Delivery not found");
+      }
       const { rows } = await pq<{ id: string }>(
         `SELECT id FROM webhook_deliveries WHERE id = $1 AND webhook_endpoint_id = $2`,
         [req.params.deliveryId, existing.id]

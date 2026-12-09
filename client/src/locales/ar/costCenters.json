@@ -41,5 +41,7 @@
   "costCenters.ccPlError": "تعذّر تحميل أرباح وخسائر مراكز التكلفة",
   "costCenters.ccReportError": "تعذّر تحميل تقرير مركز التكلفة هذا",
   "costCenters.ccFormLoading": "جارٍ تحميل نموذج مركز التكلفة…",
-  "costCenters.ccFormError": "تعذّر تحميل نموذج مركز التكلفة. تحقق من اتصالك وحاول مرة أخرى."
+  "costCenters.ccFormError": "تعذّر تحميل نموذج مركز التكلفة. تحقق من اتصالك وحاول مرة أخرى.",
+  "costCenters.tabManage": "الإدارة",
+  "costCenters.tabProfitability": "الربحية"
 }

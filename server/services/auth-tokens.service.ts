@@ -45,11 +45,24 @@ function getTokenExpiry(token: string): Date {
   return new Date(Date.now() + 24 * 60 * 60 * 1000);
 }
 
-export async function blacklistToken(token: string): Promise<void> {
+/**
+ * Blacklist a token. Resolves true only for the caller that actually inserted the row, so a
+ * single-use token (T-733) has exactly one winner when two requests race.
+ */
+export async function blacklistToken(
+  token: string,
+  /** Take the expiry from this JWT instead of `token` (for marker rows keyed on a derived string). */
+  expiryOf?: string
+): Promise<boolean> {
   const tokenHash = hashToken(token);
-  const expiresAt = getTokenExpiry(token);
-  await db.insert(tokenBlacklist).values({ tokenHash, expiresAt }).onConflictDoNothing();
+  const expiresAt = getTokenExpiry(expiryOf ?? token);
+  const inserted = await db
+    .insert(tokenBlacklist)
+    .values({ tokenHash, expiresAt })
+    .onConflictDoNothing()
+    .returning({ tokenHash: tokenBlacklist.tokenHash });
   disconnectTokenSockets(tokenHash);
+  return inserted.length > 0;
 }
 
 export async function isTokenBlacklisted(token: string): Promise<boolean> {
@@ -204,8 +217,10 @@ export async function rotateRefreshSession(
   nextToken: string,
   expiresAt: Date,
   meta: SessionMeta
-): Promise<void> {
-  await db
+): Promise<boolean> {
+  // Compare-and-set (T-647): only the request presenting the session's current token hash on a
+  // live session rotates it. A concurrent twin matches 0 rows and must take the reuse path.
+  const rows = await db
     .update(refreshSessions)
     .set({
       tokenHash: hashToken(nextToken),
@@ -215,7 +230,15 @@ export async function rotateRefreshSession(
       userAgent: meta.userAgent?.slice(0, 512) ?? null,
       ipAddress: meta.ipAddress ?? null,
     })
-    .where(eq(refreshSessions.id, sessionId));
+    .where(
+      and(
+        eq(refreshSessions.id, sessionId),
+        eq(refreshSessions.tokenHash, hashToken(previousToken)),
+        isNull(refreshSessions.revokedAt)
+      )
+    )
+    .returning({ id: refreshSessions.id });
+  return rows.length > 0;
 }
 
 export async function revokeRefreshSession(

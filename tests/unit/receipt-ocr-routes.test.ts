@@ -76,7 +76,8 @@ function anthropicReturning(...payloads: any[]) {
   const create = vi.fn(async (_params: any) => {
     const payload = payloads.length > 1 ? payloads.shift() : payloads[0];
     return {
-      content: [{ type: "tool_use", name: "record_receipt", input: payload }],
+      stop_reason: "end_turn",
+      content: [{ type: "text", text: JSON.stringify(payload) }],
       usage: { input_tokens: 800, output_tokens: 150 },
     };
   });
@@ -133,7 +134,7 @@ beforeEach(() => {
 });
 afterEach(() => setUsageStore(null));
 
-describe("R05-22 / R05-17 OCR route uses forced tool-use and returns the extended schema", () => {
+describe("R05-22 / R05-17 OCR route uses structured outputs and returns the extended schema", () => {
   it("R05-22 calls Anthropic with tool_choice and the AI_MODEL_OCR-routed model", async () => {
     const { client, create } = anthropicReturning(goodExtraction);
     const res = await post(appWith({ anthropic: client }), {
@@ -142,9 +143,12 @@ describe("R05-22 / R05-17 OCR route uses forced tool-use and returns the extende
     });
     expect(res.status).toBe(200);
     const params = create.mock.calls[0][0];
-    expect(params.model).toBe("claude-sonnet-4-6");
-    expect(params.tool_choice).toEqual({ type: "tool", name: "record_receipt" });
-    expect(params.tools[0].input_schema.additionalProperties).toBe(false);
+    expect(params.model).toBe("claude-haiku-5-5");
+    expect(params.tool_choice).toBeUndefined();
+    expect(params.tools).toBeUndefined();
+    expect(params.output_config.effort).toBe("low");
+    expect(params.output_config.format.type).toBe("json_schema");
+    expect(params.output_config.format.schema.additionalProperties).toBe(false);
     expect(res.body).toMatchObject({
       merchant: "Spinneys LLC",
       total: 105,
@@ -593,7 +597,7 @@ describe("R05-06 / R05-26 guards on the OCR route", () => {
       companyId: COMPANY,
       task: "ocr",
       provider: "anthropic",
-      model: "claude-sonnet-4-6",
+      model: "claude-haiku-5-5",
       inputTokens: 800,
       outputTokens: 150,
     });

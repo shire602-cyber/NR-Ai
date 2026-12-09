@@ -10,7 +10,6 @@ import { strictBody } from "../http/strict-body";
 import { zText, zUuid } from "../../shared/validators/primitives";
 import {
   CLOSE_STEP_KEYS,
-  aiValidation,
   assertFiscalYearEnd,
   closeFiscalYear,
   createReopenRequest,
@@ -28,6 +27,7 @@ import {
   listLockedPeriods,
   lockPeriod,
   reopenFiscalYear,
+  findClosedFiscalYearEndingOn,
   unlockPeriod,
   updateCloseSettings,
   type ChecklistItem,
@@ -98,6 +98,19 @@ async function requireCloseRole(req: Request, companyId: string): Promise<CloseA
  * R08-05: locking requires the close checklist to pass, or an explicit
  * override with a reason (recorded on the lock and in the audit log).
  */
+/** T-529: a period that has not ended cannot be locked or closed (the last day itself can). */
+function assertPeriodEnded(periodEnd: string) {
+  const today = todayDubai();
+  if (periodEnd > today) {
+    throw new DomainError(
+      "PERIOD_NOT_ENDED",
+      422,
+      { periodEnd, today },
+      "The period has not ended yet; it cannot be locked or closed"
+    );
+  }
+}
+
 async function enforceChecklist(
   companyId: string,
   periodEnd: string,
@@ -310,6 +323,7 @@ export function registerMonthEndRoutes(app: Express) {
       await requireCloseRole(req, companyId);
       const { record, snapshot, overridden } = await withLedgerTx(async (tx) => {
         await lockPeriodPolicy(tx, companyId, "exclusive");
+        assertPeriodEnded(periodEnd);
         const { checklist, overridden } = await enforceChecklist(companyId, periodEnd, body, tx);
         const snapshot = checklist.map((c) => ({
           id: c.id,
@@ -479,7 +493,7 @@ export function registerMonthEndRoutes(app: Express) {
         allowSingleOwner: single || isFirmOrAdmin(actor),
       });
       const note = (req.body.note as string | undefined) ?? null;
-      const { decided, unlocked } = await withLedgerTx(async (tx) => {
+      const { decided, unlocked, reopenedYear } = await withLedgerTx(async (tx) => {
         const decided = await decideReopenRequest(
           companyId,
           requestId,
@@ -488,16 +502,30 @@ export function registerMonthEndRoutes(app: Express) {
           note,
           ledgerQueryable(tx)
         );
-        const unlocked =
-          decided.status === "approved"
-            ? await unlockPeriod(
-                companyId,
-                decided.periodEnd,
-                { userId: req.user!.id, reason: `Reopen approved: ${decided.reason}` },
-                tx
-              )
-            : null;
-        return { decided, unlocked };
+        if (decided.status !== "approved") {
+          return { decided, unlocked: null, reopenedYear: null };
+        }
+        const unlocked = await unlockPeriod(
+          companyId,
+          decided.periodEnd,
+          { userId: req.user!.id, reason: `Reopen approved: ${decided.reason}` },
+          tx
+        );
+        // T-612: unlocking the year-end lock alone leaves a closed fiscal year closed (closing entry in place,
+        // statements and posting unchanged). Reopen the year in the same transaction; a
+        // hard-closed year is refused (FISCAL_YEAR_HARD_CLOSED) and the approval rolls back.
+        const year = await findClosedFiscalYearEndingOn(companyId, decided.periodEnd, tx);
+        const reopenedYear = year
+          ? await reopenFiscalYear(
+              companyId,
+              year.fiscalYearEnd,
+              req.user!.id,
+              `Reopen approved: ${decided.reason}`,
+              { canReopenHardClose: false },
+              tx
+            )
+          : null;
+        return { decided, unlocked, reopenedYear };
       });
       const { recordAudit } = await import("../services/audit.service");
       if (decided.status === "approved") {
@@ -519,6 +547,18 @@ export function registerMonthEndRoutes(app: Express) {
           req,
         });
       }
+      if (reopenedYear) {
+        await recordAudit({
+          userId: req.user!.id,
+          companyId,
+          action: "fiscal_year.reopen",
+          entityType: "fiscal_year",
+          entityId: reopenedYear.fiscalYearEnd,
+          before: { status: "closed" },
+          after: { status: "reopened", reopenRequestId: decided.id, reason: decided.reason },
+          req,
+        });
+      }
       await recordAudit({
         userId: req.user!.id,
         companyId,
@@ -529,21 +569,7 @@ export function registerMonthEndRoutes(app: Express) {
         after: decided,
         req,
       });
-      res.json({ request: decided, period: unlocked });
-    })
-  );
-
-  // GET /api/companies/:companyId/month-end/ai-validation?period=YYYY-MM
-  app.get(
-    "/api/companies/:companyId/month-end/ai-validation",
-    authMiddleware,
-    requireCustomer,
-    asyncHandler(async (req: Request, res: Response) => {
-      const { companyId } = req.params;
-      const { periodStart, periodEnd } = parsePeriod(req.query.period);
-      await requireAccess(req, companyId);
-      const validation = await aiValidation(companyId, periodStart, periodEnd);
-      res.json({ period: req.query.period, ...validation });
+      res.json({ request: decided, period: unlocked, fiscalYear: reopenedYear });
     })
   );
 
@@ -643,6 +669,7 @@ export function registerMonthEndRoutes(app: Express) {
       const { result, overridden, snapshot } = await withLedgerTx(async (tx) => {
         await lockPeriodPolicy(tx, companyId, "exclusive");
         await assertFiscalYearEnd(companyId, fye, ledgerQueryable(tx));
+        assertPeriodEnded(fye);
         const { checklist, overridden } = await enforceChecklist(companyId, fye, body, tx);
         const snapshot = checklist.map(({ id, title, status, effectiveStatus, signOff }) => ({
           id,

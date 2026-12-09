@@ -7,8 +7,9 @@
  * when the consent box was ticked. The reply carries a reference and nothing about whether the
  * company already existed.
  *
- * TODO(C1 slice 2): a confirmation email must go through the durable outbox (server/outbox) and
- * only after an opt-in gate (`isSuppressed` + stored consent). Nothing is enqueued or sent here.
+ * The support inbox (SUPPORT_INBOX_EMAIL) gets a notification through the durable outbox, with
+ * reply-to set to the visitor; a failure is logged and never fails the request. Nothing is sent to
+ * the visitor (TODO C1 slice 2: a confirmation needs an opt-in gate: `isSuppressed` + stored consent).
  */
 import { enquiryReference } from "../../shared/enquiry-reference";
 import type { Express, Request, Response } from "express";
@@ -25,6 +26,7 @@ import {
 } from "../../shared/validators/growth-prospects";
 import { ingestTouch } from "../services/growth/prospects";
 import { normalizeTrn } from "../services/growth/prospect-match";
+import { notifySupport } from "../services/support-inbox";
 
 function envInt(name: string, fallback: number): number {
   const n = parseInt(process.env[name] ?? "", 10);
@@ -95,10 +97,32 @@ export function registerPublicEnquiryRoutes(app: Express): void {
         },
         payload,
       });
-      res.status(201).json({
-        received: true,
-        reference: enquiryReference(result.touchId),
+      const reference = enquiryReference(result.touchId);
+      const field = (label: string, value: unknown) =>
+        value === null || value === undefined || value === "" ? [] : [`${label}: ${value}`];
+      await notifySupport({
+        subject: `Website enquiry ${reference}`,
+        category: "support-enquiry",
+        idempotencyKey: `support-enquiry:${externalId}`,
+        replyTo: body.email,
+        relatedEntityType: "growth_touch",
+        relatedEntityId: result.touchId,
+        lines: [
+          `Reference: ${reference}`,
+          ...field("Company", body.companyName),
+          ...field("Contact", body.contactName),
+          ...field("Email", body.email),
+          ...field("Phone", body.phone),
+          ...field("Jurisdiction", body.jurisdiction),
+          ...field("Licence", body.licenceId),
+          ...field("TRN", body.trn),
+          ...field("Current software", body.currentSoftware),
+          ...field("Size", body.sizeBand),
+          ...field("Language", body.language),
+          ...field("Message", body.message),
+        ],
       });
+      res.status(201).json({ received: true, reference });
     })
   );
 }

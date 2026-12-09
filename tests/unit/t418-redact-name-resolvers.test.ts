@@ -16,55 +16,67 @@ const dbRows = vi.hoisted(() => ({
   queueInserts: [] as unknown[][],
 }));
 
-vi.mock("../../server/db", () => ({
-  pool: {
+vi.mock("../../server/db", () => {
+  const query = vi.fn(async (sql: string, params: unknown[] = []) => {
+    if (/FROM bank_transactions bt/.test(sql)) {
+      return {
+        rows: [
+          {
+            id: "bt-1",
+            company_id: COMPANY,
+            transaction_date: "2026-11-01",
+            description: `Payment to ${VENDOR} for ${CUSTOMER} order`,
+            amount: -100,
+            reference: null,
+            queue_id: null,
+          },
+        ],
+      };
+    }
+    if (/FROM accounts/.test(sql)) {
+      return {
+        rows: [
+          {
+            id: ACCOUNT,
+            code: "5100",
+            name_en: "Office Supplies",
+            name_ar: null,
+            type: "expense",
+            sub_type: null,
+          },
+        ],
+      };
+    }
+    if (/SELECT locale/.test(sql)) return { rows: [{ locale: "en" }] };
+    if (/INSERT INTO ai_gl_queue/.test(sql)) dbRows.queueInserts.push(params);
+    return { rows: [], rowCount: 1 };
+  });
+  // insertQueueRowOnce takes a dedicated client: BEGIN, advisory lock, recheck (no row yet),
+  // insert (forwarded to the recorded pool.query), COMMIT.
+  const connect = vi.fn(async () => ({
     query: vi.fn(async (sql: string, params: unknown[] = []) => {
-      if (/FROM bank_transactions bt/.test(sql)) {
-        return {
-          rows: [
-            {
-              id: "bt-1",
-              company_id: COMPANY,
-              transaction_date: "2026-11-01",
-              description: `Payment to ${VENDOR} for ${CUSTOMER} order`,
-              amount: -100,
-              reference: null,
-              queue_id: null,
-            },
-          ],
-        };
-      }
-      if (/FROM accounts/.test(sql)) {
-        return {
-          rows: [
-            {
-              id: ACCOUNT,
-              code: "5100",
-              name_en: "Office Supplies",
-              name_ar: null,
-              type: "expense",
-              sub_type: null,
-            },
-          ],
-        };
-      }
-      if (/SELECT locale/.test(sql)) return { rows: [{ locale: "en" }] };
-      if (/INSERT INTO ai_gl_queue/.test(sql)) dbRows.queueInserts.push(params);
-      return { rows: [], rowCount: 1 };
+      if (/^(BEGIN|COMMIT|ROLLBACK)$/.test(sql.trim())) return { rows: [], rowCount: 0 };
+      if (/pg_advisory_xact_lock/.test(sql)) return { rows: [], rowCount: 1 };
+      if (/SELECT 1 FROM ai_gl_queue/.test(sql)) return { rows: [], rowCount: 0 };
+      return query(sql, params);
     }),
-  },
-  db: {
-    select: (cols: Record<string, unknown>) => ({
-      from: () => ({
-        where: async (cond: unknown) => {
-          dbRows.lookups.push(cond);
-          if (dbRows.fail) throw new Error("db down");
-          return "contactPerson" in cols ? dbRows.customers : dbRows.vendors;
-        },
+    release: vi.fn(),
+  }));
+  return {
+    pool: { query, connect },
+    db: {
+      select: (cols: Record<string, unknown>) => ({
+        from: () => ({
+          where: async (cond: unknown) => {
+            dbRows.lookups.push(cond);
+            if (dbRows.fail) throw new Error("db down");
+            return "contactPerson" in cols ? dbRows.customers : dbRows.vendors;
+          },
+        }),
       }),
-    }),
-  },
-}));
+    },
+  };
+});
 
 vi.mock("../../server/storage", () => ({ storage: {} }));
 

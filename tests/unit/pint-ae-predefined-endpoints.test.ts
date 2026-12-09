@@ -124,7 +124,7 @@ describe("predefined PINT AE buyer endpoints", () => {
   it("names the two allowed values when the buyer has neither endpoint nor TRN", async () => {
     const checked = await run(
       standard,
-      { ...uaeBuyer, trn: null, endpointId: null },
+      { ...uaeBuyer, trn: null, endpointId: null, country: null },
       domesticInvoice
     );
     const issue = checked.issues.find((i) => i.field === "customer.endpointId")!;

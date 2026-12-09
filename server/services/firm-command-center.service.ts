@@ -47,6 +47,7 @@ import {
 import {
   bankTransactions,
   companies,
+  documentRequirements,
   firmAlerts,
   firmMetricsCache,
   invoices,
@@ -672,6 +673,23 @@ export async function buildClientSnapshots(
     .groupBy(receipts.companyId)) as BacklogRow[];
   const backlogMap = new Map(backlogRows.map((r) => [r.companyId, r.cnt]));
 
+  // Missing documents: open document_requirements per company (same predicate as
+  // detectMissingDocuments: not received, not waived, no receivedAt). One grouped query; a
+  // company with no requirements configured has no row, so it counts 0.
+  type MissingDocRow = { companyId: string; cnt: number };
+  const missingDocRows = (await db
+    .select({ companyId: documentRequirements.companyId, cnt: count() })
+    .from(documentRequirements)
+    .where(
+      and(
+        inArray(documentRequirements.companyId, companyIds),
+        notInArray(documentRequirements.status, ["received", "waived"]),
+        isNull(documentRequirements.receivedAt)
+      )
+    )
+    .groupBy(documentRequirements.companyId)) as MissingDocRow[];
+  const missingDocsMap = new Map(missingDocRows.map((r) => [r.companyId, Number(r.cnt)]));
+
   // Last activity = max(last invoice, last receipt, last bank tx) per company.
   type ActivityRow = { companyId: string; lastDate: Date | null };
   const [lastInvoice, lastReceipt, lastBank] = await Promise.all([
@@ -716,11 +734,7 @@ export async function buildClientSnapshots(
       vatDueDate: vat?.dueDate ?? null,
       overdueBalance: overdue ? overdue.overdue : 0,
       overdueInvoiceCount: overdue?.overdueCount ?? 0,
-      // Phase 6 doesn't yet model "missing documents" as a first-class concept;
-      // we approximate by checking onboardingCompleted (Phase 5 builds the doc
-      // chase queue separately). 0 here = no signal; UI can layer in document
-      // chasing data when available.
-      missingDocuments: c.onboardingCompleted ? 0 : 3,
+      missingDocuments: missingDocsMap.get(c.id) ?? 0,
       receiptBacklog: backlogMap.get(c.id) ?? 0,
       lastActivityAt: activityMap.get(c.id) ?? null,
     };
@@ -917,20 +931,52 @@ export async function refreshFirmAlerts(
       sql`SELECT pg_advisory_xact_lock(hashtext(${"firm_alerts_refresh"}), hashtext(${firmId}))`
     );
 
-    const existing = await tx
-      .select({ companyId: firmAlerts.companyId, alertType: firmAlerts.alertType })
+    type ExistingAlert = {
+      id: string;
+      companyId: string | null;
+      alertType: string;
+      severity: string;
+      message: string;
+      metadata: string | null;
+    };
+    const existing: ExistingAlert[] = await tx
+      .select({
+        id: firmAlerts.id,
+        companyId: firmAlerts.companyId,
+        alertType: firmAlerts.alertType,
+        severity: firmAlerts.severity,
+        message: firmAlerts.message,
+        metadata: firmAlerts.metadata,
+      })
       .from(firmAlerts)
       .where(and(eq(firmAlerts.firmId, firmId), sql`${firmAlerts.resolvedAt} IS NULL`));
 
-    const existingKeys = new Set(
-      existing.map(
-        (a: { companyId: string | null; alertType: string }) =>
-          `${a.companyId ?? ""}|${a.alertType}`
-      )
-    );
-    const fresh = candidates.filter(
-      (c) => !existingKeys.has(`${c.companyId ?? ""}|${c.alertType}`)
-    );
+    const keyOf = (companyId: string | null, alertType: string) =>
+      `${companyId ?? ""}|${alertType}`;
+    const existingByKey = new Map(existing.map((a) => [keyOf(a.companyId, a.alertType), a]));
+    // Refresh message, severity and metadata of an unresolved row in place (same id,
+    // is_read kept); resolved rows are never reopened.
+    const fresh: AlertCandidate[] = [];
+    for (const c of candidates) {
+      const row = existingByKey.get(keyOf(c.companyId, c.alertType));
+      if (!row) {
+        fresh.push(c);
+        continue;
+      }
+      const metadata = c.metadata ? JSON.stringify(c.metadata) : null;
+      if (row.message !== c.message || row.severity !== c.severity || row.metadata !== metadata) {
+        await tx
+          .update(firmAlerts)
+          .set({ message: c.message, severity: c.severity, metadata })
+          .where(
+            and(
+              eq(firmAlerts.id, row.id),
+              eq(firmAlerts.firmId, firmId),
+              sql`${firmAlerts.resolvedAt} IS NULL`
+            )
+          );
+      }
+    }
     if (fresh.length === 0) return { generated: candidates.length, created: [] };
 
     const rows = fresh.map((c) => ({

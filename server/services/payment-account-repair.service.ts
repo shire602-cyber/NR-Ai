@@ -20,9 +20,13 @@ import { membershipInForceRaw } from "./firm/link-window";
 import { pool } from "../db";
 import { fromFils, toFils } from "../../shared/money";
 import { resolve } from "../platform/service-registry";
+import { withLedgerTx } from "../ledger";
+import type { LedgerTx } from "../ledger/types";
 import { primaryBankGlAccountId } from "./payment-accounts.service";
 import { assertPeriodNotLocked } from "./period-lock.service";
 import { liveReceiptSql } from "../reporting/settlement";
+import { WRONG_ACCOUNT_SQL } from "./payment-account-misposting";
+import { keyOfIdempotencyNotes } from "./invoice-payment-idempotency";
 import { registerBillServices } from "./bill-payment.service";
 import { registerInvoicePaymentService } from "./invoice-payment.service";
 
@@ -36,6 +40,8 @@ export interface MispostedPayment {
   exchangeRate: string | null;
   method: string | null;
   reference: string | null;
+  /** T-757: the public API Idempotency-Key held in the receipt notes (invoice payments). */
+  idempotencyKey?: string | null;
   postedAccountId: string;
   postedAccountCode: string;
   reason: "header_account" | "generic_bank_account";
@@ -44,14 +50,6 @@ export interface MispostedPayment {
   /** True when a bank statement line is already matched to this payment's journal entry. */
   matched: boolean;
 }
-
-const WRONG_ACCOUNT_SQL = (alias: string) => `
-  (EXISTS (SELECT 1 FROM accounts c WHERE c.parent_id = ${alias}.id AND c.is_archived = false)
-   OR (${alias}.code = '1020'
-       AND NOT EXISTS (SELECT 1 FROM bank_accounts b WHERE b.gl_account_id = ${alias}.id)
-       AND EXISTS (SELECT 1 FROM bank_accounts b
-                    WHERE b.company_id = ${alias}.company_id AND b.is_active = true
-                      AND b.gl_account_id IS NOT NULL AND b.gl_account_id <> ${alias}.id)))`;
 
 /** Read-only: every active payment posted to a header / generic bank account. */
 export async function findMispostedPayments(
@@ -82,7 +80,7 @@ export async function findMispostedPayments(
     `SELECT 'invoice_payment' AS kind, ip.id AS payment_id, ip.invoice_id AS document_id,
             ip.company_id, ((ip.date + interval '4 hours')::date)::text AS date,
             ip.amount::text AS amount, ip.exchange_rate::text AS exchange_rate,
-            ip.method, ip.reference, a.id AS account_id, a.code AS account_code,
+            ip.method, ip.reference, ip.notes, a.id AS account_id, a.code AS account_code,
             EXISTS (SELECT 1 FROM accounts c WHERE c.parent_id = a.id AND c.is_archived = false)
               AS is_header,
             EXISTS (SELECT 1 FROM bank_transactions bt
@@ -110,6 +108,8 @@ export async function findMispostedPayments(
       exchangeRate: r.exchange_rate ?? null,
       method: r.method ?? null,
       reference: r.reference ?? null,
+      idempotencyKey:
+        r.kind === "invoice_payment" ? keyOfIdempotencyNotes(r.notes as string | null) : null,
       postedAccountId: r.account_id,
       postedAccountCode: r.account_code,
       reason: r.is_header ? "header_account" : "generic_bank_account",
@@ -123,7 +123,7 @@ export async function findMispostedPayments(
 export interface RepairOutcome {
   paymentId: string;
   kind: MispostedPayment["kind"];
-  status: "repaired" | "skipped";
+  status: "repaired" | "skipped" | "failed";
   detail: string;
 }
 
@@ -142,6 +142,7 @@ type ReverseBill = (i: {
   billId?: string | null;
   actorId: string;
   reason: string;
+  tx?: LedgerTx;
 }) => Promise<unknown>;
 type RecordBill = (i: {
   billId: string;
@@ -154,12 +155,14 @@ type RecordBill = (i: {
   reference?: string | null;
   notes?: string | null;
   actorId: string;
+  tx?: LedgerTx;
 }) => Promise<unknown>;
 type ReverseInvoice = (i: {
   companyId: string;
   paymentId: string;
   actorId: string;
   reason: string;
+  tx?: LedgerTx;
 }) => Promise<unknown>;
 type RecordInvoice = (i: {
   invoiceId: string;
@@ -169,9 +172,13 @@ type RecordInvoice = (i: {
   method?: string;
   reference?: string | null;
   notes?: string | null;
+  idempotencyKey?: string | null;
+  idempotencyReclass?: boolean;
+  journalNote?: string | null;
   paymentAccountId: string;
   paymentExchangeRate?: number | null;
   createdBy: string;
+  tx?: LedgerTx;
 }) => Promise<unknown>;
 
 /**
@@ -200,54 +207,70 @@ export async function repairMispostedPayments(
       out.push({ ...base, status: "skipped", detail: "no company user to act as" });
       continue;
     }
+    // Narrowed by the guard above; a const keeps the narrowing inside the transaction callback.
+    const targetAccountId: string = f.targetAccountId;
     const reason = `Reclass: payment posted to ${f.postedAccountCode} moved to the bank account`;
     try {
+      // T-625: reverse and re-record in ONE ledger transaction. A failure in the second step
+      // rolls the reversal back, so the original payment and its journal stay intact.
       // The re-recorded payment keeps its date: refuse up front when that period is locked, so
       // a reversal is never left without its replacement.
       await assertPeriodNotLocked(f.companyId, f.date);
-      if (f.kind === "bill_payment") {
-        await resolve<ReverseBill>("bills.reversePayment")({
-          companyId: f.companyId,
-          paymentId: f.paymentId,
-          billId: f.documentId,
-          actorId,
-          reason,
-        });
-        await resolve<RecordBill>("bills.recordPayment")({
-          billId: f.documentId,
-          companyId: f.companyId,
-          amountFils: toFils(f.amount),
-          date: f.date,
-          paymentAccountId: f.targetAccountId,
-          exchangeRate: f.exchangeRate,
-          method: f.method,
-          reference: f.reference,
-          notes: reason,
-          actorId,
-        });
-      } else {
-        await resolve<ReverseInvoice>("invoices.reversePayment")({
-          companyId: f.companyId,
-          paymentId: f.paymentId,
-          actorId,
-          reason,
-        });
-        await resolve<RecordInvoice>("invoices.recordPayment")({
-          invoiceId: f.documentId,
-          companyId: f.companyId,
-          amount: Number(fromFils(toFils(f.amount))),
-          date: new Date(`${f.date}T00:00:00Z`),
-          method: f.method ?? "bank",
-          reference: f.reference,
-          notes: reason,
-          paymentAccountId: f.targetAccountId,
-          paymentExchangeRate: f.exchangeRate ? Number(f.exchangeRate) : null,
-          createdBy: actorId,
-        });
-      }
+      await withLedgerTx(async (tx) => {
+        if (f.kind === "bill_payment") {
+          await resolve<ReverseBill>("bills.reversePayment")({
+            companyId: f.companyId,
+            paymentId: f.paymentId,
+            billId: f.documentId,
+            actorId,
+            reason,
+            tx,
+          });
+          await resolve<RecordBill>("bills.recordPayment")({
+            billId: f.documentId,
+            companyId: f.companyId,
+            amountFils: toFils(f.amount),
+            date: f.date,
+            paymentAccountId: f.targetAccountId,
+            exchangeRate: f.exchangeRate,
+            method: f.method,
+            reference: f.reference,
+            notes: reason,
+            actorId,
+            tx,
+          });
+        } else {
+          await resolve<ReverseInvoice>("invoices.reversePayment")({
+            companyId: f.companyId,
+            paymentId: f.paymentId,
+            actorId,
+            reason,
+            tx,
+          });
+          await resolve<RecordInvoice>("invoices.recordPayment")({
+            invoiceId: f.documentId,
+            companyId: f.companyId,
+            amount: Number(fromFils(toFils(f.amount))),
+            date: new Date(`${f.date}T00:00:00Z`),
+            method: f.method ?? "bank",
+            reference: f.reference,
+            // T-757: a keyed receipt keeps its key (notes cannot also hold the reason); the reason
+            // goes to the journal memo.
+            ...(f.idempotencyKey
+              ? { idempotencyKey: f.idempotencyKey, idempotencyReclass: true }
+              : { notes: reason }),
+            journalNote: reason,
+            paymentAccountId: targetAccountId,
+            paymentExchangeRate: f.exchangeRate ? Number(f.exchangeRate) : null,
+            createdBy: actorId,
+            tx,
+          });
+        }
+      });
       out.push({ ...base, status: "repaired", detail: `moved to account ${f.targetAccountId}` });
     } catch (err) {
-      out.push({ ...base, status: "skipped", detail: (err as Error).message });
+      // Nothing was changed (the transaction rolled back); report it as a failure, not a skip.
+      out.push({ ...base, status: "failed", detail: (err as Error).message });
     }
   }
   return out;

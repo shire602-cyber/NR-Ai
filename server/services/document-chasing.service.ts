@@ -52,15 +52,6 @@ export function daysBetween(a: Date, b: Date): number {
   return dayKeyDiff(calendarDateKey(a), calendarDateKey(b));
 }
 
-/**
- * Same, for real instants (a send time, "now"): the Dubai day of the instant (`uaeToday`), not
- * `calendarDateKey`, which would read an instant at 23:59:59Z as the UTC day.
- */
-function instantDaysBetween(a: Date, b: Date): number {
-  if (Number.isNaN(a.getTime()) || Number.isNaN(b.getTime())) return 0;
-  return dayKeyDiff(uaeToday(a), uaeToday(b));
-}
-
 function dayKeyDiff(fromDay: string, toDay: string): number {
   const start = Date.parse(fromDay);
   const end = Date.parse(toDay);
@@ -109,22 +100,24 @@ export function detectMissingDocuments(
   return out;
 }
 
-// Given the current level and recent send history, return the next level
-// to send. The escalation also takes into account how overdue the doc is —
-// a long-overdue requirement skips ahead even if no chases have been sent.
-export function nextChaseLevel(previousLevel: ChaseLevel | null, daysOverdue: number): ChaseLevel {
-  // Always honor the time-based floor first.
-  let floor: ChaseLevel = "friendly";
+// Time-based floor for a requirement N days overdue (0 or less: still "friendly").
+function escalationFloor(daysOverdue: number): ChaseLevel {
   for (const t of ESCALATION_THRESHOLDS) {
-    if (daysOverdue >= t.daysOverdue) {
-      floor = t.level;
-      break;
-    }
+    if (daysOverdue >= t.daysOverdue) return t.level;
   }
-  if (previousLevel === null) return floor;
+  return "friendly";
+}
+
+// Given the current level and recent send history, return the next level
+// to send. A requirement that is not yet overdue (daysOverdue <= 0) is always
+// chased at the floor ("friendly"): the pre-due reminders (30/14/7/0) must not
+// escalate by themselves. Once overdue, the level climbs one step per send but
+// never below the time-based floor, capped at final.
+export function nextChaseLevel(previousLevel: ChaseLevel | null, daysOverdue: number): ChaseLevel {
+  const floor = escalationFloor(daysOverdue);
+  if (daysOverdue <= 0 || previousLevel === null) return floor;
   const idxPrev = CHASE_LEVELS.indexOf(previousLevel);
   const idxFloor = CHASE_LEVELS.indexOf(floor);
-  // Take the higher of "previous + 1" and the time-based floor, capped at final.
   const next = Math.min(CHASE_LEVELS.length - 1, Math.max(idxPrev + 1, idxFloor));
   return CHASE_LEVELS[next];
 }
@@ -155,10 +148,17 @@ export function serializeReminderDays(days: readonly number[]): string {
   return [...days].sort((a, b) => b - a).join(",");
 }
 
-// Decide whether we should chase a requirement right now. The caller passes
-// the most recent chase (if any) and the schedule from the linked compliance
-// event. We chase when: (a) a reminder offset just became due, AND (b) we
-// have not yet sent at that offset.
+// Number of overdue escalation stages (14/30/60 days) reached at `daysOverdue`.
+function overdueStage(daysOverdue: number): number {
+  return ESCALATION_THRESHOLDS.filter((t) => t.daysOverdue > 0 && daysOverdue >= t.daysOverdue)
+    .length;
+}
+
+// Decide whether we should chase a requirement right now. A chase fires only
+// when something new has been crossed since the last chase: (a) before/at the
+// due date, a reminder offset (30/14/7/0) that was not yet reached at the last
+// chase; (b) after it, a new overdue escalation stage (14/30/60 days). Nothing
+// else re-fires, so the queue is not repopulated daily.
 export function shouldChaseNow(
   requirement: { dueDate: Date | string; status: string; receivedAt: Date | string | null },
   lastChase: { sentAt: Date | string; chaseLevel: ChaseLevel } | null,
@@ -175,9 +175,13 @@ export function shouldChaseNow(
   const dueOffsets = dueReminderOffsets(dUntil, reminderDays);
   if (dueOffsets.length === 0) return false;
   if (!lastChase) return true;
-  // Don't re-send within 24h of the last chase regardless of offset.
-  const sinceLast = instantDaysBetween(new Date(lastChase.sentAt), now);
-  return sinceLast >= 1;
+  const sentAt = new Date(lastChase.sentAt);
+  if (Number.isNaN(sentAt.getTime())) return true;
+  const dUntilThen = daysUntil(requirement.dueDate, sentAt);
+  const offsetsThen = dueReminderOffsets(dUntilThen, reminderDays);
+  // Reached offsets are the ones >= days-until-due, so the smallest is the latest crossed.
+  if (offsetsThen.length === 0 || Math.min(...dueOffsets) < Math.min(...offsetsThen)) return true;
+  return overdueStage(Math.max(0, -dUntil)) > overdueStage(Math.max(0, -dUntilThen));
 }
 
 // Render a friendly WhatsApp/email body. Templates live here so the
@@ -570,32 +574,151 @@ export async function recordChaseSend(input: {
   recipientPhone?: string | null;
   recipientEmail?: string | null;
 }): Promise<DocumentChase> {
-  const [row] = await db
-    .insert(documentChases)
-    .values({
-      companyId: input.companyId,
-      requirementId: input.requirementId,
-      chaseLevel: input.chaseLevel,
-      sentVia: input.sentVia,
-      messageContent: input.messageContent,
-      recipientPhone: input.recipientPhone ?? null,
-      recipientEmail: input.recipientEmail ?? null,
-    })
-    .returning();
-  // Bump the requirement to "requested" so it shows up in the right column.
-  await db
-    .update(documentRequirements)
-    .set({
-      status: sql`CASE WHEN status = 'received' OR status = 'waived' THEN status ELSE 'requested' END`,
-      updatedAt: new Date(),
-    })
-    .where(
-      and(
-        eq(documentRequirements.companyId, input.companyId),
-        eq(documentRequirements.id, input.requirementId)
+  return await db.transaction(async (tx) => {
+    const [row] = await tx
+      .insert(documentChases)
+      .values({
+        companyId: input.companyId,
+        requirementId: input.requirementId,
+        chaseLevel: input.chaseLevel,
+        sentVia: input.sentVia,
+        messageContent: input.messageContent,
+        recipientPhone: input.recipientPhone ?? null,
+        recipientEmail: input.recipientEmail ?? null,
+      })
+      .returning();
+    // Bump the requirement to "requested" so it shows up in the right column.
+    await tx
+      .update(documentRequirements)
+      .set({
+        status: sql`CASE WHEN status = 'received' OR status = 'waived' THEN status ELSE 'requested' END`,
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(documentRequirements.companyId, input.companyId),
+          eq(documentRequirements.id, input.requirementId)
+        )
+      );
+    return row;
+  });
+}
+
+// Local UUID check: importing server/tenancy would read `db` at module load and break unrelated
+// suites that mock server/db without a `db` export.
+const SCOPED_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function isScopedIdPair(companyId: unknown, id: unknown): boolean {
+  return (
+    typeof companyId === "string" &&
+    typeof id === "string" &&
+    SCOPED_UUID_RE.test(companyId) &&
+    SCOPED_UUID_RE.test(id)
+  );
+}
+
+/**
+ * Manual chase send, idempotent per requirement and Dubai day (T-781). The requirement row is
+ * locked (`FOR UPDATE`) for the whole transaction, so two concurrent or double-clicked sends run
+ * one after the other and the level is computed from history that already includes the first.
+ * A chase for the same requirement already sent today (Dubai) is returned instead of inserting
+ * another: with no override that is the latest chase of the day (the escalation steps apart days,
+ * not clicks); with an override it is a chase at that same level. `null` = requirement not found
+ * for this company (another tenant's row is indistinguishable from a missing one).
+ */
+export async function sendChaseOnce(input: {
+  companyId: string;
+  requirementId: string;
+  companyName: string;
+  channel: ChaseChannel;
+  overrideLevel?: ChaseLevel;
+  overrideMessage?: string;
+  recipientPhone?: string | null;
+  recipientEmail?: string | null;
+  now?: Date;
+}): Promise<{
+  chase: DocumentChase;
+  created: boolean;
+  whatsappLink: string | null;
+} | null> {
+  if (!isScopedIdPair(input.companyId, input.requirementId)) return null;
+  const now = input.now ?? new Date();
+  return await db.transaction(async (tx) => {
+    const [requirement] = await tx
+      .select()
+      .from(documentRequirements)
+      .where(
+        and(
+          eq(documentRequirements.companyId, input.companyId),
+          eq(documentRequirements.id, input.requirementId)
+        )
       )
-    );
-  return row;
+      .for("update");
+    if (!requirement) return null;
+
+    const history = await tx
+      .select()
+      .from(documentChases)
+      .where(
+        and(
+          eq(documentChases.companyId, input.companyId),
+          eq(documentChases.requirementId, input.requirementId)
+        )
+      )
+      .orderBy(desc(documentChases.sentAt), desc(documentChases.createdAt));
+
+    const today = uaeToday(now);
+    const sentToday = history.filter((c) => uaeToday(c.sentAt) === today);
+    const phone = input.recipientPhone ?? null;
+    const existing = input.overrideLevel
+      ? sentToday.find((c) => c.chaseLevel === input.overrideLevel)
+      : sentToday[0];
+    if (existing) {
+      return {
+        chase: existing,
+        created: false,
+        whatsappLink: whatsappDeepLink(existing.recipientPhone ?? phone, existing.messageContent),
+      };
+    }
+
+    const overdue = Math.max(0, -daysUntil(requirement.dueDate, now));
+    const lastLevel = history[0]?.chaseLevel as ChaseLevel | undefined;
+    const level = input.overrideLevel ?? nextChaseLevel(lastLevel ?? null, overdue);
+    const message =
+      input.overrideMessage ??
+      renderChaseMessage(
+        level,
+        requirement.documentType,
+        requirement.dueDate,
+        input.companyName,
+        overdue
+      );
+    const [row] = await tx
+      .insert(documentChases)
+      .values({
+        companyId: input.companyId,
+        requirementId: input.requirementId,
+        chaseLevel: level,
+        sentVia: input.channel,
+        sentAt: now,
+        messageContent: message,
+        recipientPhone: phone,
+        recipientEmail: input.recipientEmail ?? null,
+      })
+      .returning();
+    await tx
+      .update(documentRequirements)
+      .set({
+        status: sql`CASE WHEN status = 'received' OR status = 'waived' THEN status ELSE 'requested' END`,
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(documentRequirements.companyId, input.companyId),
+          eq(documentRequirements.id, input.requirementId)
+        )
+      );
+    return { chase: row, created: true, whatsappLink: whatsappDeepLink(phone, message) };
+  });
 }
 
 export async function listComplianceEvents(

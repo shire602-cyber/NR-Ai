@@ -10,6 +10,8 @@ interface Props {
   children: ReactNode;
   /** Identifier reported to the server (e.g. "invoices", "reports"). */
   name?: string;
+  /** Localised heading noun for the section fallback; without it the generic message is shown. */
+  label?: string;
   /** Custom fallback. Receives the error and a retry callback. */
   fallback?: (error: Error, retry: () => void) => ReactNode;
   /** Variant of the default fallback. "section" is inline; "page" is full-screen. */
@@ -113,7 +115,12 @@ export class ErrorBoundary extends Component<Props, State> {
 
     if (this.props.variant === "section") {
       return (
-        <SectionErrorFallback error={error} onRetry={this.handleRetry} name={this.props.name} />
+        <SectionErrorFallback
+          error={error}
+          onRetry={this.handleRetry}
+          name={this.props.name}
+          label={this.props.label}
+        />
       );
     }
 
@@ -161,14 +168,16 @@ function PageErrorFallback({ error, onRetry }: { error: Error | null; onRetry: (
   );
 }
 
-function SectionErrorFallback({
+export function SectionErrorFallback({
   error,
   onRetry,
   name,
+  label,
 }: {
   error: Error | null;
   onRetry: () => void;
   name?: string;
+  label?: string;
 }) {
   const { t } = useTranslation();
   return (
@@ -183,8 +192,8 @@ function SectionErrorFallback({
         </div>
         <div className="flex-1 min-w-0">
           <h3 className="font-medium mb-1">
-            {name
-              ? formatMessage(t["components.errorNamedCouldNotLoad"], { name })
+            {label
+              ? formatMessage(t["components.errorNamedCouldNotLoad"], { name: label })
               : t["components.errorSectionCouldNotLoad"]}
           </h3>
           <p className="text-sm text-muted-foreground mb-3">{t["components.errorNotified"]}</p>
@@ -211,13 +220,14 @@ function SectionErrorFallback({
 
 interface SectionBoundaryProps {
   name: string;
+  label?: string;
   children: ReactNode;
 }
 
 /** Convenience wrapper: in-page error boundary with the section variant. */
-export function SectionBoundary({ name, children }: SectionBoundaryProps) {
+export function SectionBoundary({ name, label, children }: SectionBoundaryProps) {
   return (
-    <ErrorBoundary name={name} variant="section">
+    <ErrorBoundary name={name} label={label} variant="section">
       {children}
     </ErrorBoundary>
   );

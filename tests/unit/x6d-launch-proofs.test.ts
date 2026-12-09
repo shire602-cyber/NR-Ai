@@ -100,8 +100,9 @@ describe("X6d catalogs", () => {
   });
   it("e-invoicing dates are labelled as guidance to confirm, and sending is off honestly", () => {
     const en = catalog("en", "launchProof");
-    expect(en["launchProof.readinessCountdown"]).toMatch(/Ministry of Finance timeline/);
-    expect(en["launchProof.readinessCountdown"]).toMatch(/Confirm for your entity/);
+    // The date caveat is stated once, in readinessDateNote (T-800), not in the countdown line.
+    expect(en["launchProof.readinessDateNote"]).toMatch(/Ministry of Finance timeline/);
+    expect(en["launchProof.readinessDateNote"]).toMatch(/Confirm them for your entity/);
     expect(en["launchProof.readinessTxOff"]).toMatch(/until an accredited e-invoicing provider/);
   });
 });

@@ -9,6 +9,22 @@ const entities: Record<string, string> = {
 };
 const escapeHtml = (text: string) => text.replace(/[&<>"]/g, (value) => entities[value]);
 
+/** Crawlers (WhatsApp, LinkedIn, Slack, X) need an absolute image URL. */
+const SOCIAL_IMAGE = `${MARKETING_BRAND.origin}/og-image.png`;
+
+/**
+ * Keep a non-marketing SPA document (sign-in, app, portal, firm) out of search engines. The
+ * header (`NOINDEX_HEADER`) is the authority; the tag covers copies served without it.
+ */
+export const NOINDEX_HEADER = "noindex, nofollow";
+export function markNoindex(html: string): string {
+  if (/<meta\s+name="robots"/.test(html)) return html;
+  return html.replace(
+    "</head>",
+    () => `    <meta name="robots" content="${NOINDEX_HEADER}" />\n  </head>`
+  );
+}
+
 export function renderMarketingDocument(html: string, pathname: string) {
   const meta = marketingMetadata(pathname === "/" ? "/en" : pathname);
   if (!meta) return html;
@@ -34,8 +50,20 @@ export function renderMarketingDocument(html: string, pathname: string) {
     "og:locale:alternate": arabic ? "en_AE" : "ar_AE",
     "twitter:title": title,
     "twitter:description": description,
+    "og:image": SOCIAL_IMAGE,
+    "twitter:image": SOCIAL_IMAGE,
+    "og:url": canonical,
     author: brand,
   };
+  // Tags the shell lacks (og:url never existed; test shells have no image tags) are added, so
+  // every rewritten page carries the full set with absolute URLs.
+  const missing = Object.keys(pageMeta)
+    .filter((key) => ["og:image", "twitter:image", "og:url"].includes(key))
+    .filter((key) => !new RegExp(`<meta\\s+(?:name|property)="${key}"`).test(html))
+    .map(
+      (key) =>
+        `<meta ${key.startsWith("og:") ? "property" : "name"}="${key}" content="${pageMeta[key]}" />`
+    );
 
   return html
     .replace(/<html[^>]*>/, `<html lang="${locale}" dir="${arabic ? "rtl" : "ltr"}">`)
@@ -45,7 +73,7 @@ export function renderMarketingDocument(html: string, pathname: string) {
         ? `<meta ${attribute}="${key}" content="${pageMeta[key]}" />`
         : tag
     )
-    .replace("</head>", () => `    ${languageLinks}\n  </head>`)
+    .replace("</head>", () => `    ${[languageLinks, ...missing].join("\n    ")}\n  </head>`)
     .replace(
       '<div id="root"></div>',
       () =>

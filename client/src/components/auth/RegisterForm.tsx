@@ -19,6 +19,7 @@ import {
 import { useToast } from "@/hooks/use-toast";
 import { formatMessage, loadNamespaces, useI18n, useTranslation, translateNow } from "@/lib/i18n";
 import { apiUrl } from "@/lib/api";
+import { passwordRulesSchema } from "@/lib/password-schema";
 import { serverErrorMessage, VALIDATION_NAMESPACES } from "@/lib/validation-messages";
 import { OAuthButtons } from "./OAuthButtons";
 import { AUTH_BUTTON, AUTH_INPUT, AuthAlert, AuthHeader, AuthSwitch } from "./AuthBlocks";
@@ -39,7 +40,7 @@ import type { PaidPlanId } from "@shared/plans";
 const registerSchema = z.object({
   name: z.string().min(2, "components.validation.nameMin2"),
   email: z.string().email("components.validation.emailInvalid"),
-  password: z.string().min(8, "components.validation.passwordMin8"),
+  password: passwordRulesSchema,
   trn: z
     .string()
     .trim()
@@ -62,6 +63,10 @@ interface RegisterFormProps {
   onSuccess: (user: any) => void | Promise<void>;
   /** W5-E: Turnstile token when the server requires CAPTCHA. */
   captchaToken?: string | null;
+  /** True while a CAPTCHA is required and not yet solved: submit stays disabled. */
+  captchaBlocked?: boolean;
+  /** Called after any failed attempt: the single-use token is spent, so remount the widget. */
+  onCaptchaReset?: () => void;
   /** The CAPTCHA widget, rendered just above the submit button. */
   captcha?: ReactNode;
   /** STEP4: the plan chosen on step 1; sent with the sign-up and carried through OAuth. */
@@ -88,6 +93,8 @@ async function defaultCompanyName(name: string): Promise<string> {
 export function RegisterForm({
   onSuccess,
   captchaToken,
+  captchaBlocked,
+  onCaptchaReset,
   captcha,
   plan,
   onChangePlan,
@@ -133,7 +140,8 @@ export function RegisterForm({
       });
 
       if (!response.ok) {
-        const error = await response.json();
+        onCaptchaReset?.();
+        const error = await response.json().catch(() => ({}));
         throw new Error(serverErrorMessage(error, translateNow("shell.toastPleaseTryAgain")));
       }
       const registered = await response.json().catch(() => null);
@@ -150,6 +158,7 @@ export function RegisterForm({
         body: JSON.stringify({ email: data.email, password: data.password }),
       });
       if (!login.ok) {
+        onCaptchaReset?.();
         await onSuccess(null); // the page shows the generic "check your inbox" note
         return;
       }
@@ -346,7 +355,7 @@ export function RegisterForm({
           <Button
             type="submit"
             className={AUTH_BUTTON}
-            disabled={isLoading}
+            disabled={isLoading || !!captchaBlocked}
             data-testid="button-register"
           >
             {isLoading ? t.loading : t["marketing.authCreateAccount"]}

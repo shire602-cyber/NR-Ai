@@ -1,5 +1,6 @@
 import { sql, eq } from "drizzle-orm";
 import { invoiceHref } from "../../shared/app-links";
+import { notificationCopy, renderServerCopy } from "../../shared/server-copy";
 import { storage } from "../storage";
 import { db, pool } from "../db";
 import {
@@ -24,6 +25,7 @@ import { getRate } from "./fx/rates";
 import { fromFils, mulRate } from "../../shared/money";
 import { uaeToday } from "../../shared/uae-date";
 import { isCapabilityLive } from "../../shared/capabilities";
+import { isFeatureDisabled } from "../config/pilot-exclusions";
 import { generateInvoicePDF } from "./pdf-invoice.service";
 import { resolveEmailLanguage } from "./email-layout";
 import { buildReminderEmail, sendEmail, sendInvoiceEmail } from "./email.service";
@@ -167,6 +169,10 @@ async function sendDunningSms(
   text: string
 ): Promise<{ status: "sent" | "requires_external" | "failed"; error?: string }> {
   if (!to) return { status: "failed", error: "Customer has no phone number" };
+  // T-pilot: DISABLED_FEATURES=smsMessaging. Belt and braces: the caller skips before this too.
+  if (isFeatureDisabled("smsMessaging")) {
+    return { status: "failed", error: "sms_messaging_disabled" };
+  }
   if (!isCapabilityLive("sms")) return { status: "requires_external" };
   try {
     const sid = process.env.TWILIO_ACCOUNT_SID!;
@@ -359,10 +365,21 @@ async function dunOne(args: {
         type: "invoice.overdue",
         entityId: inv.id,
         eventKey: `dunning:${setting.id}:${inv.id}:${level}`,
-        title: `Reminder ${level} for invoice ${inv.number}`,
-        message: contact
-          ? `Payment reminder ${level} for invoice ${inv.number} is due for ${contact.name}.`
-          : `Invoice ${inv.number} has no customer contact; the customer cannot be reminded.`,
+        ...(contact
+          ? notificationCopy(
+              "notification.dunningReminder.title",
+              "notification.dunningReminder.message",
+              { level, number: inv.number, customer: contact.name }
+            )
+          : {
+              title: renderServerCopy("notification.dunningReminder.title", {
+                level,
+                number: inv.number,
+              }),
+              message: renderServerCopy("notification.dunningNoContact.message", {
+                number: inv.number,
+              }),
+            }),
         priority: daysOverdue > 14 ? "urgent" : daysOverdue > 0 ? "high" : "normal",
         relatedEntityType: "invoice",
         actionUrl: invoiceHref(inv.id),
@@ -380,6 +397,17 @@ async function dunOne(args: {
     if (!invoice) return;
     const link = await customerInvoiceLink(invoice);
     if (channel === "sms") {
+      // T-pilot: SMS is excluded from this deployment (DISABLED_FEATURES=smsMessaging): no
+      // provider call, the level is settled as skipped with the reason.
+      if (isFeatureDisabled("smsMessaging")) {
+        log.info(
+          { companyId: company.id, invoiceId: inv.id, level },
+          "Dunning SMS skipped: smsMessaging is disabled (DISABLED_FEATURES)"
+        );
+        await settleLog(logId, { status: "skipped", error: "sms_messaging_disabled" });
+        summary.skipped++;
+        return;
+      }
       const r = await sendDunningSms(
         contact.phone ?? null,
         `${company.name}: invoice ${invoice.number}, ${invoice.currency} ${fromFils(Number(inv.open_fils))} ${daysOverdue > 0 ? "overdue" : "due"}. ${link}`
@@ -1072,7 +1100,7 @@ async function summariseCatchUpDrafts(
  * when auto-send is on. Every outcome is reported honestly — an issued invoice
  * with no email provider is "issued_not_sent", never "sent".
  */
-async function finishGeneratedInvoice(
+export async function finishGeneratedInvoice(
   template: typeof recurringInvoicesTable.$inferSelect,
   invoice: typeof invoicesTable.$inferSelect
 ): Promise<{ status: string; message: string }> {
@@ -1138,7 +1166,9 @@ async function finishGeneratedInvoice(
     const fresh = await storage.getInvoice(invoice.id, template.companyId);
     const lines = await storage.getInvoiceLinesByInvoiceId(invoice.id);
     if (!company || !fresh) throw new Error("invoice or company missing");
-    const pdf = await generateInvoicePDF(fresh, lines, company);
+    // Same template branding, document language and contact fallback as every customer PDF.
+    const { invoicePdfOptions } = await import("../routes/invoices.routes");
+    const pdf = await generateInvoicePDF(fresh, lines, company, await invoicePdfOptions(fresh));
     // WQ1 (7.13): always through the durable outbox. With no provider the email is queued
     // (blocked_no_provider) and delivered once one is configured — never reported as sent.
     const contact = fresh.contactId ? await storage.getCustomerContact(fresh.contactId) : null;

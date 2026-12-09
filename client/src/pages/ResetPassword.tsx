@@ -16,6 +16,7 @@ import {
   FormMessage,
 } from "@/components/ui/form";
 import { apiUrl } from "@/lib/api";
+import { passwordRulesSchema } from "@/lib/password-schema";
 import { serverErrorMessage, VALIDATION_NAMESPACES } from "@/lib/validation-messages";
 import { AuthLayout } from "@/components/auth/AuthLayout";
 import {
@@ -28,17 +29,9 @@ import {
 } from "@/components/auth/AuthBlocks";
 import { useTranslation } from "@/lib/i18n";
 
-/** R01-06: a reset signs out every device that was signed in before it. */
-const RESET_COPY = {
-  signedOut: {
-    en: "For your security, every device that was signed in to your account has been signed out.",
-    ar: "لحماية حسابك، تم تسجيل الخروج من جميع الأجهزة التي كانت متصلة بحسابك.",
-  },
-};
-
 const resetSchema = z
   .object({
-    password: z.string().min(8, "components.validation.passwordMin8"),
+    password: passwordRulesSchema,
     confirmPassword: z.string().min(1, "components.validation.confirmPasswordRequired"),
   })
   .refine((data) => data.password === data.confirmPassword, {
@@ -48,6 +41,19 @@ const resetSchema = z
 
 type ResetFormData = z.infer<typeof resetSchema>;
 
+/** A missing, expired or used link always offers the way forward: ask for a new one. */
+function RequestNewLink({ label }: { label: string }) {
+  return (
+    <Link
+      href="/forgot-password"
+      className="mt-2 inline-flex min-h-11 items-center font-medium text-accent hover:underline"
+      data-testid="link-request-new-reset"
+    >
+      {label}
+    </Link>
+  );
+}
+
 function getTokenFromUrl(): string {
   if (typeof window === "undefined") return "";
   const params = new URLSearchParams(window.location.search);
@@ -55,7 +61,7 @@ function getTokenFromUrl(): string {
 }
 
 export default function ResetPassword() {
-  const { locale, t } = useTranslation(VALIDATION_NAMESPACES);
+  const { t } = useTranslation(VALIDATION_NAMESPACES);
   const [, setLocation] = useLocation();
   const [isLoading, setIsLoading] = useState(false);
   const [done, setDone] = useState(false);
@@ -92,7 +98,7 @@ export default function ResetPassword() {
   };
 
   return (
-    <AuthLayout variant="reset">
+    <AuthLayout variant="reset" hidePitch>
       <AuthBackToSignIn>
         <T k="pages.backToSignIn" />
       </AuthBackToSignIn>
@@ -103,22 +109,29 @@ export default function ResetPassword() {
       {!token ? (
         <AuthAlert tone="danger" title={t["shell.toastInvalidResetLink"]}>
           {t["shell.toastThisLinkIsMissingItsTokenRequest"]}
+          <RequestNewLink label={t["marketing.resetRequestNewLink"]} />
         </AuthAlert>
       ) : error ? (
         <AuthAlert tone="danger" title={t["marketing.resetErrorTitle"]}>
           {error}
+          <RequestNewLink label={t["marketing.resetRequestNewLink"]} />
         </AuthAlert>
       ) : null}
       {done ? (
         <AuthAlert tone="success" title={<T k="pageLabels.passwordReset" />}>
           <p>{t["marketing.resetRedirecting"]}</p>
           <p className="mt-1 text-muted-foreground" data-testid="text-sessions-revoked">
-            {locale === "ar" ? RESET_COPY.signedOut.ar : RESET_COPY.signedOut.en}
+            {t["marketing.resetSignedOut"]}
           </p>
         </AuthAlert>
       ) : token ? (
         <Form {...form}>
-          <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-5" aria-busy={isLoading} noValidate>
+          <form
+            onSubmit={form.handleSubmit(onSubmit)}
+            className="space-y-5"
+            aria-busy={isLoading}
+            noValidate
+          >
             <FormField
               control={form.control}
               name="password"

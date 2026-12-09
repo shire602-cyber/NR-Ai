@@ -87,7 +87,7 @@ import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { errorHeading } from "@/lib/error-heading";
 import { depreciationPeriodEnded, lastEndedMonth } from "@/lib/depreciation-period";
 import { PageHeader } from "@/components/ui/page-header";
-import { SectionCard } from "@/components/ui/section-card";
+import { Disclosure } from "@/components/ui/disclosure";
 import { StatCard } from "@/components/ui/stat-card";
 import { ListQueryTable } from "@/components/ui/list-query-table";
 import { matchesAssetSearch } from "@/lib/fixed-asset-search";
@@ -292,6 +292,19 @@ export default function FixedAssets() {
 
   const assetCategory = useWatch({ control: assetForm.control, name: "category" });
   const disposeOnCredit = useWatch({ control: disposeForm.control, name: "onCredit" });
+  const assetErrors = assetForm.formState.errors;
+  const moreDetailsValues = useWatch({
+    control: assetForm.control,
+    name: ["assetNumber", "assetNameAr", "location", "serialNumber", "notes"],
+  });
+  const hasMoreDetailsValue = moreDetailsValues.some((v) => Boolean(v && String(v).trim()));
+  const hasMoreDetailsError = Boolean(
+    assetErrors.assetNumber ||
+    assetErrors.assetNameAr ||
+    assetErrors.location ||
+    assetErrors.serialNumber ||
+    assetErrors.notes
+  );
 
   const depRunForm = useForm<DepreciationRunData>({
     resolver: zodResolver(depreciationRunSchema),
@@ -789,9 +802,19 @@ export default function FixedAssets() {
                 </TableHead>
                 <TableHead data-numeric="">{t["screens.cost"]}</TableHead>
                 <TableHead data-numeric="">
-                  <T k="pageLabels.accumDep" />
+                  <span className="hidden lg:inline">
+                    <T k="pageLabels.accumulatedDepreciation" />
+                  </span>
+                  <span className="lg:hidden" title={t["pageLabels.accumulatedDepreciation"]}>
+                    <T k="pageLabels.accumDep" />
+                  </span>
                 </TableHead>
-                <TableHead data-numeric="">{t["screens.nbv"]}</TableHead>
+                <TableHead data-numeric="">
+                  <span className="hidden lg:inline">{t["screens.nbv"]}</span>
+                  <span className="lg:hidden" title={t["screens.nbv"]}>
+                    {t["screens.nbvShort"]}
+                  </span>
+                </TableHead>
                 <TableHead>
                   <T k="pages.status" />
                 </TableHead>
@@ -924,7 +947,14 @@ export default function FixedAssets() {
 
       {/* Category breakdown */}
       {categories.length > 0 && (
-        <SectionCard title={t["pageLabels.assetCategoryBreakdown"]} flush>
+        <Disclosure
+          title={t["pageLabels.assetCategoryBreakdown"]}
+          defaultOpen={false}
+          data-testid="disclosure-asset-category-breakdown"
+          className="overflow-hidden"
+          triggerClassName="py-3.5 pe-card ps-card text-h3 font-semibold"
+          contentClassName="py-0 pe-0 ps-0"
+        >
           <Table className="mobile-fit">
             <TableHeader>
               <TableRow>
@@ -938,10 +968,20 @@ export default function FixedAssets() {
                   <T k="pages.totalCost" />
                 </TableHead>
                 <TableHead data-numeric="" className="hidden sm:table-cell">
-                  <T k="pageLabels.accumDepreciation" />
+                  <span className="hidden lg:inline">
+                    <T k="pageLabels.accumulatedDepreciation" />
+                  </span>
+                  <span className="lg:hidden" title={t["pageLabels.accumulatedDepreciation"]}>
+                    <T k="pageLabels.accumDep" />
+                  </span>
                 </TableHead>
                 <TableHead data-numeric="">
-                  <T k="pages.netBookValue" />
+                  <span className="hidden lg:inline">
+                    <T k="pages.netBookValue" />
+                  </span>
+                  <span className="lg:hidden" title={t["pages.netBookValue"]}>
+                    {t["screens.nbvShort"]}
+                  </span>
                 </TableHead>
               </TableRow>
             </TableHeader>
@@ -962,7 +1002,7 @@ export default function FixedAssets() {
               ))}
             </TableBody>
           </Table>
-        </SectionCard>
+        </Disclosure>
       )}
 
       {/* ─── Create/Edit Asset Dialog ──────────────────────── */}
@@ -1005,39 +1045,6 @@ export default function FixedAssets() {
                   />
                   <FormField
                     control={assetForm.control}
-                    name="assetNameAr"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>{t["screens.faAssetNameArabic"]}</FormLabel>
-                        <FormControl>
-                          <Input
-                            placeholder="اسم الأصل"
-                            dir="rtl"
-                            {...field}
-                            value={field.value || ""}
-                          />
-                        </FormControl>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-                  <FormField
-                    control={assetForm.control}
-                    name="assetNumber"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>
-                          <T k="pageLabels.assetNumber" />
-                        </FormLabel>
-                        <FormControl>
-                          <Input ltr placeholder="FA-001" {...field} value={field.value || ""} />
-                        </FormControl>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-                  <FormField
-                    control={assetForm.control}
                     name="category"
                     render={({ field }) => (
                       <FormItem>
@@ -1056,41 +1063,6 @@ export default function FixedAssets() {
                             ))}
                           </SelectContent>
                         </Select>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-                  <FormField
-                    control={assetForm.control}
-                    name="location"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>
-                          <T k="pageLabels.location" />
-                        </FormLabel>
-                        <FormControl>
-                          <Input
-                            dir="auto"
-                            placeholder={t["forms.asset.locationPlaceholder"]}
-                            {...field}
-                            value={field.value || ""}
-                          />
-                        </FormControl>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-                  <FormField
-                    control={assetForm.control}
-                    name="serialNumber"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>
-                          <T k="pageLabels.serialNumber" />
-                        </FormLabel>
-                        <FormControl>
-                          <Input ltr placeholder="SN-12345" {...field} value={field.value || ""} />
-                        </FormControl>
                         <FormMessage />
                       </FormItem>
                     )}
@@ -1131,7 +1103,7 @@ export default function FixedAssets() {
                       name="paymentAccountId"
                       render={({ field }) => (
                         <FormItem>
-                          <FormLabel>{fa.paidFrom}</FormLabel>
+                          <FormLabel>{t["forms.asset.paidFrom"]}</FormLabel>
                           <Select onValueChange={field.onChange} value={field.value ?? ""}>
                             <FormControl>
                               <SelectTrigger>
@@ -1257,27 +1229,103 @@ export default function FixedAssets() {
                   />
                 </FormGrid>
               </FormSection>
-              <FormSection title={t["forms.section.notes"]}>
-                <FormField
-                  control={assetForm.control}
-                  name="notes"
-                  render={({ field }) => (
-                    <FormItem className={formSpanFull}>
-                      <FormLabel>
-                        <T k="pages.notes" />
-                      </FormLabel>
-                      <FormControl>
-                        <Textarea
-                          placeholder={t["screens.faOptionalNotesAboutThisAsset"]}
-                          {...field}
-                          value={field.value || ""}
-                        />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-              </FormSection>
+              <Disclosure
+                title={t["forms.section.moreDetails"]}
+                defaultOpen={false}
+                forceOpen={hasMoreDetailsError || hasMoreDetailsValue}
+                data-testid="disclosure-asset-more-details"
+                contentClassName="py-4 pe-4 ps-4"
+              >
+                <FormGrid>
+                  <FormField
+                    control={assetForm.control}
+                    name="assetNumber"
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>
+                          <T k="pageLabels.assetNumber" />
+                        </FormLabel>
+                        <FormControl>
+                          <Input ltr placeholder="FA-001" {...field} value={field.value || ""} />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                  <FormField
+                    control={assetForm.control}
+                    name="assetNameAr"
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>{t["screens.faAssetNameArabic"]}</FormLabel>
+                        <FormControl>
+                          <Input
+                            placeholder="اسم الأصل"
+                            dir="rtl"
+                            {...field}
+                            value={field.value || ""}
+                          />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                  <FormField
+                    control={assetForm.control}
+                    name="location"
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>
+                          <T k="pageLabels.location" />
+                        </FormLabel>
+                        <FormControl>
+                          <Input
+                            dir="auto"
+                            placeholder={t["forms.asset.locationPlaceholder"]}
+                            {...field}
+                            value={field.value || ""}
+                          />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                  <FormField
+                    control={assetForm.control}
+                    name="serialNumber"
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>
+                          <T k="pageLabels.serialNumber" />
+                        </FormLabel>
+                        <FormControl>
+                          <Input ltr placeholder="SN-12345" {...field} value={field.value || ""} />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                  <FormField
+                    control={assetForm.control}
+                    name="notes"
+                    render={({ field }) => (
+                      <FormItem className={formSpanFull}>
+                        <FormLabel>
+                          <T k="pages.notes" />
+                        </FormLabel>
+                        <FormControl>
+                          <Textarea
+                            placeholder={t["screens.faOptionalNotesAboutThisAsset"]}
+                            {...field}
+                            value={field.value || ""}
+                          />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                </FormGrid>
+              </Disclosure>
 
               <FormActions sticky>
                 <Button type="button" variant="outline" onClick={() => setAssetDialogOpen(false)}>
@@ -1483,10 +1531,10 @@ export default function FixedAssets() {
           </DialogHeader>
           <div className="space-y-4">
             <div className="space-y-2">
-              <Label htmlFor="capitalize-paid-from">{fa.paidFrom}</Label>
+              <Label htmlFor="capitalize-paid-from">{t["forms.asset.paidFrom"]}</Label>
               <Select value={capPaidFrom} onValueChange={setCapPaidFrom}>
                 <SelectTrigger id="capitalize-paid-from" data-testid="select-capitalize-paid-from">
-                  <SelectValue placeholder={fa.paidFrom} />
+                  <SelectValue placeholder={t["forms.asset.paidFrom"]} />
                 </SelectTrigger>
                 <SelectContent>
                   {cashAccounts.map((a) => (
@@ -1713,7 +1761,6 @@ interface LedgerAccount {
 const FA_COPY = {
   en: {
     usefulLife: "Useful life (years) — not needed for land",
-    paidFrom: "Paid from (posts the capitalisation)",
     notCapitalised: "Not paid yet — capitalise later",
     exportRegister: "Export register (xlsx)",
     capitalize: "Capitalise",
@@ -1733,7 +1780,6 @@ const FA_COPY = {
   },
   ar: {
     usefulLife: "العمر الإنتاجي (سنوات) — غير مطلوب للأراضي",
-    paidFrom: "مدفوع من (يرحّل قيد الرسملة)",
     notCapitalised: "لم يُدفع بعد — رسملة لاحقاً",
     exportRegister: "تصدير السجل (xlsx)",
     capitalize: "رسملة",

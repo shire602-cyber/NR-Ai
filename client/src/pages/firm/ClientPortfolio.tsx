@@ -3,7 +3,8 @@ import { FileDrop } from "@/components/ui/file-drop";
 import { PageHeader } from "@/components/ui/page-header";
 import { formatMessage, useTranslation, translateNow } from "@/lib/i18n";
 import { localizeApiError } from "@/lib/validation-messages";
-import { vatCloseGroups } from "@/lib/month-labels";
+import { monthName, vatCloseGroups } from "@/lib/month-labels";
+import { cn } from "@/lib/utils";
 import { useMemo, useState } from "react";
 import { Money } from "@/components/ui/money";
 import { LoadErrorState } from "@/components/ui/load-error-state";
@@ -11,7 +12,16 @@ import { useFirmPermissions } from "@/hooks/useFirmPermissions";
 import { FIRM_UI_PERMISSIONS } from "@shared/access";
 import { matchesSearchText } from "@shared/arabic-text";
 import { RowActions } from "@/components/ui/row-actions";
-import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { StatCard } from "@/components/ui/stat-card";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useLocation } from "wouter";
@@ -22,10 +32,12 @@ import {
   Calendar,
   BookOpen,
   Upload,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   AlertTriangle,
   FolderOpen,
+  SlidersHorizontal,
   TrendingUp,
   UserCheck,
 } from "lucide-react";
@@ -71,7 +83,12 @@ import {
   type ClientImportRowErrorCode,
 } from "@shared/firm-client-import";
 import { useActiveCompany } from "@/components/ActiveCompanyProvider";
-import type { BookkeeperDashboard, ClientWithStats, FirmOverview } from "./portfolio/types";
+import type {
+  BookkeeperDashboard,
+  BookkeeperPriority,
+  ClientWithStats,
+  FirmOverview,
+} from "./portfolio/types";
 import {
   clientNeedsAttention,
   formatDays,
@@ -118,6 +135,24 @@ type PortfolioSort = "default" | "name" | "deadline" | "health";
 const PAGE_SIZE = 25;
 const PRIORITY_RANK: Record<string, number> = { critical: 3, attention: 2, on_track: 1 };
 
+const HEALTH_BADGE_BY_PRIORITY: Record<
+  BookkeeperPriority,
+  { variant: "success" | "warning" | "danger"; labelKey: string }
+> = {
+  on_track: { variant: "success", labelKey: "pages.healthy" },
+  attention: { variant: "warning", labelKey: "pages.needsAttention" },
+  critical: { variant: "danger", labelKey: "pages.critical" },
+};
+
+function ClientHealthBadge({ priority }: { priority: BookkeeperPriority }) {
+  const { variant, labelKey } = HEALTH_BADGE_BY_PRIORITY[priority];
+  return (
+    <Badge variant={variant} dot>
+      <T k={labelKey} />
+    </Badge>
+  );
+}
+
 type QuickFilter =
   | "all"
   | "critical"
@@ -134,25 +169,29 @@ const VAT_GROUP_FILTERS: Array<{
   filter: QuickFilter;
   cohortKey: string;
   periodStartMonth: number;
-  label: string;
+  groupNumber: number;
+  closeMonths: readonly number[];
 }> = [
   {
     filter: "vat-group-1",
     cohortKey: "jan_apr_jul_oct",
     periodStartMonth: 1,
-    label: "Group 1",
+    groupNumber: 1,
+    closeMonths: [1, 4, 7, 10],
   },
   {
     filter: "vat-group-2",
     cohortKey: "feb_may_aug_nov",
     periodStartMonth: 2,
-    label: "Group 2",
+    groupNumber: 2,
+    closeMonths: [2, 5, 8, 11],
   },
   {
     filter: "vat-group-3",
     cohortKey: "mar_jun_sep_dec",
     periodStartMonth: 3,
-    label: "Group 3",
+    groupNumber: 3,
+    closeMonths: [3, 6, 9, 12],
   },
 ];
 
@@ -192,6 +231,7 @@ export default function ClientPortfolio() {
   const [search, setSearch] = useState("");
   const [quickFilter, setQuickFilter] = useState<QuickFilter>("all");
   const [addOpen, setAddOpen] = useState(false);
+  const [additionalDetailsOpen, setAdditionalDetailsOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [importFile, setImportFile] = useState<File | null>(null);
   const [importResult, setImportResult] = useState<ClientImportResult | null>(null);
@@ -233,6 +273,7 @@ export default function ClientPortfolio() {
       queryClient.invalidateQueries({ queryKey: ["/api/companies"] });
       toast({ title: t["clientPortfolio.clientCreatedSuccessfully"] });
       setAddOpen(false);
+      setAdditionalDetailsOpen(false);
       setForm(emptyForm);
     },
     onError: (e: any) => {
@@ -386,6 +427,24 @@ export default function ClientPortfolio() {
   const pageStart = (currentPage - 1) * PAGE_SIZE;
   const paged = sorted.slice(pageStart, pageStart + PAGE_SIZE);
 
+  const formatVatGroupLabel = (group: (typeof VAT_GROUP_FILTERS)[number]) =>
+    formatMessage(t["clientPortfolio.vatGroupWithMonths"], {
+      group: group.groupNumber,
+      months: group.closeMonths.map((m) => monthName(m, locale, "short")).join(" / "),
+    });
+
+  const activeVatGroup = vatGroupFilterByQuickFilter.get(quickFilter);
+  const activeMoreFilterLabel =
+    quickFilter === "critical"
+      ? t["pages.critical"]
+      : quickFilter === "close-blocked"
+        ? t["pages.closeBlocked"]
+        : quickFilter === "no-docs"
+          ? t["pages.missingDocuments"]
+          : activeVatGroup
+            ? formatVatGroupLabel(activeVatGroup)
+            : null;
+
   const handleOpenBooks = (id: string) => {
     switchMutation.mutate(id);
   };
@@ -493,22 +552,12 @@ export default function ClientPortfolio() {
         </Button>
         <Button
           size="sm"
-          variant={quickFilter === "critical" ? "secondary" : "outline"}
-          aria-pressed={quickFilter === "critical"}
-          onClick={() => setQuickFilter("critical")}
-          data-testid="filter-critical"
-        >
-          <AlertTriangle className="w-3.5 h-3.5 me-1.5" />
-          {b("Critical", "حرج")} ({bookkeeperDashboard?.summary.critical ?? 0})
-        </Button>
-        <Button
-          size="sm"
           variant={quickFilter === "attention" ? "secondary" : "outline"}
           aria-pressed={quickFilter === "attention"}
           onClick={() => setQuickFilter("attention")}
           data-testid="filter-attention"
         >
-          <AlertTriangle className="w-3.5 h-3.5 me-1.5" />
+          <AlertTriangle className="w-3.5 h-3.5 me-1.5" aria-hidden />
           {b("Needs attention", "يحتاج انتباهًا")} (
           {(bookkeeperDashboard?.summary.critical ?? 0) +
             (bookkeeperDashboard?.summary.attention ?? 0)}
@@ -521,39 +570,9 @@ export default function ClientPortfolio() {
           onClick={() => setQuickFilter("vat-due")}
           data-testid="filter-vat-due"
         >
-          <Calendar className="w-3.5 h-3.5 me-1.5" />
+          <Calendar className="w-3.5 h-3.5 me-1.5" aria-hidden />
           {b("VAT due soon", "ضريبة قيمة مضافة قريبة الاستحقاق")} (
           {bookkeeperDashboard?.summary.vatDue28Days ?? 0})
-        </Button>
-        {VAT_GROUP_FILTERS.map((group) => {
-          const cohort = bookkeeperDashboard?.vatCohorts?.find(
-            (candidate) => candidate.key === group.cohortKey
-          );
-          return (
-            <Button
-              key={group.filter}
-              size="sm"
-              variant={quickFilter === group.filter ? "secondary" : "outline"}
-              aria-pressed={quickFilter === group.filter}
-              onClick={() => setQuickFilter(group.filter)}
-              data-testid={`filter-${group.filter}`}
-            >
-              <Calendar className="w-3.5 h-3.5 me-1.5" />
-              {b(group.label, group.label.replace("Group", "المجموعة"))} ({cohort?.clientCount ?? 0}
-              )
-            </Button>
-          );
-        })}
-        <Button
-          size="sm"
-          variant={quickFilter === "close-blocked" ? "secondary" : "outline"}
-          aria-pressed={quickFilter === "close-blocked"}
-          onClick={() => setQuickFilter("close-blocked")}
-          data-testid="filter-close-blocked"
-        >
-          <TrendingUp className="w-3.5 h-3.5 me-1.5" />
-          {b("Close blocked", "إقفال معوق")} ({bookkeeperDashboard?.summary.bookkeepingBlocked ?? 0}
-          )
         </Button>
         <Button
           size="sm"
@@ -562,19 +581,101 @@ export default function ClientPortfolio() {
           onClick={() => setQuickFilter("unassigned")}
           data-testid="filter-unassigned"
         >
-          <UserCheck className="w-3.5 h-3.5 me-1.5" />
+          <UserCheck className="w-3.5 h-3.5 me-1.5" aria-hidden />
           {b("Unassigned", "غير معيّن")} ({bookkeeperDashboard?.workload?.unassignedClients ?? 0})
         </Button>
-        <Button
-          size="sm"
-          variant={quickFilter === "no-docs" ? "secondary" : "outline"}
-          aria-pressed={quickFilter === "no-docs"}
-          onClick={() => setQuickFilter("no-docs")}
-          data-testid="filter-no-docs"
-        >
-          <FolderOpen className="w-3.5 h-3.5 me-1.5" />
-          <T k="pages.missingDocuments" />
-        </Button>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              size="sm"
+              variant={activeMoreFilterLabel ? "secondary" : "outline"}
+              className="max-w-full"
+              data-testid="button-more-filters"
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" aria-hidden />
+              <span className="truncate">
+                {activeMoreFilterLabel
+                  ? formatMessage(t["clientPortfolio.moreFiltersActive"], {
+                      filter: activeMoreFilterLabel,
+                    })
+                  : t["clientPortfolio.moreFilters"]}
+              </span>
+              <ChevronDown className="w-3.5 h-3.5 shrink-0 opacity-70" aria-hidden />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start" className="w-80 max-w-[calc(100vw-2rem)]">
+            <DropdownMenuRadioGroup
+              value={activeMoreFilterLabel ? quickFilter : ""}
+              onValueChange={(value) => setQuickFilter(value as QuickFilter)}
+            >
+              <DropdownMenuRadioItem value="critical" data-testid="filter-critical">
+                <span className="flex w-full items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 min-w-0">
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden />
+                    <span className="truncate">{t["pages.critical"]}</span>
+                  </span>
+                  <span className="text-xs text-muted-foreground tabular-nums shrink-0">
+                    {bookkeeperDashboard?.summary.critical ?? 0}
+                  </span>
+                </span>
+              </DropdownMenuRadioItem>
+              <DropdownMenuRadioItem value="close-blocked" data-testid="filter-close-blocked">
+                <span className="flex w-full items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 min-w-0">
+                    <TrendingUp className="w-3.5 h-3.5 shrink-0" aria-hidden />
+                    <span className="truncate">{t["pages.closeBlocked"]}</span>
+                  </span>
+                  <span className="text-xs text-muted-foreground tabular-nums shrink-0">
+                    {bookkeeperDashboard?.summary.bookkeepingBlocked ?? 0}
+                  </span>
+                </span>
+              </DropdownMenuRadioItem>
+              <DropdownMenuRadioItem value="no-docs" data-testid="filter-no-docs">
+                <span className="inline-flex items-center gap-1.5 min-w-0">
+                  <FolderOpen className="w-3.5 h-3.5 shrink-0" aria-hidden />
+                  <span className="truncate">
+                    <T k="pages.missingDocuments" />
+                  </span>
+                </span>
+              </DropdownMenuRadioItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuLabel>{t["clientPortfolio.vatGroupsHeading"]}</DropdownMenuLabel>
+              {VAT_GROUP_FILTERS.map((group) => {
+                const cohort = bookkeeperDashboard?.vatCohorts?.find(
+                  (candidate) => candidate.key === group.cohortKey
+                );
+                return (
+                  <DropdownMenuRadioItem
+                    key={group.filter}
+                    value={group.filter}
+                    data-testid={`filter-${group.filter}`}
+                  >
+                    <span className="flex w-full items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 min-w-0">
+                        <Calendar className="w-3.5 h-3.5 shrink-0" aria-hidden />
+                        <span className="truncate">{formatVatGroupLabel(group)}</span>
+                      </span>
+                      <span className="text-xs text-muted-foreground tabular-nums shrink-0">
+                        {cohort?.clientCount ?? 0}
+                      </span>
+                    </span>
+                  </DropdownMenuRadioItem>
+                );
+              })}
+            </DropdownMenuRadioGroup>
+            {activeMoreFilterLabel && (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  onSelect={() => setQuickFilter("all")}
+                  data-testid="filter-clear-more"
+                >
+                  <T k="pages.clearFilter" />
+                </DropdownMenuItem>
+              </>
+            )}
+          </DropdownMenuContent>
+        </DropdownMenu>
       </div>
 
       {/* Search & view toggle */}
@@ -679,7 +780,7 @@ export default function ClientPortfolio() {
                     </p>
                   </div>
                   {ops ? (
-                    <PriorityBadge priority={ops.priority} />
+                    <ClientHealthBadge priority={ops.priority} />
                   ) : (
                     <StatusBadge active={client.invoiceCount > 0 || !!client.lastReceiptDate} />
                   )}
@@ -785,7 +886,7 @@ export default function ClientPortfolio() {
                     </TableCell>
                     <TableCell>
                       {ops ? (
-                        <PriorityBadge priority={ops.priority} />
+                        <ClientHealthBadge priority={ops.priority} />
                       ) : (
                         <StatusBadge active={client.invoiceCount > 0 || !!client.lastReceiptDate} />
                       )}
@@ -853,7 +954,13 @@ export default function ClientPortfolio() {
       )}
 
       {/* Add Client Dialog */}
-      <Dialog open={addOpen} onOpenChange={setAddOpen}>
+      <Dialog
+        open={addOpen}
+        onOpenChange={(open) => {
+          setAddOpen(open);
+          if (!open) setAdditionalDetailsOpen(false);
+        }}
+      >
         <DialogContent className="max-w-lg">
           <DialogHeader>
             <DialogTitle>
@@ -870,6 +977,78 @@ export default function ClientPortfolio() {
                 onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))}
                 placeholder={t["clientPortfolio.alMajidTradingLlc"]}
               />
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid gap-1.5">
+                <Label htmlFor="emirate">
+                  <T k="pages.emirate" />
+                </Label>
+                <Select
+                  value={form.emirate}
+                  onValueChange={(v) => setForm((f) => ({ ...f, emirate: v }))}
+                >
+                  <SelectTrigger id="emirate">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="abu_dhabi">
+                      <T k="pages.abuDhabi" />
+                    </SelectItem>
+                    <SelectItem value="dubai">
+                      <T k="pages.dubai" />
+                    </SelectItem>
+                    <SelectItem value="sharjah">
+                      <T k="pages.sharjah" />
+                    </SelectItem>
+                    <SelectItem value="ajman">
+                      <T k="pages.ajman" />
+                    </SelectItem>
+                    <SelectItem value="umm_al_quwain">
+                      <T k="pages.ummAlQuwain" />
+                    </SelectItem>
+                    <SelectItem value="ras_al_khaimah">
+                      <T k="pages.rasAlKhaimah" />
+                    </SelectItem>
+                    <SelectItem value="fujairah">
+                      <T k="pages.fujairah" />
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="grid gap-1.5">
+                <Label htmlFor="trn">{t["firmOps.trnVatNumber"]}</Label>
+                <Input
+                  id="trn"
+                  value={form.trnVatNumber}
+                  onChange={(e) => setForm((f) => ({ ...f, trnVatNumber: e.target.value }))}
+                  placeholder="100234567890003"
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid gap-1.5">
+                <Label htmlFor="contactEmail">
+                  <T k="pages.email" />
+                </Label>
+                <Input
+                  id="contactEmail"
+                  type="email"
+                  value={form.contactEmail}
+                  onChange={(e) => setForm((f) => ({ ...f, contactEmail: e.target.value }))}
+                  placeholder="info@company.ae"
+                />
+              </div>
+              <div className="grid gap-1.5">
+                <Label htmlFor="contactPhone">
+                  <T k="pages.phone" />
+                </Label>
+                <Input
+                  id="contactPhone"
+                  value={form.contactPhone}
+                  onChange={(e) => setForm((f) => ({ ...f, contactPhone: e.target.value }))}
+                  placeholder="+971 4 123 4567"
+                />
+              </div>
             </div>
             <div className="grid gap-2 rounded-md border bg-muted/20 p-3">
               <div>
@@ -913,235 +1092,202 @@ export default function ClientPortfolio() {
                 ))}
               </div>
             </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div className="grid gap-1.5">
-                <Label htmlFor="trn">{t["firmOps.trnVatNumber"]}</Label>
-                <Input
-                  id="trn"
-                  value={form.trnVatNumber}
-                  onChange={(e) => setForm((f) => ({ ...f, trnVatNumber: e.target.value }))}
-                  placeholder="100234567890003"
+            <div className="border-t pt-3">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="w-full justify-between px-2 font-medium text-foreground"
+                aria-expanded={additionalDetailsOpen}
+                aria-controls="add-client-additional-details"
+                onClick={() => setAdditionalDetailsOpen((open) => !open)}
+                data-testid="button-additional-details"
+              >
+                <span>{t["clientPortfolio.additionalDetails"]}</span>
+                <ChevronDown
+                  className={cn(
+                    "w-4 h-4 text-muted-foreground transition-transform duration-fast",
+                    additionalDetailsOpen && "rotate-180"
+                  )}
+                  aria-hidden
                 />
+              </Button>
+              <div
+                id="add-client-additional-details"
+                hidden={!additionalDetailsOpen}
+                className={additionalDetailsOpen ? "grid gap-4 pt-3" : undefined}
+              >
+                {additionalDetailsOpen && (
+                  <>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="grid gap-1.5">
+                        <Label htmlFor="legalStructure">
+                          <T k="pages.legalStructure" />
+                        </Label>
+                        <Select
+                          value={form.legalStructure}
+                          onValueChange={(v) => setForm((f) => ({ ...f, legalStructure: v }))}
+                        >
+                          <SelectTrigger id="legalStructure">
+                            <SelectValue placeholder={t["clientPortfolio.select"]} />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="LLC">LLC</SelectItem>
+                            <SelectItem value="Sole Proprietorship">
+                              <T k="pages.soleProprietorship" />
+                            </SelectItem>
+                            <SelectItem value="Partnership">
+                              <T k="pages.partnership" />
+                            </SelectItem>
+                            <SelectItem value="Corporation">
+                              <T k="pages.corporation" />
+                            </SelectItem>
+                            <SelectItem value="Free Zone">
+                              <T k="pages.freeZone" />
+                            </SelectItem>
+                          </SelectContent>
+                        </Select>
+                      </div>
+                      <div className="grid gap-1.5">
+                        <Label htmlFor="vatFrequency">
+                          <T k="pages.vatFrequency" />
+                        </Label>
+                        <Select
+                          value={form.vatFilingFrequency}
+                          onValueChange={(v) => setForm((f) => ({ ...f, vatFilingFrequency: v }))}
+                        >
+                          <SelectTrigger id="vatFrequency">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="monthly">
+                              <T k="pages.monthly" />
+                            </SelectItem>
+                            <SelectItem value="quarterly">
+                              <T k="pages.quarterly" />
+                            </SelectItem>
+                          </SelectContent>
+                        </Select>
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="grid gap-1.5">
+                        <Label htmlFor="vatCloseGroup">
+                          <T k="pages.vatCloseGroup" />
+                        </Label>
+                        <Select
+                          value={form.vatPeriodStartMonth}
+                          onValueChange={(v) => setForm((f) => ({ ...f, vatPeriodStartMonth: v }))}
+                        >
+                          <SelectTrigger id="vatCloseGroup">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="auto">
+                              <T k="pages.autoFromNrClientGroup" />
+                            </SelectItem>
+                            {vatCloseGroups(locale).map((group) => (
+                              <SelectItem key={group.value} value={group.value}>
+                                {group.label}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                      <div className="grid gap-1.5">
+                        <Label htmlFor="fiscalYearStart">
+                          <T k="pages.financialYearStart" />
+                        </Label>
+                        <Select
+                          value={form.fiscalYearStartMonth}
+                          onValueChange={(v) => setForm((f) => ({ ...f, fiscalYearStartMonth: v }))}
+                        >
+                          <SelectTrigger id="fiscalYearStart">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="1">
+                              <T k="pages.january" />
+                            </SelectItem>
+                            <SelectItem value="2">
+                              <T k="pages.february" />
+                            </SelectItem>
+                            <SelectItem value="3">
+                              <T k="pages.march" />
+                            </SelectItem>
+                            <SelectItem value="4">
+                              <T k="pages.april" />
+                            </SelectItem>
+                            <SelectItem value="5">{t["firmOps.monthMay"]}</SelectItem>
+                            <SelectItem value="6">{t["firmOps.monthJune"]}</SelectItem>
+                            <SelectItem value="7">{t["firmOps.monthJuly"]}</SelectItem>
+                            <SelectItem value="8">
+                              <T k="pages.august" />
+                            </SelectItem>
+                            <SelectItem value="9">
+                              <T k="pages.september" />
+                            </SelectItem>
+                            <SelectItem value="10">
+                              <T k="pages.october" />
+                            </SelectItem>
+                            <SelectItem value="11">
+                              <T k="pages.november" />
+                            </SelectItem>
+                            <SelectItem value="12">
+                              <T k="pages.december" />
+                            </SelectItem>
+                          </SelectContent>
+                        </Select>
+                      </div>
+                    </div>
+                    <div className="grid gap-1.5">
+                      <Label htmlFor="industry">
+                        <T k="pages.industry" />
+                      </Label>
+                      <Input
+                        id="industry"
+                        value={form.industry}
+                        onChange={(e) => setForm((f) => ({ ...f, industry: e.target.value }))}
+                        placeholder={t["clientPortfolio.tradingConstructionRetail"]}
+                      />
+                    </div>
+                    <div className="grid gap-1.5">
+                      <Label htmlFor="corporateTaxId">
+                        <T k="pages.corporateTaxRegistration" />
+                      </Label>
+                      <Input
+                        id="corporateTaxId"
+                        value={form.corporateTaxId}
+                        onChange={(e) => setForm((f) => ({ ...f, corporateTaxId: e.target.value }))}
+                        placeholder="CT-1002345678"
+                      />
+                    </div>
+                    <div className="grid gap-1.5">
+                      <Label htmlFor="businessAddress">
+                        <T k="pages.businessAddress" />
+                      </Label>
+                      <Input
+                        id="businessAddress"
+                        value={form.businessAddress}
+                        onChange={(e) =>
+                          setForm((f) => ({ ...f, businessAddress: e.target.value }))
+                        }
+                        placeholder={t["clientPortfolio.office301BusinessBayDubai"]}
+                      />
+                    </div>
+                  </>
+                )}
               </div>
-              <div className="grid gap-1.5">
-                <Label htmlFor="emirate">
-                  <T k="pages.emirate" />
-                </Label>
-                <Select
-                  value={form.emirate}
-                  onValueChange={(v) => setForm((f) => ({ ...f, emirate: v }))}
-                >
-                  <SelectTrigger id="emirate">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="abu_dhabi">
-                      <T k="pages.abuDhabi" />
-                    </SelectItem>
-                    <SelectItem value="dubai">
-                      <T k="pages.dubai" />
-                    </SelectItem>
-                    <SelectItem value="sharjah">
-                      <T k="pages.sharjah" />
-                    </SelectItem>
-                    <SelectItem value="ajman">
-                      <T k="pages.ajman" />
-                    </SelectItem>
-                    <SelectItem value="umm_al_quwain">
-                      <T k="pages.ummAlQuwain" />
-                    </SelectItem>
-                    <SelectItem value="ras_al_khaimah">
-                      <T k="pages.rasAlKhaimah" />
-                    </SelectItem>
-                    <SelectItem value="fujairah">
-                      <T k="pages.fujairah" />
-                    </SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div className="grid gap-1.5">
-                <Label htmlFor="legalStructure">
-                  <T k="pages.legalStructure" />
-                </Label>
-                <Select
-                  value={form.legalStructure}
-                  onValueChange={(v) => setForm((f) => ({ ...f, legalStructure: v }))}
-                >
-                  <SelectTrigger id="legalStructure">
-                    <SelectValue placeholder={t["clientPortfolio.select"]} />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="LLC">LLC</SelectItem>
-                    <SelectItem value="Sole Proprietorship">
-                      <T k="pages.soleProprietorship" />
-                    </SelectItem>
-                    <SelectItem value="Partnership">
-                      <T k="pages.partnership" />
-                    </SelectItem>
-                    <SelectItem value="Corporation">
-                      <T k="pages.corporation" />
-                    </SelectItem>
-                    <SelectItem value="Free Zone">
-                      <T k="pages.freeZone" />
-                    </SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="grid gap-1.5">
-                <Label htmlFor="vatFrequency">
-                  <T k="pages.vatFrequency" />
-                </Label>
-                <Select
-                  value={form.vatFilingFrequency}
-                  onValueChange={(v) => setForm((f) => ({ ...f, vatFilingFrequency: v }))}
-                >
-                  <SelectTrigger id="vatFrequency">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="monthly">
-                      <T k="pages.monthly" />
-                    </SelectItem>
-                    <SelectItem value="quarterly">
-                      <T k="pages.quarterly" />
-                    </SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div className="grid gap-1.5">
-                <Label htmlFor="vatCloseGroup">
-                  <T k="pages.vatCloseGroup" />
-                </Label>
-                <Select
-                  value={form.vatPeriodStartMonth}
-                  onValueChange={(v) => setForm((f) => ({ ...f, vatPeriodStartMonth: v }))}
-                >
-                  <SelectTrigger id="vatCloseGroup">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="auto">
-                      <T k="pages.autoFromNrClientGroup" />
-                    </SelectItem>
-                    {vatCloseGroups(locale).map((group) => (
-                      <SelectItem key={group.value} value={group.value}>
-                        {group.label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="grid gap-1.5">
-                <Label htmlFor="fiscalYearStart">
-                  <T k="pages.financialYearStart" />
-                </Label>
-                <Select
-                  value={form.fiscalYearStartMonth}
-                  onValueChange={(v) => setForm((f) => ({ ...f, fiscalYearStartMonth: v }))}
-                >
-                  <SelectTrigger id="fiscalYearStart">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="1">
-                      <T k="pages.january" />
-                    </SelectItem>
-                    <SelectItem value="2">
-                      <T k="pages.february" />
-                    </SelectItem>
-                    <SelectItem value="3">
-                      <T k="pages.march" />
-                    </SelectItem>
-                    <SelectItem value="4">
-                      <T k="pages.april" />
-                    </SelectItem>
-                    <SelectItem value="5">{t["firmOps.monthMay"]}</SelectItem>
-                    <SelectItem value="6">{t["firmOps.monthJune"]}</SelectItem>
-                    <SelectItem value="7">{t["firmOps.monthJuly"]}</SelectItem>
-                    <SelectItem value="8">
-                      <T k="pages.august" />
-                    </SelectItem>
-                    <SelectItem value="9">
-                      <T k="pages.september" />
-                    </SelectItem>
-                    <SelectItem value="10">
-                      <T k="pages.october" />
-                    </SelectItem>
-                    <SelectItem value="11">
-                      <T k="pages.november" />
-                    </SelectItem>
-                    <SelectItem value="12">
-                      <T k="pages.december" />
-                    </SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
-            <div className="grid gap-1.5">
-              <Label htmlFor="industry">
-                <T k="pages.industry" />
-              </Label>
-              <Input
-                id="industry"
-                value={form.industry}
-                onChange={(e) => setForm((f) => ({ ...f, industry: e.target.value }))}
-                placeholder={t["clientPortfolio.tradingConstructionRetail"]}
-              />
-            </div>
-            <div className="grid gap-1.5">
-              <Label htmlFor="corporateTaxId">
-                <T k="pages.corporateTaxRegistration" />
-              </Label>
-              <Input
-                id="corporateTaxId"
-                value={form.corporateTaxId}
-                onChange={(e) => setForm((f) => ({ ...f, corporateTaxId: e.target.value }))}
-                placeholder="CT-1002345678"
-              />
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div className="grid gap-1.5">
-                <Label htmlFor="contactEmail">
-                  <T k="pages.email" />
-                </Label>
-                <Input
-                  id="contactEmail"
-                  type="email"
-                  value={form.contactEmail}
-                  onChange={(e) => setForm((f) => ({ ...f, contactEmail: e.target.value }))}
-                  placeholder="info@company.ae"
-                />
-              </div>
-              <div className="grid gap-1.5">
-                <Label htmlFor="contactPhone">
-                  <T k="pages.phone" />
-                </Label>
-                <Input
-                  id="contactPhone"
-                  value={form.contactPhone}
-                  onChange={(e) => setForm((f) => ({ ...f, contactPhone: e.target.value }))}
-                  placeholder="+971 4 123 4567"
-                />
-              </div>
-            </div>
-            <div className="grid gap-1.5">
-              <Label htmlFor="businessAddress">
-                <T k="pages.businessAddress" />
-              </Label>
-              <Input
-                id="businessAddress"
-                value={form.businessAddress}
-                onChange={(e) => setForm((f) => ({ ...f, businessAddress: e.target.value }))}
-                placeholder={t["clientPortfolio.office301BusinessBayDubai"]}
-              />
             </div>
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setAddOpen(false)}>
+            <Button
+              variant="outline"
+              onClick={() => {
+                setAddOpen(false);
+                setAdditionalDetailsOpen(false);
+              }}
+            >
               <T k="pages.cancel" />
             </Button>
             <Button

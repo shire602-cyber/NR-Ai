@@ -18,7 +18,8 @@ import type { Pool } from "pg";
 import { errorCode, errorMessage, errorProperty, errorStatus } from "../../errors";
 import { createLogger } from "../../config/logger";
 import { AI_CAP_DEFAULTS, getEnv, type Env } from "../../config/env";
-import { resolveModel, type AiTask } from "./model-router";
+import { isAnthropicChatClient } from "./anthropic-chat-adapter";
+import { providerForModel, resolveModel, type AiTask } from "./model-router";
 import {
   createRedactor,
   isRedactionEnabled,
@@ -68,6 +69,16 @@ export interface UsageLimits {
   monthlyCostCapUsd: number | null;
 }
 
+/**
+ * What the company's plan allows for AI (T-719): monthly credits (0 = AI refused, never
+ * unlimited) and the monthly cost cap in USD. Null from a store means "no plan applies" (firm-billed
+ * books, costs caps not enforced): the row, env and built-in defaults decide as before.
+ */
+export interface PlanAiAllowance {
+  aiCredits: number;
+  costCapUsd: number;
+}
+
 export interface UsageTotals {
   tokens: number;
   costUsd: number;
@@ -77,6 +88,8 @@ export interface UsageStore {
   insert(event: UsageEvent): Promise<void>;
   monthToDate(companyId: string, since: Date): Promise<UsageTotals>;
   getLimits(companyId: string): Promise<UsageLimits | null>;
+  /** T-719: the company's plan AI allowance (null = none applies). */
+  getPlanAllowance?(companyId: string): Promise<PlanAiAllowance | null>;
   /** Month-to-date usage of a user's events that carry no company (company_id IS NULL). */
   monthToDateForUser?(userId: string, since: Date): Promise<UsageTotals>;
   /**
@@ -208,6 +221,9 @@ const PRICES: Array<[RegExp, [number, number]]> = [
   [/gpt-4\.1-mini/i, [0.4, 1.6]],
   [/gpt-4o/i, [2.5, 10]],
   [/gpt-3\.5/i, [0.5, 1.5]],
+  [/claude-haiku-5/i, [0.1, 0.5]],
+  [/claude-sonnet-5/i, [2, 10]],
+  [/claude-opus-5/i, [4, 20]],
   [/claude.*haiku/i, [0.8, 4]],
   [/claude.*opus/i, [15, 75]],
   [/claude/i, [3, 15]],
@@ -302,6 +318,18 @@ function pgStore(): UsageStore {
       const r = await pool.query(`SELECT name FROM companies WHERE id = $1`, [companyId]);
       return r.rows[0]?.name ? String(r.rows[0].name) : null;
     },
+    // T-719: the plan's allowance follows the cost-cap switch (on in production, off in dev/test
+    // unless COST_CAPS_ENFORCEMENT says so). Firm-billed client books have no plan: null.
+    async getPlanAllowance(companyId) {
+      const { companyEntitlement, costCapsEnforced } = await import("../../middleware/featureGate");
+      if (!costCapsEnforced()) return null;
+      const ent = await companyEntitlement(companyId);
+      if (!ent) return null;
+      return {
+        aiCredits: ent.limits.aiCreditsPerMonth,
+        costCapUsd: ent.limits.aiCostCapUsdPerMonth,
+      };
+    },
     async listCompanyLimitsForUser(userId, knownIds) {
       const ids = knownIds ?? (await this.listCompanyIdsForUser!(userId));
       if (ids.length === 0) return [];
@@ -375,13 +403,25 @@ function safeEnv(): Env | null {
   }
 }
 
-/** A company's effective caps from its row (or none): row, else env (defaulted). 0 = unlimited. */
-function effectiveCompanyLimits(row: UsageLimits | null): UsageLimits {
+/**
+ * A company's effective caps. Cost cap precedence (T-719): the ai_usage_limits row, else the
+ * plan's aiCostCapUsdPerMonth, else AI_MONTHLY_COST_CAP_USD, else the built-in default. Token cap:
+ * row, else env, else default. A plan figure of 0 or less is "no plan cap" (never unlimited: the
+ * env value or default then applies). Explicit 0 in a row or env means unlimited, as before.
+ */
+function effectiveCompanyLimits(
+  row: UsageLimits | null,
+  plan: PlanAiAllowance | null = null
+): UsageLimits {
   const env = safeEnv();
   const tokenCap =
     row?.monthlyTokenCap ?? env?.AI_MONTHLY_TOKEN_CAP ?? AI_CAP_DEFAULTS.companyTokens;
+  const planCost = plan && plan.costCapUsd > 0 ? plan.costCapUsd : null;
   const costCap =
-    row?.monthlyCostCapUsd ?? env?.AI_MONTHLY_COST_CAP_USD ?? AI_CAP_DEFAULTS.companyCostUsd;
+    row?.monthlyCostCapUsd ??
+    planCost ??
+    env?.AI_MONTHLY_COST_CAP_USD ??
+    AI_CAP_DEFAULTS.companyCostUsd;
   return {
     monthlyTokenCap: tokenCap === 0 ? null : tokenCap,
     monthlyCostCapUsd: costCap === 0 ? null : costCap,
@@ -392,14 +432,30 @@ function effectiveCompanyLimits(row: UsageLimits | null): UsageLimits {
  * Effective caps: company row, else the env value (which carries its own default), else the
  * built-in AI_CAP_DEFAULTS when the env cannot be read. 0 means unlimited.
  */
-export async function resolveLimits(companyId: string | null): Promise<UsageLimits> {
+export async function resolveLimits(
+  companyId: string | null,
+  /** The plan allowance when the caller already read it (undefined = read it here). */
+  knownPlan?: PlanAiAllowance | null
+): Promise<UsageLimits> {
   let row: UsageLimits | null = null;
   try {
     row = companyId ? await getStore().getLimits(companyId) : null;
   } catch (err) {
     log.warn({ err: (err as Error).message }, "Could not read ai_usage_limits; using defaults");
   }
-  return effectiveCompanyLimits(row);
+  const plan =
+    knownPlan !== undefined ? knownPlan : companyId ? await readPlanAllowance(companyId) : null;
+  return effectiveCompanyLimits(row, plan);
+}
+
+/** The plan allowance, or null when none applies or it cannot be read (env/defaults then apply). */
+async function readPlanAllowance(companyId: string): Promise<PlanAiAllowance | null> {
+  try {
+    return (await getStore().getPlanAllowance?.(companyId)) ?? null;
+  } catch (err) {
+    log.warn({ err: (err as Error).message }, "Could not read the plan AI allowance; using env");
+    return null;
+  }
 }
 
 function minCap(caps: Array<number | null>): number | null {
@@ -427,7 +483,7 @@ export async function resolveUserLimits(
     }
   }
   const env = safeEnv();
-  const company = rows.map(effectiveCompanyLimits);
+  const company = rows.map((r) => effectiveCompanyLimits(r));
   const norm = (n: number): number | null => (n === 0 ? null : n);
   return {
     monthlyTokenCap: minCap([
@@ -539,8 +595,25 @@ export async function assertAiQuota(
       });
     }
   }
+  let plan: PlanAiAllowance | null = null;
+  if (companyId) {
+    // T-719: a plan with no AI credits (E-invoicing package, expired trial) refuses AI. 0 is never
+    // read as unlimited. NR firm staff act through the same company check: no user bypass here.
+    plan = await readPlanAllowance(companyId);
+    if (plan && plan.aiCredits === 0) {
+      const used = await getStore()
+        .monthToDate(companyId, monthStart())
+        .catch(() => ({ tokens: 0, costUsd: 0 }));
+      throw new AiQuotaExceededError("AI is not included in this company's plan", {
+        tokens: used.tokens,
+        costUsd: used.costUsd,
+        tokenCap: 0,
+        costCapUsd: 0,
+      });
+    }
+  }
   const limits = companyId
-    ? await resolveLimits(companyId)
+    ? await resolveLimits(companyId, plan)
     : await resolveUserLimits(userId as string, userRows);
   if (limits.monthlyTokenCap === null && limits.monthlyCostCapUsd === null) return;
   let totals: UsageTotals;
@@ -605,6 +678,14 @@ const CACHE_TTL_MS = 10 * 60 * 1000;
 const CACHE_MAX = 200;
 const promptCache = new Map<string, { at: number; value: unknown }>();
 
+/** Completions handed out from the prompt cache (no provider call was made for them). */
+const cacheServed = new WeakSet<object>();
+
+/** True for a completion the prompt cache served; callers must not treat it as live provider proof. */
+export function wasServedFromCache(response: unknown): boolean {
+  return typeof response === "object" && response !== null && cacheServed.has(response);
+}
+
 export function clearPromptCache(): void {
   promptCache.clear();
 }
@@ -636,11 +717,19 @@ export type MeteredChatStreamParams = Omit<ChatCompletionCreateParamsStreaming, 
   model?: string;
 };
 
+/** Per-request options forwarded untouched to the upstream SDK call (e.g. an abort signal). */
+export interface MeteredRequestOptions {
+  signal?: AbortSignal;
+}
+
 export interface MeteredOpenAI {
   chat: {
     completions: {
-      create(params: MeteredChatStreamParams): Promise<AsyncIterable<ChatCompletionChunk>>;
-      create(params: MeteredChatParams): Promise<ChatCompletion>;
+      create(
+        params: MeteredChatStreamParams,
+        options?: MeteredRequestOptions
+      ): Promise<AsyncIterable<ChatCompletionChunk>>;
+      create(params: MeteredChatParams, options?: MeteredRequestOptions): Promise<ChatCompletion>;
     };
   };
 }
@@ -670,7 +759,8 @@ export function createMeteredOpenAI(client: OpenAI, baseCtx: AiContext): Metered
     return namesPresentInMessages([...fixed, ...loaded], messages);
   }
   async function create(
-    rawParams: MeteredChatParams | MeteredChatStreamParams
+    rawParams: MeteredChatParams | MeteredChatStreamParams,
+    requestOptions?: MeteredRequestOptions
   ): Promise<ChatCompletion | AsyncIterable<ChatCompletionChunk>> {
     if (!ctx.companyId && baseCtx.resolveCompanyId) {
       // A throw here (404 for an inaccessible company) happens before any metering or call.
@@ -679,6 +769,10 @@ export function createMeteredOpenAI(client: OpenAI, baseCtx: AiContext): Metered
     await assertAiQuota(ctx.companyId, ctx.userId);
 
     const model: string = rawParams.model || resolveModel(ctx.task);
+    // A Claude-backed client applies this task's effort level; an OpenAI client is used as is.
+    const upstreamClient: OpenAI = isAnthropicChatClient(client)
+      ? client.forTask(ctx.task)
+      : client;
     let params = { ...rawParams, model };
     let redactor: ReturnType<typeof createRedactor> | null = null;
     if (isRedactionEnabled()) {
@@ -693,11 +787,14 @@ export function createMeteredOpenAI(client: OpenAI, baseCtx: AiContext): Metered
     const promptText = JSON.stringify(params.messages ?? "");
 
     if (params.stream) {
-      const upstream = await client.chat.completions.create({
-        ...params,
-        stream: true,
-        stream_options: { include_usage: true },
-      });
+      const upstream = await upstreamClient.chat.completions.create(
+        {
+          ...params,
+          stream: true,
+          stream_options: { include_usage: true },
+        },
+        requestOptions
+      );
       return meterStream(upstream, ctx, model, promptText, redactor);
     }
 
@@ -711,15 +808,16 @@ export function createMeteredOpenAI(client: OpenAI, baseCtx: AiContext): Metered
         // call's redactor, since placeholder numbering differs per call.
         const copy = structuredClone(hit.value) as ChatCompletion;
         if (redactor && copy?.choices) restoreChoices(copy, redactor);
+        cacheServed.add(copy);
         return copy;
       }
     }
 
-    const response = await client.chat.completions.create(plainParams);
+    const response = await upstreamClient.chat.completions.create(plainParams, requestOptions);
     const inputTokens = response?.usage?.prompt_tokens ?? estimateTokens(promptText);
     const content = response?.choices?.[0]?.message?.content ?? "";
     const outputTokens = response?.usage?.completion_tokens ?? estimateTokens(content);
-    await recordAiUsage(ctx, "openai", model, { inputTokens, outputTokens });
+    await recordAiUsage(ctx, providerForModel(model), model, { inputTokens, outputTokens });
 
     // Deep copy before restore so the cache never holds restored PII from another prompt.
     let cached: ChatCompletion | null = null;
@@ -731,8 +829,12 @@ export function createMeteredOpenAI(client: OpenAI, baseCtx: AiContext): Metered
         log.debug({ err: (err as Error).message }, "AI response not cacheable");
       }
     }
+    // A JSON-mode answer the caller cannot parse must not be cached: a retry would be served the
+    // same bad text and burn the caller's attempt count on one real model call.
+    const unparseableJson =
+      plainParams.response_format?.type === "json_object" && !isParseableJson(content);
     if (redactor && response?.choices) restoreChoices(response, redactor);
-    if (key && cached) {
+    if (key && cached && !unparseableJson) {
       if (promptCache.size >= CACHE_MAX) {
         const oldest = promptCache.keys().next().value;
         if (oldest) promptCache.delete(oldest);
@@ -750,6 +852,16 @@ export function createMeteredOpenAI(client: OpenAI, baseCtx: AiContext): Metered
       },
     },
   };
+}
+
+/** True only for text that parses to a non-null, non-array JSON object (what json_object mode promises). */
+function isParseableJson(text: string): boolean {
+  try {
+    const v: unknown = JSON.parse(text);
+    return v !== null && typeof v === "object" && !Array.isArray(v);
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -845,7 +957,7 @@ async function* meterStream(
       yield tail;
     }
   } finally {
-    await recordAiUsage(ctx, "openai", model, {
+    await recordAiUsage(ctx, providerForModel(model), model, {
       inputTokens: usage?.prompt_tokens ?? estimateTokens(promptText),
       outputTokens: usage?.completion_tokens ?? Math.ceil(outputChars / 4),
     });

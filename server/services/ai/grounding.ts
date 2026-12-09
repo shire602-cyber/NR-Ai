@@ -186,6 +186,10 @@ export const GROUNDING_RULES = `GROUNDING RULES:
 export const INSUFFICIENT_DATA_ANSWER =
   "Insufficient data: there are not enough posted ledger entries for this period to answer reliably. Post your receipts and invoices, then ask again.";
 
+/** Arabic counterpart of INSUFFICIENT_DATA_ANSWER, shown when the user asks in Arabic. */
+export const INSUFFICIENT_DATA_ANSWER_AR =
+  "بيانات غير كافية: لا توجد قيود دفتر أستاذ مرحَّلة كافية لهذه الفترة للإجابة بشكل موثوق. قم بترحيل إيصالاتك وفواتيرك، ثم اسأل مرة أخرى.";
+
 export interface CitationCheck {
   cited: GroundedFigure[];
   /** Citation ids in the answer that do not exist in the grounding set. */

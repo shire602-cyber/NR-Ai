@@ -30,6 +30,7 @@ for (const [k, v] of Object.entries({
   RL_API_MAX: "1000000",
   RL_READ_MAX: "1000000",
   RL_AUTH_MAX: "1000000",
+  RL_SIGNUP_MAX: "1000000",
   RL_AUTH_OAUTH_MAX: "1000000",
   RL_AI_MAX: "1000000",
 })) {

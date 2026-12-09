@@ -1,3 +1,4 @@
+import { supportEmail } from "../../shared/marketing-brand";
 import { portalAccountsForUser } from "../services/portal-access.service";
 import { disabledFeatureIds } from "../config/pilot-exclusions";
 import type { Request, Response } from "express";
@@ -9,7 +10,7 @@ import { z } from "zod";
 
 import { storage } from "../storage";
 import { errorCode, errorProperty } from "../errors";
-import { getEnv, isProduction } from "../config/env";
+import { getEnv, isDevCredentialExposureAllowed, isProduction } from "../config/env";
 import { notificationCopy } from "../../shared/server-copy";
 import {
   authMiddleware,
@@ -20,14 +21,16 @@ import {
   verifyMfaPendingToken,
   verifyRefreshToken,
   verifySignedToken,
+  authenticateRequest,
+  getAuthenticatedToken,
   REFRESH_TOKEN_TTL_MS,
 } from "../middleware/auth";
 import {
   ACCESS_TOKEN_TTL_SECONDS,
   accessCookieName,
   clearAuthCookies,
-  getAccessTokenFromRequest,
   getRefreshTokenFromRequest,
+  parseCookieHeader,
   setAuthCookies,
 } from "../services/auth-cookies.service";
 import { authCookieBaseOptions } from "../config/cookies";
@@ -94,6 +97,10 @@ import { createDefaultAccountsForCompany } from "../defaultChartOfAccounts";
 import { createLogger } from "../config/logger";
 import { isPlaceholderPasswordHash, passwordPolicySchema } from "../auth";
 import {
+  changePasswordIfHashUnchanged,
+  resetUnverifiedAccountAndLink,
+} from "../services/oauth-prehijack";
+import {
   buildLockoutTracker,
   clientIp,
   credentialKey,
@@ -157,17 +164,8 @@ function microsoftBrowserProof(state: string): string {
 }
 
 function readCookie(req: Request, name: string): string | null {
-  for (const part of (req.headers.cookie ?? "").split(";")) {
-    const [k, ...v] = part.trim().split("=");
-    if (k === name && v.length) {
-      try {
-        return decodeURIComponent(v.join("="));
-      } catch {
-        return null;
-      }
-    }
-  }
-  return null;
+  const value = parseCookieHeader(req.headers.cookie)[name];
+  return value ? value : null;
 }
 
 /** Companies (id + policy) whose MFA policy covers this user's role while they lack MFA. */
@@ -314,7 +312,25 @@ async function resolveOAuthUser(
         "A verified provider email is required to link an existing account"
       );
     }
-    await linkAuthIdentity(existingUser.id, profile);
+    if (!existingUser.emailVerified) {
+      // T-572: an unverified row may have been pre-registered by someone who does not own the
+      // mailbox. The provider just proved it, so scrub password, sessions, MFA, API keys and
+      // pending invitations and link in one locked transaction. Memberships stay.
+      const reset = await resetUnverifiedAccountAndLink(
+        existingUser.id,
+        profile,
+        await bcrypt.hash(randomBytes(32).toString("hex"), 10)
+      );
+      if (reset.reset) {
+        await auditSecurityEvent(req, "auth.oauth_link_unverified_reset", existingUser.id, {
+          provider: profile.provider,
+          apiKeysRevoked: reset.apiKeysRevoked,
+          invitationsRevoked: reset.invitationsRevoked,
+        });
+      }
+    } else {
+      await linkAuthIdentity(existingUser.id, profile);
+    }
     const user = await markOAuthLogin(existingUser.id, profile);
     return { user, mode: "linked_existing" };
   }
@@ -840,8 +856,24 @@ export function registerAuthRoutes(app: Express): void {
           code: verdict.code === "MFA_CODE_REUSED" ? "MFA_CODE_REUSED" : "MFA_CODE_INVALID",
         });
       }
+      // T-740: the pending token is single-use. The blacklist insert (token_hash is the PK) is the
+      // gate: only the request that inserts it may issue tokens, so two concurrent verifications
+      // with the same pending token cannot both succeed.
+      if (!(await blacklistToken(mfaToken))) {
+        // T-787: the losing request already consumed a recovery code in verifySecondFactor, so
+        // record that before refusing (the winner records its own use below).
+        if (verdict.method === "recovery_code") {
+          await auditSecurityEvent(req, "mfa.recovery_code_used", user.id, {
+            remaining: verdict.recoveryCodesRemaining,
+            outcome: "pending_token_already_used",
+          });
+        }
+        return res.status(401).json({
+          message: "Your sign-in expired. Enter your password again.",
+          code: "MFA_TOKEN_INVALID",
+        });
+      }
       await mfaLockout.reset(key);
-      await blacklistToken(mfaToken); // the pending token is single-use
       res.clearCookie(mfaPendingCookie(), authCookieBaseOptions());
       if (verdict.method === "recovery_code") {
         await auditSecurityEvent(req, "mfa.recovery_code_used", user.id, {
@@ -1013,6 +1045,11 @@ export function registerAuthRoutes(app: Express): void {
     })
   );
 
+  // T-787: one auth.token_reuse_detected row per legacy token. Blacklist rows carry no reason, so a
+  // marker row keyed on the token (insert wins once, expiry = the token's own) de-duplicates.
+  const markReuseAudited = (refreshToken: string) =>
+    blacklistToken(`reuse-audited:${refreshToken}`, refreshToken);
+
   // Refresh token endpoint. Rotates within the same device session; reusing
   // a superseded refresh token revokes the whole session (theft detection).
   const handleRefreshToken = asyncHandler(async (req: Request, res: Response) => {
@@ -1034,6 +1071,16 @@ export function registerAuthRoutes(app: Express): void {
     }
 
     if (await isTokenBlacklisted(refreshToken)) {
+      if (!payload.sid) {
+        // T-787: a legacy token blacklisted by a normal logout is replayed by stale tabs and
+        // retry loops, which is not theft. blacklist rows carry no reason, so audit once per
+        // token: a marker row keyed on the token (insert wins once) de-duplicates replays.
+        if (await markReuseAudited(refreshToken)) {
+          await auditSecurityEvent(req, "auth.token_reuse_detected", payload.userId, {
+            legacy: true,
+          });
+        }
+      }
       if (payload.sid) {
         const revoked = await revokeRefreshSession(payload.sid, { reuse: true });
         if (revoked) {
@@ -1083,8 +1130,19 @@ export function registerAuthRoutes(app: Express): void {
     }
 
     // Rotation: the consumed token can never be replayed.
-    await blacklistToken(refreshToken);
+    const consumed = await blacklistToken(refreshToken);
     if (!sessionId) {
+      // T-733: legacy tokens have no session row to compare-and-set, so the blacklist insert is the
+      // single-winner gate. A twin request that lost the insert gets no session and no token pair.
+      if (!consumed) {
+        if (await markReuseAudited(refreshToken)) {
+          await auditSecurityEvent(req, "auth.token_reuse_detected", user.id, { legacy: true });
+        }
+        log.warn({ userId: user.id }, "Legacy refresh token replay detected");
+        return res
+          .status(401)
+          .json({ message: "Refresh token has been revoked", code: "TOKEN_REVOKED" });
+      }
       // Legacy refresh token (issued before sessions): start a session now.
       sessionId = randomUUID();
       const newRefresh = generateRefreshToken(user, sessionId, mfaClaims);
@@ -1100,13 +1158,31 @@ export function registerAuthRoutes(app: Express): void {
       return res.json({ token: newToken, refreshToken: newRefresh });
     }
     const newRefreshToken = generateRefreshToken(user, sessionId, mfaClaims);
-    await rotateRefreshSession(
+    const rotated = await rotateRefreshSession(
       sessionId,
       refreshToken,
       newRefreshToken,
       new Date(Date.now() + REFRESH_TOKEN_TTL_MS),
       meta
     );
+    if (!rotated) {
+      // T-647: a concurrent refresh of the same token already rotated it. Treat as replay.
+      const revoked = await revokeRefreshSession(sessionId, { reuse: true });
+      if (!revoked) {
+        // Already revoked by a twin request: no second reuse audit.
+        return res
+          .status(401)
+          .json({ message: "Session has been revoked", code: "SESSION_REVOKED" });
+      }
+      await auditSecurityEvent(req, "auth.token_reuse_detected", user.id, { sessionId });
+      log.warn(
+        { userId: user.id, sessionId },
+        "Concurrent refresh replay detected; session revoked"
+      );
+      return res
+        .status(401)
+        .json({ message: "Refresh token has been revoked", code: "TOKEN_REVOKED" });
+    }
     const newToken = generateToken(user, sessionId, mfaClaims);
     setAuthCookies(res, newToken, newRefreshToken);
 
@@ -1159,7 +1235,7 @@ export function registerAuthRoutes(app: Express): void {
       const genericResponse = {
         message: emailDelivery
           ? "If that email is registered, a reset link has been sent."
-          : "If an account exists, we'll email a reset link once email delivery is set up. Contact support@ticked.ae for help.",
+          : `If an account exists, we'll email a reset link once email delivery is set up. Contact ${supportEmail} for help.`,
         emailDelivery: emailDelivery ? ("available" as const) : ("unavailable" as const),
       };
 
@@ -1188,7 +1264,7 @@ export function registerAuthRoutes(app: Express): void {
 
       log.info({ userId: user.id }, "Password reset requested");
 
-      if (env.NODE_ENV !== "production") {
+      if (isDevCredentialExposureAllowed()) {
         return res.json({ ...genericResponse, devResetUrl: resetUrl });
       }
 
@@ -1317,13 +1393,26 @@ export function registerAuthRoutes(app: Express): void {
       await changePasswordLockout.reset(key);
       if (await refuseBreachedPassword(res, newPassword)) return;
 
-      await storage.updateUserPassword(userId, await bcrypt.hash(newPassword, 10));
-      await revokeAllUserTokens(userId);
+      // T-572: one conditional statement bumps the token version and revokes sessions, and only
+      // while the hash we verified is still stored (an OAuth link may have wiped it meanwhile).
+      const newVersion = await changePasswordIfHashUnchanged(
+        userId,
+        user.passwordHash,
+        await bcrypt.hash(newPassword, 10)
+      );
+      if (newVersion === null) {
+        return res.status(409).json({
+          message: "Your account changed while the password was updated. Sign in again.",
+          code: "ACCOUNT_CHANGED",
+        });
+      }
       await auditSecurityEvent(req, "auth.password_change", userId, {});
       clearAuthenticationCache(req);
 
-      const fresh = (await storage.getUser(userId))!;
-      const { token, refreshToken } = await issueAuthTokens(req, res, fresh);
+      const { token, refreshToken } = await issueAuthTokens(req, res, {
+        ...user,
+        tokenVersion: newVersion,
+      });
       res.json({
         message: "Password changed. Every other session was signed out.",
         token,
@@ -1751,10 +1840,10 @@ export function registerAuthRoutes(app: Express): void {
         if (decoded.sid) await revokeRefreshSession(decoded.sid, { userId: decoded.userId });
       };
 
-      const authHeader = req.headers.authorization;
-      const accessToken =
-        getAccessTokenFromRequest(req) ||
-        (authHeader?.startsWith("Bearer ") ? authHeader.substring(7) : undefined);
+      // T-721: revoke the token that authenticates (a junk cookie beside a valid Bearer must not
+      // leave the Bearer live).
+      await authenticateRequest(req);
+      const accessToken = getAuthenticatedToken(req) ?? undefined;
       const bodyToken = (req.body as { refreshToken?: unknown } | undefined)?.refreshToken;
       const refreshToken: string | undefined =
         (typeof bodyToken === "string" && bodyToken) ||

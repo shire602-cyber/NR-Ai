@@ -326,7 +326,7 @@ export async function ingestRawMessages(args: {
           att,
           docId,
           companyId: normalized.companyId,
-          uploadedBy: args.uploadedBy ?? matched.id,
+          uploadedBy: args.uploadedBy ?? matched.firmId,
           deps,
           summary,
           reused,

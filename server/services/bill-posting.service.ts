@@ -49,7 +49,7 @@ import {
 } from "./inventory/documents";
 import { fixedAssetCostAccountIds, syncBillAssets, type BillAssetLine } from "./fixed-assets/index";
 import { loadRecoveryRules, resolveRecovery } from "../tax/vat-recovery";
-import { companyIsVatRegistered } from "../tax/vat-registration";
+import { companyIsVatRegisteredOn } from "../tax/vat-registration";
 
 const log = createLogger("bill-posting");
 
@@ -434,6 +434,7 @@ export interface BillRow {
   vendor_name: string;
   bill_number: string | null;
   bill_date: string | Date;
+  due_date?: string | Date | null;
   currency?: string | null;
   subtotal: string | number;
   vat_amount: string | number;
@@ -565,8 +566,8 @@ export interface BillJournalPlan {
 
 /**
  * Build the balanced journal lines for an approved bill (base currency, integer fils). Pure apart from
- * account lookups / on-demand account creation. Approve plans before any transaction opens; revise
- * plans inside its ledger tx and passes `tx`, so every lookup reads through it.
+ * account lookups / on-demand account creation. Approve and revise both plan inside their ledger
+ * tx, after the bill row lock, and pass `tx`, so every lookup reads through it.
  */
 export async function planBillJournal(
   bill: BillRow,
@@ -589,7 +590,7 @@ export async function planBillJournal(
   const vatDoc = filsOf(bill.vat_amount);
   const whtDoc = filsOf(bill.withholding_amount);
   const netBase = nets.map((n) => toBase(n, rate, foreign));
-  const vatRegistered = await companyIsVatRegistered(companyId, tx);
+  const vatRegistered = await companyIsVatRegisteredOn(companyId, bill.bill_date, tx);
   // E3 (J2-r3): a company that is not VAT registered does not self-account reverse-charge VAT
   // (it is not charged at all) and cannot recover the VAT a supplier charged: that VAT is part
   // of the line's cost, nothing goes to Input VAT 1050.

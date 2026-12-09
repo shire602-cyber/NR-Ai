@@ -115,6 +115,7 @@ import {
   ZoomIn,
   Brain,
   Bot,
+  ChevronDown,
   Plus,
   Search,
 } from "lucide-react";
@@ -479,6 +480,7 @@ function CompanyReceipts({
   const [postingReceipt, setPostingReceipt] = useState<any>(null);
   const [selectedExpenseAccount, setSelectedExpenseAccount] = useState<string>("");
   const [selectedPaymentAccount, setSelectedPaymentAccount] = useState<string>("");
+  const [showAccountingEntry, setShowAccountingEntry] = useState(false);
   const [createAccountDialogOpen, setCreateAccountDialogOpen] = useState(false);
   const [newAccountType, setNewAccountType] = useState<"expense" | "asset">("expense");
   const [newAccountCode, setNewAccountCode] = useState("");
@@ -624,6 +626,7 @@ function CompanyReceipts({
         description: tr("Journal entry has been created.", "تم إنشاء قيد اليومية."),
       });
       setPostDialogOpen(false);
+      setShowAccountingEntry(false);
       setPostingReceipt(null);
       setSelectedExpenseAccount("");
       setSelectedPaymentAccount("");
@@ -786,6 +789,7 @@ function CompanyReceipts({
         ? receipt.paymentAccountId
         : defaultPaymentAccountId(accounts ?? [], bankAccounts)
     );
+    setShowAccountingEntry(false);
     setPostDialogOpen(true);
   };
 
@@ -3204,14 +3208,20 @@ function CompanyReceipts({
       </Dialog>
 
       {/* Post Expense Dialog */}
-      <Dialog open={postDialogOpen} onOpenChange={setPostDialogOpen}>
+      <Dialog
+        open={postDialogOpen}
+        onOpenChange={(open) => {
+          setPostDialogOpen(open);
+          if (!open) setShowAccountingEntry(false);
+        }}
+      >
         <DialogContent size="md">
           <DialogHeader>
             <DialogTitle>
-              <T k="pageLabels.postExpenseToJournal" />
+              <T k="invoices.receiptPost.title" />
             </DialogTitle>
             <DialogDescription>
-              <T k="pageLabels.selectAccountsToCreateJournalEntry" />
+              <T k="invoices.receiptPost.description" />
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4">
@@ -3259,7 +3269,7 @@ function CompanyReceipts({
             <div className="space-y-2">
               <div className="flex justify-between items-center">
                 <Label htmlFor="expense-account">
-                  {tr("Expense account (debit)", "حساب المصروف (مدين)")}
+                  <T k="invoices.receiptPost.expenseAccountLabel" />
                 </Label>
                 <Button
                   type="button"
@@ -3289,17 +3299,14 @@ function CompanyReceipts({
                 </SelectContent>
               </Select>
               <p className="text-xs text-muted-foreground">
-                {tr(
-                  "The account that will be debited (increased) for this expense",
-                  "الحساب الذي سيُدين (يزداد) لهذا المصروف"
-                )}
+                <T k="invoices.receiptPost.expenseAccountHint" />
               </p>
             </div>
 
             <div className="space-y-2">
               <div className="flex justify-between items-center">
                 <Label htmlFor="payment-account">
-                  {tr("Payment account (credit)", "حساب الدفع (دائن)")}
+                  <T k="invoices.receiptPost.paidFromLabel" />
                 </Label>
                 <Button
                   type="button"
@@ -3328,66 +3335,91 @@ function CompanyReceipts({
                 </SelectContent>
               </Select>
               <p className="text-xs text-muted-foreground">
-                {tr(
-                  "The cash or bank account that was used to pay (will be credited/decreased)",
-                  "الحساب النقدي أو البنكي المستخدم للدفع (سيُقيَّد دائناً/ينقص)"
-                )}
+                <T k="invoices.receiptPost.paidFromHint" />
               </p>
             </div>
 
-            <div className="p-4 rounded-md border bg-card">
-              <p className="text-sm font-medium mb-2">
-                {tr("Journal entry preview", "معاينة قيد اليومية")}:
-              </p>
-              <div className="space-y-1 text-sm">
-                <div className="flex justify-between">
-                  <span>
-                    {tr("Dr.", "مدين")}{" "}
-                    {accountLabel(accounts?.find((a) => a.id === selectedExpenseAccount)) ||
-                      tr("Expense account", "حساب المصروف")}
-                  </span>
-                  <span>
-                    {formatCurrency(
-                      postingReceipt?.amount || 0,
-                      postingReceipt?.currency || "AED",
-                      locale
-                    )}
-                  </span>
-                </div>
-                {(postingReceipt?.vatAmount || 0) > 0 && (
-                  <div className="flex justify-between" data-testid="preview-input-vat">
-                    <span>{t["pages.receiptsInputVatRecoverable"]}</span>
+            <div className="rounded-md border bg-card">
+              <button
+                type="button"
+                aria-expanded={showAccountingEntry}
+                aria-controls="receipt-post-accounting-entry"
+                onClick={() => setShowAccountingEntry((open) => !open)}
+                className="flex min-h-11 w-full items-center justify-between gap-2 rounded-md px-4 py-2.5 text-start text-sm font-medium text-foreground transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                data-testid="button-toggle-accounting-entry"
+              >
+                <span>
+                  {showAccountingEntry ? (
+                    <T k="invoices.receiptPost.hideAccountingEntry" />
+                  ) : (
+                    <T k="invoices.receiptPost.showAccountingEntry" />
+                  )}
+                </span>
+                <ChevronDown
+                  aria-hidden="true"
+                  className={`h-4 w-4 shrink-0 text-muted-foreground transition-transform ${
+                    showAccountingEntry ? "rotate-180" : ""
+                  }`}
+                />
+              </button>
+              {showAccountingEntry && (
+                <div
+                  id="receipt-post-accounting-entry"
+                  className="space-y-1 border-t px-4 py-3 text-sm"
+                  data-testid="receipt-post-accounting-preview"
+                >
+                  <div className="flex justify-between">
+                    <span>
+                      {t["invoices.receiptPost.debitShort"]}{" "}
+                      {accountLabel(accounts?.find((a) => a.id === selectedExpenseAccount)) ||
+                        t["invoices.receiptPost.expenseAccountLabel"]}
+                    </span>
                     <span>
                       {formatCurrency(
-                        postingReceipt?.vatAmount || 0,
+                        postingReceipt?.amount || 0,
                         postingReceipt?.currency || "AED",
                         locale
                       )}
                     </span>
                   </div>
-                )}
-                <div className="flex justify-between ps-4">
-                  <span>
-                    {tr("Cr.", "دائن")}{" "}
-                    {accountLabel(accounts?.find((a) => a.id === selectedPaymentAccount)) ||
-                      tr("Payment account", "حساب الدفع")}
-                  </span>
-                  <span>
-                    {formatCurrency(
-                      (postingReceipt?.amount || 0) + (postingReceipt?.vatAmount || 0),
-                      postingReceipt?.currency || "AED",
-                      locale
-                    )}
-                  </span>
+                  {(postingReceipt?.vatAmount || 0) > 0 && (
+                    <div className="flex justify-between" data-testid="preview-input-vat">
+                      <span>{t["pages.receiptsInputVatRecoverable"]}</span>
+                      <span>
+                        {formatCurrency(
+                          postingReceipt?.vatAmount || 0,
+                          postingReceipt?.currency || "AED",
+                          locale
+                        )}
+                      </span>
+                    </div>
+                  )}
+                  <div className="flex justify-between ps-4">
+                    <span>
+                      {t["invoices.receiptPost.creditShort"]}{" "}
+                      {accountLabel(accounts?.find((a) => a.id === selectedPaymentAccount)) ||
+                        t["invoices.receiptPost.paymentAccountFallback"]}
+                    </span>
+                    <span>
+                      {formatCurrency(
+                        (postingReceipt?.amount || 0) + (postingReceipt?.vatAmount || 0),
+                        postingReceipt?.currency || "AED",
+                        locale
+                      )}
+                    </span>
+                  </div>
                 </div>
-              </div>
+              )}
             </div>
 
             <div className="flex gap-3 pt-4">
               <Button
                 type="button"
                 variant="outline"
-                onClick={() => setPostDialogOpen(false)}
+                onClick={() => {
+                  setPostDialogOpen(false);
+                  setShowAccountingEntry(false);
+                }}
                 className="flex-1"
                 disabled={postExpenseMutation.isPending}
               >
@@ -3405,8 +3437,8 @@ function CompanyReceipts({
                 data-testid="button-submit-post-expense"
               >
                 {postExpenseMutation.isPending
-                  ? t["pages.receiptsPosting"]
-                  : t["pages.receiptsPostToJournal"]}
+                  ? t["invoices.recording"]
+                  : t["invoices.receiptPost.title"]}
               </Button>
             </div>
           </div>

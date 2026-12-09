@@ -1,6 +1,7 @@
 import { uaeTodayAsLocalDate } from "@/lib/uae-calendar";
 import { invoiceRowActions } from "@/lib/invoice-row-actions";
 import { T } from "@/components/layout/T";
+import { PaymentsNeedingReviewCard } from "@/components/invoices/PaymentsNeedingReviewCard";
 import { useState, useEffect, useCallback, useMemo, useRef, lazy, Suspense } from "react";
 import { useQuery, useMutation, useInfiniteQuery } from "@tanstack/react-query";
 import { Link, useLocation, useRoute } from "wouter";
@@ -68,6 +69,7 @@ import {
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
@@ -78,6 +80,7 @@ import { StatusBadge } from "@/components/ui/status-badge";
 import { useToast } from "@/hooks/use-toast";
 import { ToastAction } from "@/components/ui/toast";
 import { formatMessage, useTranslation, translateNow } from "@/lib/i18n";
+import { missingBuyerFields } from "@shared/tax-invoice-buyer-fields";
 import { useOpenInvoiceParam } from "@/hooks/use-open-invoice-param";
 import { useDefaultCompany } from "@/hooks/useDefaultCompany";
 import { useCompanyPermission } from "@/hooks/useCompanyPermission";
@@ -101,7 +104,9 @@ import { useEInvoiceListEvidence } from "@/components/einvoice/use-einvoice";
 import { InvoiceCurrencyFields } from "@/components/invoices/InvoiceCurrencyFields";
 import { LineItemPicker } from "@/components/invoices/LineItemPicker";
 import { LineIncomeAccountPicker } from "@/components/invoices/LineIncomeAccountPicker";
+import { lineIncomeAccounts } from "@/components/invoices/lineIncomeAccounts";
 import { LineCostCentrePicker } from "@/components/invoices/LineCostCentrePicker";
+import { Disclosure } from "@/components/ui/disclosure";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useCostCentres } from "@/hooks/useCostCentres";
 import { useUnsavedChangesGuard } from "@/hooks/useUnsavedChangesGuard";
@@ -118,6 +123,7 @@ import {
 } from "@/lib/payment-accounts";
 import { EInvoiceHeaderStrip } from "@/components/einvoice/EInvoiceHeaderStrip";
 import { DateRangeFilter, type DateRange } from "@/components/DateRangeFilter";
+import { DocumentSearchInput } from "@/components/documents/DocumentSearchInput";
 import { EmptyState } from "@/components/ui/empty-state";
 import { PageHeader } from "@/components/ui/page-header";
 import { TableSkeleton } from "@/components/ui/loading-skeletons";
@@ -169,6 +175,7 @@ import {
   isUntouchedBlankLine,
   isVatRegisteredCompany,
 } from "@/lib/invoice-defaults";
+import { exportAllInvoicesToSheets } from "@/lib/invoice-sheets-export";
 import {
   collectInvoiceExportRows,
   filterInvoiceDates,
@@ -176,6 +183,7 @@ import {
   parseInvoiceStatusFilter,
   type InvoiceStatusFilter,
 } from "@/lib/invoice-filters";
+import { matchesDocumentSearch } from "@/lib/document-search";
 import { accountDisplayName } from "@/lib/account-name";
 import { parseCalendarDate } from "@/lib/format-date";
 
@@ -315,25 +323,38 @@ function invoiceOverdueDays(invoice: InvoiceListItem): number {
   return overdueDaysFor(invoice.dueDate as unknown as string);
 }
 
-function OverdueBadge({ invoice }: { invoice: InvoiceListItem }) {
+/**
+ * Combined secondary status pill (at most one per row): overdue days or bad-debt write-off.
+ * When a partly written-off invoice is also overdue, both facts stay in a single pill.
+ */
+function InvoiceSecondaryBadge({ invoice }: { invoice: InvoiceListItem }) {
   const { t } = useTranslation();
   const days = invoiceOverdueDays(invoice);
-  if (days <= 0) return null;
-  return (
-    <StatusBadge tone="danger" data-testid={`badge-overdue-${invoice.id}`}>
-      {days === 1 ? t["invoices.overdueDay"] : formatMessage(t["invoices.overdueDays"], { days })}
-    </StatusBadge>
-  );
-}
+  const writtenOff = (invoice.amountWrittenOff ?? 0) > 0;
+  if (days <= 0 && !writtenOff) return null;
 
-/** C2 (NL3): a settled invoice whose balance was written off as a bad debt, not paid. */
-function WrittenOffBadge({ invoice }: { invoice: InvoiceListItem }) {
-  const { t } = useTranslation();
-  if (!((invoice.amountWrittenOff ?? 0) > 0)) return null;
-  const full = invoice.status === "paid";
+  const overdueLabel =
+    days > 0
+      ? days === 1
+        ? t["invoices.overdueDay"]
+        : formatMessage(t["invoices.overdueDays"], { days })
+      : null;
+  const writtenOffLabel = writtenOff
+    ? invoice.status === "paid"
+      ? t["invoices.writtenOff"]
+      : t["invoices.partlyWrittenOff"]
+    : null;
+
+  if (overdueLabel) {
+    return (
+      <StatusBadge tone="danger" data-testid={`badge-overdue-${invoice.id}`}>
+        {writtenOffLabel ? `${overdueLabel} · ${writtenOffLabel}` : overdueLabel}
+      </StatusBadge>
+    );
+  }
   return (
     <StatusBadge tone="warning" data-testid={`badge-written-off-${invoice.id}`}>
-      {full ? t["invoices.writtenOff"] : t["invoices.partlyWrittenOff"]}
+      {writtenOffLabel}
     </StatusBadge>
   );
 }
@@ -429,6 +450,7 @@ export default function Invoices() {
   const [similarInvoices, setSimilarInvoices] = useState<any[]>([]);
   const [pendingInvoiceData, setPendingInvoiceData] = useState<any>(null);
   const [dateRange, setDateRange] = useState<DateRange>({ from: undefined, to: undefined });
+  const [search, setSearch] = useState("");
   const [isExporting, setIsExporting] = useState(false);
   const [invoiceToShare, setInvoiceToShare] = useState<{ id: string; number: string } | null>(null);
   const [invoiceToWriteOff, setInvoiceToWriteOff] = useState<{ id: string; number: string } | null>(
@@ -522,6 +544,17 @@ export default function Invoices() {
       hasReadData(invoiceReadState) ? (invoicePages.data?.pages.flatMap((p) => p.items) ?? []) : [],
     [invoiceReadState, invoicePages.data]
   );
+  const hasMultipleSources = useMemo(() => {
+    // Loaded pages alone cannot prove a single source: keep the filter while more pages remain
+    // or a status filter narrows the list.
+    if (sourceFilter !== "all" || statusFilter || invoicePages.hasNextPage) return true;
+    const sources = new Set<string>();
+    for (const inv of invoices) {
+      sources.add(inv.source || "app");
+      if (sources.size > 1) return true;
+    }
+    return false;
+  }, [invoices, sourceFilter, statusFilter, invoicePages.hasNextPage]);
   // A failed next page keeps the loaded rows; Retry asks for that page again.
   const retryInvoicePages = () =>
     void (invoicePages.isFetchNextPageError
@@ -1285,8 +1318,22 @@ export default function Invoices() {
     lines: watchLines,
     vatRegistered,
     einvoiceActive: einvoiceEnabled,
+    sellerHasAddress: company
+      ? !!(
+          (company as { businessAddress?: string | null }).businessAddress?.trim() ||
+          (company as { addressAr?: string | null }).addressAr?.trim()
+        )
+      : undefined,
   });
   const validateId = editorOpen && einvoiceEnabled ? editingInvoice?.id : undefined;
+  const { data: savedAttachments = [] } = useQuery<Array<{ id: string }>>({
+    queryKey: [`/api/invoices/${editingInvoice?.id}/attachments`],
+    queryFn: () => apiRequest("GET", `/api/invoices/${editingInvoice?.id}/attachments`),
+    enabled: editorOpen && !!editingInvoice?.id,
+  });
+  const attachmentCount = savedAttachments.length + pendingAttachments.length;
+  const hasAttachments = attachmentCount > 0;
+  const hasIncomeAccountOptions = lineIncomeAccounts(accounts).length > 0;
   const einvoiceValidation = useQuery<EInvoiceValidation>({
     queryKey: ["einvoice-validate", validateId],
     queryFn: ({ signal }) =>
@@ -1362,10 +1409,17 @@ export default function Invoices() {
     finalise();
   };
 
-  const filteredInvoices = useMemo(
-    () => filterInvoiceDates(invoices, dateRange),
-    [invoices, dateRange]
-  );
+  const hasSearch = search.trim().length > 0;
+  // While more pages remain, a search may still match rows not loaded yet.
+  const searchStillLoading = hasSearch && Boolean(invoicePages.hasNextPage);
+  const hasDateFilter = Boolean(dateRange.from || dateRange.to);
+  const filteredInvoices = useMemo(() => {
+    const byDate = filterInvoiceDates(invoices, dateRange);
+    if (!search.trim()) return byDate;
+    return byDate.filter((invoice) =>
+      matchesDocumentSearch(search, invoice.number, invoice.customerName)
+    );
+  }, [invoices, dateRange, search]);
 
   const evidenceBatches = useMemo(() => {
     const displayed = new Set(filteredInvoices.map(({ id }) => id));
@@ -1416,14 +1470,7 @@ export default function Invoices() {
 
   const handleExportGoogleSheets = async () => {
     if (!canDo("settings.company")) return;
-    if (!selectedCompanyId || !filteredInvoices.length) {
-      toast({
-        variant: "destructive",
-        title: t["invoices.toastNoData"],
-        description: t["invoices.noInvoicesToExport"],
-      });
-      return;
-    }
+    if (!selectedCompanyId) return;
 
     setIsExporting(true);
     const dateRangeStr =
@@ -1431,19 +1478,43 @@ export default function Invoices() {
         ? ` (${format(dateRange.from, "MMM dd, yyyy")} - ${format(dateRange.to, "MMM dd, yyyy")})`
         : "";
 
-    const result = await exportToGoogleSheets(
-      [prepareInvoicesForExport(filteredInvoices, locale)],
-      `Invoices${dateRangeStr}`,
-      selectedCompanyId
-    );
+    let exported: Awaited<ReturnType<typeof exportAllInvoicesToSheets>>;
+    try {
+      exported = await exportAllInvoicesToSheets({
+        fetchPage: fetchInvoicePage,
+        range: dateRange,
+        title: `Invoices${dateRangeStr}`,
+        companyId: selectedCompanyId,
+        prepare: (rows) => prepareInvoicesForExport(rows, locale),
+        exportToSheets: exportToGoogleSheets,
+      });
+    } catch (error) {
+      setIsExporting(false);
+      toast({
+        variant: "destructive",
+        title: t["invoices.toastExportFailed"],
+        description: error instanceof Error ? error.message : undefined,
+      });
+      return;
+    }
 
     setIsExporting(false);
+
+    if (!exported) {
+      toast({
+        variant: "destructive",
+        title: t["invoices.toastNoData"],
+        description: t["invoices.noInvoicesToExport"],
+      });
+      return;
+    }
+    const { result } = exported;
 
     if (result.success) {
       toast({
         title: t["invoices.toastExportOk"],
         description: formatMessage(t["invoices.toastExportSheetsBody"], {
-          count: filteredInvoices.length,
+          count: exported.count,
         }),
       });
       if (result.spreadsheetUrl) {
@@ -1896,6 +1967,35 @@ export default function Invoices() {
                       )}
                     />
                   </FormGrid>
+                  {(() => {
+                    const missing = missingBuyerFields({
+                      vatAmount,
+                      customerName: watchCustomerName,
+                      customerAddress: contacts.find((x) => x.id === form.watch("contactId"))
+                        ?.address,
+                      customerTrn: watchCustomerTrn,
+                    });
+                    if (missing.length === 0) return null;
+                    return (
+                      <div
+                        className="mt-3 flex items-start gap-2 rounded-lg border border-warning/40 bg-warning-subtle p-3 text-small text-warning-subtle-foreground"
+                        role="status"
+                        data-testid="tax-invoice-buyer-fields-warning"
+                      >
+                        <AlertTriangle
+                          aria-hidden
+                          className="mt-0.5 h-4 w-4 shrink-0 text-warning"
+                        />
+                        <p className="min-w-0 flex-1">
+                          {formatMessage(t["invoices.buyerFields.warning"], {
+                            fields: missing
+                              .map((f) => t[`invoices.buyerFields.${f}`])
+                              .join(locale === "ar" ? "، " : ", "),
+                          })}
+                        </p>
+                      </div>
+                    );
+                  })()}
                   {einvoiceEnabled &&
                     (() => {
                       const buyer = contacts.find((x) => x.id === form.watch("contactId"));
@@ -1936,6 +2036,7 @@ export default function Invoices() {
             >
               <Suspense fallback={<Skeleton className="h-40 w-full rounded-lg" />}>
                 <InvoiceTermsFields
+                  key={editingInvoice?.id ?? "new"}
                   // The lazy component loses its generic; the invoice form has the terms fields.
                   form={form as unknown as UseFormReturn<TermsFormShape>}
                   issued={isIssued}
@@ -1962,309 +2063,400 @@ export default function Invoices() {
                 }
               >
                 <ol className="divide-y divide-border rounded-xl bg-surface-sunken/60 px-4">
-                  {fields.map((field, index) => (
-                    <li key={field.id} className="space-y-4 py-5">
-                      {/* Phones: the description takes the full row; picker and remove wrap under it. */}
-                      <div className="flex flex-wrap items-start gap-2 sm:flex-nowrap">
-                        <span
-                          aria-hidden
-                          className="mt-2 w-5 shrink-0 text-caption tabular-nums text-muted-foreground"
-                        >
-                          {index + 1}
-                        </span>
-                        <FormField
-                          control={form.control}
-                          name={`lines.${index}.description`}
-                          render={({ field }) => (
-                            <FormItem className="min-w-0 flex-1 basis-[calc(100%-1.75rem)] sm:basis-0">
-                              <FormControl>
-                                <Input
-                                  {...field}
-                                  dir="auto"
-                                  placeholder={t.description}
-                                  aria-label={formatMessage(t["forms.lineDescription"], {
-                                    n: index + 1,
-                                  })}
-                                  data-testid={`input-line-description-${index}`}
-                                />
-                              </FormControl>
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <LineItemPicker
-                          companyId={selectedCompanyId}
-                          index={index}
-                          value={watchLines[index]?.productId}
-                          onPick={(p) => {
-                            const opts = { shouldDirty: true, shouldValidate: true };
-                            if (!p) {
-                              form.setValue(`lines.${index}.productId`, undefined, opts);
-                              return;
-                            }
-                            form.setValue(`lines.${index}.productId`, p.id, opts);
-                            // E3: a picked item decides the income account (service items post to Service Revenue).
-                            form.setValue(`lines.${index}.revenueAccountId`, undefined, opts);
-                            form.setValue(
-                              `lines.${index}.description`,
-                              (locale === "ar" && p.nameAr) || p.name,
-                              opts
-                            );
-                            if (Number(p.unitPrice) > 0) {
-                              form.setValue(`lines.${index}.unitPrice`, Number(p.unitPrice), opts);
-                            }
-                            if (p.vatRate !== undefined && p.vatRate !== null) {
-                              form.setValue(
-                                `lines.${index}.vatSupplyType`,
-                                Number(p.vatRate) > 0 ? "standard_rated" : "zero_rated",
-                                opts
-                              );
-                            }
-                          }}
-                        />
-                        <LineIncomeAccountPicker
-                          accounts={accounts}
-                          index={index}
-                          value={watchLines[index]?.revenueAccountId}
-                          disabled={watchLines[index]?.vatSupplyType !== "standard_rated"}
-                          onChange={(id) =>
-                            form.setValue(`lines.${index}.revenueAccountId`, id, {
-                              shouldDirty: true,
-                            })
-                          }
-                        />
-                        <LineCostCentrePicker
-                          options={costCentres}
-                          index={index}
-                          value={watchLines[index]?.costCenterId}
-                          onChange={(id) =>
-                            form.setValue(`lines.${index}.costCenterId`, id, { shouldDirty: true })
-                          }
-                        />
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon"
-                          className="shrink-0 text-muted-foreground hover:text-danger"
-                          disabled={fields.length <= 1}
-                          aria-label={formatMessage(t["forms.removeLine"], {
-                            n: index + 1,
-                          })}
-                          onClick={() => remove(index)}
-                          data-testid={
-                            fields.length > 1 ? `button-remove-line-${index}` : undefined
-                          }
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </Button>
-                      </div>
-                      <div className="mobile-keep-cols grid grid-cols-2 gap-x-4 gap-y-4 ps-7 sm:grid-cols-[5.5rem_7.5rem_minmax(0,1fr)_5.5rem_minmax(6.5rem,auto)]">
-                        <FormField
-                          control={form.control}
-                          name={`lines.${index}.quantity`}
-                          render={({ field }) => (
-                            <FormItem>
-                              <FormLabel className="text-caption text-muted-foreground">
-                                {t["forms.col.qty"]}
-                              </FormLabel>
-                              <FormControl>
-                                <Input
-                                  type="number"
-                                  step="0.01"
-                                  name={field.name}
-                                  ref={field.ref}
-                                  onBlur={field.onBlur}
-                                  value={field.value ?? ""}
-                                  onChange={(e) =>
-                                    field.onChange(e.target.value ? parseFloat(e.target.value) : "")
-                                  }
-                                  data-testid={`input-line-quantity-${index}`}
-                                />
-                              </FormControl>
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={form.control}
-                          name={`lines.${index}.unitPrice`}
-                          render={({ field }) => (
-                            <FormItem>
-                              <FormLabel className="text-caption text-muted-foreground">
-                                {t["forms.col.unitPrice"]}
-                              </FormLabel>
-                              <FormControl>
-                                <Input
-                                  type="number"
-                                  step="0.01"
-                                  name={field.name}
-                                  ref={field.ref}
-                                  onBlur={field.onBlur}
-                                  value={field.value ?? ""}
-                                  onChange={(e) =>
-                                    field.onChange(e.target.value ? parseFloat(e.target.value) : "")
-                                  }
-                                  data-testid={`input-line-price-${index}`}
-                                />
-                              </FormControl>
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={form.control}
-                          name={`lines.${index}.vatSupplyType`}
-                          render={({ field }) => (
-                            <FormItem className="col-span-2 sm:col-span-1">
-                              <FormLabel className="text-caption text-muted-foreground">
-                                {t["invoices.supplyType"]}
-                              </FormLabel>
-                              <Select
-                                value={field.value}
-                                onValueChange={(val) => {
-                                  field.onChange(val);
-                                  form.setValue(
-                                    `lines.${index}.vatRate`,
-                                    lineVatRate(val as SupplyTypeOption, standardRate)
-                                  );
-                                  if (val !== "standard_rated") {
-                                    form.setValue(`lines.${index}.marginScheme`, false);
-                                  }
-                                }}
-                              >
-                                <FormControl>
-                                  <SelectTrigger data-testid={`select-line-vat-${index}`}>
-                                    <SelectValue />
-                                  </SelectTrigger>
-                                </FormControl>
-                                <SelectContent>
-                                  {SUPPLY_TYPE_OPTIONS.map((st) => (
-                                    <SelectItem key={st} value={st}>
-                                      {t[`invoices.supply.${st}`]}
-                                    </SelectItem>
-                                  ))}
-                                </SelectContent>
-                              </Select>
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={form.control}
-                          name={`lines.${index}.discountPercent`}
-                          render={({ field }) => (
-                            <FormItem>
-                              <FormLabel className="text-caption text-muted-foreground">
-                                {t["forms.col.discount"]}
-                              </FormLabel>
-                              <FormControl>
-                                <Input
-                                  type="number"
-                                  step="0.01"
-                                  min={0}
-                                  max={100}
-                                  name={field.name}
-                                  ref={field.ref}
-                                  onBlur={field.onBlur}
-                                  value={field.value ?? ""}
-                                  onChange={(e) =>
-                                    field.onChange(e.target.value ? parseFloat(e.target.value) : 0)
-                                  }
-                                  data-testid={`input-line-discount-${index}`}
-                                />
-                              </FormControl>
-                            </FormItem>
-                          )}
-                        />
-                        <div className="flex flex-col items-end justify-end gap-1.5">
-                          <span className="text-caption text-muted-foreground">
-                            {t["forms.col.amount"]}
+                  {fields.map((field, index) => {
+                    const line = watchLines[index];
+                    const isStandardRated =
+                      (line?.vatSupplyType ?? "standard_rated") === "standard_rated";
+                    const hasCostCentreOptions = costCentres.length > 0;
+                    const hasCustomIncomeAccount =
+                      isStandardRated &&
+                      Boolean(line?.revenueAccountId) &&
+                      line?.revenueAccountId !== defaultIncomeAccountId;
+                    const hasCostCentre = Boolean(line?.costCenterId);
+                    const hasMarginScheme =
+                      isStandardRated &&
+                      (Boolean(line?.marginScheme) || Number(line?.marginPurchaseCost ?? 0) > 0);
+                    const hasLineMoreOverrides =
+                      hasCustomIncomeAccount || hasCostCentre || hasMarginScheme;
+                    const lineErrors = form.formState.errors.lines?.[index];
+                    const hasLineMoreError = Boolean(
+                      lineErrors?.marginPurchaseCost ||
+                      lineErrors?.revenueAccountId ||
+                      lineErrors?.costCenterId ||
+                      lineErrors?.marginScheme
+                    );
+                    const showLineMore =
+                      hasIncomeAccountOptions ||
+                      hasCostCentreOptions ||
+                      isStandardRated ||
+                      hasLineMoreOverrides;
+
+                    return (
+                      <li key={field.id} className="space-y-4 py-5">
+                        {/* Phones: the description takes the full row; picker and remove wrap under it. */}
+                        <div className="flex flex-wrap items-start gap-2 sm:flex-nowrap">
+                          <span
+                            aria-hidden
+                            className="mt-2 w-5 shrink-0 text-caption tabular-nums text-muted-foreground"
+                          >
+                            {index + 1}
                           </span>
-                          <span className="flex h-9 items-center text-sm font-medium">
-                            <Money
-                              amount={
-                                computeInvoiceFormLine(
-                                  watchLines[index] ?? blankLine(),
-                                  standardRate
-                                ).lineTotal
-                              }
-                              currency={watchCurrency}
-                            />
-                          </span>
-                        </div>
-                      </div>
-                      {(watchLines[index]?.vatSupplyType ?? "standard_rated") ===
-                        "standard_rated" && (
-                        <div className="flex flex-wrap items-center gap-3 ps-7">
                           <FormField
                             control={form.control}
-                            name={`lines.${index}.marginScheme`}
+                            name={`lines.${index}.description`}
                             render={({ field }) => (
-                              <FormItem className="flex items-center gap-2 space-y-0">
+                              <FormItem className="min-w-0 flex-1 basis-[calc(100%-1.75rem)] sm:basis-0">
                                 <FormControl>
-                                  <Switch
-                                    checked={!!field.value}
-                                    onCheckedChange={field.onChange}
-                                    aria-label={t["invoices.marginScheme"]}
-                                    data-testid={`switch-line-margin-${index}`}
+                                  <Input
+                                    {...field}
+                                    dir="auto"
+                                    placeholder={t.description}
+                                    aria-label={formatMessage(t["forms.lineDescription"], {
+                                      n: index + 1,
+                                    })}
+                                    data-testid={`input-line-description-${index}`}
                                   />
                                 </FormControl>
-                                <span className="text-small text-muted-foreground">
-                                  {t["invoices.marginScheme"]}
-                                </span>
+                                <FormMessage />
                               </FormItem>
                             )}
                           />
-                          {watchLines[index]?.marginScheme && (
-                            <>
-                              <FormField
-                                control={form.control}
-                                name={`lines.${index}.marginPurchaseCost`}
-                                render={({ field }) => (
-                                  <FormItem className="w-40">
-                                    <FormControl>
-                                      <Input
-                                        type="number"
-                                        step="0.01"
-                                        min={0}
-                                        placeholder={t["invoices.marginPurchaseCost"]}
-                                        aria-label={t["invoices.marginPurchaseCost"]}
-                                        value={field.value ?? ""}
-                                        onChange={(e) =>
-                                          field.onChange(
-                                            e.target.value ? parseFloat(e.target.value) : 0
-                                          )
-                                        }
-                                        data-testid={`input-line-margin-cost-${index}`}
-                                      />
-                                    </FormControl>
-                                  </FormItem>
-                                )}
-                              />
-                              <span className="text-caption text-muted-foreground">
-                                {t["invoices.marginSchemeHint"]}
-                              </span>
-                            </>
-                          )}
+                          <LineItemPicker
+                            companyId={selectedCompanyId}
+                            index={index}
+                            value={line?.productId}
+                            onPick={(p) => {
+                              const opts = { shouldDirty: true, shouldValidate: true };
+                              if (!p) {
+                                form.setValue(`lines.${index}.productId`, undefined, opts);
+                                return;
+                              }
+                              form.setValue(`lines.${index}.productId`, p.id, opts);
+                              // E3: a picked item decides the income account (service items post to Service Revenue).
+                              form.setValue(`lines.${index}.revenueAccountId`, undefined, opts);
+                              form.setValue(
+                                `lines.${index}.description`,
+                                (locale === "ar" && p.nameAr) || p.name,
+                                opts
+                              );
+                              if (Number(p.unitPrice) > 0) {
+                                form.setValue(
+                                  `lines.${index}.unitPrice`,
+                                  Number(p.unitPrice),
+                                  opts
+                                );
+                              }
+                              if (p.vatRate !== undefined && p.vatRate !== null) {
+                                form.setValue(
+                                  `lines.${index}.vatSupplyType`,
+                                  Number(p.vatRate) > 0 ? "standard_rated" : "zero_rated",
+                                  opts
+                                );
+                              }
+                            }}
+                          />
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            className="shrink-0 text-muted-foreground hover:text-danger"
+                            disabled={fields.length <= 1}
+                            aria-label={formatMessage(t["forms.removeLine"], {
+                              n: index + 1,
+                            })}
+                            onClick={() => remove(index)}
+                            data-testid={
+                              fields.length > 1 ? `button-remove-line-${index}` : undefined
+                            }
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </Button>
                         </div>
-                      )}
-                    </li>
-                  ))}
+                        <div className="mobile-keep-cols grid grid-cols-2 gap-x-4 gap-y-4 ps-7 sm:grid-cols-[5.5rem_7.5rem_minmax(0,1fr)_5.5rem_minmax(6.5rem,auto)]">
+                          <FormField
+                            control={form.control}
+                            name={`lines.${index}.quantity`}
+                            render={({ field }) => (
+                              <FormItem>
+                                <FormLabel className="text-caption text-muted-foreground">
+                                  {t["forms.col.qty"]}
+                                </FormLabel>
+                                <FormControl>
+                                  <Input
+                                    type="number"
+                                    step="0.01"
+                                    name={field.name}
+                                    ref={field.ref}
+                                    onBlur={field.onBlur}
+                                    value={field.value ?? ""}
+                                    onChange={(e) =>
+                                      field.onChange(
+                                        e.target.value ? parseFloat(e.target.value) : ""
+                                      )
+                                    }
+                                    data-testid={`input-line-quantity-${index}`}
+                                  />
+                                </FormControl>
+                              </FormItem>
+                            )}
+                          />
+                          <FormField
+                            control={form.control}
+                            name={`lines.${index}.unitPrice`}
+                            render={({ field }) => (
+                              <FormItem>
+                                <FormLabel className="text-caption text-muted-foreground">
+                                  {t["forms.col.unitPrice"]}
+                                </FormLabel>
+                                <FormControl>
+                                  <Input
+                                    type="number"
+                                    step="0.01"
+                                    name={field.name}
+                                    ref={field.ref}
+                                    onBlur={field.onBlur}
+                                    value={field.value ?? ""}
+                                    onChange={(e) =>
+                                      field.onChange(
+                                        e.target.value ? parseFloat(e.target.value) : ""
+                                      )
+                                    }
+                                    data-testid={`input-line-price-${index}`}
+                                  />
+                                </FormControl>
+                                <FormMessage />
+                              </FormItem>
+                            )}
+                          />
+                          <FormField
+                            control={form.control}
+                            name={`lines.${index}.vatSupplyType`}
+                            render={({ field }) => (
+                              <FormItem className="col-span-2 sm:col-span-1">
+                                <FormLabel className="text-caption text-muted-foreground">
+                                  {t["invoices.supplyType"]}
+                                </FormLabel>
+                                <Select
+                                  value={field.value}
+                                  onValueChange={(val) => {
+                                    field.onChange(val);
+                                    form.setValue(
+                                      `lines.${index}.vatRate`,
+                                      lineVatRate(val as SupplyTypeOption, standardRate)
+                                    );
+                                    if (val !== "standard_rated") {
+                                      form.setValue(`lines.${index}.marginScheme`, false);
+                                    }
+                                  }}
+                                >
+                                  <FormControl>
+                                    <SelectTrigger data-testid={`select-line-vat-${index}`}>
+                                      <SelectValue />
+                                    </SelectTrigger>
+                                  </FormControl>
+                                  <SelectContent>
+                                    {SUPPLY_TYPE_OPTIONS.map((st) => (
+                                      <SelectItem key={st} value={st}>
+                                        {t[`invoices.supply.${st}`]}
+                                      </SelectItem>
+                                    ))}
+                                  </SelectContent>
+                                </Select>
+                              </FormItem>
+                            )}
+                          />
+                          <FormField
+                            control={form.control}
+                            name={`lines.${index}.discountPercent`}
+                            render={({ field }) => (
+                              <FormItem>
+                                <FormLabel className="text-caption text-muted-foreground">
+                                  {t["forms.col.discount"]}
+                                </FormLabel>
+                                <FormControl>
+                                  <Input
+                                    type="number"
+                                    step="0.01"
+                                    min={0}
+                                    max={100}
+                                    name={field.name}
+                                    ref={field.ref}
+                                    onBlur={field.onBlur}
+                                    value={field.value ?? ""}
+                                    onChange={(e) =>
+                                      field.onChange(
+                                        e.target.value ? parseFloat(e.target.value) : 0
+                                      )
+                                    }
+                                    data-testid={`input-line-discount-${index}`}
+                                  />
+                                </FormControl>
+                              </FormItem>
+                            )}
+                          />
+                          <div className="flex flex-col items-end justify-end gap-1.5">
+                            <span className="text-caption text-muted-foreground">
+                              {t["forms.col.amount"]}
+                            </span>
+                            <span className="flex h-9 items-center text-sm font-medium">
+                              <Money
+                                amount={
+                                  computeInvoiceFormLine(line ?? blankLine(), standardRate)
+                                    .lineTotal
+                                }
+                                currency={watchCurrency}
+                              />
+                            </span>
+                          </div>
+                        </div>
+                        {showLineMore && (
+                          <div className="ps-7">
+                            <Disclosure
+                              className="border-border/70 bg-card/70"
+                              triggerClassName="py-2 text-small"
+                              contentClassName="space-y-4 py-3"
+                              defaultOpen={hasLineMoreOverrides}
+                              latchOpen={hasLineMoreOverrides}
+                              forceOpen={hasLineMoreError}
+                              data-testid={`line-more-disclosure-${index}`}
+                              title={
+                                <span className="inline-flex flex-wrap items-center gap-2">
+                                  <span>{t["invoices.line.more"]}</span>
+                                  {hasLineMoreOverrides && (
+                                    <span
+                                      className={cn(badgeVariants({ variant: "info" }))}
+                                      data-testid={`line-more-marker-${index}`}
+                                    >
+                                      <span aria-hidden className={statusDotClass("info")} />
+                                      {t["invoices.line.moreCustom"]}
+                                    </span>
+                                  )}
+                                </span>
+                              }
+                            >
+                              {(hasIncomeAccountOptions || hasCostCentreOptions) && (
+                                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                                  <LineIncomeAccountPicker
+                                    accounts={accounts}
+                                    index={index}
+                                    value={line?.revenueAccountId}
+                                    disabled={!isStandardRated}
+                                    onChange={(id) =>
+                                      form.setValue(`lines.${index}.revenueAccountId`, id, {
+                                        shouldDirty: true,
+                                      })
+                                    }
+                                  />
+                                  <LineCostCentrePicker
+                                    options={costCentres}
+                                    index={index}
+                                    value={line?.costCenterId}
+                                    onChange={(id) =>
+                                      form.setValue(`lines.${index}.costCenterId`, id, {
+                                        shouldDirty: true,
+                                      })
+                                    }
+                                  />
+                                </div>
+                              )}
+                              {isStandardRated && (
+                                <div className="flex flex-wrap items-center gap-3">
+                                  <FormField
+                                    control={form.control}
+                                    name={`lines.${index}.marginScheme`}
+                                    render={({ field }) => (
+                                      <FormItem className="flex items-center gap-2 space-y-0">
+                                        <FormControl>
+                                          <Switch
+                                            checked={!!field.value}
+                                            onCheckedChange={field.onChange}
+                                            aria-label={t["invoices.marginScheme"]}
+                                            data-testid={`switch-line-margin-${index}`}
+                                          />
+                                        </FormControl>
+                                        <span className="text-small text-muted-foreground">
+                                          {t["invoices.marginScheme"]}
+                                        </span>
+                                      </FormItem>
+                                    )}
+                                  />
+                                  {line?.marginScheme && (
+                                    <>
+                                      <FormField
+                                        control={form.control}
+                                        name={`lines.${index}.marginPurchaseCost`}
+                                        render={({ field }) => (
+                                          <FormItem className="w-40">
+                                            <FormControl>
+                                              <Input
+                                                type="number"
+                                                step="0.01"
+                                                min={0}
+                                                placeholder={t["invoices.marginPurchaseCost"]}
+                                                aria-label={t["invoices.marginPurchaseCost"]}
+                                                value={field.value ?? ""}
+                                                onChange={(e) =>
+                                                  field.onChange(
+                                                    e.target.value ? parseFloat(e.target.value) : 0
+                                                  )
+                                                }
+                                                data-testid={`input-line-margin-cost-${index}`}
+                                              />
+                                            </FormControl>
+                                            <FormMessage />
+                                          </FormItem>
+                                        )}
+                                      />
+                                      <span className="text-caption text-muted-foreground">
+                                        {t["invoices.marginSchemeHint"]}
+                                      </span>
+                                    </>
+                                  )}
+                                </div>
+                              )}
+                            </Disclosure>
+                          </div>
+                        )}
+                      </li>
+                    );
+                  })}
                 </ol>
               </FormSection>
             )}
 
-            <FormSection
-              title={t["invoices.attachments.title"]}
-              description={t["invoices.attachments.desc"]}
-            >
-              <Suspense fallback={<Skeleton className="h-16 w-full rounded-lg" />}>
-                <InvoiceAttachments
-                  invoiceId={editingInvoice?.id}
-                  pending={pendingAttachments}
-                  onPendingChange={setPendingAttachments}
-                  disabled={!canDo("documents.write")}
-                />
-              </Suspense>
-            </FormSection>
+            <div className="border-t border-border pt-5">
+              <Disclosure
+                key={editingInvoice?.id ?? "new"}
+                defaultOpen={hasAttachments}
+                forceOpen={hasAttachments}
+                data-testid="disclosure-invoice-attachments"
+                title={
+                  <span className="inline-flex flex-wrap items-center gap-2">
+                    <span>{t["invoices.attachments.title"]}</span>
+                    {hasAttachments && (
+                      <span
+                        className={cn(badgeVariants({ variant: "secondary" }), "tabular-nums")}
+                        data-testid="attachments-count-badge"
+                      >
+                        {attachmentCount}
+                      </span>
+                    )}
+                  </span>
+                }
+              >
+                <p className="mb-3 text-small text-muted-foreground">
+                  {t["invoices.attachments.desc"]}
+                </p>
+                <Suspense fallback={<Skeleton className="h-16 w-full rounded-lg" />}>
+                  <InvoiceAttachments
+                    invoiceId={editingInvoice?.id}
+                    pending={pendingAttachments}
+                    onPendingChange={setPendingAttachments}
+                    disabled={!canDo("documents.write")}
+                  />
+                </Suspense>
+              </Disclosure>
+            </div>
 
             {isIssued && editingInvoice && (
               <FormSection
@@ -2458,6 +2650,10 @@ export default function Invoices() {
         />
       )}
 
+      {!editorOpen && selectedCompanyId && canDo("ledger.post") && (
+        <PaymentsNeedingReviewCard companyId={selectedCompanyId} />
+      )}
+
       {selectedCompanyId && depositsOpen && (
         <Suspense fallback={null}>
           <CustomerDepositsDialog
@@ -2576,25 +2772,33 @@ export default function Invoices() {
             className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between"
             data-testid="invoices-filter-toolbar"
           >
+            <DocumentSearchInput
+              value={search}
+              onChange={setSearch}
+              placeholder={t["invoices.reminders.searchPlaceholder"]}
+              testId="input-search-invoices"
+            />
             <div className="flex w-full flex-col gap-3 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center sm:gap-4">
               <span className="sr-only">{(t as any).filterByDate ?? "Filter by date:"}</span>
               <DateRangeFilter dateRange={dateRange} onDateRangeChange={setDateRange} />
-              <Select value={sourceFilter} onValueChange={setSourceFilter}>
-                <SelectTrigger
-                  className="w-full sm:w-44"
-                  aria-label={t["invoices.source.label"]}
-                  data-testid="select-invoice-source"
-                >
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">{t["invoices.source.all"]}</SelectItem>
-                  <SelectItem value="app">{t["invoices.source.app"]}</SelectItem>
-                  <SelectItem value="api">{t["invoices.source.api"]}</SelectItem>
-                  <SelectItem value="recurring">{t["invoices.source.recurring"]}</SelectItem>
-                  <SelectItem value="cash_sale">{t["invoices.source.cash_sale"]}</SelectItem>
-                </SelectContent>
-              </Select>
+              {hasMultipleSources && (
+                <Select value={sourceFilter} onValueChange={setSourceFilter}>
+                  <SelectTrigger
+                    className="w-full sm:w-44"
+                    aria-label={t["invoices.source.label"]}
+                    data-testid="select-invoice-source"
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">{t["invoices.source.all"]}</SelectItem>
+                    <SelectItem value="app">{t["invoices.source.app"]}</SelectItem>
+                    <SelectItem value="api">{t["invoices.source.api"]}</SelectItem>
+                    <SelectItem value="recurring">{t["invoices.source.recurring"]}</SelectItem>
+                    <SelectItem value="cash_sale">{t["invoices.source.cash_sale"]}</SelectItem>
+                  </SelectContent>
+                </Select>
+              )}
               {statusFilter && (
                 <Badge variant="secondary" className="gap-2" data-testid="badge-status-filter">
                   {formatMessage(t["invoices.statusFilter"], {
@@ -2667,7 +2871,11 @@ export default function Invoices() {
                   <div key={invoice.id} className="flex items-start gap-3 px-card py-4">
                     <div className="min-w-0 flex-1">
                       <div className="flex items-baseline justify-between gap-3">
-                        <p dir="auto" className="truncate text-sm font-medium text-foreground">
+                        <p
+                          dir="auto"
+                          translate="no"
+                          className="truncate text-sm font-medium text-foreground"
+                        >
                           {invoice.customerName}
                         </p>
                         <Money
@@ -2726,10 +2934,9 @@ export default function Invoices() {
                           </SelectContent>
                         </Select>
                       </div>
-                      {/* E1: compact e-invoice badge on the mobile row-card. */}
+                      {/* E1: combined secondary pill and single e-invoice indicator on the mobile row-card. */}
                       <div className="mt-1 flex flex-wrap items-center gap-1.5 [&>button]:ms-0">
-                        <OverdueBadge invoice={invoice} />
-                        <WrittenOffBadge invoice={invoice} />
+                        <InvoiceSecondaryBadge invoice={invoice} />
                         <EInvoiceListCell
                           invoice={invoice}
                           evidence={einvoiceEvidence[invoice.id]}
@@ -2748,49 +2955,60 @@ export default function Invoices() {
                             <Edit aria-hidden />
                             {t.edit}
                           </DropdownMenuItem>
-                          <DropdownMenuItem asChild>
-                            <Link
-                              href={evidenceSourceHref("invoice", invoice.id)}
-                              data-testid={`mobile-button-proof-invoice-${invoice.id}`}
-                            >
-                              <FileText aria-hidden />
-                              <T k="reportCenter.proof" />
-                            </Link>
-                          </DropdownMenuItem>
-                          <DropdownMenuItem onSelect={() => void downloadInvoicePdf(invoice)}>
-                            <Download aria-hidden />
-                            {t["invoices.actionDownloadPdf"]}
-                          </DropdownMenuItem>
-                          {isShareable(invoice) && (
-                            <DropdownMenuItem
-                              onSelect={() => setInvoiceToShare(invoice)}
-                              data-testid={`mobile-button-share-invoice-${invoice.id}`}
-                              {...gate("documents.write")}
-                            >
-                              <Share2 aria-hidden />
-                              {t["invoices.actionShare"]}
-                            </DropdownMenuItem>
+                          {(isShareable(invoice) ||
+                            invoiceRowActions(invoice).canRecordPayment) && (
+                            <>
+                              <DropdownMenuSeparator />
+                              <DropdownMenuGroup>
+                                {isShareable(invoice) && (
+                                  <DropdownMenuItem
+                                    onSelect={() => setInvoiceToShare(invoice)}
+                                    data-testid={`mobile-button-share-invoice-${invoice.id}`}
+                                    {...gate("documents.write")}
+                                  >
+                                    <Share2 aria-hidden />
+                                    {t["invoices.actionShare"]}
+                                  </DropdownMenuItem>
+                                )}
+                                {invoiceRowActions(invoice).canRecordPayment && (
+                                  <DropdownMenuItem
+                                    onSelect={() => openAddPayment(invoice)}
+                                    {...gate("ledger.post")}
+                                  >
+                                    <DollarSign aria-hidden />
+                                    <T k="invoices.actionAddPayment" />
+                                  </DropdownMenuItem>
+                                )}
+                              </DropdownMenuGroup>
+                            </>
                           )}
-                          {invoiceRowActions(invoice).canRecordPayment && (
-                            <DropdownMenuItem
-                              onSelect={() => openAddPayment(invoice)}
-                              {...gate("ledger.post")}
-                            >
-                              <DollarSign aria-hidden />
-                              <T k="invoices.actionAddPayment" />
+                          <DropdownMenuSeparator />
+                          <DropdownMenuGroup>
+                            <DropdownMenuItem onSelect={() => void downloadInvoicePdf(invoice)}>
+                              <Download aria-hidden />
+                              {t["invoices.actionDownloadPdf"]}
                             </DropdownMenuItem>
-                          )}
-                          {/* The phone card offers the same e-invoice action as the table row. */}
-                          {invoiceRowActions(invoice).canGenerateEinvoice && (
-                            <DropdownMenuItem
-                              onSelect={() => void generateEinvoice(invoice)}
-                              data-testid={`mobile-button-einvoice-${invoice.id}`}
-                              {...gate("documents.write")}
-                            >
-                              <FileCode aria-hidden />
-                              <T k="invoices.actionGenerateEinvoice" />
+                            <DropdownMenuItem asChild>
+                              <Link
+                                href={evidenceSourceHref("invoice", invoice.id)}
+                                data-testid={`mobile-button-proof-invoice-${invoice.id}`}
+                              >
+                                <FileText aria-hidden />
+                                <T k="reportCenter.proof" />
+                              </Link>
                             </DropdownMenuItem>
-                          )}
+                            {/* The phone card offers the same e-invoice action as the table row. */}
+                            {invoiceRowActions(invoice).canGenerateEinvoice && (
+                              <DropdownMenuItem
+                                onSelect={() => void generateEinvoice(invoice)}
+                                data-testid={`mobile-button-einvoice-${invoice.id}`}
+                                {...gate("documents.write")}
+                              >
+                                <FileCode aria-hidden />
+                                <T k="invoices.actionGenerateEinvoice" />
+                              </DropdownMenuItem>
+                            )}
+                          </DropdownMenuGroup>
                         </>
                       }
                       menuTestId={`mobile-button-invoice-actions-${invoice.id}`}
@@ -2836,7 +3054,9 @@ export default function Invoices() {
                             </span>
                           </TableCell>
                           <TableCell data-truncate="" title={invoice.customerName}>
-                            <span dir="auto">{invoice.customerName}</span>
+                            <span dir="auto" translate="no">
+                              {invoice.customerName}
+                            </span>
                           </TableCell>
                           <TableCell data-nowrap="" className="text-muted-foreground">
                             {formatDate(invoice.date, locale)}
@@ -2849,57 +3069,60 @@ export default function Invoices() {
                             <BalanceLine invoice={invoice} />
                           </TableCell>
                           <TableCell data-nowrap="">
-                            <Select
-                              value={invoice.status}
-                              onValueChange={(newStatus) => handleStatusChange(invoice, newStatus)}
-                              disabled={
-                                updateStatusMutation.isPending ||
-                                !canChangeStatus ||
-                                invoiceStatusTargets(invoice).length === 0
-                              }
-                            >
-                              {/* Editable status: the StatusBadge is the dropdown trigger (CTO 3). */}
-                              <SelectTrigger
-                                className={cn(
-                                  badgeVariants({
-                                    variant: statusBadgeVariant(invoiceDisplayStatus(invoice)),
-                                  }),
-                                  "h-6 min-h-6 w-auto gap-1.5 py-0 ps-2 pe-1.5 shadow-none [&>svg]:size-3 [&>svg]:opacity-60"
-                                )}
-                                aria-label={formatMessage(t["components.statusChange"], {
-                                  status: invoiceStatusText(t, invoice),
-                                })}
-                                data-testid={`select-status-${invoice.id}`}
+                            <div className="inline-flex items-center gap-1.5 [&>button]:ms-0">
+                              <Select
+                                value={invoice.status}
+                                onValueChange={(newStatus) =>
+                                  handleStatusChange(invoice, newStatus)
+                                }
+                                disabled={
+                                  updateStatusMutation.isPending ||
+                                  !canChangeStatus ||
+                                  invoiceStatusTargets(invoice).length === 0
+                                }
                               >
-                                <span
-                                  aria-hidden
-                                  className={statusDotClass(
-                                    statusBadgeVariant(invoiceDisplayStatus(invoice))
+                                {/* Editable status: the StatusBadge is the dropdown trigger (CTO 3). */}
+                                <SelectTrigger
+                                  className={cn(
+                                    badgeVariants({
+                                      variant: statusBadgeVariant(invoiceDisplayStatus(invoice)),
+                                    }),
+                                    "h-6 min-h-6 w-auto gap-1.5 py-0 ps-2 pe-1.5 shadow-none [&>svg]:size-3 [&>svg]:opacity-60"
                                   )}
-                                />
-                                <SelectValue>{invoiceStatusText(t, invoice)}</SelectValue>
-                              </SelectTrigger>
-                              <SelectContent>
-                                {invoiceStatusTargets(invoice).map((target) => (
-                                  <SelectItem
-                                    key={target}
-                                    value={target}
-                                    data-testid={`status-option-${target}-${invoice.id}`}
-                                    {...voidTargetProps(invoice, target)}
-                                  >
-                                    {t[target]}
-                                  </SelectItem>
-                                ))}
-                              </SelectContent>
-                            </Select>
-                            <OverdueBadge invoice={invoice} />
-                            <WrittenOffBadge invoice={invoice} />
-                            {/* E1: two-track e-invoice status; opens the status sheet. */}
-                            <EInvoiceListCell
-                              invoice={invoice}
-                              evidence={einvoiceEvidence[invoice.id]}
-                              onEdit={() => openInvoiceEditor(invoice)}
-                            />
+                                  aria-label={formatMessage(t["components.statusChange"], {
+                                    status: invoiceStatusText(t, invoice),
+                                  })}
+                                  data-testid={`select-status-${invoice.id}`}
+                                >
+                                  <span
+                                    aria-hidden
+                                    className={statusDotClass(
+                                      statusBadgeVariant(invoiceDisplayStatus(invoice))
+                                    )}
+                                  />
+                                  <SelectValue>{invoiceStatusText(t, invoice)}</SelectValue>
+                                </SelectTrigger>
+                                <SelectContent>
+                                  {invoiceStatusTargets(invoice).map((target) => (
+                                    <SelectItem
+                                      key={target}
+                                      value={target}
+                                      data-testid={`status-option-${target}-${invoice.id}`}
+                                      {...voidTargetProps(invoice, target)}
+                                    >
+                                      {t[target]}
+                                    </SelectItem>
+                                  ))}
+                                </SelectContent>
+                              </Select>
+                              <InvoiceSecondaryBadge invoice={invoice} />
+                              {/* E1: single e-invoice indicator; opens the status sheet. */}
+                              <EInvoiceListCell
+                                invoice={invoice}
+                                evidence={einvoiceEvidence[invoice.id]}
+                                onEdit={() => openInvoiceEditor(invoice)}
+                              />
+                            </div>
                           </TableCell>
                           <TableCell data-nowrap="" className="w-px">
                             <RowActions
@@ -2907,101 +3130,109 @@ export default function Invoices() {
                               menuTestId={`button-invoice-actions-${invoice.id}`}
                               menu={
                                 <>
-                                  <DropdownMenuItem asChild>
-                                    <Link
-                                      href={evidenceSourceHref("invoice", invoice.id)}
-                                      data-testid={`button-proof-invoice-${invoice.id}`}
-                                    >
-                                      <FileText aria-hidden />
-                                      <T k="reportCenter.proof" />
-                                    </Link>
-                                  </DropdownMenuItem>
-                                  {isShareable(invoice) && (
-                                    <DropdownMenuItem
-                                      onSelect={() => setInvoiceToShare(invoice)}
-                                      data-testid={`button-share-invoice-${invoice.id}`}
-                                      {...gate("documents.write")}
-                                    >
-                                      <Share2 aria-hidden />
-                                      {t["invoices.actionShare"]}
-                                    </DropdownMenuItem>
-                                  )}
-                                  {/* X6b: a draft is not issued yet, so it has no payments, credit
-                                      notes or e-invoice. */}
-                                  {invoiceRowActions(invoice).canRecordPayment &&
-                                    !OPEN_FOR_PAYMENT.has(String(invoice.status)) && (
+                                  <DropdownMenuGroup>
+                                    {isShareable(invoice) && (
                                       <DropdownMenuItem
-                                        onSelect={() => openAddPayment(invoice)}
-                                        data-testid={`button-add-payment-${invoice.id}`}
-                                        {...gate("ledger.post")}
-                                      >
-                                        <DollarSign aria-hidden />
-                                        <T k="invoices.actionAddPayment" />
-                                      </DropdownMenuItem>
-                                    )}
-                                  <DropdownMenuItem
-                                    onSelect={() => void openViewPayments(invoice)}
-                                    data-testid={`button-view-payments-${invoice.id}`}
-                                  >
-                                    <FileText aria-hidden />
-                                    <T k="invoices.actionViewPayments" />
-                                  </DropdownMenuItem>
-                                  {invoiceRowActions(invoice).canGenerateEinvoice && (
-                                    <DropdownMenuItem
-                                      onSelect={() => void generateEinvoice(invoice)}
-                                      data-testid={`button-einvoice-${invoice.id}`}
-                                      {...gate("documents.write")}
-                                    >
-                                      <FileCode aria-hidden />
-                                      <T k="invoices.actionGenerateEinvoice" />
-                                    </DropdownMenuItem>
-                                  )}
-                                  <DropdownMenuItem
-                                    onSelect={() => openRecurring(invoice)}
-                                    data-testid={`button-set-recurring-${invoice.id}`}
-                                    {...gate("documents.write")}
-                                  >
-                                    <RefreshCw aria-hidden />
-                                    {t["invoices.makeRecurring"]}
-                                  </DropdownMenuItem>
-                                  {invoiceRowActions(invoice as any).canCreateCreditNote && (
-                                    <DropdownMenuItem
-                                      onSelect={() => requestCreditNote(invoice)}
-                                      data-testid={`button-credit-note-${invoice.id}`}
-                                      {...gate("ledger.post")}
-                                    >
-                                      <RotateCcw aria-hidden />
-                                      <T k="invoices.actionCreateCreditNote" />
-                                    </DropdownMenuItem>
-                                  )}
-                                  {(invoice as any).invoiceType !== "credit_note" &&
-                                    ["sent", "posted", "partial"].includes(invoice.status) && (
-                                      <DropdownMenuItem
-                                        onSelect={() => setInvoiceToWriteOff(invoice)}
-                                        data-testid={`button-write-off-${invoice.id}`}
-                                        {...gate("ledger.post")}
-                                      >
-                                        <XCircle aria-hidden />
-                                        <T k="invoices.actionWriteOff" />
-                                      </DropdownMenuItem>
-                                    )}
-                                  {/* X5 (J1 L4): only a never-issued draft can be removed;
-                                      issued invoices are voided or credited. */}
-                                  {invoice.status === "draft" && (
-                                    <>
-                                      <DropdownMenuSeparator />
-                                      <DropdownMenuItem
-                                        onSelect={() => setInvoicePendingDelete(invoice)}
-                                        disabled={deleteMutation.isPending}
-                                        className="text-destructive focus:text-destructive"
-                                        data-testid={`button-delete-invoice-${invoice.id}`}
+                                        onSelect={() => setInvoiceToShare(invoice)}
+                                        data-testid={`button-share-invoice-${invoice.id}`}
                                         {...gate("documents.write")}
                                       >
-                                        <Trash2 aria-hidden />
-                                        <T k="invoices.actionDelete" />
+                                        <Share2 aria-hidden />
+                                        {t["invoices.actionShare"]}
                                       </DropdownMenuItem>
-                                    </>
-                                  )}
+                                    )}
+                                    {/* X6b: a draft is not issued yet, so it has no payments, credit
+                                        notes or e-invoice. */}
+                                    {invoiceRowActions(invoice).canRecordPayment &&
+                                      !OPEN_FOR_PAYMENT.has(String(invoice.status)) && (
+                                        <DropdownMenuItem
+                                          onSelect={() => openAddPayment(invoice)}
+                                          data-testid={`button-add-payment-${invoice.id}`}
+                                          {...gate("ledger.post")}
+                                        >
+                                          <DollarSign aria-hidden />
+                                          <T k="invoices.actionAddPayment" />
+                                        </DropdownMenuItem>
+                                      )}
+                                    <DropdownMenuItem
+                                      onSelect={() => void openViewPayments(invoice)}
+                                      data-testid={`button-view-payments-${invoice.id}`}
+                                    >
+                                      <FileText aria-hidden />
+                                      <T k="invoices.actionViewPayments" />
+                                    </DropdownMenuItem>
+                                  </DropdownMenuGroup>
+                                  <DropdownMenuSeparator />
+                                  <DropdownMenuGroup>
+                                    <DropdownMenuItem asChild>
+                                      <Link
+                                        href={evidenceSourceHref("invoice", invoice.id)}
+                                        data-testid={`button-proof-invoice-${invoice.id}`}
+                                      >
+                                        <FileText aria-hidden />
+                                        <T k="reportCenter.proof" />
+                                      </Link>
+                                    </DropdownMenuItem>
+                                    {invoiceRowActions(invoice).canGenerateEinvoice && (
+                                      <DropdownMenuItem
+                                        onSelect={() => void generateEinvoice(invoice)}
+                                        data-testid={`button-einvoice-${invoice.id}`}
+                                        {...gate("documents.write")}
+                                      >
+                                        <FileCode aria-hidden />
+                                        <T k="invoices.actionGenerateEinvoice" />
+                                      </DropdownMenuItem>
+                                    )}
+                                  </DropdownMenuGroup>
+                                  <DropdownMenuSeparator />
+                                  <DropdownMenuGroup>
+                                    <DropdownMenuItem
+                                      onSelect={() => openRecurring(invoice)}
+                                      data-testid={`button-set-recurring-${invoice.id}`}
+                                      {...gate("documents.write")}
+                                    >
+                                      <RefreshCw aria-hidden />
+                                      {t["invoices.makeRecurring"]}
+                                    </DropdownMenuItem>
+                                    {invoiceRowActions(invoice as any).canCreateCreditNote && (
+                                      <DropdownMenuItem
+                                        onSelect={() => requestCreditNote(invoice)}
+                                        data-testid={`button-credit-note-${invoice.id}`}
+                                        {...gate("ledger.post")}
+                                      >
+                                        <RotateCcw aria-hidden />
+                                        <T k="invoices.actionCreateCreditNote" />
+                                      </DropdownMenuItem>
+                                    )}
+                                    {(invoice as any).invoiceType !== "credit_note" &&
+                                      ["sent", "posted", "partial"].includes(invoice.status) && (
+                                        <DropdownMenuItem
+                                          onSelect={() => setInvoiceToWriteOff(invoice)}
+                                          data-testid={`button-write-off-${invoice.id}`}
+                                          {...gate("ledger.post")}
+                                        >
+                                          <XCircle aria-hidden />
+                                          <T k="invoices.actionWriteOff" />
+                                        </DropdownMenuItem>
+                                      )}
+                                    {/* X5 (J1 L4): only a never-issued draft can be removed;
+                                        issued invoices are voided or credited. */}
+                                    {invoice.status === "draft" && (
+                                      <>
+                                        <DropdownMenuSeparator />
+                                        <DropdownMenuItem
+                                          onSelect={() => setInvoicePendingDelete(invoice)}
+                                          disabled={deleteMutation.isPending}
+                                          className="text-destructive focus:text-destructive"
+                                          data-testid={`button-delete-invoice-${invoice.id}`}
+                                          {...gate("documents.write")}
+                                        >
+                                          <Trash2 aria-hidden />
+                                          <T k="invoices.actionDelete" />
+                                        </DropdownMenuItem>
+                                      </>
+                                    )}
+                                  </DropdownMenuGroup>
                                 </>
                               }
                             >
@@ -3058,18 +3289,26 @@ export default function Invoices() {
                               <EmptyState
                                 icon={FileText}
                                 title={
-                                  dateRange.from || dateRange.to
-                                    ? t["invoices.noInvoicesInThisDate"]
-                                    : ((t as any).noInvoicesYet ?? "No invoices yet")
+                                  searchStillLoading
+                                    ? t["invoices.loading"]
+                                    : hasSearch
+                                      ? t["invoices.reminders.noMatchTitle"]
+                                      : hasDateFilter
+                                        ? t["invoices.noInvoicesInThisDate"]
+                                        : ((t as any).noInvoicesYet ?? "No invoices yet")
                                 }
                                 description={
-                                  dateRange.from || dateRange.to
-                                    ? t["invoices.emptyWidenDateFilter"]
-                                    : ((t as any).createFirstInvoice ??
-                                      "Create your first invoice — VAT, sequential numbering, and PDFs are handled automatically.")
+                                  searchStillLoading
+                                    ? undefined
+                                    : hasSearch
+                                      ? t["invoices.reminders.noMatchBody"]
+                                      : hasDateFilter
+                                        ? t["invoices.emptyWidenDateFilter"]
+                                        : ((t as any).createFirstInvoice ??
+                                          "Create your first invoice — VAT, sequential numbering, and PDFs are handled automatically.")
                                 }
                                 action={
-                                  !dateRange.from && !dateRange.to
+                                  !hasSearch && !hasDateFilter
                                     ? {
                                         label: (t as any).newInvoiceCta ?? "New invoice",
                                         icon: Plus,
@@ -3079,11 +3318,17 @@ export default function Invoices() {
                                     : undefined
                                 }
                                 secondaryAction={
-                                  dateRange.from || dateRange.to
+                                  hasSearch || hasDateFilter
                                     ? {
-                                        label: t["invoices.emptyClearFilter"],
-                                        onClick: () =>
-                                          setDateRange({ from: undefined, to: undefined }),
+                                        label: hasDateFilter
+                                          ? t["invoices.emptyClearFilter"]
+                                          : t["invoices.reminders.clearSearch"],
+                                        onClick: () => {
+                                          if (hasSearch) setSearch("");
+                                          if (hasDateFilter) {
+                                            setDateRange({ from: undefined, to: undefined });
+                                          }
+                                        },
                                       }
                                     : undefined
                                 }

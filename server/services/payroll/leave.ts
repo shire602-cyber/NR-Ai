@@ -124,6 +124,8 @@ export interface LeaveBalance {
   nameEn: string;
   nameAr: string | null;
   isPaid: boolean;
+  /** The leave type's accrual method ("monthly" | "annual" | "none"); display hint only. */
+  accrualMethod: string;
   entitlementDays: number;
   accruedDays: number;
   /** Unused days carried in from earlier years (capped at the type's carry_forward_max_days). */
@@ -197,14 +199,16 @@ function accruedInYear(
 export async function leaveBalances(
   companyId: string,
   employeeId: string,
-  asOf: string
+  asOf: string,
+  tx?: LedgerTx
 ): Promise<LeaveBalance[]> {
   const emp = await q1<{ join_date: unknown; created_day: unknown; opening_as_of: unknown }>(
     `SELECT join_date,
             to_char(created_at + interval '4 hours', 'YYYY-MM-DD') AS created_day,
             opening_gratuity_as_of AS opening_as_of
        FROM employees WHERE id = $1 AND company_id = $2`,
-    [employeeId, companyId]
+    [employeeId, companyId],
+    tx
   );
   if (!emp) throw new DomainError("EMPLOYEE_NOT_FOUND", 404, undefined, "Employee not found");
   const year = Number(asOf.slice(0, 4));
@@ -223,7 +227,8 @@ export async function leaveBalances(
     `SELECT id, code, name_en, name_ar, is_paid, annual_entitlement_days, accrual_method,
             carry_forward_max_days
        FROM leave_types WHERE company_id = $1 AND is_active = true ORDER BY code`,
-    [companyId]
+    [companyId],
+    tx
   );
   const joinYear = join ? Number(join.slice(0, 4)) : year;
   const openingAsOf = dayOf(emp.opening_as_of);
@@ -252,7 +257,8 @@ export async function leaveBalances(
     `SELECT leave_type_id, status, start_date, end_date, days FROM leave_requests
       WHERE company_id = $1 AND employee_id = $2 AND status IN ('approved', 'pending')
         AND start_date <= $4::date AND end_date >= $3::date`,
-    [companyId, employeeId, `${fromYear}-01-01`, yearEnd]
+    [companyId, employeeId, `${fromYear}-01-01`, yearEnd],
+    tx
   );
   const reqRows = requests.flatMap((r) => {
     const rs = dayOf(r.start_date);
@@ -314,6 +320,7 @@ export async function leaveBalances(
       nameEn: t.name_en,
       nameAr: t.name_ar,
       isPaid: t.is_paid,
+      accrualMethod: t.accrual_method,
       entitlementDays: entitlement,
       accruedDays: accrued,
       carriedInDays: carried,

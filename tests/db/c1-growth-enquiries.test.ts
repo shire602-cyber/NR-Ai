@@ -1,5 +1,5 @@
 /**
- * C1 public enquiry API: validation, honeypot, rate limit, consent and no outbound email.
+ * C1 public enquiry API: validation, honeypot, rate limit, consent and no email to the visitor (only a support-inbox notification).
  */
 import { enquiryReference } from "../../shared/enquiry-reference";
 import { randomUUID } from "node:crypto";
@@ -42,7 +42,7 @@ describe("[C1] public enquiries", () => {
     expect(await count("growth_prospects")).toBe(0);
   });
 
-  it("[C1] a valid enquiry creates a prospect and touch, returns a reference and sends nothing", async () => {
+  it("[C1] a valid enquiry creates a prospect and touch, returns a reference and emails nobody but the support inbox", async () => {
     const outboxBefore = await count("email_outbox");
     const body = valid({ marketingConsent: true, language: "ar", partnerRef: "claimed-partner" });
     const res = await enquire(body);
@@ -71,7 +71,11 @@ describe("[C1] public enquiries", () => {
       await h.sql(`SELECT consent_state, consent_source FROM growth_prospect_contacts`)
     )[0];
     expect(contact).toMatchObject({ consent_state: "opted_in", consent_source: "inbound_form" });
-    expect(await count("email_outbox")).toBe(outboxBefore);
+    // Exactly one outbox row, to the support inbox; nothing is addressed to the visitor.
+    expect(await count("email_outbox")).toBe(outboxBefore + 1);
+    expect(
+      await h.sql(`SELECT 1 FROM email_outbox WHERE to_address = $1`, [body.email])
+    ).toHaveLength(0);
     // The honeypot, captcha token and server-owned data are never stored in the payload.
     const payload = JSON.stringify(
       (await h.sql(`SELECT payload FROM growth_prospect_touches`))[0].payload

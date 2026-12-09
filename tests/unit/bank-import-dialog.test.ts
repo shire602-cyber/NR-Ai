@@ -192,7 +192,10 @@ describe("bank statement import dialog", () => {
 
   it("in English: the same lines come from the catalog", async () => {
     await mountPage("en");
-    const text = dialog()?.textContent ?? "";
+    // The CSV requirements now sit in a help popover (portalled to body) next to Sample CSV.
+    await click(dialog()?.querySelector('[data-testid="button-csv-requirements-help"]') ?? null);
+    const text =
+      document.querySelector('[data-testid="popover-csv-requirements"]')?.textContent ?? "";
     expect(text).toContain("CSV files can use commas, semicolons, or tabs");
     expect(text).not.toMatch(/PDF|XLSX|MT940|CAMT|OFX/);
     expect(dialog()?.querySelector('[data-testid="button-confirm-import"]')?.textContent).toContain(
@@ -511,6 +514,8 @@ describe("bank statement import dialog", () => {
     const badge = () => mapper()?.querySelector('[data-testid="statement-recognized"]') ?? null;
     const decimal = () => dialog()!.querySelector('[data-testid="select-statement-decimal"]');
     expect(badge()).not.toBeNull();
+    // A clean statement keeps the column settings collapsed; open them to change the separator.
+    await click(dialog()!.querySelector('[data-testid="button-toggle-adjust-columns"]'));
 
     await pickOption(decimal(), /Comma/);
     await vi.waitFor(() => expect(previews).toHaveLength(2));
@@ -557,7 +562,17 @@ describe("bank reconciliation query states", () => {
     matchReason: "",
     matchedDescription: "Cached invoice",
   };
-  const TRANSACTIONS_KEY = ["/api/companies", "c-1", "bank-statements", "transactions"];
+  const TRANSACTIONS_KEY = [
+    "/api/companies",
+    "c-1",
+    "bank-statements",
+    "transactions",
+    "page",
+    "all",
+    "open",
+    "",
+    0,
+  ];
   const SUGGESTIONS_KEY = ["/api/companies", "c-1", "bank-statements", "t-1", "suggestions"];
   const failure = () =>
     new Response(JSON.stringify({ message: "Nope" }), {
@@ -580,7 +595,7 @@ describe("bank reconciliation query states", () => {
     vi.mocked(fetch).mockImplementation(async (input, init) => {
       const url = String(input);
       if (goOffline && /\/api\/companies$/.test(url)) onlineManager.setOnline(false);
-      if (url.endsWith("/bank-statements/transactions")) return server.transactions();
+      if (url.includes("/bank-statements/transactions?")) return server.transactions();
       if (url.endsWith("/suggestions")) return server.suggestions();
       return original(input, init);
     });
@@ -726,5 +741,24 @@ describe("bank reconciliation query states", () => {
     await vi.waitFor(() => expect(find("error-matches")).not.toBeNull());
     expect(dialog()?.textContent).toContain("Cached invoice");
     expect(matchesEmpty()).toBeNull();
+  });
+
+  it("keeps the column settings visible and locked open while the statement needs a choice", async () => {
+    const { previews } = recordStatementRequests();
+    await mountPage("en");
+    await selectImportAccount();
+    await chooseStatement("ambiguous CSV");
+    await vi.waitFor(() => expect(previews).toHaveLength(1));
+    await act(async () => previews[0].respond(previewResponse("ambiguous sample", true)));
+    expect(
+      dialog()!.querySelector('[data-testid="checkbox-acknowledge-ambiguity"]')
+    ).not.toBeNull();
+    expect(dialog()!.querySelector("#statement-column-settings")).not.toBeNull();
+    const toggle = dialog()!.querySelector<HTMLButtonElement>(
+      '[data-testid="button-toggle-adjust-columns"]'
+    )!;
+    expect(toggle.disabled).toBe(true);
+    await click(toggle);
+    expect(dialog()!.querySelector("#statement-column-settings")).not.toBeNull();
   });
 });

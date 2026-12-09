@@ -430,98 +430,33 @@ describe("report discoverability", () => {
     expect(commandSource).toContain("score: reportWorkflowSearchScore");
     expect(commandSource).toContain("commandReadyReports.map");
     expect(commandSource).toContain("id: `report-${report.id}`");
-    expect(commandSource).toContain("reportHref:");
     expect(commandSource).toContain("syncedContext?.reportHref ??");
     expect(commandSource).toContain("reportPersonaHref(report, reportActionPersona)");
-    expect(commandSource).toContain(
-      "context?.reportHref ?? reportPersonaHref(report, preferredReportPersona)"
-    );
     expect(commandSource).toContain(
       'description: `${ct("category", report.category, "label", report.category)} · ${ct("report", report.id, "comparison", report.comparison)} · ${ct("report", report.id, "automation", report.automation)}`'
     );
     expect(commandSource).toContain("report.decisionQuestion");
-    expect(commandSource).toContain("commandReportAutomationContextById");
     expect(commandSource).toContain("syncedReportCatalog?.reportActionContexts.find");
-    expect(commandSource).toContain("syncedContext?.automationStarters[0]");
-    expect(commandSource).toContain("syncedContext?.deliverySubscriptions[0]");
-    expect(commandSource).toContain("syncedContext?.comparisonPresets[0]");
-    expect(commandSource).toContain("syncedContext?.reportSuites[0]");
-    expect(commandSource).toContain("href: syncedStarter.href");
-    expect(commandSource).toContain("href: syncedDelivery.href");
-    expect(commandSource).toContain("href: syncedComparison.href");
-    expect(commandSource).toContain("href: syncedSuite.href");
-    expect(commandSource).toContain("commandAutomationStarters.find");
-    expect(commandSource).toContain("commandDeliverySubscriptions.find");
-    expect(commandSource).toContain("commandComparisonPresets.find");
-    expect(commandSource).toContain("commandReportSuites.find");
-    expect(commandSource).toContain("const actionKeywords = [");
-    expect(commandSource).toContain("id: `report-action-${report.id}`");
-    expect(commandSource).toContain('label: px("shell.cmdAutomateReport", { name: reportName })');
-    expect(commandSource).toContain("reportWorkflowContextHref({");
-    expect(commandSource).toContain("search: report.name");
-    expect(commandSource).toContain("href: context.workflowHref");
-    expect(commandSource).toContain("id: `report-schedule-${report.id}`");
-    expect(commandSource).toContain('label: px("shell.cmdScheduleReport", { name: reportName })');
-    expect(commandSource).toContain("href: context.delivery.href");
-    expect(commandSource).toContain("id: `report-compare-${report.id}`");
-    expect(commandSource).toContain('label: px("shell.cmdCompareReport", { name: reportName })');
-    expect(commandSource).toContain("href: context.comparison.href");
-    expect(commandSource).toContain("id: `report-suite-action-${report.id}`");
-    expect(commandSource).toContain('label: px("shell.cmdOpenSuiteReport", { name: reportName })');
-    expect(commandSource).toContain("href: context.suite.href");
-    expect(commandSource).toContain("context.starter?.commandKeywords");
-    expect(commandSource).toContain("context.delivery?.commandKeywords");
-    expect(commandSource).toContain("context.comparison?.commandKeywords");
-    expect(commandSource).toContain("context.suite?.commandKeywords");
-    expect(commandSource).toContain(
-      "report automation action direct from anywhere command palette workflow finder"
-    );
-    expect(commandSource).toContain(
-      "report delivery schedule subscription send from anywhere command palette"
-    );
-    expect(commandSource).toContain(
-      "report comparison preset current vs prior from anywhere command palette"
-    );
-    expect(commandSource).toContain(
-      "report suite pack workflow delivery comparison from anywhere command palette"
-    );
     expect(commandSource).toContain("useDefaultCompany");
-    expect(commandSource).toContain("useQueryClient");
-    expect(commandSource).toContain("CommandPaletteReportDeliveryPlan");
-    expect(commandSource).toContain("CommandPaletteReportDeliveryRun");
-    expect(commandSource).toContain("commandReportDeliveryPlansQuery");
-    expect(commandSource).toContain("commandReportDeliveryRunsQuery");
-    expect(commandSource).toContain("commandFailedDeliveryRuns");
-    expect(commandSource).toContain("acknowledgedPaletteDeliveryHandoffGaps");
-    expect(commandSource).toContain("getCommandPaletteDeliveryHandoff");
-    expect(commandSource).toContain("reportWorkflowContextHref");
-    expect(commandSource).toContain("reportWorkflowGapFilterLabels");
-    expect(commandSource).toContain("queueReportDeliveryFromPalette");
-    expect(commandSource).toContain("id: `report-queue-delivery-${subscription.id}`");
-    expect(commandSource).toContain("id: `report-queue-suite-delivery-${suite.id}`");
-    expect(commandSource).toContain("suite.deliverySubscriptionId");
-    expect(commandSource).toContain(
-      "queueReportDeliveryFromPalette({ ...subscription, title: suite.title })"
-    );
-    expect(commandSource).toContain("report-delivery/subscriptions/${subscription.id}/queue");
-    expect(commandSource).toContain("acknowledgeHandoffGaps ? { acknowledgeHandoffGaps: true }");
-    expect(commandSource).toContain("Acknowledge handoff for");
-    expect(commandSource).toContain('px("shell.cmdSendPack", {');
-    expect(commandSource).toContain("shell.cmdHandoffAcknowledgedBody");
-    expect(commandSource).toContain("acknowledge handoff gaps before queueing");
-    expect(commandSource).toContain("retryReportDeliveryFromPalette");
-    expect(commandSource).toContain("id: `report-retry-delivery-${run.id}`");
-    expect(commandSource).toContain("/report-delivery/runs/${runId}/retry");
-    expect(commandSource).toContain(
-      'description: run.errorMessage ?? px("shell.cmdRecoverDelivery")'
-    );
-    expect(commandSource).toContain(
-      'queryKey: ["/api/companies", selectedCompanyId, "report-delivery"]'
-    );
-    expect(commandSource).toContain("queue now send schedule automated report pack from anywhere");
-    expect(commandSource).toContain("shell.cmdQueueFailed");
-    expect(commandSource).toContain("retry failed delivery recover report pack automation");
-    expect(commandSource).toContain("shell.cmdRetryFailed");
+
+    // T-807: the palette lists direct reports only; automation, persona, section, queue,
+    // retry and per-report variant entries are gone (the Reports page still has them).
+    // Source check because the entry list is built inside the component's render.
+    for (const removed of [
+      "report-workspace-",
+      "report-action-",
+      "report-schedule-",
+      "report-compare-",
+      "report-suite-action-",
+      "report-queue-",
+      "report-retry-",
+      "report-role-setup-",
+      "report-automation-",
+      "queueReportDeliveryFromPalette",
+      "retryReportDeliveryFromPalette",
+    ]) {
+      expect(commandSource).not.toContain(removed);
+    }
 
     for (const report of liveReportCatalog) {
       expect(reportHref(report)).toBeTruthy();
@@ -554,280 +489,23 @@ describe("report discoverability", () => {
       "freelancer",
       "accountant",
     ]);
-    expect(commandSource).toContain("commandReportWorkspaces.map");
-    expect(commandSource).toContain("syncedReportCatalog?.workspaces ?? reportPersonaWorkspaces");
-    expect(commandSource).toContain("id: `report-workspace-${workspace.persona}`");
-    expect(commandSource).toContain(
-      "href: syncedHref(workspace) ?? reportWorkspaceHref(workspace)"
-    );
-    expect(commandSource).toContain(
-      'description: ct("workspace", workspace.persona, "focus", workspace.focus)'
-    );
-    expect(commandSource).toContain("id: `report-role-setup-${workspace.persona}`");
-    expect(commandSource).toContain('reportSectionHref(workspace, "role-setup")');
     expect(sidebarSource).toContain('key: "reports"');
     expect(sidebarSource).toContain('url: "/reports"');
     expect(sidebarSource).toContain("items: []");
     expect(sidebarSource).not.toContain("/reports?tab=");
-    expect(dashboardSource).toContain("getPreferredReportPersona() ??");
-    expect(dashboardSource).toContain("getPreferredReportWorkflowSearch");
-    expect(dashboardSource).toContain("clearPreferredReportWorkflowSearch");
-    expect(dashboardSource).toContain("clearPreferredReportWorkflowGapFilter");
-    expect(dashboardSource).toContain("dashboardReportWorkflowSearchScore");
-    expect(dashboardSource).toContain("normalizedPreferredReportWorkflowSearch");
-    expect(dashboardSource).toContain("searchScore");
-    expect(dashboardSource).toContain(".sort((a, b) => b.searchScore - a.searchScore");
-    expect(dashboardSource).toContain('data-testid="dashboard-report-search-context"');
-    expect(dashboardSource).toContain('data-testid="dashboard-report-context-summary"');
-    expect(dashboardSource).toContain('data-testid="dashboard-report-role-context"');
-    expect(dashboardSource).toContain('data-testid="dashboard-report-gap-context"');
-    expect(dashboardSource).toContain('data-testid="button-open-dashboard-report-context-link"');
-    expect(dashboardSource).toContain('data-testid="button-clear-dashboard-report-context"');
-    expect(dashboardSource).toContain("clearDashboardReportWorkflowContext");
-    expect(dashboardSource).toContain("reportWorkflowPreferenceRevision");
-    expect(dashboardSource).toContain("setPreferredReportPersona(persona)");
-    expect(dashboardSource).toContain("fetchReportCatalogDiscovery");
-    expect(dashboardSource).toContain(
-      "reportCatalogDiscoveryQueryKey(preferredReportWorkspace.persona)"
-    );
-    expect(dashboardSource).toContain("selectedReportPersonaSummary");
-    expect(dashboardSource).toContain("reportCatalogDiscoveryQuery.data?.personaSummaries[0]");
-    expect(dashboardSource).toContain('data-testid="dashboard-report-catalog-sync"');
-    expect(dashboardSource).toContain('data-testid="dashboard-report-catalog-pack-count"');
-    expect(dashboardSource).toContain('data-testid="dashboard-report-catalog-comparison-count"');
-    expect(dashboardSource).toContain("ReportLaunchPicker");
-    expect(dashboardSource).toContain("ReportLaunchDeliveryPreview");
     expect(dashboardSource).toContain("companyId={selectedCompanyId}");
-    expect(dashboardSource).toContain('data-testid="dashboard-report-launch-picker"');
-    expect(dashboardSource).toContain("reportWorkflowContextHref");
-    expect(dashboardSource).toContain("reportWorkflowFinderGapHref");
-    expect(dashboardSource).toContain("getPreferredReportWorkflowGapFilter");
-    expect(dashboardSource).toContain("setPreferredReportWorkflowGapFilter");
-    expect(dashboardSource).toContain("reportWorkflowGapFilterLabels");
-    expect(dashboardSource).toContain("preferredReportWorkflowGapFilter");
-    expect(dashboardSource).toContain("preferredReportWorkflowGapLabel");
-    expect(dashboardSource).toContain("hasDashboardReportWorkflowContext");
-    expect(dashboardSource).toContain("dashboardReportWorkflowContextHref");
-    expect(dashboardSource).toContain("search: preferredReportWorkflowSearch");
-    expect(dashboardSource).toContain("preferredReportWorkflowGapLinks");
-    expect(dashboardSource).toContain('data-testid="dashboard-report-workflow-gap-filters"');
-    expect(dashboardSource).toContain("dashboard-report-workflow-gap-${link.gap}");
-    expect(dashboardSource).toContain("syncedReadyReports");
-    expect(dashboardSource).toContain("syncedSummary?.readyReportCount ?? readyReports");
     expect(reportsSource).toContain("syncedReportCatalogSummary.readyReportCount");
     expect(reportsSource).toContain("syncedSummary?.readyReportCount ?? localReadyReports");
-    expect(dashboardSource).toContain("syncedAutomationLanes");
-    expect(dashboardSource).toContain("selectDashboardReportPersona");
-    expect(dashboardSource).toContain("preferredReportWorkspace");
-    expect(dashboardSource).toContain("dashboardReportWorkspaces");
-    expect(dashboardSource).toContain("automationStarterCount");
-    expect(dashboardSource).toContain("packTemplateCount");
-    expect(dashboardSource).toContain("comparisonPresetCount");
-    expect(dashboardSource).toContain("syncedPackTemplates");
-    expect(dashboardSource).toContain("syncedComparisonPresets");
-    expect(dashboardSource).toContain("reportPersonaWorkspaces.find");
-    expect(dashboardSource).toContain('data-testid="dashboard-report-role-switcher"');
-    expect(dashboardSource).toContain("dashboard-report-mode-${workspace.persona}");
-    expect(dashboardSource).toContain("preferredReportSetupSteps");
-    expect(dashboardSource).toContain('data-testid="dashboard-report-role-setup"');
-    expect(dashboardSource).toContain("dashboard-report-role-setup-step-${step.id}");
     expect(dashboardSource).toContain("Reporting mode");
     expect(dashboardSource).toContain("solo entrepreneur");
-    expect(dashboardSource).toContain("preferredWorkspaceCatalogReports");
-    expect(dashboardSource).toContain("preferredWorkspaceReports");
-    expect(dashboardSource).toContain("preferredReportPackReadiness");
-    expect(dashboardSource).toContain("preferredReportDecisionShortcuts");
-    expect(dashboardSource).toContain("reportDecisionShortcuts");
-    expect(dashboardSource).toContain("reportDecisionShortcutHref(shortcut)");
-    expect(dashboardSource).toContain('data-testid="dashboard-report-decision-shortcuts"');
-    expect(dashboardSource).toContain("dashboard-report-decision-shortcut-${shortcut.id}");
-    expect(dashboardSource).toContain("dashboardReportActionContextById.get(primaryReport.id)");
-    expect(dashboardSource).toContain(
-      "dashboard-report-decision-shortcut-automation-${shortcut.id}"
-    );
-    expect(dashboardSource).toContain("preferredReportAutomationStarters");
-    expect(dashboardSource).toContain("reportAutomationStarters");
-    expect(dashboardSource).toContain("reportAutomationStarterHref(starter)");
-    expect(dashboardSource).toContain('data-testid="dashboard-report-automation-starters"');
-    expect(dashboardSource).toContain("dashboard-report-automation-starter-${starter.id}");
-    expect(dashboardSource).toContain("preferredReportPackTemplates");
     expect(dashboardSource).toContain("reportPackTemplates");
-    expect(dashboardSource).toContain("reportPackTemplateHref(template)");
-    expect(dashboardSource).toContain('data-testid="dashboard-report-pack-templates"');
-    expect(dashboardSource).toContain("dashboard-report-pack-template-${template.id}");
-    expect(dashboardSource).toContain("preferredReportComparisonPresets");
-    expect(dashboardSource).toContain("reportComparisonPresets");
-    expect(dashboardSource).toContain("reportComparisonPresetHref(preset)");
-    expect(dashboardSource).toContain('data-testid="dashboard-report-comparison-presets"');
-    expect(dashboardSource).toContain("dashboard-report-comparison-preset-${preset.id}");
-    expect(dashboardSource).toContain("preset.automationTrigger");
-    expect(dashboardSource).toContain("dashboardComparisonRows");
-    expect(dashboardSource).toContain("dashboardPercentChange");
-    expect(dashboardSource).toContain("formatDashboardComparisonPercent");
-    expect(dashboardSource).toContain("dashboardComparisonBadgeVariant");
     expect(catalogSource).toContain("calculateReportAutomationHealth");
-    expect(dashboardSource).toContain("calculateReportAutomationHealth({");
-    expect(dashboardSource).toContain("reportAutomationHealth");
-    expect(dashboardSource).toContain("preferredReportTriggerRules");
-    expect(dashboardSource).toContain("reportAutomationTriggerRules");
-    expect(dashboardSource).toContain("reportAutomationTriggerRuleHref(rule)");
-    expect(dashboardSource).toContain('data-testid="dashboard-report-trigger-rules"');
-    expect(dashboardSource).toContain("dashboard-report-trigger-rule-${rule.id}");
-    expect(dashboardSource).toContain("preferredReportDeliverySubscriptions");
-    expect(dashboardSource).toContain("reportDeliverySubscriptions");
-    expect(dashboardSource).toContain("reportDeliverySubscriptionHref(subscription)");
-    expect(dashboardSource).toContain("DashboardReportAutomationPreference");
-    expect(dashboardSource).toContain("DashboardAutomationAction");
-    expect(dashboardSource).toContain("DashboardReportDeliveryRun");
-    expect(dashboardSource).toContain("actionType?:");
-    expect(dashboardSource).toContain("subscriptionId?:");
-    expect(dashboardSource).toContain("runId?:");
-    expect(dashboardSource).toContain('readinessStatus: "ready" | "setup" | "paused"');
-    expect(dashboardSource).toContain("deliveryGuardrail: string");
-    expect(dashboardSource).toContain("readyReportCount: number");
-    expect(dashboardSource).toContain("triggerRuleCount: number");
-    expect(dashboardSource).toContain("retriedFromRunId: string | null");
-    expect(dashboardSource).toContain("reportAutomationPreferencesQuery");
-    expect(dashboardSource).toContain(
-      "/api/companies/${selectedCompanyId}/report-delivery/preferences"
-    );
-    expect(dashboardSource).toContain("queueDashboardReportDeliverySubscription");
-    expect(dashboardSource).toContain("/report-delivery/subscriptions/${subscriptionId}/queue");
-    expect(dashboardSource).toContain("acknowledgeHandoffGaps?: boolean");
-    expect(dashboardSource).toContain("acknowledgeHandoffGaps ? { acknowledgeHandoffGaps: true }");
-    expect(dashboardSource).toContain("dashboardReportDeliveryRunsQuery");
-    expect(dashboardSource).toContain("/report-delivery/runs?limit=30");
-    expect(dashboardSource).toContain("retryDashboardReportDeliveryRun");
-    expect(dashboardSource).toContain("/report-delivery/runs/${runId}/retry");
-    expect(dashboardSource).toContain("dashboardPersonaDeliveryRuns");
-    expect(dashboardSource).toContain("dashboardLatestDeliveryRun");
-    expect(dashboardSource).toContain("dashboardLatestDeliveryRunSubscription");
-    expect(dashboardSource).toContain("acknowledgedDashboardReportDeliveryHandoffGaps");
-    expect(dashboardSource).toContain("dashboardReportDeliveryHandoffBySubscriptionId");
-    expect(dashboardSource).toContain("queueDashboardReportDeliverySubscriptionWithHandoffGuard");
-    expect(dashboardSource).toContain("preferredAutomationQueueRequiresHandoffAcknowledgement");
-    expect(dashboardSource).toContain("dashboardReportDeliveryLauncherPreviewById");
-    expect(dashboardSource).toContain("Record<string, ReportLaunchDeliveryPreview | undefined>");
-    expect(dashboardSource).toContain("latestRunId: latestRun?.id");
-    expect(dashboardSource).toContain("latestRunDetail: latestRun");
-    expect(dashboardSource).toContain("latestRunError:");
-    expect(dashboardSource).toContain("handoffRows: handoff?.rows");
-    expect(dashboardSource).toContain("handoffRequiresAcknowledgement: Boolean");
-    expect(dashboardSource).toContain("handoffAcknowledged: Boolean");
-    expect(dashboardSource).toContain("dashboardPinnedDeliveryAutomationCommand");
-    expect(dashboardSource).toContain("dashboardLatestFailedDeliveryRun");
-    expect(dashboardSource).toContain("dashboardDeliveryRunStatusSummary");
-    expect(dashboardSource).toContain("dashboardDeliveryRunStatusVariant");
-    expect(dashboardSource).toContain("dashboardDeliveryRunReadinessVariant");
-    expect(dashboardSource).toContain("dashboardDeliveryRunStatusLabel");
-    expect(dashboardSource).toContain("formatDashboardDeliveryRunTime");
-    expect(dashboardSource).toContain("dashboardPinnedAutomationAction");
-    expect(dashboardSource).toContain(
-      "if (dashboardPinnedAutomationAction) return dashboardPinnedAutomationAction"
-    );
-    expect(dashboardSource).toContain("parseReportDeliveryAutomationCommand");
-    expect(dashboardSource).toContain("Pinned recovery");
-    expect(dashboardSource).toContain("Pinned review");
-    expect(dashboardSource).toContain("Pinned queue");
-    expect(dashboardSource).toContain("Pinned comparison");
-    expect(dashboardSource).toContain(
-      'actionType: dashboardLatestFailedDeliveryRun ? "retry" : "link"'
-    );
-    expect(dashboardSource).toContain('actionType: primaryDeliverySubscription ? "queue" : "link"');
-    expect(dashboardSource).toContain('data-testid="dashboard-next-automation-queue"');
-    expect(dashboardSource).toContain('data-testid="dashboard-next-automation-retry"');
-    expect(dashboardSource).toContain('data-testid="dashboard-report-delivery-run-feedback"');
-    expect(dashboardSource).toContain('data-testid="dashboard-next-automation-run-status"');
-    expect(dashboardSource).toContain("dashboard-next-automation-run-status-${");
-    expect(dashboardSource).toContain('data-testid="dashboard-report-delivery-run-readiness"');
-    expect(dashboardSource).toContain('data-testid="dashboard-report-delivery-run-open"');
-    expect(dashboardSource).toContain('data-testid="dashboard-report-delivery-run-scheduled"');
-    expect(dashboardSource).toContain('data-testid="dashboard-report-delivery-run-report-count"');
-    expect(dashboardSource).toContain('data-testid="dashboard-report-delivery-run-channel"');
-    expect(dashboardSource).toContain('data-testid="dashboard-report-delivery-run-guardrail"');
-    expect(dashboardSource).toContain('data-testid="dashboard-report-delivery-run-error"');
-    expect(dashboardSource).toContain('data-testid="dashboard-report-delivery-run-retried-from"');
-    expect(dashboardSource).toContain("dashboard-next-automation-command-${");
-    expect(dashboardSource).toContain('data-testid="dashboard-report-delivery-subscriptions"');
-    expect(dashboardSource).toContain("dashboard-report-delivery-subscription-${subscription.id}");
-    expect(dashboardSource).toContain(
-      "preferredDeliveryAutomationCommand={dashboardPinnedDeliveryAutomationCommand}"
-    );
-    expect(dashboardSource).toContain("onQueueDeliverySubscription");
-    expect(dashboardSource).toContain("queueDashboardReportDeliverySubscription.mutate");
-    expect(dashboardSource).toContain("variables?.subscriptionId");
     expect(dashboardSource).toContain("Acknowledge handoff");
-    expect(dashboardSource).toContain("onRetryDeliveryRun");
-    expect(dashboardSource).toContain("retryDashboardReportDeliveryRun.mutate");
-    expect(dashboardSource).toContain("queueingDeliverySubscriptionId");
-    expect(dashboardSource).toContain("retryingDeliveryRunId");
-    expect(dashboardSource).toContain("deliveryQueueDisabled");
-    expect(dashboardSource).toContain("deliveryRetryDisabled");
-    expect(dashboardSource).toContain(
-      "deliverySubscriptionPreviewById={dashboardReportDeliveryLauncherPreviewById}"
-    );
-    expect(dashboardSource).toContain("preferredAutomationNextAction");
-    expect(dashboardSource).toContain('data-testid="dashboard-next-automation-action"');
     expect(dashboardSource).toContain("Next automation action");
-    expect(dashboardSource).toContain("Review automation readiness");
-    expect(dashboardSource).toContain("Ready lane");
-    expect(dashboardSource).toContain('data-testid="dashboard-report-automation-health"');
     expect(dashboardSource).toContain("Automation health");
     expect(dashboardSource).toContain("Review automation health");
     expect(dashboardSource).toContain("comparisonWarnings");
-    expect(dashboardSource).toContain("reviewSignals");
-    expect(dashboardSource).toContain(
-      "readinessPercent: preferredReportPackReadiness.readinessPercent"
-    );
-    expect(dashboardSource).toContain(
-      "automationLaneCount: preferredReportPackReadiness.automationLanes"
-    );
-    expect(dashboardSource).toContain('data-testid="dashboard-comparison-snapshot"');
     expect(dashboardSource).toContain("Current vs prior month for this workspace.");
-    expect(dashboardSource).toContain("comparisonOrder");
-    expect(dashboardSource).toContain(
-      'reportsHref({ tab: "sales", persona: preferredReportWorkspace.persona })'
-    );
-    expect(dashboardSource).toContain(
-      'reportsHref({ tab: "expenses", persona: preferredReportWorkspace.persona })'
-    );
-    expect(dashboardSource).toContain(
-      'reportsHref({ tab: "pl", persona: preferredReportWorkspace.persona })'
-    );
-    expect(dashboardSource).toContain("href={row.href}");
-    expect(dashboardSource).toMatch(/<T k="firm.statusOpen" \/>\s*<ArrowUpRight/);
-    expect(dashboardSource).toContain("reportCatalog");
-    expect(dashboardSource).toContain('data-testid="dashboard-report-workspace"');
-    expect(dashboardSource).toContain('data-testid="dashboard-open-report-workspace"');
-    expect(dashboardSource).toContain('data-testid="dashboard-report-pack-readiness"');
-    expect(dashboardSource).toContain("reportWorkspaceHref(preferredReportWorkspace)");
-    expect(dashboardSource).toContain(
-      'reportSectionHref(preferredReportWorkspace, "automation-operations")'
-    );
-    expect(dashboardSource).toContain(
-      'reportSectionHref(preferredReportWorkspace, "decision-shortcuts")'
-    );
-    expect(dashboardSource).toContain(
-      'reportSectionHref(preferredReportWorkspace, "pack-readiness")'
-    );
-    expect(dashboardSource).toContain(
-      'reportSectionHref(preferredReportWorkspace, "automation-starters")'
-    );
-    expect(dashboardSource).toContain(
-      'reportSectionHref(preferredReportWorkspace, "trigger-rules")'
-    );
-    expect(dashboardSource).toContain(
-      'reportSectionHref(preferredReportWorkspace, "delivery-subscriptions")'
-    );
-    expect(dashboardSource).toContain(
-      'reportSectionHref(preferredReportWorkspace, "automation-command-center")'
-    );
-    expect(dashboardSource).toContain(
-      'reportSectionHref(preferredReportWorkspace, "automation-rules")'
-    );
-    expect(dashboardSource).toContain(
-      'reportSectionHref(preferredReportWorkspace, "pack-automation")'
-    );
     expect(dashboardSource).toContain("Open operations");
     expect(dashboardSource).toContain("Open automation center");
     expect(dashboardSource).toContain("Open decision shortcuts");
@@ -835,59 +513,7 @@ describe("report discoverability", () => {
     expect(dashboardSource).toContain("Open trigger rules");
     expect(dashboardSource).toContain("Open delivery subscriptions");
     expect(dashboardSource).toContain("Open automation rules");
-    expect(dashboardSource).toContain("preferredReportSuites");
-    expect(dashboardSource).toContain('data-testid="dashboard-report-suites"');
-    expect(dashboardSource).toContain("dashboard-report-suite-${suite.id}");
-    expect(dashboardSource).toContain("suite.triggerRules.length");
-    expect(dashboardSource).toContain("suite.deliverySubscription?.channel");
-    expect(dashboardSource).toContain("suite.deliveryHref");
-    expect(dashboardSource).toContain("suiteTitles: reportSuites.map");
-    expect(dashboardSource).toContain(
-      'reportSectionHref(preferredReportWorkspace, "report-suites")'
-    );
-    expect(dashboardSource).toContain("preferredReportQuickAccess");
-    expect(dashboardSource).toContain("dashboardReportActionContextById");
-    expect(dashboardSource).toContain("reportCatalogDiscoveryQuery.data?.reportActionContexts");
-    expect(dashboardSource).toContain("context?.reportHref");
-    expect(dashboardSource).toContain("context?.workflowHref");
-    expect(dashboardSource).toContain(
-      "reportPersonaHref(report, preferredReportWorkspace.persona)"
-    );
-    expect(dashboardSource).toContain(
-      "reportPersonaHref(primaryReport, preferredReportWorkspace.persona)"
-    );
-    expect(dashboardSource).toContain("context?.comparisonPresets[0]?.href");
-    expect(dashboardSource).toContain("context?.deliverySubscriptions[0]?.href");
-    expect(dashboardSource).toContain('data-testid="dashboard-report-quick-access"');
-    expect(dashboardSource).toContain("dashboard-report-quick-access-${report.id}");
-    expect(dashboardSource).toContain("dashboard-report-quick-access-automation-${report.id}");
-    expect(dashboardSource).toContain("dashboard-report-quick-access-comparison-${report.id}");
-    expect(dashboardSource).toContain("dashboard-report-quick-access-delivery-${report.id}");
-    expect(dashboardSource).toContain('data-testid="dashboard-report-quick-access-more"');
-    expect(dashboardSource).toContain(
-      'reportSectionHref(preferredReportWorkspace, "quick-access")'
-    );
-    expect(dashboardSource).toContain("preferredReportSavedViews");
-    expect(dashboardSource).toContain('data-testid="dashboard-report-saved-views"');
-    expect(dashboardSource).toContain("dashboard-report-saved-view-${view.id}");
-    expect(dashboardSource).toContain("dashboardReportActionContextById.get(report.id)");
-    expect(dashboardSource).toContain("context?.workflowHref");
-    expect(dashboardSource).toContain("dashboard-report-saved-view-automation-${view.id}");
-    expect(dashboardSource).toContain('reportSectionHref(preferredReportWorkspace, "saved-views")');
-    expect(dashboardSource).toContain("preferredReportAutomationImpact");
-    expect(dashboardSource).toContain('data-testid="dashboard-report-automation-impact"');
     expect(dashboardSource).toContain("Open automation impact");
-    expect(dashboardSource).toContain(
-      'reportSectionHref(preferredReportWorkspace, "automation-impact")'
-    );
-    expect(dashboardSource).toContain("reportWorkspaceHref(preferredReportWorkspace)");
-    expect(dashboardSource).toContain("reportAutomationPlaybookHref(");
-    expect(dashboardSource).toContain("preferredAutomationNextAction.href");
-    expect(dashboardSource).toContain("preferredAutomationNextAction.cta");
-    expect(dashboardSource).toContain("preferredReportWorkspace.packSchedule.cadence");
-    expect(dashboardSource).toContain("preferredReportWorkspace.packSchedule.delivery");
-    expect(dashboardSource).toContain("preferredReportWorkspace.packSchedule.automation");
-    expect(dashboardSource).toContain("preferredReportWorkspace.automationOutcome");
     expect(catalogSource).toContain("REPORT_PERSONA_PREFERENCE_KEY");
     expect(catalogSource).toContain("REPORT_WORKFLOW_SEARCH_PREFERENCE_KEY");
     expect(catalogSource).toContain("REPORT_WORKFLOW_GAP_FILTER_PREFERENCE_KEY");
@@ -926,7 +552,7 @@ describe("report discoverability", () => {
     expect(catalogSource).toContain("ReportAutomationImpactProfile");
     expect(catalogSource).toContain("reportAutomationImpactProfiles");
     expect(catalogSource).toContain("calculateReportAutomationImpact");
-    expect(catalogSource).toContain('"automation-impact": "report-automation-impact-title"');
+    expect(catalogSource).not.toContain("report-automation-impact-title");
     expect(catalogSource).toContain(".slice(0, 120)");
     expect(catalogSource).toContain("parseReportDeliveryAutomationCommand");
     expect(catalogSource).toContain("getPreferredReportDeliveryAutomationCommand");
@@ -1035,7 +661,6 @@ describe("report discoverability", () => {
     expect(receiptsSource).toContain("data-testid={`button-proof-receipt-${receipt.id}`}");
     expect(journalSource).toContain("data-testid={`button-proof-journal-${entry.id}`}");
     expect(reportsSource).toContain('data-testid="button-report-proof-trail"');
-    expect(reportsSource).toContain('evidenceSourceHref("invoice", invoice.id)');
     expect(vatWorkpaperPanelSource).toContain("components.vwTitle");
     // B14: the workpaper description is catalog copy (shown in Arabic too), not inline English.
     expect(vatWorkpaperPanelSource).toContain('<T k="components.vwDescription" />');
@@ -1067,15 +692,10 @@ describe("report discoverability", () => {
     expect(vatRoutesSource).toContain("deleteVatWorkpaperRow");
     expect(vatRoutesSource).toContain("postVatWorkpaperRowToLedger");
     expect(vatRoutesSource).toContain("generateVatReturnFromWorkpaper");
+    // T-825: the deadlines table duplicated the period list and is gone from the Periods tab.
+    // T-825: due dates are a single "next return due" line, not a second table.
     expect(vatAutopilotSource).toContain("due-dates?companyId=");
-    expect(vatAutopilotSource).toContain("d.companyId === companyId");
-    // The sentence now lives in the catalog (F12); the page reads it through a key.
-    expect(vatAutopilotSource).toContain("compliance.autopilotDeadlinesHint");
-    expect(
-      JSON.parse(readFileSync("client/src/locales/en/compliance.json", "utf8"))[
-        "compliance.autopilotDeadlinesHint"
-      ]
-    ).toBe("VAT 201 due dates for the active company file.");
+    expect(vatAutopilotSource).toContain("vat-next-return-due");
     expect(vatAutopilotSource).not.toContain(
       "VAT 201 due dates across companies you have access to"
     );
@@ -1152,131 +772,13 @@ describe("report discoverability", () => {
   });
 
   it("exposes persona pack workflows through global search", () => {
-    expect(commandSource).toContain('reportSectionHref(workspace, "report-suites")');
-    expect(commandSource).toContain('reportSectionHref(workspace, "quick-access")');
-    expect(commandSource).toContain('reportSectionHref(workspace, "saved-views")');
-    expect(commandSource).toContain('reportSectionHref(workspace, "automation-operations")');
-    expect(commandSource).toContain('reportSectionHref(workspace, "automation-impact")');
-    expect(commandSource).toContain('reportSectionHref(workspace, "decision-shortcuts")');
-    expect(commandSource).toContain('reportSectionHref(workspace, "recommendations")');
-    expect(commandSource).toContain('reportSectionHref(workspace, "automation-starters")');
-    expect(commandSource).toContain('reportSectionHref(workspace, "trigger-rules")');
-    expect(commandSource).toContain('reportSectionHref(workspace, "delivery-subscriptions")');
-    expect(commandSource).toContain('reportSectionHref(workspace, "pack-readiness")');
-    expect(commandSource).toContain('reportSectionHref(workspace, "automation-rules")');
-    expect(commandSource).toContain('reportSectionHref(workspace, "automation-command-center")');
-    expect(commandSource).toContain('reportSectionHref(workspace, "pack-automation")');
-    expect(commandSource).toContain("commandQuickAccessProfiles");
-    expect(commandSource).toContain("syncedReportCatalog?.quickAccessProfiles");
-    expect(commandSource).toContain("id: `report-quick-access-${workspace.persona}`");
-    expect(commandSource).toContain("Quick access reports - ${workspace.title}");
-    expect(commandSource).toContain("quick access favorite daily reports open from anywhere");
-    expect(commandSource).toContain("commandSavedViewProfiles.map");
-    expect(commandSource).toContain("syncedReportCatalog?.savedViews");
-    expect(commandSource).toContain("id: `report-saved-view-${view.id}`");
-    expect(commandSource).toContain("href: syncedHref(view) ?? reportSavedViewHref(view)");
-    expect(commandSource).toContain("saved report view date range comparison currency dimension");
-    expect(commandSource).toContain("id: `report-saved-views-${workspace.persona}`");
-    expect(commandSource).toContain("Saved report views - ${workspace.title}");
-    expect(commandSource).toContain("commandAutomationImpactProfiles");
-    expect(commandSource).toContain("syncedReportCatalog?.automationImpactProfiles");
-    expect(commandSource).toContain("id: `report-automation-impact-${workspace.persona}`");
-    expect(commandSource).toContain("Automation impact - ${workspace.title}");
-    expect(commandSource).toContain("automation impact time saved work removed reports");
-    expect(commandSource).toContain("commandDecisionShortcuts.map");
-    expect(commandSource).toContain("id: `report-decision-shortcut-${shortcut.id}`");
-    expect(commandSource).toContain(
-      "href: syncedHref(shortcut) ?? reportDecisionShortcutHref(shortcut)"
-    );
-    expect(commandSource).toContain(
-      'description: ct("shortcut", shortcut.id, "answer", shortcut.answer)'
-    );
-    expect(commandSource).toContain("decision question report shortcut");
-    expect(commandSource).toContain("commandTriggerRules.map");
-    expect(commandSource).toContain("id: `report-trigger-rule-${rule.id}`");
-    expect(commandSource).toContain(
-      "href: syncedHref(rule) ?? reportAutomationTriggerRuleHref(rule)"
-    );
-    expect(commandSource).toContain(
-      'description: `${ct("rule", rule.id, "condition", rule.condition)} · ${ct("rule", rule.id, "actionLabel", rule.actionLabel)}`'
-    );
-    expect(commandSource).toContain("trigger rule threshold report automation alert");
-    expect(commandSource).toContain("commandDeliverySubscriptions.map");
-    expect(commandSource).toContain("id: `report-delivery-subscription-${subscription.id}`");
-    expect(commandSource).toContain(
-      "href: syncedHref(subscription) ?? reportDeliverySubscriptionHref(subscription)"
-    );
-    expect(commandSource).toContain(
-      'description: `${ct("delivery", subscription.id, "cadence", subscription.cadence)} · ${ct("delivery", subscription.id, "channel", subscription.channel)} · ${ct("delivery", subscription.id, "recipients", subscription.recipients)}`'
-    );
-    expect(commandSource).toContain("delivery subscription scheduled send report pack recipients");
-    expect(commandSource).toContain("commandAutomationStarters.map");
-    expect(commandSource).toContain("id: `report-automation-starter-${starter.id}`");
-    expect(commandSource).toContain(
-      "href: syncedHref(starter) ?? reportAutomationStarterHref(starter)"
-    );
-    expect(commandSource).toContain(
-      'description: `${ct("starter", starter.id, "audience", starter.audience)} · ${ct("starter", starter.id, "outcome", starter.outcome)}`'
-    );
-    expect(commandSource).toContain("automation starter autopilot report pack");
-    expect(commandSource).toContain("commandPackTemplates.map");
-    expect(commandSource).toContain("id: `report-pack-template-${template.id}`");
-    expect(commandSource).toContain(
-      "href: syncedHref(template) ?? reportPackTemplateHref(template)"
-    );
-    expect(commandSource).toContain(
-      'description: `${ct("pack", template.id, "audience", template.audience)} · ${ct("pack", template.id, "cadence", template.cadence)} · ${ct("pack", template.id, "delivery", template.delivery)}`'
-    );
-    expect(commandSource).toContain("ready made report pack template");
-    expect(commandSource).toContain("commandComparisonPresets.map");
-    expect(commandSource).toContain("id: `report-comparison-preset-${preset.id}`");
-    expect(commandSource).toContain(
-      "href: syncedHref(preset) ?? reportComparisonPresetHref(preset)"
-    );
-    expect(commandSource).toContain(
-      'description: `${ct("preset", preset.id, "question", preset.question)} · ${ct("preset", preset.id, "baseline", preset.baseline)}`'
-    );
-    expect(commandSource).toContain("comparison preset report pack");
-    expect(commandSource).toContain("commandReportSuites.map");
-    expect(commandSource).toContain("commandReportSuites.flatMap");
-    expect(commandSource).toContain("syncedReportCatalog?.reportSuites");
-    expect(commandSource).toContain("id: `report-suite-${suite.id}`");
-    expect(commandSource).toContain("href: syncedHref(suite) ?? reportSuiteHref(suite)");
-    expect(commandSource).toContain("suite.triggerRuleIds.join");
-    expect(commandSource).toContain("suite.deliverySubscriptionId");
-    expect(commandSource).toContain("suite.decisionShortcutId");
-    expect(commandSource).toContain(
-      "queue suite delivery send scheduled report suite from anywhere"
-    );
-    expect(commandSource).toContain(
-      "report suite role based reports comparison pack automation delivery trigger rules"
-    );
-    expect(commandSource).toContain("id: `report-suites-${workspace.persona}`");
-    expect(commandSource).toContain("Report suites - ${workspace.title}");
-    expect(commandSource).toContain("id: `report-automation-operations-${workspace.persona}`");
-    expect(commandSource).toContain("id: `report-suites-${workspace.persona}`");
-    expect(commandSource).toContain("id: `report-saved-views-${workspace.persona}`");
-    expect(commandSource).toContain("id: `report-decision-shortcuts-${workspace.persona}`");
-    expect(commandSource).toContain("id: `report-trigger-rules-${workspace.persona}`");
-    expect(commandSource).toContain("id: `report-delivery-subscriptions-${workspace.persona}`");
-    expect(commandSource).toContain("id: `report-automation-starters-${workspace.persona}`");
-    expect(commandSource).toContain("id: `report-recommendations-${workspace.persona}`");
-    expect(commandSource).toContain("id: `report-pack-readiness-${workspace.persona}`");
-    expect(commandSource).toContain("id: `report-automation-rules-${workspace.persona}`");
-    expect(commandSource).toContain("id: `report-automation-command-center-${workspace.persona}`");
-    expect(commandSource).toContain("id: `report-pack-automation-${workspace.persona}`");
-    expect(commandSource).toContain("Report automation operations - ${workspace.title}");
-    expect(commandSource).toContain("Report suites - ${workspace.title}");
-    expect(commandSource).toContain("Saved report views - ${workspace.title}");
-    expect(commandSource).toContain("Decision shortcuts - ${workspace.title}");
-    expect(commandSource).toContain("Trigger rules - ${workspace.title}");
-    expect(commandSource).toContain("Delivery subscriptions - ${workspace.title}");
-    expect(commandSource).toContain("Automation starters - ${workspace.title}");
-    expect(commandSource).toContain("Recommended reports - ${workspace.title}");
-    expect(commandSource).toContain("Report pack readiness - ${workspace.title}");
-    expect(commandSource).toContain("Report automation rules - ${workspace.title}");
-    expect(commandSource).toContain("Automation command center - ${workspace.title}");
-    expect(commandSource).toContain("Report pack automation - ${workspace.title}");
+    // T-806: synthetic 'Automation impact' hours-saved entries removed from palette.
+    expect(commandSource).not.toContain('reportSectionHref(workspace, "automation-impact")');
+    expect(commandSource).not.toContain("commandAutomationImpactProfiles");
+    expect(commandSource).not.toContain("syncedReportCatalog?.automationImpactProfiles");
+    expect(commandSource).not.toContain("id: `report-automation-impact-${workspace.persona}`");
+    expect(commandSource).not.toContain("Automation impact - ${workspace.title}");
+    expect(commandSource).not.toContain("automation impact time saved work removed reports");
 
     for (const report of liveReportCatalog) {
       expect(
@@ -2233,15 +1735,6 @@ describe("report discoverability", () => {
     expect(reportsSource).toContain("step.handoffGuardrail");
     expect(reportsSource).toContain("step.handoffRecipients");
     expect(reportsSource).toContain("reportAutomationPlaybookHref(playbook, workspace.persona)");
-    expect(commandSource).toContain("commandReportWorkspaces.flatMap");
-    expect(commandSource).toContain("id: `report-automation-${playbook.id}`");
-    expect(commandSource).toContain(
-      'label: `${ct("playbook", playbook.id, "title", playbook.title)} - ${ct("workspace", workspace.persona, "title", workspace.title)}`'
-    );
-    expect(commandSource).toContain(
-      "href: playbook.href ?? reportAutomationPlaybookHref(playbook, workspace.persona)"
-    );
-    expect(commandSource).toContain("automation playbook report pack");
 
     const allReportIds = new Set(reportCatalog.map((report) => report.id));
     const liveReportIds = new Set(liveReportCatalog.map((report) => report.id));
@@ -2315,7 +1808,6 @@ describe("report discoverability", () => {
         expect(playbook.reportIds.length).toBeGreaterThanOrEqual(3);
         expect(reportAutomationPlaybookHref(playbook, workspace.persona)).toBeTruthy();
         expect(playbook.href || playbook.tab).toBeTruthy();
-        expect(commandSource).toContain("playbook.reportIds.join");
         const runbookSteps = buildReportAutomationRunbookSteps(workspace, playbook);
         expect(runbookSteps).toHaveLength(3);
         expect(runbookSteps.map((step) => step.phase)).toEqual(["signal", "review", "deliver"]);
@@ -2475,9 +1967,7 @@ describe("report discoverability", () => {
     expect(reportsSource).toContain("suiteRequiresHandoffAcknowledgement");
     expect(reportsSource).toContain("report-suite-delivery-readiness-${suite.id}");
     expect(reportsSource).toContain("report-suite-queue-delivery-${suite.id}");
-    expect(reportsSource).toContain("subscription.reportSuites[0]?.title");
     expect(reportsSource).toContain("subscription.preview.suiteTitles");
-    expect(reportsSource).toContain("report-delivery-preview-suites-${subscription.id}");
     expect(reportsSource).toContain("Open suite");
     expect(reportsSource).toContain('data-testid="report-suites"');
     expect(reportsSource).toContain("report-suite-${suite.id}");
@@ -2496,17 +1986,16 @@ describe("report discoverability", () => {
     expect(reportsSource).toContain("visibleReportQuickAccessSummaries");
     expect(reportsSource).toContain("profile.primaryReports");
     expect(reportsSource).toContain("Report automation operations");
-    expect(reportsSource).toContain("Automation impact");
+    // T-806: synthetic 'Automation impact' hours-saved section removed from Reports UI.
+    expect(reportsSource).not.toContain("Automation impact");
     expect(reportsSource).toContain("reportAutomationImpactProfiles");
-    expect(reportsSource).toContain("calculateReportAutomationImpact");
-    expect(reportsSource).toContain("reportAutomationImpactSummaries");
-    expect(reportsSource).toContain("visibleReportAutomationImpactSummaries");
-    expect(reportsSource).toContain("reportAutomationImpactTotals");
-    expect(reportsSource).toContain("Outcome signals");
-    expect(reportsSource).toContain("report-automation-outcome-signal-${signal.id}");
-    expect(reportsSource).toContain("signal.currentProxy");
-    expect(reportsSource).toContain("signal.missingCounter");
-    expect(reportsSource).toContain("signal.guardrail");
+    expect(reportsSource).not.toContain("calculateReportAutomationImpact");
+    expect(reportsSource).not.toContain("reportAutomationImpactSummaries");
+    expect(reportsSource).not.toContain("visibleReportAutomationImpactSummaries");
+    expect(reportsSource).not.toContain("reportAutomationImpactTotals");
+    expect(reportsSource).not.toContain("Outcome signals");
+    expect(reportsSource).not.toContain("report-automation-outcome-signal-${signal.id}");
+    expect(reportsSource).not.toContain("signal.missingCounter");
     expect(reportsSource).toContain("fetchReportCatalogDiscovery");
     expect(reportsSource).toContain(
       "reportCatalogDiscoveryQueryKey(reportCatalogDiscoveryPersona)"
@@ -2628,15 +2117,16 @@ describe("report discoverability", () => {
     expect(reportsSource).toContain("Role-specific coverage gaps before report packs");
     expect(reportsSource).toContain("report-automation-operations-${workspace.persona}");
     expect(reportsSource).toContain("report-automation-operations-title");
-    expect(reportsSource).toContain("report-automation-impact-title");
-    expect(reportsSource).toContain('data-testid="report-automation-impact"');
-    expect(reportsSource).toContain("report-automation-impact-${workspace.persona}");
-    expect(reportsSource).toContain("Open autopilot");
+    expect(reportsSource).not.toContain("report-automation-impact-title");
+    expect(reportsSource).not.toContain('data-testid="report-automation-impact"');
+    expect(reportsSource).not.toContain("report-automation-impact-${workspace.persona}");
+    expect(reportsSource).not.toContain("Hours saved");
+    expect(reportsSource).not.toContain("Open autopilot");
     expect(reportsSource).toContain("Recover failed delivery");
     expect(reportsSource).toContain("Open command center");
     expect(reportsSource).toContain("Open delivery");
     expect(reportsSource).toContain("report-delivery-subscription-${subscription.id}");
-    expect(reportsSource).toContain("Open subscription");
+    expect(reportsSource).toContain('data-testid="report-delivery-subscriptions-table"');
     expect(reportsSource).toContain("queueReportDeliverySubscription");
     expect(reportsSource).toContain("/report-delivery/subscriptions/${subscriptionId}/queue");
     expect(reportsSource).toContain("acknowledgeHandoffGaps?: boolean");
@@ -2672,36 +2162,24 @@ describe("report discoverability", () => {
     expect(reportsSource).toContain("retryableSubscriptionCount");
     expect(reportsSource).toContain("reviewSubscriptionCount");
     expect(reportsSource).toContain("Retry latest failed delivery");
-    expect(reportsSource).toContain("report-delivery-scheduler-health");
+    // T-806: raw backend scheduler counter tiles removed from Automation starters UI.
+    expect(reportsSource).not.toContain("report-delivery-scheduler-health");
+    expect(reportsSource).not.toContain("Guardrail skips");
+    expect(reportsSource).not.toContain("Actor skips");
+    expect(reportsSource).not.toContain("Scan errors");
     expect(reportsSource).toContain("report-delivery-scheduler-handoff-skips");
     expect(reportsSource).toContain("report-delivery-scheduler-handoff-${review.subscriptionId}");
     expect(reportsSource).toContain("Scheduled sends held for handoff");
-    expect(reportsSource).toContain("report-delivery-recovery-summary");
-    expect(reportsSource).toContain("report-delivery-recovery-failed-runs");
-    expect(reportsSource).toContain("report-delivery-recovery-retryable-subscriptions");
-    expect(reportsSource).toContain("report-delivery-recovery-next-action");
-    expect(reportsSource).toContain("report-delivery-recovery-retry-latest");
-    expect(reportsSource).toContain("report-delivery-command-strip");
-    expect(reportsSource).toContain("report-delivery-command-pinned");
-    expect(reportsSource).toContain("report-delivery-command-retry");
-    expect(reportsSource).toContain("report-delivery-command-review");
-    expect(reportsSource).toContain("report-delivery-command-queue");
-    expect(reportsSource).toContain("report-delivery-command-comparison");
-    expect(reportsSource).toContain("report-delivery-command-pin-retry");
-    expect(reportsSource).toContain("report-delivery-command-pin-review");
-    expect(reportsSource).toContain("report-delivery-command-pin-queue");
-    expect(reportsSource).toContain("report-delivery-command-pin-comparison");
-    expect(reportsSource).toContain("report-delivery-run-timeline");
-    expect(reportsSource).toContain("report-delivery-run-filter-${filter.id}");
-    expect(reportsSource).toContain("report-delivery-run-timeline-${run.id}");
-    expect(reportsSource).toContain("report-delivery-run-timeline-retry-${run.id}");
-    expect(reportsSource).toContain("report-delivery-run-timeline-empty");
+    expect(reportsSource).toContain("Last sent");
+    expect(reportsSource).toContain("Send now");
+    expect(reportsSource).toContain("report-delivery-edit-${subscription.id}");
+    expect(reportsSource).toContain("report-delivery-send-now-${subscription.id}");
+    expect(reportsSource).toContain("report-delivery-toggle-${subscription.id}");
+    expect(reportsSource).toContain("report-delivery-retry-${run.id}");
     expect(reportsSource).toContain("Queue delivery");
     expect(reportsSource).toContain("Retry delivery");
     expect(reportsSource).toContain("/report-delivery/runs/${runId}/retry");
     expect(reportsSource).toContain("report-delivery-settings-editor-${subscription.id}");
-    expect(reportsSource).toContain("report-delivery-preview-${subscription.id}");
-    expect(reportsSource).toContain("report-delivery-preview-handoff-${subscription.id}");
     expect(reportsSource).toContain("report-delivery-handoff-acknowledgement-${subscription.id}");
     expect(reportsSource).toContain("subscriptionHandoffRows");
     expect(reportsSource).toContain("subscriptionRequiresHandoffAcknowledgement");
@@ -2715,29 +2193,14 @@ describe("report discoverability", () => {
     expect(reportsSource).toContain("reportDeliverySettingsDraft.format");
     expect(reportsSource).toContain("reportDeliverySettingsDraft.recipients");
     expect(reportsSource).toContain("reportDeliverySettingsDraft.deliveryGuardrail");
-    expect(reportsSource).toContain("ReportLaunchPicker");
     expect(reportsSource).toContain("reportDeliveryLauncherPersona");
-    expect(reportsSource).toContain('mode="delivery"');
-    expect(reportsSource).toContain("onQueueDeliverySubscription");
     expect(reportsSource).toContain("queueReportDeliverySubscription.mutate({");
     expect(reportsSource).toContain("variables?.subscriptionId");
-    expect(reportsSource).toContain("onRetryDeliveryRun");
-    expect(reportsSource).toContain("retryReportDeliveryRun.mutate(runId)");
-    expect(reportsSource).toContain("queueingDeliverySubscriptionId");
-    expect(reportsSource).toContain("retryingDeliveryRunId");
-    expect(reportsSource).toContain("deliveryQueueDisabled");
-    expect(reportsSource).toContain("deliveryRetryDisabled");
-    expect(reportsSource).toContain(
-      "preferredDeliveryAutomationCommand={pinnedReportDeliveryAutomationCommand}"
-    );
-    expect(reportsSource).toContain("companyId={selectedCompanyId}");
     expect(reportsSource).toContain("ReportLaunchDeliveryPreview");
-    expect(reportsSource).toContain("reportDeliveryLauncherPreviewById");
     expect(reportsSource).toContain(
       "const handoffRows = reportDeliveryHandoffPreviewByPersona[subscription.persona]"
     );
     expect(reportsSource).toContain("handoffRows,");
-    expect(reportsSource).toContain("deliverySubscriptionPreviewById");
     expect(reportsSource).toContain("summary: subscription.preview.summary");
     expect(reportsSource).toContain("const latestRun = subscription.latestDeliveryRun");
     expect(reportsSource).toContain("latestRunStatus: latestRun?.status");
@@ -3058,9 +2521,6 @@ describe("report discoverability", () => {
     expect(reportCatalogServiceSource).toContain('reportSectionHref(workspace, "report-suites")');
     expect(reportCatalogServiceSource).toContain('reportSectionHref(workspace, "quick-access")');
     expect(reportCatalogServiceSource).toContain('reportSectionHref(workspace, "saved-views")');
-    expect(reportCatalogServiceSource).toContain(
-      'reportSectionHref(workspace, "automation-impact")'
-    );
     expect(reportCatalogServiceSource).toContain('reportSectionHref(workspace, "recommendations")');
     expect(reportCatalogServiceSource).toContain('reportSectionHref(workspace, "trigger-rules")');
     expect(reportCatalogServiceSource).toContain(
@@ -3646,22 +3106,16 @@ describe("report discoverability", () => {
   it("surfaces report-level favorite pins in the report library", () => {});
 
   it("surfaces the five product-depth headers and subgoals", () => {
-    expect(reportsSource).toContain("Reporting workflow map");
+    expect(reportsSource).not.toContain("Reporting workflow map");
     expect(reportsSource).toContain("visibleReportProductDepthAreas");
     expect(reportsSource).toContain("visibleReportProductDepthSubgoalCount");
     expect(reportsSource).toContain("productDepthStatusMeta");
     expect(reportsSource).toContain("productDepthEvidenceCheckpointStatusMeta");
-    expect(reportsSource).toContain("data-testid={`report-product-depth-${area.id}`}");
-    expect(reportsSource).toContain("data-testid={`report-product-depth-subgoal-${subgoal.id}`}");
-    expect(reportsSource).toContain("data-testid={`report-source-drilldown-target-${target.id}`}");
     expect(reportsSource).toContain("target.personas");
     expect(reportCatalogServiceSource).toContain("sourceDrilldownTargets");
-    expect(reportsSource).toContain("data-testid={`report-evidence-checkpoint-${checkpoint.id}`}");
-    expect(reportsSource).toContain("data-testid={`report-required-source-record-${record.id}`}");
-    expect(reportsSource).toContain("Required source records");
-    expect(reportsSource).toContain('data-testid="report-product-depth-count"');
+    expect(reportsSource).not.toContain("Required source records");
+    expect(reportsSource).not.toContain('data-testid="report-product-depth-count"');
     expect(reportsSource).toContain("Open workflow");
-    expect(reportsSource).toContain("Open header");
     expect(catalogSource).toContain("export const reportProductDepthAreas");
     expect(catalogSource).toContain('id: "report-discovery"');
     expect(catalogSource).toContain('id: "role-workflows"');
@@ -3712,7 +3166,6 @@ describe("report discoverability", () => {
       "data-testid={`report-delivery-subscription-${subscription.id}`}"
     );
     expect(reportsSource).toContain("subscription.deliveryGuardrail");
-    expect(reportsSource).toContain("subscription.reportSuites[0]?.title");
     expect(reportsSource).toContain("Open suite");
     expect(reportsSource).toContain("Automation starters");
     expect(reportsSource).toContain("visibleReportAutomationStarters");
@@ -3788,7 +3241,7 @@ describe("report discoverability", () => {
 
     for (const destination of [
       'href: "/payment-chasing"',
-      'href: "/bill-pay?tab=summary"',
+      'href: "/bill-pay?status=overdue"',
       'href: "/inventory"',
       'href: "/fixed-assets"',
       'href: "/expense-claims"',
@@ -4474,21 +3927,16 @@ describe("report discoverability", () => {
       /id: "automation-value-adoption-index"[\s\S]*?currency: "%"[\s\S]*?signal: "Automation value adoption"[\s\S]*?personas: \["owner", "freelancer", "accountant"\]/
     );
     expect(reportsSource).toContain("bankReconciliationCoverage");
-    expect(reportsSource).toContain("reconciledBankTransactionRows");
     expect(reportsSource).toContain("currentReconciledBankCount");
     expect(reportsSource).toContain("previousReconciledBankCount");
     expect(reportsSource).toContain("currentReconciledBankValue");
     expect(reportsSource).toContain("previousReconciledBankValue");
     expect(reportsSource).toContain("currentUnreconciledBankCount");
-    expect(reportsSource).toContain("bankTransactionReviewValue");
     expect(reportsSource).toContain("currentUnreconciledBankValue");
-    expect(reportsSource).toContain("bankSuggestedMatchRows");
     expect(reportsSource).toContain("currentBankMatchSuggestionCoverage");
     expect(reportsSource).toContain("currentSuggestedBankMatchValue");
     expect(reportsSource).toContain("currentBankMatchSuggestionValueCoverage");
     expect(reportsSource).toContain("currentSuggestedBankMatchCount");
-    expect(reportsSource).toContain("bankAssistedTransactionRows");
-    expect(reportsSource).toContain("bankAssistedTransactionValue");
     expect(reportsSource).toContain("currentBankAssistedTransactionCount");
     expect(reportsSource).toContain("previousBankAssistedTransactionCount");
     expect(reportsSource).toContain("currentBankAssistedTransactionValue");
@@ -4513,9 +3961,7 @@ describe("report discoverability", () => {
     expect(reportsSource).toContain("currentLedgerAutomationCoverage");
     expect(reportsSource).toContain("currentAutomationAdoptionIndex");
     expect(reportsSource).toContain("currentAutomationValueAdoptionIndex");
-    expect(reportsSource).toContain(
-      'queryKey: ["/api/companies", selectedCompanyId, "bank-statements", "transactions"]'
-    );
+    expect(reportsSource).toContain('"bank-statements", "comparison-aggregate"');
     expect(reportsSource).toContain("comparisonCurrentSalesProductService");
     expect(reportsSource).toContain("comparisonPreviousSalesProductService");
     expect(reportsSource).toContain("comparisonPreviousCorporateTaxEstimate");

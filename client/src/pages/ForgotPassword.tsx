@@ -3,7 +3,6 @@ import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@/lib/zod-resolver";
 import { z } from "zod";
-import { Link } from "wouter";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -16,7 +15,8 @@ import {
 } from "@/components/ui/form";
 import { apiUrl } from "@/lib/api";
 import { serverErrorMessage, VALIDATION_NAMESPACES } from "@/lib/validation-messages";
-import { TurnstileWidget } from "@/components/security/TurnstileWidget";
+import { CaptchaField } from "@/components/security/CaptchaField";
+import { useCaptchaGate } from "@/components/security/useCaptchaGate";
 import { AuthLayout } from "@/components/auth/AuthLayout";
 import {
   AUTH_BUTTON,
@@ -24,7 +24,6 @@ import {
   AuthAlert,
   AuthBackToSignIn,
   AuthHeader,
-  AuthSwitch,
 } from "@/components/auth/AuthBlocks";
 import { UPGRADE_CONTACT_EMAIL } from "@shared/trial";
 import { formatMessage, useTranslation } from "@/lib/i18n";
@@ -44,7 +43,8 @@ export default function ForgotPassword() {
   const [emailUnavailable, setEmailUnavailable] = useState(false);
   const [devResetUrl, setDevResetUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [captchaToken, setCaptchaToken] = useState<string | null>(null);
+  const captchaGate = useCaptchaGate();
+  const captchaToken = captchaGate.token;
 
   const form = useForm<ForgotFormData>({
     resolver: zodResolver(forgotSchema),
@@ -61,6 +61,7 @@ export default function ForgotPassword() {
         body: JSON.stringify(captchaToken ? { ...data, captchaToken } : data),
       });
       if (!res.ok) {
+        captchaGate.reset();
         const err = await res.json().catch(() => ({}));
         throw new Error(serverErrorMessage(err, t["marketing.forgotErrorBody"]));
       }
@@ -80,7 +81,7 @@ export default function ForgotPassword() {
   };
 
   return (
-    <AuthLayout variant="forgot">
+    <AuthLayout variant="forgot" hidePitch>
       <AuthBackToSignIn>
         <T k="pages.backToSignIn" />
       </AuthBackToSignIn>
@@ -115,7 +116,12 @@ export default function ForgotPassword() {
         </div>
       ) : (
         <Form {...form}>
-          <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-5" aria-busy={isLoading} noValidate>
+          <form
+            onSubmit={form.handleSubmit(onSubmit)}
+            className="space-y-5"
+            aria-busy={isLoading}
+            noValidate
+          >
             <FormField
               control={form.control}
               name="email"
@@ -145,11 +151,11 @@ export default function ForgotPassword() {
                 </FormItem>
               )}
             />
-            <TurnstileWidget onToken={setCaptchaToken} />
+            <CaptchaField gate={captchaGate} />
             <Button
               type="submit"
               className={AUTH_BUTTON}
-              disabled={isLoading}
+              disabled={isLoading || captchaGate.blocked}
               data-testid="button-send-reset"
             >
               {isLoading ? t["marketing.forgotSending"] : t["marketing.forgotSubmit"]}
@@ -157,12 +163,6 @@ export default function ForgotPassword() {
           </form>
         </Form>
       )}
-      <AuthSwitch>
-        {t["marketing.forgotRemembered"]}{" "}
-        <Link href="/login" className="font-medium text-accent hover:underline">
-          {t["marketing.authSignIn"]}
-        </Link>
-      </AuthSwitch>
     </AuthLayout>
   );
 }

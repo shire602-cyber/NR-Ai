@@ -233,7 +233,8 @@ export function registerEvidenceCenterRoutes(app: Express) {
       }
 
       const center = await buildEvidenceCenter(authorized.companyId);
-      const issueId = decodeURIComponent(req.params.issueId);
+      // Express already decoded the param once; a second decode would corrupt a literal "%".
+      const issueId = req.params.issueId;
       const issue = [...center.missingEvidence, ...center.filingRiskScan].find(
         (candidate) => candidate.id === issueId
       );

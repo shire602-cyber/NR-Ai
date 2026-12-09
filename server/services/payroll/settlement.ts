@@ -20,7 +20,13 @@ import type { Request } from "express";
 import { DomainError } from "../../errors";
 import { emitDomainEventInTx } from "../../platform/event-outbox";
 import { recordAudit } from "../audit.service";
-import { postJournal, withLedgerTx, type PostJournalLineInput } from "../../ledger";
+import {
+  postJournal,
+  reverseEntry,
+  withLedgerTx,
+  type LedgerTx,
+  type PostJournalLineInput,
+} from "../../ledger";
 import { fromFils, toFils } from "../../../shared/money";
 import { addDays, calculateSettlement, isoDay, utcDate, type SettlementResult } from "./calc";
 import {
@@ -51,10 +57,16 @@ interface Prepared {
   provisionFils: number;
 }
 
-async function prepare(companyId: string, body: SettlementRequest): Promise<Prepared> {
+/** Every read uses `tx` when given (the PGlite pool is 1: a pool read inside a tx deadlocks). */
+async function prepare(
+  companyId: string,
+  body: SettlementRequest,
+  tx?: LedgerTx
+): Promise<Prepared> {
   const employee = await q1<Prepared["employee"]>(
     `SELECT * FROM employees WHERE id = $1 AND company_id = $2`,
-    [body.employeeId, companyId]
+    [body.employeeId, companyId],
+    tx
   );
   if (!employee) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
   const join = dayOf(employee.join_date);
@@ -74,23 +86,25 @@ async function prepare(companyId: string, body: SettlementRequest): Promise<Prep
       "Termination date cannot be before the join date"
     );
   }
-  const settings = await loadPayrollSettings(companyId);
+  const settings = await loadPayrollSettings(companyId, tx);
   const unpaidLeaveDays = await unpaidLeaveDaysBetween(
     companyId,
     employee.id,
     join,
-    body.terminationDate
+    body.terminationDate,
+    tx
   );
   let leaveEncashmentDays = body.leaveEncashmentDays;
   if (leaveEncashmentDays === undefined) {
-    const balances = await leaveBalances(companyId, employee.id, body.terminationDate);
+    const balances = await leaveBalances(companyId, employee.id, body.terminationDate, tx);
     leaveEncashmentDays = Math.max(0, balances.find((b) => b.code === "annual")?.balanceDays ?? 0);
   }
   const provision = await q1<{ total: string }>(
     `SELECT COALESCE(SUM(pi.gratuity_accrual), 0)::text AS total
        FROM payroll_items pi JOIN payroll_runs pr ON pr.id = pi.payroll_run_id
       WHERE pr.company_id = $1 AND pi.employee_id = $2 AND pr.status IN ('approved', 'paid')`,
-    [companyId, employee.id]
+    [companyId, employee.id],
+    tx
   );
   // Runs' accruals plus any provision booked before go-live (X4: opening balance in 2036).
   const provisionFils = fils(provision?.total) + fils(employee.opening_gratuity_provision ?? 0);
@@ -208,18 +222,26 @@ export async function postSettlement(
   body: SettlementRequest,
   req?: Request
 ) {
-  const p = await prepare(companyId, body);
-  if (p.result.netFils < 0) {
-    throw new DomainError(
-      "NEGATIVE_SETTLEMENT",
-      422,
-      { net: fromFils(p.result.netFils) },
-      "Deductions exceed the settlement amount"
-    );
-  }
   return withLedgerTx(async (tx) => {
-    const emp = await q1<{ status: string }>(
-      `SELECT status FROM employees WHERE id = $1 AND company_id = $2 FOR UPDATE`,
+    await q(`SELECT pg_advisory_xact_lock(hashtext('payroll-run:' || $1::text))`, [companyId], tx);
+    // T-599c: the provision (approved/paid runs' accruals) is read under the payroll lock, so an
+    // approval or unapproval cannot change it between the read and the posting.
+    const p = await prepare(companyId, body, tx);
+    if (p.result.netFils < 0) {
+      throw new DomainError(
+        "NEGATIVE_SETTLEMENT",
+        422,
+        { net: fromFils(p.result.netFils) },
+        "Deductions exceed the settlement amount"
+      );
+    }
+    const emp = await q1<{
+      status: string;
+      termination_date: unknown;
+      termination_reason: string | null;
+    }>(
+      `SELECT status, termination_date, termination_reason FROM employees
+        WHERE id = $1 AND company_id = $2 FOR UPDATE`,
       [p.employee.id, companyId],
       tx
     );
@@ -252,8 +274,9 @@ export async function postSettlement(
       `INSERT INTO payroll_settlements (
          company_id, employee_id, termination_date, reason, service_days, unpaid_leave_days,
          gratuity_amount, gratuity_provision_used, notice_pay, leave_encashment, other_additions,
-         deductions, net_amount, breakdown, status, payment_account_id, created_by)
-       VALUES ($1, $2, $3::date, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::jsonb, $15, $16, $17)
+         deductions, net_amount, breakdown, status, payment_account_id, created_by, created_at)
+       VALUES ($1, $2, $3::date, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::jsonb, $15, $16, $17,
+               clock_timestamp())
        RETURNING id`,
       [
         companyId,
@@ -269,7 +292,15 @@ export async function postSettlement(
         fromFils(p.result.otherAdditionsFils),
         fromFils(p.result.deductionsFils),
         fromFils(p.result.netFils),
-        JSON.stringify(describeSettlement(p)),
+        // T-485: the employee's state before termination, so a reversal can restore it.
+        JSON.stringify({
+          ...describeSettlement(p),
+          priorEmployee: {
+            status: emp.status,
+            terminationDate: dayOf(emp.termination_date) ?? null,
+            terminationReason: emp.termination_reason ?? null,
+          },
+        }),
         body.paymentAccountId ? "paid" : "posted",
         body.paymentAccountId ?? null,
         actorId,
@@ -298,7 +329,8 @@ export async function postSettlement(
       );
     }
     await q(
-      `UPDATE employees SET status = 'terminated', termination_date = $3::date, termination_reason = $4
+      `UPDATE employees SET status = 'terminated', termination_date = $3::date, termination_reason = $4,
+              terminated_at = clock_timestamp(), status_changed_at = clock_timestamp()
         WHERE id = $1 AND company_id = $2`,
       [p.employee.id, companyId, body.terminationDate, body.reason],
       tx
@@ -421,6 +453,120 @@ export async function paySettlement(
       entityType: "employee",
       entityId: s.employee_id,
       after: { settlementId: s.id, paymentJournalEntryId: paymentEntryId, net: s.net_amount },
+      req,
+      tx,
+    });
+    return updated;
+  });
+}
+
+/**
+ * T-485: reverse a final settlement. A paid settlement has its payment journal reversed first,
+ * then the accrual journal; the settlement becomes `reversed` and the employee is reactivated
+ * (the employee returns to the status stored in the settlement breakdown at post time, or
+ * `active` for older rows). Reversals use the kernel's undated rule (the original date when its
+ * period is open, else today); a locked period refuses with the ledger's period error.
+ */
+export async function reverseSettlement(
+  companyId: string,
+  settlementId: string,
+  actorId: string,
+  reason: string,
+  req?: Request
+) {
+  return withLedgerTx(async (tx) => {
+    await q(`SELECT pg_advisory_xact_lock(hashtext('payroll-run:' || $1::text))`, [companyId], tx);
+    const s = await q1<{
+      id: string;
+      status: string;
+      employee_id: string;
+      journal_entry_id: string | null;
+      payment_journal_entry_id: string | null;
+      breakdown: unknown;
+    }>(
+      `SELECT id, status, employee_id, journal_entry_id, payment_journal_entry_id, breakdown
+         FROM payroll_settlements WHERE id = $1 AND company_id = $2 FOR UPDATE`,
+      [settlementId, companyId],
+      tx
+    );
+    if (!s) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
+    if (s.status === "reversed") {
+      throw new DomainError(
+        "SETTLEMENT_REVERSED",
+        409,
+        undefined,
+        "This settlement has already been reversed"
+      );
+    }
+    // A settlement journal matched to a bank line is released only by unmatching that line.
+    const matchedIds = [s.journal_entry_id, s.payment_journal_entry_id].filter(
+      (x): x is string => !!x
+    );
+    if (matchedIds.length > 0) {
+      const claims = await q<{ id: string }>(
+        `SELECT id FROM bank_transaction_matches
+          WHERE company_id = $1 AND status IN ('active', 'pending')
+            AND journal_entry_id IN (${matchedIds.map((_, i) => `$${i + 2}`).join(", ")}) LIMIT 1`,
+        [companyId, ...matchedIds],
+        tx
+      );
+      if (claims.length > 0) {
+        throw new DomainError(
+          "SETTLEMENT_BANK_MATCHED",
+          409,
+          undefined,
+          "This settlement is matched to a bank statement line. Unmatch the line first."
+        );
+      }
+    }
+    const reverseOne = async (entryId: string) => {
+      await reverseEntry(
+        entryId,
+        { reason: `End-of-service settlement reversed: ${reason}` },
+        { actorId, req, companyId, tx, audit: true }
+      );
+    };
+    // Payment first (it clears 2030), then the accrual.
+    if (s.status === "paid" && s.payment_journal_entry_id) {
+      await reverseOne(s.payment_journal_entry_id);
+    }
+    if (s.journal_entry_id) await reverseOne(s.journal_entry_id);
+    const updated = await q1(
+      `UPDATE payroll_settlements SET status = 'reversed', reversed_at = clock_timestamp()
+        WHERE id = $1 AND company_id = $2 AND status <> 'reversed' RETURNING *`,
+      [s.id, companyId],
+      tx
+    );
+    if (!updated) throw new DomainError("SETTLEMENT_CHANGED", 409, undefined, "Reload and retry");
+    const bd = (s.breakdown ?? {}) as {
+      priorEmployee?: {
+        status?: string;
+        terminationDate?: string | null;
+        terminationReason?: string | null;
+      };
+    };
+    const prior = bd.priorEmployee;
+    await q(
+      `UPDATE employees SET status = $3, termination_date = $4::date, termination_reason = $5,
+              terminated_at = NULL, status_changed_at = clock_timestamp()
+        WHERE id = $1 AND company_id = $2`,
+      [
+        s.employee_id,
+        companyId,
+        prior?.status && prior.status !== "terminated" ? prior.status : "active",
+        prior?.terminationDate ?? null,
+        prior?.terminationReason ?? null,
+      ],
+      tx
+    );
+    await recordAudit({
+      userId: actorId,
+      companyId,
+      action: "payroll.settlement_reversed",
+      entityType: "employee",
+      entityId: s.employee_id,
+      before: { settlementId: s.id, status: s.status },
+      after: { settlementId: s.id, status: "reversed", reason },
       req,
       tx,
     });

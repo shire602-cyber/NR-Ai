@@ -5,7 +5,6 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "wouter";
 import { FileText, FolderOpen, PartyPopper, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Alert } from "@/components/ui/alert";
 import { BalanceSummary } from "@/components/portal/BalanceSummary";
 import { PORTAL_WELCOME_KEY } from "@/lib/portal-state";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -118,16 +117,6 @@ export default function PortalDashboard() {
             <X className="h-4 w-4" aria-hidden />
           </Button>
         </Card>
-      )}
-
-      {(data?.overdueByCurrency?.length ?? 0) > 0 && (
-        <Alert
-          tone="danger"
-          title={t["portal.dash.overdueTitle"]}
-          data-testid="portal-overdue-banner"
-        >
-          {formatMessage(t["portal.dash.overdueBody"], { count: inv.overdue ?? 0 })}
-        </Alert>
       )}
 
       {(isLoading || hasInvoices) && !(dashboardNotice && data === undefined) && (

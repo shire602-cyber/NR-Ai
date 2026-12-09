@@ -43,6 +43,7 @@ import {
   triggerSeverityMeta,
 } from "../shared";
 import { format } from "date-fns";
+import { workspacePackBalanceSheetAsOf } from "../model/balanceSheetAsOf";
 import { prepareVat201ForExport } from "@/lib/vat201-export";
 import type { ReportsDataQueriesState } from "./useReportsDataQueries";
 import type { ReportsComparisonsAndCloseState } from "./useReportsComparisonsAndClose";
@@ -68,6 +69,7 @@ type UseReportsWorkspacePackDeps = Pick<
   | "automationQueue"
   | "balanceReport"
   | "balanceSheet"
+  | "balanceSheetAsOfChoice"
   | "billAgingReport"
   | "cashFlowStatement"
   | "comparisonCurrentLabel"
@@ -112,6 +114,7 @@ export function useReportsWorkspacePack({
   automationQueue,
   balanceReport,
   balanceSheet,
+  balanceSheetAsOfChoice,
   billAgingReport,
   cashFlowStatement,
   comparisonCurrentLabel,
@@ -148,10 +151,16 @@ export function useReportsWorkspacePack({
   vatReturns,
   vatSummary,
 }: UseReportsWorkspacePackDeps) {
-  const exportDateRangeSuffix =
+  // The balance sheet in the pack is one as-of date, not the period (see workspacePackBalanceSheetAsOf).
+  const balanceSheetAsOf = workspacePackBalanceSheetAsOf(
+    balanceSheetAsOfChoice,
+    dateRange.to ? format(dateRange.to, "yyyy-MM-dd") : null
+  );
+  const exportDateRangeSuffix = `${
     dateRange.from && dateRange.to
       ? `_${format(dateRange.from, "yyyy-MM-dd")}_to_${format(dateRange.to, "yyyy-MM-dd")}`
-      : "";
+      : ""
+  }_balance_sheet_as_of_${balanceSheetAsOf}`;
   const buildWorkspaceReportPack = (
     workspace: ReportsWorkspaceSummariesState["workspaceSummaries"][number]
   ): ExportData[] => {
@@ -207,7 +216,10 @@ export function useReportsWorkspacePack({
       ["cost-center-profitability"],
       prepareCostCenterProfitabilityForExport(costCenterProfitability)
     );
-    addSheets(["balance-sheet"], prepareBalanceSheetForExport(balanceSheet));
+    addSheets(
+      ["balance-sheet"],
+      prepareBalanceSheetForExport(balanceSheet, { asOf: balanceSheetAsOf })
+    );
     addSheets(["cash-flow"], prepareCashFlowStatementForExport(cashFlowStatement));
     addSheets(["vat-summary"], prepareVATSummaryForExport(vatSummary));
     addSheets(

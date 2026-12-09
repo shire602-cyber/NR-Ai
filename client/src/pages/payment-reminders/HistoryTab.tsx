@@ -4,6 +4,7 @@ import { History } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { MoneyCell } from "@/components/ui/money";
+import { Disclosure } from "@/components/ui/disclosure";
 import { Skeleton } from "@/components/ui/skeleton";
 import { StatCard } from "@/components/ui/stat-card";
 import { StatusBadge } from "@/components/ui/status-badge";
@@ -124,7 +125,7 @@ export function HistoryTab({ companyId, rows }: { companyId?: string; rows: Agin
                       <TableCell>
                         {invoice ? (
                           <>
-                            <div dir="auto" className="font-medium">
+                            <div dir="auto" translate="no" className="font-medium">
                               {invoice.customerName}
                             </div>
                             <div className="text-caption text-muted-foreground">
@@ -166,7 +167,12 @@ export function HistoryTab({ companyId, rows }: { companyId?: string; rows: Agin
         )}
       </Card>
 
-      <AutomaticEmailLog companyId={companyId} />
+      <Disclosure
+        title={tt["invoices.reminders.otherAutomaticEmails"]}
+        data-testid="disclosure-other-automatic-emails-log"
+      >
+        <AutomaticEmailLog companyId={companyId} />
+      </Disclosure>
     </div>
   );
 }

@@ -36,7 +36,8 @@ it("T-449 service plan create stores firm id; update fills null and keeps a set 
   expect(filled.status, filled.text).toBe(200);
   expect(await engagementFirms(companyId)).toEqual([firmId]);
 
-  // A row already owned by another firm is never reassigned.
+  // T-759: a row owned by another firm is never reassigned or edited; the acting firm gets its
+  // own engagement.
   const [other] = await h.sql<{ id: string }>(
     `INSERT INTO firms (name, slug, status, is_nr) VALUES ($1, $2, 'active', false) RETURNING id`,
     ["T449 Other Firm", "t449-other-firm"]
@@ -46,5 +47,10 @@ it("T-449 service plan create stores firm id; update fills null and keeps a set 
     serviceScope: ["vat", "corporate_tax"],
   });
   expect(kept.status, kept.text).toBe(200);
-  expect(await engagementFirms(companyId)).toEqual([other.id]);
+  expect((await engagementFirms(companyId)).sort()).toEqual([firmId, other.id].sort());
+  const [otherRow] = await h.sql<{ services_included: string }>(
+    `SELECT services_included FROM engagements WHERE company_id = $1 AND firm_id = $2`,
+    [companyId, other.id]
+  );
+  expect(JSON.parse(otherRow.services_included)).toEqual(["vat"]);
 });

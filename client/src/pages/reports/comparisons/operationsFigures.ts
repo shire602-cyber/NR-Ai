@@ -1,7 +1,8 @@
 // Spend, receipt, bank, payroll, ledger, cash, tax and close figures for the comparison ranges.
 // Split from the Reports page comparisonRows memo (R20-09); behaviour unchanged.
+import { computeBudgetVarianceTotals } from "../model/budgetVarianceTotals";
 import {
-  BankTransactionReportRow,
+  BankPeriodAggregate,
   CashFlowStatementRow,
   ComparisonRange,
   ExpenseClaimReportRow,
@@ -37,7 +38,7 @@ export function computeOperationsComparisonFigures({
   corporateTaxEstimate,
   corporateTaxNotAed,
   currentActivityLogs,
-  currentBankTransactions,
+  currentBankAggregate,
   currentComparisonDays,
   currentDueSoonBillValue,
   currentDueSoonBills,
@@ -55,7 +56,7 @@ export function computeOperationsComparisonFigures({
   journalEntries,
   monthEndCloseStatus,
   previousActivityLogs,
-  previousBankTransactions,
+  previousBankAggregate,
   previousComparisonDays,
   previousDueSoonBillValue,
   previousDueSoonBills,
@@ -88,7 +89,7 @@ export function computeOperationsComparisonFigures({
   | "corporateTaxEstimate"
   | "corporateTaxNotAed"
   | "currentActivityLogs"
-  | "currentBankTransactions"
+  | "currentBankAggregate"
   | "currentComparisonDays"
   | "currentDueSoonBillValue"
   | "currentDueSoonBills"
@@ -106,7 +107,7 @@ export function computeOperationsComparisonFigures({
   | "journalEntries"
   | "monthEndCloseStatus"
   | "previousActivityLogs"
-  | "previousBankTransactions"
+  | "previousBankAggregate"
   | "previousComparisonDays"
   | "previousDueSoonBillValue"
   | "previousDueSoonBills"
@@ -204,54 +205,23 @@ export function computeOperationsComparisonFigures({
   };
   const currentReceiptAutomationValueCoverage = receiptAutomationValueCoverage(currentReceipts);
   const previousReceiptAutomationValueCoverage = receiptAutomationValueCoverage(previousReceipts);
-  const bankReconciliationCoverage = (rows: BankTransactionReportRow[]) => {
-    if (rows.length === 0) return 0;
-
-    const reconciledRows = rows.filter((transaction) => transaction.isReconciled).length;
-    return Math.round((reconciledRows / rows.length) * 10000) / 100;
-  };
-  const currentBankReconciliationCoverage = bankReconciliationCoverage(currentBankTransactions);
-  const previousBankReconciliationCoverage = bankReconciliationCoverage(previousBankTransactions);
-  const bankTransactionReviewValue = (transaction: BankTransactionReportRow) =>
-    Math.abs(Number(transaction.amount) || 0);
-  const reconciledBankTransactionRows = (rows: BankTransactionReportRow[]) =>
-    rows.filter((transaction) => transaction.isReconciled);
-  const currentReconciledBankCount = reconciledBankTransactionRows(currentBankTransactions).length;
-  const previousReconciledBankCount =
-    reconciledBankTransactionRows(previousBankTransactions).length;
-  const currentReconciledBankValue = reconciledBankTransactionRows(currentBankTransactions).reduce(
-    (sum, transaction) => sum + bankTransactionReviewValue(transaction),
-    0
-  );
-  const previousReconciledBankValue = reconciledBankTransactionRows(
-    previousBankTransactions
-  ).reduce((sum, transaction) => sum + bankTransactionReviewValue(transaction), 0);
-  const currentUnreconciledBankCount = currentBankTransactions.filter(
-    (transaction) => !transaction.isReconciled
-  ).length;
-  const previousUnreconciledBankCount = previousBankTransactions.filter(
-    (transaction) => !transaction.isReconciled
-  ).length;
-  const currentUnreconciledBankValue = currentBankTransactions
-    .filter((transaction) => !transaction.isReconciled)
-    .reduce((sum, transaction) => sum + bankTransactionReviewValue(transaction), 0);
-  const previousUnreconciledBankValue = previousBankTransactions
-    .filter((transaction) => !transaction.isReconciled)
-    .reduce((sum, transaction) => sum + bankTransactionReviewValue(transaction), 0);
-  const bankSuggestedMatchRows = (rows: BankTransactionReportRow[]) =>
-    rows.filter(
-      (transaction) => !transaction.isReconciled && transaction.matchStatus === "suggested"
-    );
-  const currentSuggestedBankMatchCount = bankSuggestedMatchRows(currentBankTransactions).length;
-  const previousSuggestedBankMatchCount = bankSuggestedMatchRows(previousBankTransactions).length;
-  const currentSuggestedBankMatchValue = bankSuggestedMatchRows(currentBankTransactions).reduce(
-    (sum, transaction) => sum + bankTransactionReviewValue(transaction),
-    0
-  );
-  const previousSuggestedBankMatchValue = bankSuggestedMatchRows(previousBankTransactions).reduce(
-    (sum, transaction) => sum + bankTransactionReviewValue(transaction),
-    0
-  );
+  // T-776: the bank figures come from the per-period SQL aggregate, not from loaded lines.
+  const bankReconciliationCoverage = (agg: BankPeriodAggregate) =>
+    agg.total === 0 ? 0 : Math.round((agg.reconciledCount / agg.total) * 10000) / 100;
+  const currentBankReconciliationCoverage = bankReconciliationCoverage(currentBankAggregate);
+  const previousBankReconciliationCoverage = bankReconciliationCoverage(previousBankAggregate);
+  const currentReconciledBankCount = currentBankAggregate.reconciledCount;
+  const previousReconciledBankCount = previousBankAggregate.reconciledCount;
+  const currentReconciledBankValue = currentBankAggregate.reconciledValue;
+  const previousReconciledBankValue = previousBankAggregate.reconciledValue;
+  const currentUnreconciledBankCount = currentBankAggregate.unreconciledCount;
+  const previousUnreconciledBankCount = previousBankAggregate.unreconciledCount;
+  const currentUnreconciledBankValue = currentBankAggregate.unreconciledValue;
+  const previousUnreconciledBankValue = previousBankAggregate.unreconciledValue;
+  const currentSuggestedBankMatchCount = currentBankAggregate.suggestedCount;
+  const previousSuggestedBankMatchCount = previousBankAggregate.suggestedCount;
+  const currentSuggestedBankMatchValue = currentBankAggregate.suggestedValue;
+  const previousSuggestedBankMatchValue = previousBankAggregate.suggestedValue;
   const currentBankMatchSuggestionCoverage = ratioPercent(
     currentSuggestedBankMatchCount,
     currentUnreconciledBankCount
@@ -268,46 +238,36 @@ export function computeOperationsComparisonFigures({
     previousSuggestedBankMatchValue,
     previousUnreconciledBankValue
   );
-  const bankAssistedTransactionRows = (rows: BankTransactionReportRow[]) =>
-    rows.filter(
-      (transaction) =>
-        transaction.isReconciled ||
-        (!transaction.isReconciled && transaction.matchStatus === "suggested")
-    );
-  const bankAssistedTransactionValue = (rows: BankTransactionReportRow[]) =>
-    bankAssistedTransactionRows(rows).reduce(
-      (sum, transaction) => sum + bankTransactionReviewValue(transaction),
-      0
-    );
   const currentBankAssistedTransactionCount =
-    bankAssistedTransactionRows(currentBankTransactions).length;
+    currentBankAggregate.reconciledCount + currentBankAggregate.suggestedCount;
   const previousBankAssistedTransactionCount =
-    bankAssistedTransactionRows(previousBankTransactions).length;
-  const currentBankAssistedTransactionValue = bankAssistedTransactionValue(currentBankTransactions);
+    previousBankAggregate.reconciledCount + previousBankAggregate.suggestedCount;
+  const currentBankAssistedTransactionValue =
+    currentBankAggregate.reconciledValue + currentBankAggregate.suggestedValue;
   const previousBankAssistedTransactionValue =
-    bankAssistedTransactionValue(previousBankTransactions);
-  const bankAssistedTransactionCoverage = (rows: BankTransactionReportRow[]) => {
-    if (rows.length === 0) return null;
-
-    return ratioPercent(bankAssistedTransactionRows(rows).length, rows.length);
+    previousBankAggregate.reconciledValue + previousBankAggregate.suggestedValue;
+  const bankAssistedTransactionCoverage = (agg: BankPeriodAggregate, assisted: number) =>
+    agg.total === 0 ? null : ratioPercent(assisted, agg.total);
+  const currentBankAssistedTransactionCoverage = bankAssistedTransactionCoverage(
+    currentBankAggregate,
+    currentBankAssistedTransactionCount
+  );
+  const previousBankAssistedTransactionCoverage = bankAssistedTransactionCoverage(
+    previousBankAggregate,
+    previousBankAssistedTransactionCount
+  );
+  const bankAssistedTransactionValueCoverage = (agg: BankPeriodAggregate, assisted: number) => {
+    const total = agg.reconciledValue + agg.unreconciledValue;
+    return total <= 0.005 ? null : ratioPercent(assisted, total);
   };
-  const currentBankAssistedTransactionCoverage =
-    bankAssistedTransactionCoverage(currentBankTransactions);
-  const previousBankAssistedTransactionCoverage =
-    bankAssistedTransactionCoverage(previousBankTransactions);
-  const bankAssistedTransactionValueCoverage = (rows: BankTransactionReportRow[]) => {
-    const total = rows.reduce(
-      (sum, transaction) => sum + bankTransactionReviewValue(transaction),
-      0
-    );
-    if (total <= 0.005) return null;
-
-    return ratioPercent(bankAssistedTransactionValue(rows), total);
-  };
-  const currentBankAssistedTransactionValueCoverage =
-    bankAssistedTransactionValueCoverage(currentBankTransactions);
-  const previousBankAssistedTransactionValueCoverage =
-    bankAssistedTransactionValueCoverage(previousBankTransactions);
+  const currentBankAssistedTransactionValueCoverage = bankAssistedTransactionValueCoverage(
+    currentBankAggregate,
+    currentBankAssistedTransactionValue
+  );
+  const previousBankAssistedTransactionValueCoverage = bankAssistedTransactionValueCoverage(
+    previousBankAggregate,
+    previousBankAssistedTransactionValue
+  );
   const currentAutomationWorkQueueCount =
     currentOverdueInvoiceCount +
     currentDueSoonReceivableInvoices.length +
@@ -659,14 +619,10 @@ export function computeOperationsComparisonFigures({
     comparisonPreviousBalanceSheet?.totalEquity ?? 0
   );
   const budgetComparisonLines = varianceReport?.varianceLines ?? [];
-  const currentBudgetActualValue = budgetComparisonLines.reduce(
-    (sum, line) => sum + line.totals.actual,
-    0
-  );
-  const currentBudgetBaselineValue = budgetComparisonLines.reduce(
-    (sum, line) => sum + line.totals.budget,
-    0
-  );
+  // T-584: signed (positive = favourable) basis, so income and expense lines net correctly.
+  const budgetVarianceTotals = computeBudgetVarianceTotals(budgetComparisonLines);
+  const currentBudgetActualValue = budgetVarianceTotals.varianceAdjustedActual;
+  const currentBudgetBaselineValue = budgetVarianceTotals.budgetTotal;
   // T-406: with a non-AED base there is no corporate tax figure; exposure is VAT only.
   const currentTotalTaxExposure =
     (comparisonCurrentVat?.netVATPayable ?? 0) +

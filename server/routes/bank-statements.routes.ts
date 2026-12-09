@@ -14,7 +14,12 @@ import { DomainError } from "../errors";
 import { storage } from "../storage";
 import { assertCompanyReachable } from "../middleware/company-reachable";
 import { db } from "../db";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, sql, type SQL } from "drizzle-orm";
+import {
+  FX_REVALUATION_REVERSAL_SOURCE,
+  FX_REVALUATION_SOURCE,
+  FX_REVALUATION_UNDO_SOURCE,
+} from "../services/fx/revaluation";
 import { getSuggestionsForTransaction } from "../services/auto-reconcile.service";
 import { createLogger } from "../config/logger";
 import { createAndEmitNotification } from "../services/socket.service";
@@ -52,7 +57,7 @@ import {
   type MatchTarget,
 } from "../services/bank-reconciliation.service";
 import { sendTabular } from "../reporting/http";
-import { fromFils } from "../../shared/money";
+import { fromFils, tryToFils } from "../../shared/money";
 import {
   bankAccountCreateBody,
   bankAccountRelinkBody,
@@ -74,10 +79,118 @@ import { zDate } from "../../shared/validators/primitives";
 import {
   bankImportBatches,
   bankReconciliations,
+  bankTransactions,
   type BankReconciliation,
 } from "../../shared/schema";
 
 const log = createLogger("bank-statements");
+
+/**
+ * T-511: another bank account on the same GL account holds a different currency. bankCurrencyOf
+ * resolves one currency per GL account, so a shared GL account must agree.
+ */
+async function assertNoGlCurrencyClash(
+  companyId: string,
+  glAccountId: string,
+  currency: string,
+  excludeBankId: string | null
+): Promise<void> {
+  const clash = await db.execute(
+    sql`SELECT 1 FROM bank_accounts
+         WHERE company_id = ${companyId} AND gl_account_id = ${glAccountId}
+           AND (${excludeBankId}::uuid IS NULL OR id <> ${excludeBankId}::uuid)
+           AND UPPER(currency) <> UPPER(${currency}) LIMIT 1`
+  );
+  if (clash.rows.length) {
+    throw new DomainError(
+      "BANK_ACCOUNT_GL_CURRENCY_CONFLICT",
+      409,
+      { reason: "gl_account_shared" },
+      "Another bank account on this ledger account holds a different currency"
+    );
+  }
+}
+
+/**
+ * T-511: linking a bank account (create or relink) to a GL account must not mix currencies: the
+ * GL account may not be shared with a different-currency bank account, and its posted lines must
+ * all be in the account's currency (untagged lines count as the company base currency, except
+ * FX revaluation entries: they post untagged base-only lines on foreign bank GLs by design).
+ */
+async function assertGlFitsCurrency(
+  companyId: string,
+  glAccountId: string,
+  currency: string,
+  excludeBankId: string | null
+): Promise<void> {
+  await assertNoGlCurrencyClash(companyId, glAccountId, currency, excludeBankId);
+  const mixed = await db.execute(
+    sql`SELECT 1 FROM journal_lines jl
+          JOIN journal_entries je ON je.id = jl.entry_id
+          JOIN companies c ON c.id = je.company_id
+         WHERE je.company_id = ${companyId} AND jl.account_id = ${glAccountId}
+           AND je.status = 'posted'
+           AND je.source NOT IN (${FX_REVALUATION_SOURCE}, ${FX_REVALUATION_REVERSAL_SOURCE},
+                                 ${FX_REVALUATION_UNDO_SOURCE})
+           AND UPPER(COALESCE(NULLIF(TRIM(jl.foreign_currency), ''), c.base_currency))
+               <> UPPER(${currency}) LIMIT 1`
+  );
+  if (mixed.rows.length) {
+    throw new DomainError(
+      "BANK_ACCOUNT_GL_CURRENCY_CONFLICT",
+      409,
+      { reason: "posted_journal_lines_other_currency" },
+      "This ledger account already has postings in a different currency"
+    );
+  }
+}
+
+/**
+ * T-511: a bank account's currency is fixed once it has history. Imported lines, matches and
+ * foreign-currency payment posting (bankCurrencyOf) assume it never changes, so a different
+ * currency is refused when the account has statement lines (including legacy lines that only
+ * carry the cached GL id) or the GL account it will be linked to after this request (or the one
+ * it is leaving) has a posted line. Another bank account on the target GL account must agree.
+ * Callers run this before any write.
+ *
+ * Accepted for now (TOCTOU): the checks and the later update are not one transaction, so a line
+ * imported or posted between them can slip through.
+ */
+async function assertCurrencyChangeAllowed(
+  companyId: string,
+  existing: { id: string; glAccountId: string | null },
+  newCurrency: string,
+  targetGlId: string | null
+): Promise<void> {
+  const locked = (reason: string) =>
+    new DomainError(
+      "BANK_ACCOUNT_CURRENCY_LOCKED",
+      409,
+      { reason },
+      "The currency of a bank account cannot change once it has transactions or postings"
+    );
+  const hasLines = await db.execute(
+    sql`SELECT 1 FROM bank_transactions
+         WHERE company_id = ${companyId}
+           AND (bank_statement_account_id = ${existing.id}
+                OR (${existing.glAccountId}::uuid IS NOT NULL
+                    AND bank_account_id = ${existing.glAccountId}::uuid
+                    AND bank_statement_account_id IS NULL))
+         LIMIT 1`
+  );
+  if (hasLines.rows.length) throw locked("bank_transactions");
+  // "Any posted line" applies to the GL the account is leaving (its own history). A different
+  // target GL is judged by assertGlFitsCurrency (lines in the new currency are fine there).
+  if (existing.glAccountId) {
+    const posted = await db.execute(
+      sql`SELECT 1 FROM journal_lines jl JOIN journal_entries je ON je.id = jl.entry_id
+           WHERE je.company_id = ${companyId} AND jl.account_id = ${existing.glAccountId}
+             AND je.status = 'posted' LIMIT 1`
+    );
+    if (posted.rows.length) throw locked("posted_journal_lines");
+  }
+  if (targetGlId) await assertNoGlCurrencyClash(companyId, targetGlId, newCurrency, existing.id);
+}
 
 // ─── Statement parsing schemas (R06-23, parser from W1-E) ────────────────────
 
@@ -267,6 +380,172 @@ function statementQuery(req: Request): ReconciliationStatementBody {
   return parsed.data;
 }
 
+/**
+ * T-661: bank line lists are filtered, counted and paged in SQL (never all lines in Node).
+ * Without `limit` a list returns every matching line from `offset` on (T-732: an `offset` alone is
+ * applied, never ignored); with `limit` (clamped to 1..BANK_LINES_MAX_PAGE) and `offset` it pages.
+ * The cap applies only to paged requests (the default stays "all rows" because older callers
+ * still read the bare array; the bank page, dashboard strip and counterpart lookup now page or
+ * use /report). The response is a bare array; `X-Total-Count` always carries the full filtered
+ * count. Filters: bankAccountId, matchStatus, reconciled=true|false, from/to, search (text, or an
+ * amount in major units matched exactly in fils), ids (comma list, max 100), and the transfer
+ * counterpart pair direction=credit|debit + absAmount. Read-only: no reconciliation state is
+ * touched here. A bad value is INVALID_LIST_QUERY (a neutral code, not the report-options copy).
+ */
+export const BANK_LINES_MAX_PAGE = 500;
+const MATCH_STATUSES = new Set(["matched", "suggested", "unmatched"]);
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function pageParams(req: Request): { limit: number | null; offset: number } {
+  const int = (v: unknown) => (typeof v === "string" && /^\d+$/.test(v) ? Number(v) : null);
+  const rawLimit = int(req.query.limit);
+  const limit = rawLimit === null ? null : Math.min(Math.max(rawLimit, 1), BANK_LINES_MAX_PAGE);
+  const offset = int(req.query.offset) ?? 0;
+  if (!Number.isSafeInteger(offset) || offset > 2_147_483_647)
+    throw new DomainError("INVALID_LIST_QUERY", 400, { field: "offset" }, "offset is out of range");
+  return { limit, offset };
+}
+
+const MAX_IDS = 100;
+
+function queryText(v: unknown): string | null {
+  return typeof v === "string" && v.trim() ? v.trim() : null;
+}
+
+async function pagedBankLines(
+  req: Request,
+  res: Response,
+  companyId: string,
+  extra: SQL[]
+): Promise<void> {
+  const { limit, offset } = pageParams(req);
+  const where: SQL[] = [
+    eq(bankTransactions.companyId, companyId),
+    isNull(bankTransactions.deletedAt),
+    ...extra,
+  ];
+  const bankAccountId = queryText(req.query.bankAccountId);
+  if (bankAccountId) {
+    if (!UUID_RE.test(bankAccountId)) {
+      res.setHeader("X-Total-Count", "0");
+      res.json([]);
+      return;
+    }
+    where.push(eq(bankTransactions.bankStatementAccountId, bankAccountId));
+  }
+  const status = queryText(req.query.matchStatus);
+  if (status) {
+    if (!MATCH_STATUSES.has(status))
+      throw new DomainError(
+        "INVALID_LIST_QUERY",
+        400,
+        { field: "matchStatus" },
+        "matchStatus must be one of matched, suggested, unmatched"
+      );
+    where.push(eq(bankTransactions.matchStatus, status));
+  }
+  const reconciled = queryText(req.query.reconciled);
+  if (reconciled) {
+    if (reconciled !== "true" && reconciled !== "false")
+      throw new DomainError(
+        "INVALID_LIST_QUERY",
+        400,
+        { field: "reconciled" },
+        "reconciled must be true or false"
+      );
+    where.push(eq(bankTransactions.isReconciled, reconciled === "true"));
+  }
+  const idsParam = queryText(req.query.ids);
+  if (idsParam) {
+    const ids = idsParam.split(",").map((s) => s.trim());
+    if (ids.length > MAX_IDS)
+      throw new DomainError(
+        "INVALID_LIST_QUERY",
+        400,
+        { field: "ids" },
+        `ids takes at most ${MAX_IDS} values`
+      );
+    // A value that is not a UUID can match nothing; the company filter hides other tenants' ids.
+    const valid = ids.filter((id) => UUID_RE.test(id));
+    if (valid.length === 0) {
+      res.setHeader("X-Total-Count", "0");
+      res.json([]);
+      return;
+    }
+    where.push(inArray(bankTransactions.id, valid));
+  }
+  // Transfer counterparts: the opposite side, optionally the exact amount (major units).
+  const direction = queryText(req.query.direction);
+  if (direction) {
+    if (direction !== "credit" && direction !== "debit")
+      throw new DomainError(
+        "INVALID_LIST_QUERY",
+        400,
+        { field: "direction" },
+        "direction must be credit or debit"
+      );
+    where.push(
+      direction === "credit"
+        ? sql`${bankTransactions.amount} > 0`
+        : sql`${bankTransactions.amount} < 0`
+    );
+  }
+  const absAmount = queryText(req.query.absAmount);
+  if (absAmount) {
+    const absFils = tryToFils(absAmount);
+    if (absFils === null)
+      throw new DomainError(
+        "INVALID_LIST_QUERY",
+        400,
+        { field: "absAmount" },
+        "absAmount must be a decimal amount with at most 2 decimals"
+      );
+    where.push(sql`ROUND(ABS(${bankTransactions.amount}) * 100) = ${Math.abs(absFils)}`);
+  }
+  const from = queryText(req.query.from);
+  const to = queryText(req.query.to);
+  const fromIso = from ? zDate.safeParse(from) : null;
+  const toIso = to ? zDate.safeParse(to) : null;
+  if ((fromIso && !fromIso.success) || (toIso && !toIso.success))
+    throw new DomainError("INVALID_REPORT_DATE", 400);
+  if (fromIso?.success)
+    where.push(sql`${bankTransactions.transactionDate}::date >= ${fromIso.data}::date`);
+  if (toIso?.success)
+    where.push(sql`${bankTransactions.transactionDate}::date <= ${toIso.data}::date`);
+  const search = queryText(req.query.search);
+  if (search) {
+    const like = `%${search.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+    // T-732: a search that reads as an amount ("1,250.50", "42") also matches the line's amount,
+    // exactly, in integer fils (no float math, no substring: 125.05 never matches 1250.50).
+    const amountFils = tryToFils(search.replace(/,/g, ""));
+    const amountMatch =
+      amountFils === null
+        ? sql``
+        : sql` OR ROUND(ABS(${bankTransactions.amount}) * 100) = ${Math.abs(amountFils)}`;
+    where.push(
+      sql`(${bankTransactions.description} ILIKE ${like} OR COALESCE(${bankTransactions.reference}, '') ILIKE ${like}${amountMatch})`
+    );
+  }
+  const cond = and(...where);
+  const [rows, [{ total }]] = await Promise.all([
+    (() => {
+      const q = db
+        .select()
+        .from(bankTransactions)
+        .where(cond)
+        .orderBy(desc(bankTransactions.transactionDate), desc(bankTransactions.id));
+      if (limit !== null) return q.limit(limit).offset(offset);
+      return offset > 0 ? q.offset(offset) : q;
+    })(),
+    db
+      .select({ total: sql<number>`count(*)::int` })
+      .from(bankTransactions)
+      .where(cond),
+  ]);
+  res.setHeader("X-Total-Count", String(total));
+  res.json(rows);
+}
+
 export function registerBankStatementRoutes(app: Express) {
   // ─────────────────────────────────────────────────────────────
   // Bank account management (R06-01, R06-17)
@@ -309,9 +588,13 @@ export function registerBankStatementRoutes(app: Express) {
       await assertAccess(req, companyId);
       const body = parsedBody<BankAccountCreateBody>(req);
       const currency = body.currency ?? "AED";
-      const gl = body.glAccountId
-        ? await assertLinkableGlAccount(companyId, body.glAccountId)
-        : await createBankGlAccount(companyId, { nameEn: body.nameEn, currency });
+      let gl;
+      if (body.glAccountId) {
+        gl = await assertLinkableGlAccount(companyId, body.glAccountId);
+        await assertGlFitsCurrency(companyId, gl.id, currency, null);
+      } else {
+        gl = await createBankGlAccount(companyId, { nameEn: body.nameEn, currency });
+      }
       const account = await storage.createBankAccount({
         companyId,
         nameEn: body.nameEn,
@@ -334,6 +617,7 @@ export function registerBankStatementRoutes(app: Express) {
   async function relink(req: Request, companyId: string, accountId: string, glAccountId: string) {
     const existing = await ownedBankAccount(companyId, accountId);
     const gl = await assertLinkableGlAccount(companyId, glAccountId);
+    await assertGlFitsCurrency(companyId, gl.id, existing.currency, existing.id);
     const updated = await storage.updateBankAccount(existing.id, { glAccountId: gl.id });
     const relinked = await syncUnreconciledGlLink(companyId, existing.id, gl.id);
     const { recordAudit } = await import("../services/audit.service");
@@ -360,6 +644,26 @@ export function registerBankStatementRoutes(app: Express) {
       await assertAccess(req, companyId);
       const existing = await ownedBankAccount(companyId, accountId);
       const body = parsedBody<BankAccountUpdateBody>(req);
+      // Every guard runs before any write, so a refusal (409, or a 422 from the GL link check)
+      // leaves the currency untouched. The checks use the GL account the request will leave
+      // the bank account linked to.
+      const glChange = !!body.glAccountId && body.glAccountId !== existing.glAccountId;
+      const currencyChange =
+        body.currency !== undefined &&
+        body.currency.toUpperCase() !== (existing.currency ?? "").toUpperCase();
+      const effectiveCurrency = body.currency ?? existing.currency;
+      if (glChange) await assertLinkableGlAccount(companyId, body.glAccountId!);
+      if (currencyChange) {
+        await assertCurrencyChangeAllowed(
+          companyId,
+          existing,
+          body.currency!,
+          glChange ? body.glAccountId! : existing.glAccountId
+        );
+      }
+      if (glChange) {
+        await assertGlFitsCurrency(companyId, body.glAccountId!, effectiveCurrency, existing.id);
+      }
       const patch = {
         ...(body.nameEn !== undefined && { nameEn: body.nameEn }),
         ...(body.bankName !== undefined && { bankName: body.bankName }),
@@ -664,12 +968,10 @@ export function registerBankStatementRoutes(app: Express) {
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = req.params;
       await assertAccess(req, companyId);
-      const { bankAccountId } = req.query;
-      let transactions = await storage.getUnreconciledBankTransactions(companyId);
-      if (bankAccountId && typeof bankAccountId === "string") {
-        transactions = transactions.filter((t) => t.bankStatementAccountId === bankAccountId);
-      }
-      res.json(transactions);
+      await pagedBankLines(req, res, companyId, [
+        eq(bankTransactions.isReconciled, false),
+        isNull(bankTransactions.excludedAt),
+      ]);
     })
   );
 
@@ -824,13 +1126,103 @@ export function registerBankStatementRoutes(app: Express) {
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = req.params;
       await assertAccess(req, companyId);
-      const { bankAccountId, includeExcluded } = req.query;
-      let transactions = await storage.getBankTransactionsByCompanyId(companyId);
-      if (bankAccountId && typeof bankAccountId === "string") {
-        transactions = transactions.filter((t) => t.bankStatementAccountId === bankAccountId);
-      }
-      if (includeExcluded !== "true") transactions = transactions.filter((t) => !t.excludedAt);
-      res.json(transactions);
+      await pagedBankLines(
+        req,
+        res,
+        companyId,
+        req.query.includeExcluded === "true" ? [] : [isNull(bankTransactions.excludedAt)]
+      );
+    })
+  );
+
+  /**
+   * T-776: per-period bank reconciliation aggregate for the Reports comparison. One SQL query with
+   * conditional aggregates for the current and previous range (counts and absolute values in major
+   * units, summed as integer fils); the page no longer loads every bank line.
+   */
+  app.get(
+    "/api/companies/:companyId/bank-statements/comparison-aggregate",
+    authMiddleware,
+    requireCustomer,
+    asyncHandler(async (req: Request, res: Response) => {
+      const { companyId } = req.params;
+      await assertAccess(req, companyId);
+      const parse = (key: string) => {
+        const raw = queryText(req.query[key]);
+        const parsed = raw ? zDate.safeParse(raw) : null;
+        if (!parsed || !parsed.success)
+          throw new DomainError("INVALID_REPORT_DATE", 400, { field: key });
+        return parsed.data;
+      };
+      const ranges = {
+        current: { from: parse("currentFrom"), to: parse("currentTo") },
+        previous: { from: parse("previousFrom"), to: parse("previousTo") },
+      };
+      const fils = sql`ROUND(ABS(${bankTransactions.amount}) * 100)`;
+      const date = sql`${bankTransactions.transactionDate}::date`;
+      const isRec = sql`${bankTransactions.isReconciled}`;
+      const isSug = sql`(NOT ${bankTransactions.isReconciled} AND ${bankTransactions.matchStatus} = 'suggested')`;
+      const periodCols = (name: "current" | "previous") => {
+        const r = ranges[name];
+        const inRange = sql`(${date} >= ${r.from}::date AND ${date} <= ${r.to}::date)`;
+        return {
+          total: sql<number>`(count(*) FILTER (WHERE ${inRange}))::int`,
+          recCount: sql<number>`(count(*) FILTER (WHERE ${inRange} AND ${isRec}))::int`,
+          recFils: sql<string>`COALESCE(SUM(${fils}) FILTER (WHERE ${inRange} AND ${isRec}), 0)::text`,
+          unrecCount: sql<number>`(count(*) FILTER (WHERE ${inRange} AND NOT ${isRec}))::int`,
+          unrecFils: sql<string>`COALESCE(SUM(${fils}) FILTER (WHERE ${inRange} AND NOT ${isRec}), 0)::text`,
+          sugCount: sql<number>`(count(*) FILTER (WHERE ${inRange} AND ${isSug}))::int`,
+          sugFils: sql<string>`COALESCE(SUM(${fils}) FILTER (WHERE ${inRange} AND ${isSug}), 0)::text`,
+        };
+      };
+      const cur = periodCols("current");
+      const prev = periodCols("previous");
+      const [agg] = await db
+        .select({
+          cTotal: cur.total,
+          cRecCount: cur.recCount,
+          cRecFils: cur.recFils,
+          cUnrecCount: cur.unrecCount,
+          cUnrecFils: cur.unrecFils,
+          cSugCount: cur.sugCount,
+          cSugFils: cur.sugFils,
+          pTotal: prev.total,
+          pRecCount: prev.recCount,
+          pRecFils: prev.recFils,
+          pUnrecCount: prev.unrecCount,
+          pUnrecFils: prev.unrecFils,
+          pSugCount: prev.sugCount,
+          pSugFils: prev.sugFils,
+        })
+        .from(bankTransactions)
+        .where(
+          and(
+            eq(bankTransactions.companyId, companyId),
+            isNull(bankTransactions.deletedAt),
+            isNull(bankTransactions.excludedAt)
+          )
+        );
+      const major = (f: string) => Number(fromFils(Number(f)));
+      res.json({
+        current: {
+          total: agg.cTotal,
+          reconciledCount: agg.cRecCount,
+          reconciledValue: major(agg.cRecFils),
+          unreconciledCount: agg.cUnrecCount,
+          unreconciledValue: major(agg.cUnrecFils),
+          suggestedCount: agg.cSugCount,
+          suggestedValue: major(agg.cSugFils),
+        },
+        previous: {
+          total: agg.pTotal,
+          reconciledCount: agg.pRecCount,
+          reconciledValue: major(agg.pRecFils),
+          unreconciledCount: agg.pUnrecCount,
+          unreconciledValue: major(agg.pUnrecFils),
+          suggestedCount: agg.pSugCount,
+          suggestedValue: major(agg.pSugFils),
+        },
+      });
     })
   );
 
@@ -941,46 +1333,63 @@ export function registerBankStatementRoutes(app: Express) {
       const { companyId } = req.params;
       await assertAccess(req, companyId);
       const { from, to, bankAccountId } = req.query;
-      let transactions = (await storage.getBankTransactionsByCompanyId(companyId)).filter(
-        (t) => !t.excludedAt
-      );
-      if (bankAccountId && typeof bankAccountId === "string") {
-        transactions = transactions.filter((t) => t.bankStatementAccountId === bankAccountId);
-      }
       const fromIso = typeof from === "string" ? zDate.safeParse(from) : null;
       const toIso = typeof to === "string" ? zDate.safeParse(to) : null;
       if ((fromIso && !fromIso.success) || (toIso && !toIso.success))
         throw new DomainError("INVALID_REPORT_DATE", 400);
-      const day = (d: Date | string) => new Date(d).toISOString().slice(0, 10);
+      const where: SQL[] = [
+        eq(bankTransactions.companyId, companyId),
+        isNull(bankTransactions.deletedAt),
+        isNull(bankTransactions.excludedAt),
+      ];
+      if (bankAccountId && typeof bankAccountId === "string")
+        where.push(
+          UUID_RE.test(bankAccountId)
+            ? eq(bankTransactions.bankStatementAccountId, bankAccountId)
+            : sql`false` // not a bank account id: an empty report, never a 22P02 500
+        );
       if (fromIso?.success)
-        transactions = transactions.filter((t) => day(t.transactionDate) >= fromIso.data);
+        where.push(sql`${bankTransactions.transactionDate}::date >= ${fromIso.data}::date`);
       if (toIso?.success)
-        transactions = transactions.filter((t) => day(t.transactionDate) <= toIso.data);
-
-      const reconciled = transactions.filter((t) => t.isReconciled && t.matchStatus === "matched");
-      const unreconciled = transactions.filter((t) => !t.isReconciled);
-      const suggested = unreconciled.filter((t) => t.matchStatus === "suggested");
-      const sum = (xs: typeof transactions, sign: 1 | -1) =>
-        xs
-          .filter((t) => Math.sign(Number(t.amount)) === sign)
-          .reduce((s, t) => s + Math.abs(dbFils(t.amount)), 0);
-      const totalCredits = sum(transactions, 1);
-      const totalDebits = sum(transactions, -1);
-      const reconciledCredits = sum(reconciled, 1);
-      const reconciledDebits = sum(reconciled, -1);
+        where.push(sql`${bankTransactions.transactionDate}::date <= ${toIso.data}::date`);
+      // One aggregate query; amounts are summed as integer fils (numeric(15,2) * 100, half up).
+      const fils = sql`ROUND(ABS(${bankTransactions.amount}) * 100)`;
+      const isRec = sql`(${bankTransactions.isReconciled} AND ${bankTransactions.matchStatus} = 'matched')`;
+      const isUnrec = sql`NOT ${bankTransactions.isReconciled}`;
+      const [agg] = await db
+        .select({
+          total: sql<number>`count(*)::int`,
+          reconciled: sql<number>`(count(*) FILTER (WHERE ${isRec}))::int`,
+          unreconciled: sql<number>`(count(*) FILTER (WHERE ${isUnrec}))::int`,
+          suggested: sql<number>`(count(*) FILTER (WHERE ${isUnrec} AND ${bankTransactions.matchStatus} = 'suggested'))::int`,
+          credits: sql<string>`COALESCE(SUM(${fils}) FILTER (WHERE ${bankTransactions.amount} > 0), 0)::text`,
+          debits: sql<string>`COALESCE(SUM(${fils}) FILTER (WHERE ${bankTransactions.amount} < 0), 0)::text`,
+          recCredits: sql<string>`COALESCE(SUM(${fils}) FILTER (WHERE ${isRec} AND ${bankTransactions.amount} > 0), 0)::text`,
+          recDebits: sql<string>`COALESCE(SUM(${fils}) FILTER (WHERE ${isRec} AND ${bankTransactions.amount} < 0), 0)::text`,
+        })
+        .from(bankTransactions)
+        .where(and(...where));
+      const totalCredits = Number(agg.credits);
+      const totalDebits = Number(agg.debits);
+      const reconciledCredits = Number(agg.recCredits);
+      const reconciledDebits = Number(agg.recDebits);
+      const counts = {
+        total: agg.total,
+        reconciled: agg.reconciled,
+        unreconciled: agg.unreconciled,
+        suggested: agg.suggested,
+      };
       const n = (f: number) => Number(fromFils(f));
 
       res.json({
         period: { from: from || null, to: to || null },
         summary: {
-          totalTransactions: transactions.length,
-          reconciledCount: reconciled.length,
-          unreconciledCount: unreconciled.length,
-          suggestedCount: suggested.length,
+          totalTransactions: counts.total,
+          reconciledCount: counts.reconciled,
+          unreconciledCount: counts.unreconciled,
+          suggestedCount: counts.suggested,
           reconciledPct:
-            transactions.length > 0
-              ? Math.round((reconciled.length / transactions.length) * 100)
-              : 0,
+            counts.total > 0 ? Math.round((counts.reconciled / counts.total) * 100) : 0,
         },
         amounts: {
           totalCredits: n(totalCredits),
@@ -1118,7 +1527,7 @@ export function registerBankStatementRoutes(app: Express) {
         throw new DomainError(
           "RECONCILIATION_DIFFERENCE",
           422,
-          { difference: fromFils(statement.differenceFils) },
+          { difference: fromFils(statement.differenceFils), warnings: statement.warnings },
           "The statement does not reconcile; resolve the difference before signing off"
         );
       }

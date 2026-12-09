@@ -134,6 +134,7 @@ const ctx = {
 
 function profitLoss() {
   return {
+    reportCurrency: "AED",
     revenue: ctx.accounts.revenue,
     expenses: [
       { accountCode: "5000", accountName: "Rent", accountNameAr: "الإيجار", amount: 300.5 },
@@ -146,6 +147,7 @@ function profitLoss() {
 
 function balanceSheet() {
   return {
+    reportCurrency: "AED",
     assets: [{ accountCode: "1000", accountName: "Cash", accountNameAr: "النقد", amount: 900 }],
     liabilities: [
       { accountCode: "2000", accountName: "Payables", accountNameAr: "الدائنون", amount: 100 },
@@ -573,6 +575,32 @@ describe("E1: report Excel exports in the exporting user's language", () => {
     expect(arabic.map((entry) => entry.text).filter((text) => text !== "النقد")).toEqual([]);
     expect(sheets[0].sheetName).toBe("Profit & Loss");
     expect(sheets[0].columns.map((c) => c.header)).toEqual(["Account", "Code", "Amount (AED)"]);
+  });
+
+  it("P&L and balance sheet amount headers use the report currency (T-507)", () => {
+    const header = (sheet: ExportData) => sheet.columns[2].header;
+    const usd = { ...profitLoss(), reportCurrency: "USD" };
+    const usdBs = { ...balanceSheet(), reportCurrency: "USD" };
+    expect(header(prepareProfitLossForExport(usd))).toBe("Amount (USD)");
+    expect(header(prepareBalanceSheetForExport(usdBs))).toBe("Amount (USD)");
+    expect(header(prepareProfitLossForExport(profitLoss()))).toBe("Amount (AED)");
+    expect(header(prepareProfitLossForExport({ ...profitLoss(), reportCurrency: undefined }))).toBe(
+      "Amount"
+    );
+    expect(header(prepareBalanceSheetForExport({ revenue: [] }))).toBe("Amount");
+    const [pl, bs] = localizeExportSheetsWith(
+      [prepareProfitLossForExport(usd), prepareBalanceSheetForExport(usdBs)],
+      "ar",
+      EXPORT_AR
+    );
+    expect(header(pl)).toBe("المبلغ (USD)");
+    expect(header(bs)).toBe("المبلغ (USD)");
+    const [aed] = localizeExportSheetsWith(
+      [prepareProfitLossForExport(profitLoss())],
+      "ar",
+      EXPORT_AR
+    );
+    expect(header(aed)).toBe("المبلغ (درهم)");
   });
 
   it("figures are identical in both languages", () => {

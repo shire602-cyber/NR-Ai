@@ -20,6 +20,7 @@ import {
   PackagePlus,
   AlertTriangle,
   ArrowDownUp,
+  ChevronDown,
   Search,
   Settings2,
 } from "lucide-react";
@@ -34,7 +35,8 @@ import { Money, MoneyCell } from "@/components/ui/money";
 import { RowActions, RowActionButton } from "@/components/ui/row-actions";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tabs, TabsContent, TabsTrigger } from "@/components/ui/tabs";
+import { ScrollTabs } from "@/components/ui/scroll-tabs";
 import {
   Table,
   TableBody,
@@ -89,6 +91,7 @@ import { useToast } from "@/hooks/use-toast";
 import { useDefaultCompany } from "@/hooks/useDefaultCompany";
 import { apiRequest, queryClient, refreshAfterWrite } from "@/lib/queryClient";
 import { formatCurrency, formatDate } from "@/lib/format";
+import { formatMovementQuantity } from "@/lib/inventoryMovement";
 import type { Product, InventoryMovement } from "@shared/schema";
 import { isValidGtin, RCM_GOODS_TYPES } from "@shared/vat-classification";
 
@@ -177,7 +180,9 @@ export default function Inventory() {
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [addStockDialogOpen, setAddStockDialogOpen] = useState(false);
   const [stockProduct, setStockProduct] = useState<Product | null>(null);
+  const [activeTab, setActiveTab] = useState("products");
   const [searchQuery, setSearchQuery] = useState("");
+  const [lowStockOnly, setLowStockOnly] = useState(false);
   const [productToDelete, setProductToDelete] = useState<string | null>(null);
 
   // ─── Queries ──────────────────────────────────────────
@@ -440,7 +445,10 @@ export default function Inventory() {
     );
   };
 
+  const lowStockCount = productsList.filter(isLowStockProduct).length;
+
   const filteredProducts = productsList.filter((product) => {
+    if (lowStockOnly && !isLowStockProduct(product)) return false;
     const q = searchQuery.trim().toLowerCase();
     if (!q) return true;
     return (
@@ -496,9 +504,14 @@ export default function Inventory() {
         }
       />
 
-      <Tabs defaultValue="products" className="space-y-4">
+      <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-4">
         <div className="-mx-4 overflow-x-auto px-4 md:mx-0 md:px-0">
-          <TabsList>
+          <ScrollTabs
+            maxVisible={4}
+            value={activeTab}
+            onValueChange={setActiveTab}
+            aria-label={c.inventory}
+          >
             <TabsTrigger value="products">
               <Package aria-hidden />
               <T k="pages.products" />
@@ -508,9 +521,13 @@ export default function Inventory() {
               {c.movements}
             </TabsTrigger>
             <TabsTrigger value="valuation">{c.valuation}</TabsTrigger>
-            <TabsTrigger value="warehouses">{c.warehouses}</TabsTrigger>
-            <TabsTrigger value="stocktake">{c.stocktake}</TabsTrigger>
-          </TabsList>
+            <TabsTrigger value="warehouses" data-testid="tab-warehouses">
+              {c.warehouses}
+            </TabsTrigger>
+            <TabsTrigger value="stocktake" data-testid="tab-stocktake">
+              {c.stocktake}
+            </TabsTrigger>
+          </ScrollTabs>
         </div>
 
         <InventoryAccountingTabs
@@ -525,18 +542,44 @@ export default function Inventory() {
         {/* ─── Products Tab ──────────────────────────────── */}
         <TabsContent value="products" className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="relative w-full sm:w-72">
-              <Search
-                className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
-                aria-hidden
-              />
-              <Input
-                placeholder={t["screens.searchProducts"]}
-                aria-label={t["screens.searchProducts"]}
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="h-9 ps-9"
-              />
+            <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+              <div className="relative w-full sm:w-72">
+                <Search
+                  className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+                  aria-hidden
+                />
+                <Input
+                  placeholder={t["screens.searchProducts"]}
+                  aria-label={t["screens.searchProducts"]}
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  className="h-9 ps-9"
+                />
+              </div>
+              <Button
+                type="button"
+                variant={lowStockOnly ? "default" : "outline"}
+                size="sm"
+                aria-pressed={lowStockOnly}
+                data-testid="filter-low-stock"
+                onClick={() => setLowStockOnly((prev) => !prev)}
+                className="rounded-full"
+              >
+                <AlertTriangle className="h-3.5 w-3.5" aria-hidden />
+                {t["screens.lowStock"]}
+                {productsData !== undefined && (
+                  <span
+                    className={cn(
+                      "ms-0.5 rounded-full px-1.5 text-xs tabular-nums",
+                      lowStockOnly
+                        ? "border border-primary-foreground/30 text-primary-foreground"
+                        : "bg-muted text-muted-foreground"
+                    )}
+                  >
+                    {lowStockCount}
+                  </span>
+                )}
+              </Button>
             </div>
             {productsData !== undefined && (
               <p className="text-small text-muted-foreground">
@@ -565,9 +608,19 @@ export default function Inventory() {
             columnLabels={[t["screens.product"], t["reportCenter.stock"], t.status]}
             empty={{
               icon: Package,
-              title: searchQuery.trim() ? t["pages.inventoryNoMatch"] : t["pages.inventoryEmpty"],
-              action:
-                searchQuery.trim() || !can("documents.write")
+              title:
+                searchQuery.trim() || lowStockOnly
+                  ? t["pages.inventoryNoMatch"]
+                  : t["pages.inventoryEmpty"],
+              action: lowStockOnly
+                ? {
+                    label: t["pages.clearFilter"],
+                    onClick: () => {
+                      setLowStockOnly(false);
+                      setSearchQuery("");
+                    },
+                  }
+                : searchQuery.trim() || !can("documents.write")
                   ? undefined
                   : { label: t["pageLabels.addProduct"], onClick: handleOpenCreateDialog },
             }}
@@ -605,9 +658,7 @@ export default function Inventory() {
                 </TableHeader>
                 <TableBody>
                   {filteredProducts.map((product) => {
-                    const isLowStock =
-                      (product as Product & { productType?: string }).productType !== "service" &&
-                      product.currentStock < (product.lowStockThreshold || 0);
+                    const isLowStock = isLowStockProduct(product);
                     return (
                       <TableRow key={product.id}>
                         <TableCell data-truncate="" data-cell="title">
@@ -745,8 +796,7 @@ export default function Inventory() {
                     </TableCell>
                     <TableCell data-numeric="" data-cell="amount" className="font-medium">
                       <span dir="ltr">
-                        {movement.type === "sale" ? "−" : "+"}
-                        {Math.abs(movement.quantity)}
+                        {formatMovementQuantity(movement.type, movement.quantity)}
                       </span>
                     </TableCell>
                     {movement.unitCost != null ? (
@@ -1276,6 +1326,13 @@ export default function Inventory() {
   );
 }
 
+function isLowStockProduct(product: Product): boolean {
+  return (
+    (product as Product & { productType?: string }).productType !== "service" &&
+    product.currentStock < (product.lowStockThreshold || 0)
+  );
+}
+
 function humaniseCode(code: string): string {
   const spaced = code.replace(/[._-]+/g, " ").trim();
   return spaced ? spaced.charAt(0).toUpperCase() + spaced.slice(1) : code;
@@ -1464,6 +1521,8 @@ function InventoryAccountingTabs({
 }) {
   const [warehouseOpen, setWarehouseOpen] = useState(false);
   const [countOpen, setCountOpen] = useState(false);
+  const [ageingOpen, setAgeingOpen] = useState(false);
+  const [reorderOpen, setReorderOpen] = useState(false);
   const { toast } = useToast();
   const base = `/api/companies/${companyId}`;
   const valuation = useQuery<ValuationReport>({ queryKey: [`${base}/inventory/valuation`] });
@@ -1660,58 +1719,101 @@ function InventoryAccountingTabs({
             </Table>
           </CardContent>
         </Card>
-        <div className="grid gap-4 md:grid-cols-2">
+        <div className="grid items-start gap-4 md:grid-cols-2">
           <Card>
-            <CardHeader>
-              <CardTitle>{c.ageing}</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <Table>
-                <TableBody>
-                  {(ageing.data?.totals ?? []).map((b) => (
-                    <TableRow key={b.label}>
-                      <TableCell>{b.label}</TableCell>
-                      <TableCell data-numeric="">{b.qty}</TableCell>
-                      <MoneyCell amount={Number(b.value)} />
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </CardContent>
-          </Card>
-          <Card>
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <AlertTriangle className="w-4 h-4" />
-                {c.reorder}
+            <CardHeader className="p-0">
+              <CardTitle>
+                <button
+                  type="button"
+                  aria-expanded={ageingOpen}
+                  aria-controls={ageingOpen ? "inventory-stock-ageing-panel" : undefined}
+                  data-testid="toggle-stock-ageing"
+                  onClick={() => setAgeingOpen((open) => !open)}
+                  className="flex min-h-11 w-full items-center justify-between gap-3 rounded-xl p-card text-start transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+                >
+                  <span>{c.ageing}</span>
+                  <ChevronDown
+                    className={cn(
+                      "h-4 w-4 shrink-0 text-muted-foreground transition-transform duration-200 motion-reduce:transition-none",
+                      ageingOpen && "rotate-180"
+                    )}
+                    aria-hidden
+                  />
+                </button>
               </CardTitle>
             </CardHeader>
-            <CardContent>
-              {(reorder.data ?? []).length === 0 ? (
-                <p className="text-muted-foreground text-sm">{c.none}</p>
-              ) : (
+            {ageingOpen && (
+              <CardContent id="inventory-stock-ageing-panel">
                 <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>{c.product}</TableHead>
-                      <TableHead data-numeric="">{c.quantity}</TableHead>
-                      <TableHead data-numeric="">{c.reorderPoint}</TableHead>
-                      <TableHead data-numeric="">{c.suggested}</TableHead>
-                    </TableRow>
-                  </TableHeader>
                   <TableBody>
-                    {(reorder.data ?? []).map((r) => (
-                      <TableRow key={r.productId}>
-                        <TableCell>{nameOf(r)}</TableCell>
-                        <TableCell data-numeric="">{r.currentStock}</TableCell>
-                        <TableCell data-numeric="">{r.reorderPoint}</TableCell>
-                        <TableCell data-numeric="">{r.suggestedOrderQty}</TableCell>
+                    {(ageing.data?.totals ?? []).map((b) => (
+                      <TableRow key={b.label}>
+                        <TableCell>{b.label}</TableCell>
+                        <TableCell data-numeric="">{b.qty}</TableCell>
+                        <MoneyCell amount={Number(b.value)} />
                       </TableRow>
                     ))}
                   </TableBody>
                 </Table>
-              )}
-            </CardContent>
+              </CardContent>
+            )}
+          </Card>
+          <Card>
+            <CardHeader className="p-0">
+              <CardTitle>
+                <button
+                  type="button"
+                  aria-expanded={reorderOpen}
+                  aria-controls={reorderOpen ? "inventory-reorder-panel" : undefined}
+                  data-testid="toggle-reorder"
+                  onClick={() => setReorderOpen((open) => !open)}
+                  className="flex min-h-11 w-full items-center justify-between gap-3 rounded-xl p-card text-start transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+                >
+                  <span className="flex items-center gap-2">
+                    <AlertTriangle className="w-4 h-4" aria-hidden />
+                    {c.reorder}
+                    <span className="tabular-nums" data-testid="reorder-count">
+                      ({(reorder.data ?? []).length})
+                    </span>
+                  </span>
+                  <ChevronDown
+                    className={cn(
+                      "h-4 w-4 shrink-0 text-muted-foreground transition-transform duration-200 motion-reduce:transition-none",
+                      reorderOpen && "rotate-180"
+                    )}
+                    aria-hidden
+                  />
+                </button>
+              </CardTitle>
+            </CardHeader>
+            {reorderOpen && (
+              <CardContent id="inventory-reorder-panel">
+                {(reorder.data ?? []).length === 0 ? (
+                  <p className="text-muted-foreground text-sm">{c.none}</p>
+                ) : (
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>{c.product}</TableHead>
+                        <TableHead data-numeric="">{c.quantity}</TableHead>
+                        <TableHead data-numeric="">{c.reorderPoint}</TableHead>
+                        <TableHead data-numeric="">{c.suggested}</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {(reorder.data ?? []).map((r) => (
+                        <TableRow key={r.productId}>
+                          <TableCell>{nameOf(r)}</TableCell>
+                          <TableCell data-numeric="">{r.currentStock}</TableCell>
+                          <TableCell data-numeric="">{r.reorderPoint}</TableCell>
+                          <TableCell data-numeric="">{r.suggestedOrderQty}</TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                )}
+              </CardContent>
+            )}
           </Card>
         </div>
       </TabsContent>

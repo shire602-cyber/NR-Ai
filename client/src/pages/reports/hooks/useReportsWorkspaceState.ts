@@ -57,6 +57,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useDefaultCompany } from "@/hooks/useDefaultCompany";
 import { useLocation, useSearch } from "wouter";
 import { useMutation, useQuery } from "@tanstack/react-query";
+import { effectiveBalanceSheetAsOf, parseAsOfDate } from "../model/balanceSheetAsOf";
 import { useToast } from "@/hooks/use-toast";
 import { formatMessage, translateNow, useTranslation } from "@/lib/i18n";
 
@@ -68,6 +69,15 @@ export function useReportsWorkspaceState() {
   const search = useSearch();
   const [dateRange, setDateRange] = useState<DateRange>(() =>
     dateRangeFromSearch(search || (typeof window === "undefined" ? "" : window.location.search))
+  );
+  // Balance sheet as-of date (YYYY-MM-DD); null means today (UAE day). A dashboard link's
+  // `?asOf=` seeds it. The period `dateRange` above is untouched so every other report keeps it.
+  const [balanceSheetAsOfChoice, setBalanceSheetAsOfChoice] = useState<string | null>(() =>
+    parseAsOfDate(
+      new URLSearchParams(
+        search || (typeof window === "undefined" ? "" : window.location.search)
+      ).get("asOf")
+    )
   );
   const [isExporting, setIsExporting] = useState(false);
   const [ledgerDetailPage, setLedgerDetailPage] = useState(1);
@@ -193,19 +203,6 @@ export function useReportsWorkspaceState() {
         ? (reportCategoryAr[category] ?? reportViewerCategoryLabel(category))
         : reportViewerCategoryLabel(category);
 
-    const statementCenterOption: ReportViewerOption = {
-      id: "financial-statements-center",
-      label: isAr ? (t as any).financialStatementsCenter : "Financial Statements Center",
-      description: isAr
-        ? (t as any).financialStatementsCenterDesc
-        : "Open the clean statement workspace for P&L, Balance Sheet, and Cash Flow.",
-      category: "Financial Statements",
-      categoryLabel: catLabel("Financial Statements"),
-      status: "live",
-      order: -1,
-      href: "/financial-statements",
-    };
-
     const catalogOptions = readyReportCatalog.map((report, index): ReportViewerOption => {
       const persona = reportViewerPersonaForReport(report, effectiveReportPersona);
       const category = reportViewerCategoryForReport(report);
@@ -237,14 +234,14 @@ export function useReportsWorkspaceState() {
       };
     });
 
-    return [statementCenterOption, ...catalogOptions].sort((a, b) => {
+    return catalogOptions.sort((a, b) => {
       const categoryDelta =
         reportViewerCategoryRank(a.category) - reportViewerCategoryRank(b.category);
       if (categoryDelta !== 0) return categoryDelta;
       if (a.order !== b.order) return a.order - b.order;
       return a.label.localeCompare(b.label);
     });
-  }, [effectiveReportPersona, locale, t]);
+  }, [effectiveReportPersona, locale]);
   const reportViewerOptionById = useMemo(
     () => new Map(reportViewerOptions.map((option) => [option.id, option])),
     [reportViewerOptions]
@@ -276,6 +273,13 @@ export function useReportsWorkspaceState() {
     reportViewerOptions[0];
   const selectedReportId = activeReportViewerOption?.reportId ?? null;
   const hasFocusedReportSelection = Boolean(activeReportId && selectedReportId);
+  // On the balance sheet the header filter is an as-of date, not a period (null elsewhere).
+  const balanceSheetAsOf =
+    activeReportWorkspaceTab === "reports" &&
+    hasFocusedReportSelection &&
+    selectedReportId === "balance-sheet"
+      ? effectiveBalanceSheetAsOf(balanceSheetAsOfChoice)
+      : null;
   const reportViewerTitle = hasFocusedReportSelection
     ? (activeReportViewerOption?.label ?? "Reports")
     : ((t as any).reportCenter ?? "Report Center");
@@ -554,6 +558,9 @@ export function useReportsWorkspaceState() {
     navigate,
     dateRange,
     setDateRange,
+    balanceSheetAsOf,
+    balanceSheetAsOfChoice,
+    setBalanceSheetAsOf: setBalanceSheetAsOfChoice,
     isExporting,
     setIsExporting,
     ledgerDetailPage,

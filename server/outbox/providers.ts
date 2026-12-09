@@ -36,10 +36,21 @@ export interface EmailTransport {
   send(message: OutgoingEmail): Promise<{ providerMessageId: string | null }>;
 }
 
+/** Why a transient failure needs a long wait: the mailbox quota or its credentials. */
+export type EmailTransportFailureKind = "quota" | "auth";
+
 export class EmailTransportError extends Error {
   constructor(
     message: string,
-    public readonly permanent: boolean
+    public readonly permanent: boolean,
+    /** Minimum wait before the next try; set for quota/auth failures that backoff alone is too short for. */
+    public readonly retryAfterMs?: number,
+    public readonly kind?: EmailTransportFailureKind,
+    /**
+     * The failure is the sender mailbox's (credentials, daily sending cap), so every other message
+     * would fail too. Message-level throttles (a bare 452, "rate limit") are not.
+     */
+    public readonly mailboxWide: boolean = kind === "auth"
   ) {
     super(message);
     this.name = "EmailTransportError";
@@ -80,11 +91,85 @@ function resendFrom(fromName?: string | null): string {
   return `${name} <noreply@ticked.ae>`;
 }
 
-function smtpFrom(fromName?: string | null): string {
+/** Bare sender address: parsed from SMTP_FROM (may be `Name <a@b>`), else SMTP_USER, else the default. */
+export function smtpSenderAddress(): string {
+  const raw = env("SMTP_FROM") || env("SMTP_USER") || "";
+  const bracketed = raw.match(/<([^<>\s]+@[^<>\s]+)>/)?.[1];
+  const candidate = bracketed ?? raw;
+  return /^[^<>\s@]+@[^<>\s@]+$/.test(candidate) ? candidate : "noreply@ticked.ae";
+}
+
+/** Message-ID domain follows the sender so it matches the From domain. */
+export function smtpMessageId(outboxId: string): string {
+  return `<outbox-${outboxId}@${smtpSenderAddress().split("@")[1]}>`;
+}
+
+export function smtpFrom(fromName?: string | null): string {
   const address = env("SMTP_FROM") || env("SMTP_USER") || "noreply@ticked.ae";
   if (address.includes("<") || !fromName) return address;
   const name = fromName.replace(/[<>"\r\n]/g, "").slice(0, 80);
   return `"${name}" <${address}>`;
+}
+
+export const SMTP_QUOTA_RETRY_MS = 60 * 60 * 1000;
+export const SMTP_AUTH_RETRY_MS = 15 * 60 * 1000;
+
+/**
+ * Gmail answers quota and auth failures with 5xx codes, but they are not the message's fault: the
+ * same message succeeds once the quota resets or the app password is fixed. Only a refused
+ * recipient or content is permanent. `response` is the server text; it can embed the address, so
+ * it is only read here, never stored or logged.
+ */
+export function classifySmtpError(err: {
+  responseCode?: number;
+  code?: string;
+  response?: string;
+  message?: string;
+}): {
+  permanent: boolean;
+  retryAfterMs?: number;
+  kind?: EmailTransportFailureKind;
+  mailboxWide?: boolean;
+} {
+  const code = typeof err.responseCode === "number" ? err.responseCode : undefined;
+  const text = `${err.response ?? ""} ${err.message ?? ""}`;
+  if (/\b5\.4\.5\b/.test(text) || /sending\s+(quota|limit)\s+exceeded/i.test(text)) {
+    return {
+      permanent: false,
+      retryAfterMs: SMTP_QUOTA_RETRY_MS,
+      kind: "quota",
+      mailboxWide: true,
+    };
+  }
+  if (
+    code === 452 ||
+    /\b(5\.4\.5|4\.5\.3)\b/.test(text) ||
+    /rate limit/i.test(text) ||
+    // "quota exceeded" on a 5xx can be the recipient's mailbox (552 5.2.2): that stays permanent.
+    ((code === undefined || code < 500) && /quota exceeded/i.test(text))
+  ) {
+    return {
+      permanent: false,
+      retryAfterMs: SMTP_QUOTA_RETRY_MS,
+      kind: "quota",
+      mailboxWide: false,
+    };
+  }
+  if (
+    code === 535 ||
+    code === 534 ||
+    err.code === "EAUTH" ||
+    (code === 454 && /\b5\.7\.\d+\b/.test(text))
+  ) {
+    return {
+      permanent: false,
+      retryAfterMs: SMTP_AUTH_RETRY_MS,
+      kind: "auth",
+      mailboxWide: true,
+    };
+  }
+  if (code !== undefined && code >= 500) return { permanent: true };
+  return { permanent: false };
 }
 
 const resendTransport: EmailTransport = {
@@ -124,9 +209,13 @@ const smtpTransport: EmailTransport = {
       host: env("SMTP_HOST")!,
       port,
       secure: port === 465,
+      // nodemailer's defaults (2 min connect, 10 min socket) would hold the row's lock and stall the scan.
+      connectionTimeout: 10_000,
+      greetingTimeout: 10_000,
+      socketTimeout: 30_000,
       auth: { user: env("SMTP_USER")!, pass: env("SMTP_PASS")! },
     });
-    const messageId = `<outbox-${m.outboxId}@ticked.ae>`;
+    const messageId = smtpMessageId(m.outboxId);
     try {
       const info = await transporter.sendMail({
         from: smtpFrom(m.fromName),
@@ -146,9 +235,20 @@ const smtpTransport: EmailTransport = {
       });
       return { providerMessageId: info.messageId || messageId };
     } catch (err) {
-      const e = err as { responseCode?: number; message?: string };
-      const permanent = typeof e.responseCode === "number" && e.responseCode >= 500;
-      throw new EmailTransportError(e.message || "SMTP send failed", permanent);
+      const e = err as {
+        responseCode?: number;
+        code?: string;
+        response?: string;
+        message?: string;
+      };
+      const c = classifySmtpError(e);
+      throw new EmailTransportError(
+        e.message || "SMTP send failed",
+        c.permanent,
+        c.retryAfterMs,
+        c.kind,
+        c.mailboxWide
+      );
     }
   },
 };

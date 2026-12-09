@@ -122,19 +122,25 @@ describe.each(["en", "ar"] as const)("STEP3: Admin console (%s)", (locale) => {
     await flush();
   }
 
-  it("has exactly the four tabs and no Pricing or Settings tab", async () => {
+  it("has exactly the five tabs (Companies has its own) and no Pricing or Settings tab", async () => {
     await mountAdmin();
     const tabs = [...container.querySelectorAll('[role="tab"]')].map((el) =>
       el.getAttribute("data-testid")
     );
-    expect(tabs).toEqual(["tab-overview", "tab-users", "tab-integrations", "tab-audit"]);
+    expect(tabs).toEqual([
+      "tab-overview",
+      "tab-users",
+      "tab-companies",
+      "tab-integrations",
+      "tab-audit",
+    ]);
     expect(byId("tab-pricing")).toBeNull();
     expect(byId("tab-settings")).toBeNull();
   });
 
   it("shows no price-editor or no-op settings text on any tab, and requests no /api/admin/plans", async () => {
     await mountAdmin();
-    for (const tab of ["overview", "users", "integrations", "audit"]) {
+    for (const tab of ["overview", "users", "companies", "integrations", "audit"]) {
       await openTab(`tab-${tab}`);
       const text = container.textContent ?? "";
       for (const gone of GONE[locale]) expect(text, `${tab}: ${gone}`).not.toContain(gone);
@@ -201,8 +207,8 @@ describe.each(["en", "ar"] as const)("STEP3: Admin console (%s)", (locale) => {
 
   it("the company dialog still hosts the plan control with the three paid plans", async () => {
     await mountAdmin();
-    await openTab("tab-users");
-    // Companies are listed on the Users tab.
+    // Companies have their own tab (T-972); the company table and its dialog live there.
+    await openTab("tab-companies");
     const view = byId("button-view-company-c1");
     expect(view).not.toBeNull();
     await act(async () => view!.click());

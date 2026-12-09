@@ -54,6 +54,21 @@ Bodies are strict: unknown keys or server-owned keys (`companyId`, `status`, `nu
 `400 VALIDATION_ERROR` with `fields`. Money is decimal AED (`"1234.50"` or a number with at most two
 decimals). Writes are attributed to the user who created the key.
 
+## Idempotent payments (`POST /invoices/{id}/payments`)
+
+Send an optional `Idempotency-Key` header (8-128 characters: letters, digits, `.` `_` `:` `-`; else
+`400 INVALID_IDEMPOTENCY_KEY`). A retry with the same key on the same invoice returns the stored
+receipt with `201` and the response header `Idempotent-Replayed: true`; no second payment is
+recorded. The same key with a different amount or payment account answers
+`409 IDEMPOTENCY_KEY_REUSED`.
+
+`409 IDEMPOTENCY_KEY_VOIDED` applies only when a same-day void deleted the receipt row: within the
+72-hour window the retry is refused, so check the invoice's payments before recording again with a
+new key. A void that keeps the row (a dated reversal) does not delete the key: the retry replays
+the voided receipt (`"voided": true`). A payment that Muhasib moved to the company's bank account
+(the payment-account repair) keeps its key, so a retry still replays the moved receipt with
+`Idempotent-Replayed: true`, even when the retry names the old payment account.
+
 ## Voided payments (`GET /payments`, `GET /api/companies/:companyId/invoices/:invoiceId/payments`)
 
 A payment voided on the same day as its journal is deleted. One voided on another day (its period

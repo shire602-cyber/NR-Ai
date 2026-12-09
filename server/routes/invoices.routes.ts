@@ -17,7 +17,7 @@
 //     by recording a payment, never by PATCH (R03-13).
 import { type Express, type Request, type Response } from "express";
 import { z } from "zod";
-import { and, eq, sql as sqlTag } from "drizzle-orm";
+import { and, desc, eq, sql as sqlTag } from "drizzle-orm";
 import {
   claimInvoiceSlot,
   idempotencyKeyOf,
@@ -63,7 +63,7 @@ import {
   createCustomerDepositSchema,
 } from "../../shared/validators/payments";
 import { createCustomerDeposit, listCustomerDeposits } from "../services/customer-deposits.service";
-import { fromFils, mulRate, toFils } from "../../shared/money";
+import { fromFils, mulRate, toFils, tryToFils } from "../../shared/money";
 import { emitDomainEvent } from "../platform/domain-events";
 import { createAndEmitNotification } from "../services/socket.service";
 import { notificationCopy } from "../../shared/server-copy";
@@ -503,22 +503,46 @@ export function registerInvoiceRoutes(app: Express) {
       await assertCompanyAccess(req, companyId);
       const { customerName, total, date } = req.body as z.output<typeof checkSimilarSchema>;
       const name = customerName.toLowerCase();
-      const all = await storage.getInvoicesByCompanyId(companyId);
-      const similar = all.filter((invoice) => {
-        const other = (invoice.customerName || "").toLowerCase();
-        const customerMatch = !!name && !!other && (other.includes(name) || name.includes(other));
-        const amountMatch =
-          !!total && !!invoice.total && Math.abs(invoice.total - total) / total < 0.1;
-        let dateMatch = false;
-        if (date && invoice.date) {
-          const diff = Math.abs(new Date(date).getTime() - new Date(invoice.date).getTime());
-          dateMatch = diff / 86_400_000 <= 7;
-        }
-        return [customerMatch, amountMatch, dateMatch].filter(Boolean).length >= 2;
-      });
+      // Same rule as before (any two of: customer name contains / is contained, total within
+      // 10%, date within 7 days), evaluated in SQL so the company's invoices are never loaded.
+      // position() avoids LIKE wildcard handling; totals compare in integer fils.
+      const customerMatch = name
+        ? sqlTag`(${invoicesTable.customerName} <> '' AND (position(${name} in lower(${invoicesTable.customerName})) > 0 OR position(lower(${invoicesTable.customerName}) in ${name}) > 0))`
+        : sqlTag`false`;
+      const totalFils = total ? tryToFils(total, { rounding: "halfUp" }) : null;
+      const rowFils = sqlTag`round(${invoicesTable.total} * 100)`;
+      // The old float test was |row - total| / total < 0.1: a negative total always passed.
+      const amountMatch =
+        totalFils && totalFils > 0
+          ? sqlTag`(${invoicesTable.total} <> 0 AND abs(${rowFils} - ${totalFils}::numeric) * 10 < ${totalFils}::numeric)`
+          : totalFils && totalFils < 0
+            ? sqlTag`(${invoicesTable.total} <> 0)`
+            : sqlTag`false`;
+      const dateMs = date ? new Date(date).getTime() : NaN;
+      const dateMatch = Number.isFinite(dateMs)
+        ? sqlTag`(abs(extract(epoch from ${invoicesTable.date}) * 1000 - ${dateMs}::numeric) <= 604800000)`
+        : sqlTag`false`;
+      const similar = await db
+        .select({
+          id: invoicesTable.id,
+          number: invoicesTable.number,
+          customerName: invoicesTable.customerName,
+          total: invoicesTable.total,
+          date: invoicesTable.date,
+          status: invoicesTable.status,
+        })
+        .from(invoicesTable)
+        .where(
+          and(
+            eq(invoicesTable.companyId, companyId),
+            sqlTag`((${customerMatch})::int + (${amountMatch})::int + (${dateMatch})::int) >= 2`
+          )
+        )
+        .orderBy(desc(invoicesTable.date), invoicesTable.id)
+        .limit(5);
       res.json({
         hasSimilar: similar.length > 0,
-        similarInvoices: similar.slice(0, 5).map((invoice) => ({
+        similarInvoices: similar.map((invoice) => ({
           id: invoice.id,
           number: invoice.number,
           customerName: invoice.customerName,
@@ -1007,6 +1031,7 @@ export function registerInvoiceRoutes(app: Express) {
       const invoice = await storage.getInvoice(invoiceId, companyId);
       if (!invoice) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
       await assertPeriodNotLocked(companyId, paymentDate);
+      assertNotFutureDate(paymentDate);
       const amount = Number(fromFils(body.amount));
       const result = await recordInvoicePayment({
         invoiceId,

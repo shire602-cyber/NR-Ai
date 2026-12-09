@@ -1,3 +1,4 @@
+import { filsToNumber } from "../../shared/money";
 import { type Express, type Request, type Response } from "express";
 import { parsedBody } from "../http/parsed-body";
 import { strictBody } from "../http/strict-body";
@@ -14,6 +15,7 @@ import { claimInvoiceSlot } from "../services/billing/invoice-quota";
 import { storage } from "../storage";
 import * as googleSheets from "../integrations/googleSheets";
 import { sheetIdFromUrl } from "../integrations/sheet-id";
+import type { RejectedSheetInvoice } from "../integrations/sheet-invoice-rows";
 import { readSheet } from "../integrations/sheet-read";
 import {
   isGoogleSheetsSharedCredentialEnabled,
@@ -59,10 +61,12 @@ async function saveSheetImport<Row>(
     dataType: SheetImportKind;
     rows: Row[];
     dateOf: (row: Row) => string;
+    /** T-603: called for a row that could not be saved, so the response can report it. */
+    onRowFailed?: (row: Row) => void;
   },
   create: (row: Row, date: Date, tx: LedgerTx) => Promise<unknown>
 ): Promise<number | null> {
-  const { companyId, sheetUrl, spreadsheetId, dataType, rows, dateOf } = input;
+  const { companyId, sheetUrl, spreadsheetId, dataType, rows, dateOf, onRowFailed } = input;
   return db
     .transaction(async (tx) => {
       // T-397: serialise claims on one sheet id, so two companies cannot both pass the ownership
@@ -87,6 +91,7 @@ async function saveSheetImport<Row>(
           // silently skipping the rows the plan does not allow.
           if (["INVOICE_LIMIT_REACHED", "PLAN_REQUIRED"].includes(errorCode(err) ?? "")) throw err;
           log.warn({ dataType }, "Could not save spreadsheet import row");
+          onRowFailed?.(row);
         }
       }
 
@@ -506,11 +511,13 @@ export function registerIntegrationRoutes(app: Express) {
       }
 
       // Import invoices from sheet
-      const invoices = await readSheet(() => googleSheets.importInvoicesFromSheet(spreadsheetId), {
+      const parsed = await readSheet(() => googleSheets.importInvoicesFromSheet(spreadsheetId), {
         operation: "import-invoices",
         spreadsheetId,
       });
-      if (!invoices) return spreadsheetNotFound(res);
+      if (!parsed) return spreadsheetNotFound(res);
+      const { invoices, rejected: parseRejected } = parsed;
+      const saveFailures: RejectedSheetInvoice[] = [];
 
       const createdCount = await saveSheetImport(
         {
@@ -520,6 +527,12 @@ export function registerIntegrationRoutes(app: Express) {
           dataType: "invoices",
           rows: invoices,
           dateOf: (row) => row.issueDate,
+          onRowFailed: (row) =>
+            saveFailures.push({
+              rowNumber: row.rowNumber,
+              invoiceNumber: row.invoiceNumber,
+              error: "Invoice could not be saved (for example a duplicate invoice number)",
+            }),
         },
         async (invoiceData, date, tx) => {
           // A1: invoices created through the connector count against the plan allowance.
@@ -531,10 +544,12 @@ export function registerIntegrationRoutes(app: Express) {
               customerName: invoiceData.customerName,
               customerTrn: invoiceData.customerTrn,
               date,
-              subtotal: invoiceData.subtotal,
-              vatAmount: invoiceData.vatAmount,
-              total: invoiceData.total,
-              status: invoiceData.status || "draft",
+              subtotal: filsToNumber(invoiceData.subtotalFils),
+              vatAmount: filsToNumber(invoiceData.vatFils),
+              total: filsToNumber(invoiceData.totalFils),
+              // T-588: always a draft, whatever the sheet's status column says. Issuing it later
+              // posts the ledger entry through the normal invoice flow.
+              status: "draft",
             },
             tx
           );
@@ -546,6 +561,8 @@ export function registerIntegrationRoutes(app: Express) {
       res.json({
         message: "Invoices imported successfully",
         recordCount: createdCount,
+        status: "draft",
+        rejected: [...parseRejected, ...saveFailures].sort((a, b) => a.rowNumber - b.rowNumber),
       });
     })
   );
@@ -586,11 +603,15 @@ export function registerIntegrationRoutes(app: Express) {
       }
 
       // Import expenses from sheet
-      const expenses = await readSheet(() => googleSheets.importExpensesFromSheet(spreadsheetId), {
-        operation: "import-expenses",
-        spreadsheetId,
-      });
-      if (!expenses) return spreadsheetNotFound(res);
+      const parsedExpenses = await readSheet(
+        () => googleSheets.importExpensesFromSheet(spreadsheetId),
+        {
+          operation: "import-expenses",
+          spreadsheetId,
+        }
+      );
+      if (!parsedExpenses) return spreadsheetNotFound(res);
+      const { expenses, rejected } = parsedExpenses;
 
       const createdCount = await saveSheetImport(
         {
@@ -623,6 +644,7 @@ export function registerIntegrationRoutes(app: Express) {
       res.json({
         message: "Expenses imported successfully",
         recordCount: createdCount,
+        rejected,
       });
     })
   );

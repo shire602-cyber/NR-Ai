@@ -25,7 +25,8 @@ import {
   withFirmClientProvisioning,
   type FirmClientTransaction,
 } from "../../services/firm/clients.service";
-import type { FirmContext } from "../../services/firm/scope";
+import { assertFirmLinkAllowsWrite, type FirmContext } from "../../services/firm/scope";
+import { companyIdsEligibleForNrTable } from "../../services/firm/nr-vat-group-scope";
 import { requireFirmCompanyMfa } from "../../services/security/policy";
 import { firmContextOf, getAccessibleCompanyIds } from "../../middleware/rbac";
 import { parseSpreadsheet } from "../../services/spreadsheet.service";
@@ -126,7 +127,10 @@ export const handleGetFirmClients = async (req: Request, res: Response) => {
   }
 
   const q = queryString(req.query.q).trim();
-  let rows = (clientCompanies as unknown as ClientRow[]).map((c) => withNrClientVatGroup(c));
+  const nrEligibleCompanyIds = await companyIdsEligibleForNrTable(clientCompanies.map((c) => c.id));
+  let rows = (clientCompanies as unknown as ClientRow[]).map((c) =>
+    withNrClientVatGroup(c, nrEligibleCompanyIds.has(c.id as string))
+  );
   if (q) {
     rows = rows.filter((c) =>
       matchesSearchText(
@@ -193,7 +197,7 @@ export const handleGetFirmClients = async (req: Request, res: Response) => {
     if (!(await requireFirmCompanyMfa(req.user!, res, pageIds))) return;
     statsMap = await getClientStatsBatch(pageIds);
   }
-  const servicePlans = await loadActiveServicePlans(pageIds);
+  const servicePlans = await loadActiveServicePlans(pageIds, firmContextOf(res).firmId);
 
   const result = page.map((company) => {
     const servicePlan = servicePlans.get(company.id) ?? servicePlanFromEngagement(undefined);
@@ -239,11 +243,14 @@ export const handleGetFirmClientsSummary = async (req: Request, res: Response) =
         .where(eq(receipts.companyId, companyId))
         .orderBy(desc(receipts.createdAt))
         .limit(10),
-      loadActiveServicePlans([companyId]),
+      loadActiveServicePlans([companyId], firmContextOf(res).firmId),
     ]);
   const servicePlan = servicePlanMap.get(companyId) ?? servicePlanFromEngagement(undefined);
 
-  const organisedCompany = withNrClientVatGroup(company);
+  const organisedCompany = withNrClientVatGroup(
+    company,
+    (await companyIdsEligibleForNrTable([company.id])).has(company.id)
+  );
 
   res.json({
     company: {
@@ -317,7 +324,8 @@ export const handlePostFirmClients = async (req: Request, res: Response) => {
       {
         ...companyInput,
         vatPeriodStartMonth:
-          companyInput.vatPeriodStartMonth ?? vatPeriodStartMonthForNrClientName(companyInput.name),
+          companyInput.vatPeriodStartMonth ??
+          (ctx.isNr ? vatPeriodStartMonthForNrClientName(companyInput.name) : undefined),
       },
       serviceScope,
       "Firm created client"
@@ -350,6 +358,11 @@ export const handlePutFirmClients = async (req: Request, res: Response) => {
   if (!(await canAccessClient(req, res, companyId))) {
     return denyClientAccess(res, companyId);
   }
+  // T-703: a view-level link is read-only, so it cannot edit the client company's own data. The
+  // firm's own service scope (firm-side data) is not the client's books and stays editable.
+  if (Object.keys(companyPatch).length > 0) {
+    await assertFirmLinkAllowsWrite(firmContextOf(res), [companyId], "documents.write");
+  }
 
   const company = await storage.getCompany(companyId);
   if (!company) {
@@ -372,8 +385,15 @@ export const handlePutFirmClients = async (req: Request, res: Response) => {
       : company;
   const servicePlan =
     serviceScope !== undefined
-      ? await upsertClientServicePlan(companyId, userId, serviceScope, firmContextOf(res).firmId)
-      : ((await loadActiveServicePlans([companyId])).get(companyId) ??
+      ? await upsertClientServicePlan(
+          companyId,
+          userId,
+          serviceScope,
+          firmContextOf(res).firmId,
+          undefined,
+          firmContextOf(res)
+        )
+      : ((await loadActiveServicePlans([companyId], firmContextOf(res).firmId)).get(companyId) ??
         servicePlanFromEngagement(undefined));
 
   await storage.createActivityLog({
@@ -494,11 +514,14 @@ type PreparedClientImportRow =
   | { row: number; client: ImportedClient }
   | { error: ClientImportRowError };
 
-function prepareClientImport(rows: Record<string, unknown>[]): PreparedClientImportRow[] {
+function prepareClientImport(
+  rows: Record<string, unknown>[],
+  applyNrVatGroup: boolean
+): PreparedClientImportRow[] {
   const seenNames = new Set<string>();
   return rows.map((raw, index) => {
     const row = index + 1;
-    const mapped = mapImportRow(raw);
+    const mapped = mapImportRow(raw, applyNrVatGroup);
     if ("error" in mapped) {
       return { error: { row, name: "", code: "NAME_REQUIRED", error: mapped.error } };
     }
@@ -573,7 +596,7 @@ export const handlePostFirmClientsImport = async (req: Request, res: Response) =
     });
   }
 
-  const prepared = prepareClientImport(rows);
+  const prepared = prepareClientImport(rows, firmContextOf(res).isNr);
   const results = await withFirmClientProvisioning(firmContextOf(res), async (ctx, tx) => {
     const created: { id: string; name: string }[] = [];
     const errors: ClientImportRowError[] = [];

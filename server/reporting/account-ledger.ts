@@ -43,6 +43,11 @@ export interface AccountLedgerOptions {
   offset?: number | null;
   /** Default true (see the file header). */
   includeClosing?: boolean;
+  /**
+   * Also read `allEntries` (every matching row up to the cap, for CSV / PDF export). Default
+   * false: a normal page view reads only its page plus the totals, never the full set.
+   */
+  includeAll?: boolean;
   /** Test seam: lowers the `allEntries` cap (default ACCOUNT_LEDGER_ALL_ENTRIES_CAP). */
   allEntriesCap?: number;
 }
@@ -239,11 +244,9 @@ export async function accountLedger(
     const { rows } = await q.query(rowsSql(false), [...base, opening, sign, allCap + 1]);
     return rows.map(toEntry);
   };
-  const [entries, allPlusOne] = await runReportReads<[AccountLedgerEntry[], AccountLedgerEntry[]]>(
-    q,
-    pageRead,
-    allRead
-  );
+  const [entries, allPlusOne] = opts.includeAll
+    ? await runReportReads<[AccountLedgerEntry[], AccountLedgerEntry[]]>(q, pageRead, allRead)
+    : [await pageRead(), [] as AccountLedgerEntry[]];
 
   const truncated = allPlusOne.length > allCap;
   const net = sign * (totals.debit - totals.credit);

@@ -211,6 +211,7 @@ Moved verbatim from AGENTS.md (indexed there). Lines are normative engineering n
   override. `/reports/pl` keeps `totalRevenue` = total income (revenue + other income) for existing
   metrics; the split (revenue vs other income such as 4090 FX gain, cost of sales, gross profit) is
   in `sections` and on the canonical `/reports/profit-loss`.
+- Out-of-scope sales post to 4035 Out-of-Scope Sales (revenue, T-611); 4030 is other income; out-of-scope history before T-611 stays on 4030 (no backfill; `revenueRoleForCode` reads both).
 - IFRS presentation (A3, `server/reporting/ifrs-adjustments.ts`): the P&L shows profit before tax
   and income tax (5200 / sub_type `income_tax`, IAS 1.82(d)) below other items, then other
   comprehensive income (revaluation-reserve movements other than transfers to retained earnings)
@@ -478,7 +479,7 @@ Moved verbatim from AGENTS.md (indexed there). Lines are normative engineering n
   selected-budget totals from `/api/budget-plans/:id/variance`; the baseline is Budget, not the
   previous period. Actuals come from the posted ledger (closing entries excluded) keyed by
   year-month, a plan spans at most 12 months, and `variance`/`favourable` are signed by account type
-  (income above budget and expense below budget are favourable; `variance` positive = favourable).
+  (income above budget and expense below budget are favourable; `variance` positive = favourable). The Reports page total is the sum of signed line `variance` (`model/budgetVarianceTotals.ts`), never actual minus budget.
   Approved plans are frozen (lines 409 `BUDGET_FROZEN`; use `/new-version`), approval needs
   `documents.approve` from a different user than the creator, and
   `/api/analytics/budget-vs-actual` reads the approved plan. Do not treat it as historical

@@ -17,6 +17,20 @@ export function getAiRequestTimeoutMs(): number {
 export const getOpenAITimeoutMs = getAiRequestTimeoutMs;
 
 /**
+ * The OpenAI key chat-style AI features may use, or null. A trimmed OPENAI_API_KEY, unless it is
+ * empty or an Anthropic key (`sk-ant-`) pasted into the wrong variable: sending that to OpenAI
+ * would 401 every call while the AI looks configured. OCR remaps such a key to Anthropic itself
+ * (ocr-provider-clients.ts); chat features simply treat it as "not configured".
+ */
+export function resolveOpenAiChatKey(
+  env: { OPENAI_API_KEY?: string } = process.env
+): string | null {
+  const key = env.OPENAI_API_KEY?.trim();
+  if (!key || key.startsWith("sk-ant-")) return null;
+  return key;
+}
+
+/**
  * The only place an OpenAI SDK client is constructed (the Anthropic one lives in
  * ocr-provider-clients.ts and uses the same limits). The SDK defaults (10 minute timeout, 2
  * retries) would let one stalled call block an upload request or a sequential company scan.

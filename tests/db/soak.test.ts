@@ -107,6 +107,7 @@ describe.skipIf(!enabled)("soak: real server survives mixed and malformed traffi
           RL_API_MAX: "1000000",
           RL_READ_MAX: "1000000",
           RL_AUTH_MAX: "1000000",
+          RL_SIGNUP_MAX: "1000000",
           RL_AI_MAX: "1000000",
           NODE_OPTIONS: "--max-old-space-size=2048",
         },

@@ -1,5 +1,7 @@
 # Vercel and UAE Postgres production assessment
 
+> Status (2026-12-05): this is a plan, not the confirmed production setup. The live site is served by Railway and the database host and region are unconfirmed. No public page may name a hosting provider or data region until the owner confirms them.
+
 **Reviewed November 20, 2026** against `claude/eloquent-maxwell-kjxxjc` at
 `1dda61d928c206573f66654223184f71dcb8aed9`. This is a source and public documentation review.
 Live topology, traffic, enabled integrations, data volumes, and provider account entitlements

@@ -40,6 +40,7 @@ const PATTERNS: Array<[RegExp, (m: RegExpExecArray) => string]> = [
 
 const AED_SUFFIX = " (AED)";
 const AED_SUFFIX_AR = " (درهم)";
+const CURRENCY_SUFFIX = / \(([A-Z]{3})\)$/;
 
 const normCode = (code: string) =>
   code
@@ -62,6 +63,12 @@ function translateLabel(text: string, dict: Record<string, string>): string | nu
   if (text.endsWith(AED_SUFFIX)) {
     const base = dict[text.slice(0, -AED_SUFFIX.length)];
     if (base) return `${base}${AED_SUFFIX_AR}`;
+  }
+  // Any other report currency ("Amount (USD)"): translate the label, keep the ISO code.
+  const ccy = CURRENCY_SUFFIX.exec(text);
+  if (ccy) {
+    const base = dict[text.slice(0, ccy.index)];
+    if (base) return `${base} (${ccy[1]})`;
   }
   return null;
 }

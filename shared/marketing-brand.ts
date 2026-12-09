@@ -1,5 +1,6 @@
 import { PRODUCT_NAME } from "./product-brand";
 
+/** Website host and the domain of every official mailbox (owner decision 2026-12-06). */
 const domain = "ticked.ae";
 
 export const MARKETING_BRAND = {
@@ -8,6 +9,8 @@ export const MARKETING_BRAND = {
   origin: `https://${domain}`,
   supportEmail: `support@${domain}`,
   contactEmail: `hello@${domain}`,
+  billingEmail: `billing@${domain}`,
+  salesEmail: `sales@${domain}`,
   legalEmail: `legal@${domain}`,
   privacyEmail: `privacy@${domain}`,
   securityEmail: `security@${domain}`,

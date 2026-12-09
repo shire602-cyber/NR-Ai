@@ -19,7 +19,7 @@ import {
   planFeatures,
   resolveEntitlement,
 } from "../../shared/plans";
-import { TRIAL_DAYS, trialState } from "../../shared/trial";
+import { TRIAL_DAYS, UPGRADE_CONTACT_EMAIL, trialState } from "../../shared/trial";
 import { applySignupChange, readSignupPlan } from "../../client/src/components/auth/signup-plan";
 import { planCta, planPhase } from "../../client/src/lib/plan-state";
 
@@ -390,7 +390,7 @@ describe.each(["en", "ar"] as const)("trial lock screen and plan-limit dialog (%
       const links = el.querySelectorAll("a");
       expect(links).toHaveLength(2);
       expect(links[0].textContent).toBe(cta);
-      expect(links[1].getAttribute("href")).toBe("mailto:support@ticked.ae");
+      expect(links[1].getAttribute("href")).toBe(`mailto:${UPGRADE_CONTACT_EMAIL}`);
     }
   );
 
@@ -645,7 +645,7 @@ describe.each(["en", "ar"] as const)("onboarding trial note (%s)", (locale) => {
   it("shows during the trial and not once the chosen plan is paid and active", async () => {
     sub.state = stateFor("running-chosen");
     await onboarding();
-    expect(text(q("onboarding-trial-note")!)).toContain(String(aiCreditsPerMonth));
+    expect(text(q("onboarding-trial-note")!)).toContain(String(TRIAL_DAYS));
 
     // Activation keeps the recorded choice; the trial's caps no longer apply.
     sub.state = {
@@ -731,7 +731,7 @@ describe.each(["en", "ar"] as const)("sign-up plan step (%s)", (locale) => {
         ? `Try Enterprise free for ${TRIAL_DAYS} days. No card needed.`
         : `جرّب باقة المؤسسات مجانًا لمدة ${TRIAL_DAYS} يومًا، دون بطاقة.`
     );
-    expect(q("signup-trial-caps")!.textContent).toBe(trialCaps[locale]);
+    expect(q("signup-trial-caps")).toBeNull();
   });
 });
 
@@ -1129,18 +1129,12 @@ describe("catalog copy", () => {
       expect(note).toContain("{days}");
       expect(note).not.toMatch(/\b14\b/);
       const billing = read(lang, "components")["components.ui.settingsNav.billing"];
-      const phrase = read(lang, "marketing")["marketing.prPlanPhrase_professional"];
       const out = formatMessage(note, {
         days: TRIAL_DAYS,
-        companies: maxCompanies,
-        credits: aiCreditsPerMonth,
-        storageGb,
-        plan: phrase,
         billing,
       });
       expect(out).toContain(String(TRIAL_DAYS));
       expect(out).toContain(billing);
-      expect(out).toContain(phrase);
     }
     // The Arabic path names the nav label exactly.
     expect(read("ar", "onboarding")["onboarding.trialStartedNote"]).toContain("{billing}");

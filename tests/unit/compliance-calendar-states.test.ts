@@ -190,6 +190,26 @@ describe("compliance calendar states", () => {
     });
   });
 
+  it("shows a manual review task with the Review legend colour, not Other", async () => {
+    responses["compliance-tasks"] = [{ ...task("t-rev", "Quarterly review"), category: "review" }];
+    await mount("en");
+    await until(() =>
+      expect(container.querySelector('span[title="Quarterly review"]')).toBeTruthy()
+    );
+    const bg = (label: string) =>
+      Array.from(container.querySelectorAll("ul li"))
+        .find((li) => li.textContent?.trim() === label)
+        ?.querySelector("span")
+        ?.className.split(" ")
+        .find((c) => c.startsWith("bg-"));
+    const chip = container.querySelector('span[title="Quarterly review"]')!;
+    expect(chip.className).toContain(bg("Review")!);
+    expect(chip.className).not.toContain(bg("Other")!);
+    // All six categories have distinct colours.
+    const labels = ["VAT filing", "Corporate tax", "Payment", "Document upload", "Review", "Other"];
+    expect(new Set(labels.map(bg)).size).toBe(6);
+  });
+
   it("shows an empty-state explanation and no leftover English in Arabic", async () => {
     await mount("ar");
     await until(() => expect(container.textContent).toContain("لا توجد مواعيد بعد"));
@@ -226,7 +246,11 @@ describe("compliance calendar states", () => {
 
     await act(async () => resolve([]));
     await until(() => expect(region?.textContent).toContain(noEvents));
-    expect(container.textContent).toContain(noDeadlines);
+    // With a day selected the right rail shows that day, not the Upcoming tab; clear it to see the tab.
+    await act(async () => q("compliance-clear-day")?.click());
+    expect(text("compliance-upcoming-empty")).toContain(noDeadlines);
+    await selectDay(10);
+    expect(region?.textContent).toContain(noEvents);
     const first = region?.textContent;
     await selectDay(11);
     expect(q("compliance-day-status")).toBe(region);

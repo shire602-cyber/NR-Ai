@@ -1,11 +1,10 @@
 import { WhenPriced } from "@/components/billing/PricesUnavailable";
 import { PageHeader } from "@/components/ui/page-header";
-import { EInvoicePackageCard, PlanCard } from "@/components/marketing/PlanCard";
+import { PlanCard } from "@/components/marketing/PlanCard";
 import { Segmented } from "@/components/marketing/Segmented";
 import {
   COMPARE_GROUPS,
   PAID_PLANS,
-  PLANS,
   yearlySavePercent,
   planNameKey,
   type BillingCycle,
@@ -23,6 +22,7 @@ import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { apiRequest } from "@/lib/queryClient";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Alert } from "@/components/ui/alert";
+import { Disclosure } from "@/components/ui/disclosure";
 import {
   BillingUnloaded,
   PlanLoadState,
@@ -57,6 +57,7 @@ import {
   HardDrive,
   Lock,
   Clock,
+  Infinity as InfinityIcon,
 } from "lucide-react";
 
 /*
@@ -459,6 +460,59 @@ export default function Subscription() {
           ? t[planNameKey(activePlanId)]
           : t["pages.subscriptionFirmBilled"];
 
+  const usageMeters = [
+    {
+      testId: "usage-invoices",
+      label: t["pages.subscriptionUsageInvoices"],
+      used: usage?.invoices?.used ?? 0,
+      limit: usage?.invoices?.limit ?? -1,
+      icon: FileText,
+      upgradable: true,
+      unit: undefined as string | undefined,
+    },
+    {
+      testId: "usage-receipts",
+      label: t["pages.subscriptionUsageReceipts"],
+      used: usage?.receipts?.used ?? 0,
+      limit: usage?.receipts?.limit ?? -1,
+      icon: Receipt,
+      upgradable: true,
+      unit: undefined as string | undefined,
+    },
+    {
+      testId: "usage-ai",
+      label: t["pages.subscriptionUsageAiCredits"],
+      used: usage?.aiCredits?.used ?? 0,
+      limit: usage?.aiCredits?.limit ?? -1,
+      icon: Brain,
+      upgradable: true,
+      unit: undefined as string | undefined,
+    },
+    {
+      testId: "usage-users",
+      label: t["pages.subscriptionUsageTeamMembers"],
+      used: usage?.users?.used ?? 0,
+      limit: -1,
+      icon: Users,
+      upgradable: false,
+      unit: undefined as string | undefined,
+    },
+    ...(usage?.storage && usage.storage.used != null
+      ? [
+          {
+            testId: "usage-storage",
+            label: t["pages.subscriptionUsageStorage"],
+            used: usage.storage.used,
+            limit: usage.storage.limit,
+            icon: HardDrive,
+            upgradable: true,
+            unit: "MB" as string | undefined,
+          },
+        ]
+      : []),
+  ];
+  const unlimitedLabels = usageMeters.filter((m) => m.limit === -1).map((m) => m.label);
+
   const Layout = trialLocked ? Fragment : SettingsLayout;
   return (
     <Layout>
@@ -669,48 +723,31 @@ export default function Subscription() {
                   />
                 ) : (
                   <>
-                    <UsageMeter
-                      label={t["pages.subscriptionUsageInvoices"]}
-                      used={usage?.invoices?.used ?? 0}
-                      limit={usage?.invoices?.limit ?? -1}
-                      icon={FileText}
-                      testId="usage-invoices"
-                      {...upgradeProps}
-                    />
-                    <UsageMeter
-                      label={t["pages.subscriptionUsageReceipts"]}
-                      used={usage?.receipts?.used ?? 0}
-                      limit={usage?.receipts?.limit ?? -1}
-                      icon={Receipt}
-                      testId="usage-receipts"
-                      {...upgradeProps}
-                    />
-                    <UsageMeter
-                      label={t["pages.subscriptionUsageAiCredits"]}
-                      used={usage?.aiCredits?.used ?? 0}
-                      limit={usage?.aiCredits?.limit ?? -1}
-                      icon={Brain}
-                      testId="usage-ai"
-                      {...upgradeProps}
-                    />
-                    <UsageMeter
-                      label={t["pages.subscriptionUsageTeamMembers"]}
-                      used={usage?.users?.used ?? 0}
-                      limit={-1}
-                      icon={Users}
-                      testId="usage-users"
-                    />
-                    {usage?.storage && usage.storage.used != null && (
-                      <UsageMeter
-                        label={t["pages.subscriptionUsageStorage"]}
-                        used={usage.storage.used}
-                        limit={usage.storage.limit}
-                        unit="MB"
-                        icon={HardDrive}
-                        testId="usage-storage"
-                        {...upgradeProps}
-                      />
+                    {usageMeters.map((m) =>
+                      m.limit === -1 ? null : (
+                        <UsageMeter
+                          key={m.testId}
+                          label={m.label}
+                          used={m.used}
+                          limit={m.limit}
+                          unit={m.unit}
+                          icon={m.icon}
+                          testId={m.testId}
+                          {...(m.upgradable ? upgradeProps : {})}
+                        />
+                      )
                     )}
+                    {unlimitedLabels.length > 0 ? (
+                      <p
+                        className="flex items-center gap-2 text-sm text-muted-foreground"
+                        data-testid="usage-unlimited"
+                      >
+                        <InfinityIcon className="h-4 w-4 shrink-0" aria-hidden />
+                        {formatMessage(t["pages.subscriptionUnlimitedLine"], {
+                          items: unlimitedLabels.join(", "),
+                        })}
+                      </p>
+                    ) : null}
                   </>
                 )}
               </CardContent>
@@ -730,7 +767,9 @@ export default function Subscription() {
               <p className="text-small text-muted-foreground">
                 <WhenPriced fallback={null}>
                   {() =>
-                    formatMessage(t["marketing.prYearlyNote"], { percent: yearlySavePercent() })
+                    yearlySavePercent() > 0
+                      ? formatMessage(t["marketing.prYearlyNote"], { percent: yearlySavePercent() })
+                      : null
                   }
                 </WhenPriced>
               </p>
@@ -851,22 +890,28 @@ export default function Subscription() {
               );
             })}
           </div>
-          {/* Assisted sales and the annual E-invoicing package: contact-us cards. Asking for one
-              grants nothing; only an NR admin or a verified checkout changes the stored plan. */}
+          {/* Assisted sales (Practice, managed accounting) and the annual E-invoicing package: one
+              contact-us banner. Asking for one grants nothing; only an NR admin or a verified
+              checkout changes the stored plan. */}
           <div
-            className="grid items-stretch gap-4 md:grid-cols-3"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border p-4"
             data-testid="subscription-other-packages"
           >
-            {PLANS.filter((p) => !isPaidPlanId(p.id)).map((plan) => (
-              <PlanCard
-                key={plan.id}
-                plan={plan}
-                cycle={billingCycle}
-                headingLevel="h3"
-                showFeaturedCaption={false}
-              />
-            ))}
-            <EInvoicePackageCard headingLevel="h3" />
+            <div className="min-w-0 space-y-1">
+              <p className="font-medium">{t["pages.subscriptionOtherPackagesTitle"]}</p>
+              <p className="text-small text-muted-foreground">
+                {formatMessage(t["pages.subscriptionOtherPackagesBody"], {
+                  plans: [
+                    t[planNameKey("practice")],
+                    t[planNameKey("managed")],
+                    t[planNameKey("einvoice")],
+                  ].join(", "),
+                })}
+              </p>
+            </div>
+            <Button type="button" variant="outline" asChild data-testid="other-packages-contact">
+              <a href={contactHref()}>{t["pages.subscriptionContactUs"]}</a>
+            </Button>
           </div>
           {!checkoutAvailable ? (
             <p className="text-small text-muted-foreground" data-testid="checkout-contact-note">
@@ -875,48 +920,52 @@ export default function Subscription() {
           ) : null}
         </section>
 
-        {/* Comparison: the pricing page's rows (shared/plans.ts), so the two never disagree. */}
+        {/* Comparison: the pricing page's rows (shared/plans.ts), so the two never disagree. The
+            Disclosure keeps the table mounted; it is only folded away. */}
         <Card>
-          <CardHeader>
-            <CardTitle>
-              <T k="pageLabels.featureComparison" />
-            </CardTitle>
-            <CardDescription>{t["pages.subscriptionCompareHelp"]}</CardDescription>
-          </CardHeader>
-          <CardContent>
-            <div
-              role="region"
-              aria-label={t["pageLabels.featureComparison"]}
-              tabIndex={0}
-              className="max-w-full overflow-x-auto rounded-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
+          <CardContent className="pt-6">
+            <Disclosure
+              title={t["pages.subscriptionCompareAll"]}
+              storageKey="subscription-compare-open"
+              data-testid="subscription-compare-toggle"
             >
-              <table className="w-full text-sm" data-testid="subscription-compare">
-                <thead>
-                  <tr className="border-b">
-                    <th className="py-3 pe-4 text-start font-medium text-muted-foreground">
-                      <T k="pageLabels.feature" />
-                    </th>
-                    {PAID_PLANS.map((plan) => (
-                      <th key={plan.id} className="px-4 py-3 text-center font-medium">
-                        {t[planNameKey(plan.id)]}
+              <p className="mb-3 text-sm text-muted-foreground">
+                {t["pages.subscriptionCompareHelp"]}
+              </p>
+              <div
+                role="region"
+                aria-label={t["pageLabels.featureComparison"]}
+                tabIndex={0}
+                className="max-w-full overflow-x-auto rounded-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
+              >
+                <table className="w-full text-sm" data-testid="subscription-compare">
+                  <thead>
+                    <tr className="border-b">
+                      <th className="py-3 pe-4 text-start font-medium text-muted-foreground">
+                        <T k="pageLabels.feature" />
                       </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {COMPARE_GROUPS.flatMap((g) => g.rows).map((row) => (
-                    <tr key={row.key} className="border-b last:border-0">
-                      <td className="py-3 pe-4 text-muted-foreground">{t[row.key]}</td>
                       {PAID_PLANS.map((plan) => (
-                        <td key={plan.id} className="px-4 py-3 text-center">
-                          <CompareCell cell={row.cells[plan.id]} unit={row.unit} />
-                        </td>
+                        <th key={plan.id} className="px-4 py-3 text-center font-medium">
+                          {t[planNameKey(plan.id)]}
+                        </th>
                       ))}
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody>
+                    {COMPARE_GROUPS.flatMap((g) => g.rows).map((row) => (
+                      <tr key={row.key} className="border-b last:border-0">
+                        <td className="py-3 pe-4 text-muted-foreground">{t[row.key]}</td>
+                        {PAID_PLANS.map((plan) => (
+                          <td key={plan.id} className="px-4 py-3 text-center">
+                            <CompareCell cell={row.cells[plan.id]} unit={row.unit} />
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </Disclosure>
           </CardContent>
         </Card>
       </div>

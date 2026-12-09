@@ -36,6 +36,7 @@ import {
   type RecurringInvoice,
 } from "@shared/schema";
 import { db, rowsFromResult, type AppDatabase } from "../db";
+import { loadInvoiceArResidual, maxResidualShortfallFils } from "../services/invoice-ar-residual";
 import { and, desc, eq, getTableColumns, inArray, isNull, lte, or, sql } from "drizzle-orm";
 import { DomainError } from "../errors";
 import Decimal from "decimal.js";
@@ -50,6 +51,11 @@ import { getCustomerCreditAccount, invoiceVatEventTime } from "../services/invoi
 import { deleteDraft, isForeignCurrency, loadBaseCurrency, postJournal } from "../ledger";
 import type { InvoiceSummary } from "./types";
 import { DEFAULT_LIST_LIMIT } from "./helpers";
+import {
+  findKeyedPayment,
+  idempotencyNotes,
+  recordPaymentIdempotencyClaim,
+} from "../services/invoice-payment-idempotency";
 import { assertInvoicePaymentTaxPointOpen } from "../ledger/vat-lock";
 import { lockPeriodPolicy } from "../services/period-lock.service";
 import { LedgerStorage } from "./ledger";
@@ -546,6 +552,12 @@ export class SalesStorage extends LedgerStorage {
      *  opts in. Without this flag, an over-balance payment is rejected so a
      *  fat-fingered figure cannot post a phantom liability. */
     allowCredit?: boolean;
+    /** T-646: dedupe key (kept in notes); a repeat under the invoice lock replays the receipt. */
+    idempotencyKey?: string | null;
+    /** T-757: payment-account repair re-records under the key it moved: skip the replay lookup. */
+    idempotencyReclass?: boolean;
+    /** T-757: reason appended to the journal memo (the receipt notes hold the key). */
+    journalNote?: string | null;
     /** WQ1: run inside the caller's transaction (receive payment, cash sale) as a savepoint. */
     tx?: typeof db;
   }): Promise<{
@@ -553,6 +565,8 @@ export class SalesStorage extends LedgerStorage {
     invoice: Invoice;
     journalEntryId: string;
     totalPaid: number;
+    /** T-646: true when a keyed repeat returned the stored receipt (nothing was written). */
+    idempotentReplay?: true;
   }> {
     return await (input.tx ?? db).transaction(async (tx: typeof db) => {
       // Lock the invoice row. Concurrent payment writers will queue here.
@@ -583,6 +597,25 @@ export class SalesStorage extends LedgerStorage {
         );
         e.code = "INVOICE_COMPANY_MISMATCH";
         throw e;
+      }
+      if (input.idempotencyKey && input.notes) {
+        throw new DomainError(
+          "INVALID_PAYMENT_NOTES",
+          422,
+          undefined,
+          "Payment notes cannot be combined with an Idempotency-Key."
+        );
+      }
+      // T-646: under the invoice lock, a repeat of a keyed request replays the stored receipt.
+      if (input.idempotencyKey && !input.idempotencyReclass) {
+        const replay = await findKeyedPayment(tx, {
+          companyId: input.companyId,
+          invoiceId: input.invoiceId,
+          idempotencyKey: input.idempotencyKey,
+          amount: input.amount,
+          paymentAccountId: input.paymentAccountId,
+        });
+        if (replay) return { ...replay, idempotentReplay: true as const };
       }
       if (isTerminal(lockedInvoice.status)) {
         const e: Error & { code?: string; details?: unknown } = new Error(
@@ -690,33 +723,27 @@ export class SalesStorage extends LedgerStorage {
       // exact A/R residual on the ledger (foreign invoices: rounding on earlier
       // credit notes / part payments would otherwise leave a fils behind).
       let receivableCreditAedOverride: number | null = null;
+      // T-483: the A/R credit never exceeds what the ledger still holds for this invoice.
+      let receivableResidualCapAed: number | null = null;
+      let receivableResidualMaxShortfallAed: number | null = null;
       const settlesInFull = remainingD.minus(allocation.appliedToReceivable).abs().lte(0.005);
       // W5-C (R14-19): foreign means "not the company's functional currency".
       const companyBase = await loadBaseCurrency(input.companyId, tx);
       const isForeignInvoice = isForeignCurrency(lockedInvoice.currency, companyBase);
-      if (settlesInFull && isForeignInvoice) {
-        const residual = await tx.execute(sql`
-          WITH docs AS (
-            SELECT je.id FROM journal_entries je
-             WHERE je.company_id = ${input.companyId} AND je.status = 'posted' AND (
-                   (je.source = 'invoice' AND je.source_id = ${input.invoiceId})
-                OR (je.source = 'invoice' AND je.source_id IN (
-                      SELECT id FROM invoices WHERE original_invoice_id = ${input.invoiceId}
-                         AND invoice_type = 'credit_note'))
-                OR (je.source = 'payment' AND je.source_id = ${input.invoiceId})
-                OR (je.source = 'customer_credit' AND je.source_id IN (
-                      SELECT id FROM customer_credit_allocations WHERE invoice_id = ${input.invoiceId})))
-          )
-          SELECT COALESCE(SUM(jl.debit - jl.credit), 0)::text AS residual
-            FROM journal_lines jl JOIN journal_entries je ON je.id = jl.entry_id
-           WHERE jl.account_id = ${input.receivableAccountId}
-             AND je.company_id = ${input.companyId} AND je.status = 'posted'
-             AND (je.id IN (SELECT id FROM docs)
-                  OR je.reversed_entry_id IN (SELECT id FROM docs)
-                  OR (je.source = 'reversal' AND je.source_id IN (SELECT id FROM docs)))
-        `);
-        const r = Number(rowsFromResult<{ residual: string }>(residual)[0]?.residual);
-        if (Number.isFinite(r) && r > 0) receivableCreditAedOverride = r;
+      if (isForeignInvoice) {
+        const { residualAed, priorSettlements } = await loadInvoiceArResidual(tx, {
+          companyId: input.companyId,
+          invoiceId: input.invoiceId,
+          receivableAccountId: input.receivableAccountId,
+        });
+        const r = residualAed ?? Number.NaN;
+        receivableResidualMaxShortfallAed = maxResidualShortfallFils(priorSettlements) / 100;
+        if (Number.isFinite(r)) {
+          if (settlesInFull && r > 0) receivableCreditAedOverride = r;
+          // T-483: rounded-up part payments can leave a residual below the next converted
+          // credit (or 0): cap the A/R leg there; the difference goes to realised FX.
+          receivableResidualCapAed = Math.max(r, 0);
+        }
       }
       if (isForeignInvoice && !fxGainAccountId && !fxLossAccountId) {
         const fxRows = await tx
@@ -733,6 +760,8 @@ export class SalesStorage extends LedgerStorage {
       }
       const built = buildPaymentJournalLines({
         receivableCreditAedOverride,
+        receivableResidualCapAed,
+        receivableResidualMaxShortfallAed,
         appliedToReceivable: allocation.appliedToReceivable,
         customerCredit: allocation.customerCredit,
         invoiceRate: invRate,
@@ -791,16 +820,24 @@ export class SalesStorage extends LedgerStorage {
         {
           companyId: input.companyId,
           date: uaeToday(input.date),
-          ...journalMemo("paymentReceived", {
-            ref: lockedInvoice.number || input.invoiceId,
-            method: input.method,
-          }),
+          ...(input.journalNote
+            ? journalMemo("paymentReceivedNote", {
+                ref: lockedInvoice.number || input.invoiceId,
+                method: input.method,
+                note: input.journalNote,
+              })
+            : journalMemo("paymentReceived", {
+                ref: lockedInvoice.number || input.invoiceId,
+                method: input.method,
+              })),
           status: "posted",
           source: "payment",
           sourceId: input.invoiceId,
           allowFutureDate: true,
+          // T-483: the A/R leg may be foreign-only (zero base) when the base residual is spent.
+          allowForeignOnlyLines: !!foreignCur,
           lines: built.lines.map((l) => {
-            const isAr = l.accountId === input.receivableAccountId && l.credit > 0;
+            const isAr = l.accountId === input.receivableAccountId && l.debit === 0;
             // W5-C (R14-16): the cash leg carries the foreign amount received so a
             // foreign-currency bank account reports its balance in its own currency.
             const isCash = l.accountId === input.paymentAccountId && l.debit > 0;
@@ -843,7 +880,7 @@ export class SalesStorage extends LedgerStorage {
           date: input.date,
           method: input.method,
           reference: input.reference,
-          notes: input.notes,
+          notes: input.idempotencyKey ? idempotencyNotes(input.idempotencyKey) : input.notes,
           paymentAccountId: input.paymentAccountId,
           exchangeRate: hasPaymentRate ? payRate : null,
           journalEntryId: entry.id,
@@ -851,6 +888,15 @@ export class SalesStorage extends LedgerStorage {
           createdAt: invoiceVatEventTime(input.companyId, input.invoiceId),
         })
         .returning();
+      // T-722: the key outlives the receipt row (same-day void deletes it).
+      if (input.idempotencyKey) {
+        await recordPaymentIdempotencyClaim(
+          tx as unknown as Parameters<typeof recordPaymentIdempotencyClaim>[0],
+          input.companyId,
+          input.invoiceId,
+          input.idempotencyKey
+        );
+      }
 
       // W3-A: an overpayment is a customer credit that can be applied to a
       // later invoice or refunded (customer_credits, liability 2055).

@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { format } from "date-fns";
 import type { UseFormReturn } from "react-hook-form";
@@ -89,16 +89,25 @@ export function InvoiceCurrencyFields<T extends CurrencyFormShape>({
   const rateError = foreign && rateValue.trim() !== "" && !isValidRate(rateValue);
   const staleDate = !pegged && lookup?.stale ? (lookup.date ?? "") : "";
 
-  // Prefill (never overwrite a rate the user typed) when the currency or date changes.
+  // Prefill (never overwrite a rate the user typed) when the currency or date changes. A rate
+  // belongs to one currency, so changing the currency first drops the old rate and its dirty
+  // flag: the new currency gets its own suggestion, or an empty field when none is known.
+  const prevCurrency = useRef(currency);
   useEffect(() => {
     if (!foreign) {
+      prevCurrency.current = currency;
       if (f.getValues("exchangeRate")) f.setValue("exchangeRate", "");
+      return;
+    }
+    if (prevCurrency.current !== currency) {
+      prevCurrency.current = currency;
+      f.resetField("exchangeRate", { defaultValue: suggested });
       return;
     }
     if (suggested && !f.getFieldState("exchangeRate").isDirty) {
       f.setValue("exchangeRate", suggested);
     }
-  }, [foreign, suggested, f]);
+  }, [foreign, currency, suggested, f]);
 
   return (
     <>
