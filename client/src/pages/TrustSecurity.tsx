@@ -1,7 +1,7 @@
 import { MARKETING_BRAND } from "@shared/marketing-brand";
 import { T } from "@/components/layout/T";
 import { MarketingLayout } from "@/components/marketing/MarketingLayout";
-import { Checklist, SectionHeading, Tiles } from "@/components/marketing/Sections";
+import { SectionHeading, Tiles, type TileItem } from "@/components/marketing/Sections";
 import { Link } from "wouter";
 import { SHOW_DATA_RESIDENCY } from "@/components/marketing/phase/home/flags";
 import {
@@ -19,12 +19,11 @@ import {
 import { Button } from "@/components/ui/button";
 import { useTranslation } from "@/lib/i18n";
 
-// R3 (CTO 8): the trust page is written for customers. It leads with the controls a customer
-// uses today, then who operates the service and how to reach them, then how we operate, and
-// ends with the honest "not certified yet" roadmap. Copy lives in the marketing catalog
-// (en + ar); claims stay limited to what the product does today and what docs/ and the legal
-// pages document (operator, support and privacy mailboxes). Release-gate / CI notes are
-// internal evidence (docs/TRUST.md), not customer copy.
+// R3 (CTO 8): the trust page is written for customers in three sections: the controls a customer
+// uses today, who operates the service and how to reach them, and the honest "not certified yet"
+// roadmap. Copy lives in the marketing catalog (en + ar); claims stay limited to what the product
+// does today and what docs/ and the legal pages document (operator, support and privacy mailboxes).
+// Release-gate / CI notes are internal evidence (docs/TRUST.md), not customer copy.
 
 const SUPPORT_EMAIL = MARKETING_BRAND.supportEmail;
 const PRIVACY_EMAIL = MARKETING_BRAND.privacyEmail;
@@ -40,21 +39,47 @@ function MailLink({ email }: { email: string }) {
   );
 }
 
+function controlBody(summary: string, detail?: string) {
+  if (!detail) return summary;
+  return (
+    <>
+      {summary}
+      <span className="mk-caption mt-2 block leading-relaxed">{detail}</span>
+    </>
+  );
+}
+
 export default function TrustSecurity() {
   const { t } = useTranslation();
-  const controls = [
-    { key: "access", icon: UserCheck, n: "trustControl1" },
-    { key: "roles", icon: Users, n: "trustRoles" },
-    { key: "2fa", icon: KeyRound, n: "trustControl3" },
-    { key: "sessions", icon: Lock, n: "trustControl2" },
-  ].map(({ key, icon, n }) => ({
-    key,
-    icon,
-    title: t[`marketing.${n}Title`],
-    body: t[`marketing.${n}Body`],
-    testId: `trust-control-${key}`,
-  }));
-  controls.push(
+  const controls: TileItem[] = [
+    {
+      key: "access",
+      icon: UserCheck,
+      title: t["marketing.trustControl1Title"],
+      body: controlBody(t["marketing.trustControl1Body"], t["marketing.trustControl1Detail"]),
+      testId: "trust-control-access",
+    },
+    {
+      key: "roles",
+      icon: Users,
+      title: t["marketing.trustRolesTitle"],
+      body: controlBody(t["marketing.trustRolesBody"], t["marketing.trustRolesDetail"]),
+      testId: "trust-control-roles",
+    },
+    {
+      key: "2fa",
+      icon: KeyRound,
+      title: t["marketing.trustControl3Title"],
+      body: controlBody(t["marketing.trustControl3Body"], t["marketing.trustControl3Detail"]),
+      testId: "trust-control-2fa",
+    },
+    {
+      key: "sessions",
+      icon: Lock,
+      title: t["marketing.trustControl2Title"],
+      body: controlBody(t["marketing.trustControl2Body"], t["marketing.trustControl2Detail"]),
+      testId: "trust-control-sessions",
+    },
     {
       key: "activity",
       icon: History,
@@ -66,29 +91,24 @@ export default function TrustSecurity() {
       key: "audit",
       icon: FileCheck,
       title: t["marketing.trustAuditTitle"],
-      body: t["marketing.trustControl5Body"],
+      body: controlBody(t["marketing.trustControl5Body"], t["marketing.trustAuditDetail"]),
       testId: "trust-control-audit",
     },
     {
       key: "backups",
       icon: Database,
       title: t["marketing.trustBackupTitle"],
-      body: t["marketing.trustBackupBody"],
+      body: controlBody(t["marketing.trustBackupBody"], t["marketing.trustBackupDetail"]),
       testId: "trust-control-backups",
     },
     {
       key: "pdpl",
       icon: ShieldCheck,
       title: t["marketing.trustPdplTitle"],
-      body: t["marketing.trustPdplBody"],
+      body: controlBody(t["marketing.trustPdplBody"], t["marketing.trustPdplDetail"]),
       testId: "trust-control-pdpl",
-    }
-  );
-  const operations = [1, 2, 3].map((n) => ({
-    key: `op-${n}`,
-    title: t[`marketing.trustOp${n}Title`],
-    body: t[`marketing.trustOp${n}Body`],
-  }));
+    },
+  ];
 
   return (
     <MarketingLayout
@@ -165,65 +185,42 @@ export default function TrustSecurity() {
           </div>
         </section>
 
-        <section className="mk-container mk-inner-section" aria-labelledby="trust-operate-title">
-          <SectionHeading
-            id="trust-operate-title"
-            eyebrow={t["marketing.trustOperateEyebrow"]}
-            title={t["marketing.trustOperateTitle"]}
-          />
-          <Tiles items={operations} />
-          <div className="mt-12 grid gap-6 lg:grid-cols-[1fr_1.4fr]">
-            <h3 className="mk-h3">{t["marketing.trustExpectTitle"]}</h3>
-            <Checklist
-              items={[
-                <T key="setup" k="pageLabels.guidedCompanySetupAndChartOf" />,
-                ...[2, 3, 4].map((n) => t[`marketing.trustExpect${n}`]),
-              ]}
-            />
+        <section className="mk-container mk-inner-section" aria-labelledby="trust-roadmap-title">
+          <div className="mk-heading">
+            <p className="mk-eyebrow">{t["marketing.trustRoadmapEyebrow"]}</p>
+            <h2 className="mk-h2" id="trust-roadmap-title">
+              <T k="pageLabels.externalCertificationsAreRoadmapItemsNot" />
+            </h2>
+            <p className="mk-lead">{t["marketing.trustRoadmapLead"]}</p>
           </div>
-        </section>
-
-        <section className="mk-section--sunken" aria-labelledby="trust-roadmap-title">
-          <div className="mk-container mk-inner-section">
-            <div className="mk-heading">
-              <p className="mk-eyebrow">{t["marketing.trustRoadmapEyebrow"]}</p>
-              <h2 className="mk-h2" id="trust-roadmap-title">
-                <T k="pageLabels.externalCertificationsAreRoadmapItemsNot" />
-              </h2>
-              <p className="mk-lead">{t["marketing.trustRoadmapLead"]}</p>
-            </div>
-            <h3 className="mk-h3">
-              <T k="pageLabels.assuranceRoadmap" />
-            </h3>
-            <ul className="mk-defs mt-4" data-testid="trust-roadmap">
-              {ROADMAP.map((n) => (
-                <li key={n} className="flex gap-3">
-                  <Clock
-                    className="mt-1 h-4 w-4 shrink-0 text-muted-foreground"
-                    aria-hidden="true"
-                  />
-                  <span className="mk-body">{t[`marketing.trustRoadmap${n}`]}</span>
-                </li>
-              ))}
-            </ul>
-            <div className="mk-actions">
-              <Button asChild>
-                <Link href="/help">
-                  <T k="pageLabels.visitHelpCenter" />
-                  <ArrowRight className="rtl:-scale-x-100" aria-hidden="true" />
-                </Link>
-              </Button>
-              <Button asChild variant="outline">
-                <Link href="/migration-guides">
-                  <T k="pageLabels.migrationGuides" />
-                </Link>
-              </Button>
-              <Button asChild variant="outline">
-                <Link href="/privacy">
-                  <T k="pages.privacyPolicy" />
-                </Link>
-              </Button>
-            </div>
+          <h3 className="mk-h3">
+            <T k="pageLabels.assuranceRoadmap" />
+          </h3>
+          <ul className="mk-defs mt-4" data-testid="trust-roadmap">
+            {ROADMAP.map((n) => (
+              <li key={n} className="flex gap-3">
+                <Clock className="mt-1 h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                <span className="mk-body">{t[`marketing.trustRoadmap${n}`]}</span>
+              </li>
+            ))}
+          </ul>
+          <div className="mk-actions">
+            <Button asChild>
+              <Link href="/help">
+                <T k="pageLabels.visitHelpCenter" />
+                <ArrowRight className="rtl:-scale-x-100" aria-hidden="true" />
+              </Link>
+            </Button>
+            <Button asChild variant="outline">
+              <Link href="/migration-guides">
+                <T k="pageLabels.migrationGuides" />
+              </Link>
+            </Button>
+            <Button asChild variant="outline">
+              <Link href="/privacy">
+                <T k="pages.privacyPolicy" />
+              </Link>
+            </Button>
           </div>
         </section>
       </>
