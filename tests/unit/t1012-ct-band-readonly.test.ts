@@ -123,7 +123,7 @@ describe("T-1012 CT profile band is read-only", () => {
       await new Promise((r) => setTimeout(r, 20));
     });
     expect(text("ct-einvoicing-band-value")?.trim()).toBe("\u2014");
-    await act(async () => release(new Response("{}", { status: 500 })));
+    await act(async () => release(new Response("{}", { status: 403 })));
     await act(async () => {
       await new Promise((r) => setTimeout(r, 50));
     });
