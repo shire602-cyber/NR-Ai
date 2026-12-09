@@ -420,7 +420,7 @@ sets `lock_timeout = '5s'`, so it fails fast and can simply be re-run. Post-migr
 
 #### Payroll overtime basis (0181)
 
-`0181_payroll_items_overtime_basis` adds nullable `payroll_items.overtime_basis_fils` and `overtime_manual_fils` (bigint, integer fils; T-753). Calculation stores the unprorated monthly basic the overtime hours were priced on and the manual overtime amount, so editing an item or recalculating never re-prices overtime on a later salary or FX rate. Existing rows stay NULL (no backfill) and keep the old behaviour. `ADD COLUMN IF NOT EXISTS` makes a second run a no-op; nullable columns with no default are a metadata-only change.
+`0181_payroll_items_overtime_basis` adds nullable `payroll_items.overtime_basis_fils` and `overtime_manual_fils` (bigint, integer fils; T-753). Calculation stores the unprorated monthly basic the overtime hours were priced on and the manual overtime amount, so an item edit never re-prices overtime on a later salary or FX rate; a recalculation re-prices the hours on the current basic and rate and keeps the manual amount. Existing rows stay NULL (no backfill) and keep the old behaviour. Runs calculated before 0181 and still draft or calculated at deploy should be recalculated before editing; otherwise the first edit prices on the current salary and freezes it. `ADD COLUMN IF NOT EXISTS` makes a second run a no-op; nullable columns with no default are a metadata-only change.
 
 #### Skipped `uq_employees_*` unique indexes (0118)
 

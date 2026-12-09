@@ -123,4 +123,67 @@ describe("T-753 payroll overtime basis stored at calculation", () => {
     expect(Number(row.overtime_basis_fils)).toBe(2_000_000);
     expect(Number(row.overtime_manual_fils)).toBe(0);
   });
+
+  it("a foreign-currency item edit after a rate change prices on the stored AED basis", async () => {
+    const t = await h.createTenant({ name: "T753Usd" });
+    await h.sql(
+      `INSERT INTO exchange_rates (company_id, base_currency, target_currency, rate, rate_type, date)
+       VALUES ($1, 'USD', 'AED', 3.6725, 'spot', '2026-01-01')`,
+      [t.company.id]
+    );
+    const emp = await t.as.post(`/api/companies/${t.company.id}/employees`, {
+      fullName: "Usd Overtime",
+      nationality: "US",
+      basicSalary: "1000.00",
+      salaryCurrency: "USD",
+      joinDate: "2020-03-01",
+      openingGratuityProvision: "0.00",
+    });
+    expect(emp.status, emp.text).toBe(201);
+    const run = await t.as.post(`/api/companies/${t.company.id}/payroll-runs`, {
+      periodMonth: 1,
+      periodYear: 2026,
+    });
+    expect(run.status, run.text).toBe(201);
+    const runId = run.body.id as string;
+    expect((await t.as.post(`/api/payroll-runs/${runId}/calculate`, {})).status).toBe(200);
+    const [{ id: itemId }] = (await t.as.get(`/api/payroll-runs/${runId}/items`)).body as Array<{
+      id: string;
+    }>;
+    expect(Number((await item(runId)).overtime_basis_fils)).toBe(367_250);
+
+    // The rate moves after the calculation; the edit still prices on 1,000 x 3.6725 AED.
+    await h.sql(
+      `INSERT INTO exchange_rates (company_id, base_currency, target_currency, rate, rate_type, date)
+       VALUES ($1, 'USD', 'AED', 4.0, 'spot', '2026-01-20')`,
+      [t.company.id]
+    );
+    const edit = await t.as.patch(`/api/payroll-items/${itemId}`, { overtimeHours: 10 });
+    expect(edit.status, edit.text).toBe(200);
+    const row = await item(runId);
+    expect(Number(row.overtime)).toBeCloseTo(hoursPay(10, 3672.5), 2);
+    expect(Number(row.overtime_basis_fils)).toBe(367_250);
+  });
+
+  it("a legacy NULL row through /calculate is rebuilt and gets the columns filled", async () => {
+    const { t, employeeId, runId, itemId } = await setup("T753LegacyCalc");
+    const patch = (body: Record<string, unknown>) =>
+      t.as.patch(`/api/payroll-items/${itemId}`, body);
+    expect((await patch({ overtimeHours: 10 })).status).toBe(200);
+    expect((await patch({ overtime: "100.00" })).status).toBe(200);
+    const stored = Number((await item(runId)).overtime);
+    await h.sql(
+      `UPDATE payroll_items SET overtime_basis_fils = NULL, overtime_manual_fils = NULL
+        WHERE payroll_run_id = $1`,
+      [runId]
+    );
+    await raise(t, employeeId, "5000.00");
+    const calc = await t.as.post(`/api/payroll-runs/${runId}/calculate`, {});
+    expect(calc.status, calc.text).toBe(200);
+    const row = await item(runId);
+    // Old recovery: manual = stored - hours on the current basic (5,000), so the total is kept.
+    expect(Number(row.overtime)).toBeCloseTo(stored, 2);
+    expect(Number(row.overtime_basis_fils)).toBe(500_000);
+    expect(Number(row.overtime_manual_fils)).toBeCloseTo((stored - hoursPay(10, 5000)) * 100, 0);
+  });
 });
