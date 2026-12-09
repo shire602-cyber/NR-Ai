@@ -382,7 +382,8 @@ export function StatementsQuickPanel({
   baseCurrency?: string | null;
   from?: string;
   to?: string;
-  onShowAdvanced: () => void;
+  /** Omitted for roles without access to the advanced tools: the entry is not rendered. */
+  onShowAdvanced?: () => void;
 }) {
   const { t, locale } = useTranslation();
   if (!companyId) return null;
@@ -434,15 +435,17 @@ export function StatementsQuickPanel({
               <T k="reportCenter.partyStatementsTitle" />
             </Link>
           </Button>
-          <Button
-            type="button"
-            size="sm"
-            variant="ghost"
-            onClick={onShowAdvanced}
-            data-testid="button-reports-advanced-tools"
-          >
-            <T k="reportCenter.advancedTools" />
-          </Button>
+          {onShowAdvanced ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              onClick={onShowAdvanced}
+              data-testid="button-reports-advanced-tools"
+            >
+              <T k="reportCenter.advancedTools" />
+            </Button>
+          ) : null}
         </div>
       </div>
     </section>

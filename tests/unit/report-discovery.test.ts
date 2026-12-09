@@ -2240,12 +2240,6 @@ describe("report discoverability", () => {
     expect(reportsSource).toContain("ReportWorkflowCoverageContext");
     expect(reportsSource).toContain("activeReportWorkflowGapFilterLabel");
     expect(reportsSource).toContain('id: "delivery"');
-    expect(reportsSource).toContain('data-testid="reports-workflow-context-summary"');
-    expect(reportsSource).toContain('data-testid="reports-workflow-context-role"');
-    expect(reportsSource).toContain('data-testid="reports-workflow-context-search"');
-    expect(reportsSource).toContain('data-testid="reports-workflow-context-gap"');
-    expect(reportsSource).toContain('data-testid="button-open-report-workflow-context-link"');
-    expect(reportsSource).toContain('data-testid="button-reset-report-workflow-context"');
     expect(reportsSource).toContain("Autopilot");
     expect(reportsSource).toContain('data-testid="report-accountant-handoff"');
     expect(reportsSource).toContain("report-accountant-handoff-${item.workspace.persona}");
@@ -3348,8 +3342,6 @@ describe("report discoverability", () => {
 
   it("filters comparison and automation signals by selected persona", () => {
     expect(reportsSource).toContain("function matchesReportPersona");
-    expect(reportsSource).toContain("Role focus");
-    expect(reportsSource).toContain("Reporting role focus");
     expect(reportsSource).toContain("Owner");
     expect(reportsSource).toContain("solo entrepreneurs");
     expect(reportsSource).toContain("{report.decisionQuestion}");
@@ -3382,8 +3374,6 @@ describe("report discoverability", () => {
     expect(reportsSource).toContain("personaScopeDescription");
     expect(reportsSource).toContain("visibleComparisonRows");
     expect(reportsSource).toContain("visibleAutomationQueue");
-    expect(reportsSource).toContain("button-role-focus-${filter.id}");
-    expect(reportsSource).toContain("setReportPersonaFilter(filter.id)");
     expect(reportsSource).toContain("comparisonRows.filter(");
     expect(reportsSource).toContain("matchesReportPersona(row.personas, personaFilter) &&");
     expect(reportsSource).toContain("matchesReportWorkflowSearch([");

@@ -36,6 +36,7 @@ export default function ReportsPanel() {
     selectedCompanyId,
     setActiveTab,
     setReportWorkspaceTab,
+    advancedAccess,
     t,
   } = useReportsPageContext();
   return (
@@ -47,7 +48,9 @@ export default function ReportsPanel() {
             baseCurrency={selectedCompany?.baseCurrency}
             from={dateRange.from ? format(dateRange.from, "yyyy-MM-dd") : undefined}
             to={dateRange.to ? format(dateRange.to, "yyyy-MM-dd") : undefined}
-            onShowAdvanced={() => setReportWorkspaceTab("home")}
+            onShowAdvanced={
+              advancedAccess.allowed ? () => setReportWorkspaceTab("home") : undefined
+            }
           />
         ) : null}
         {!hasFocusedReportSelection ? (
