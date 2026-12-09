@@ -495,7 +495,6 @@ const EXPORT_COPY = {
 } as const;
 
 export interface VatExportMenuProps {
-  companyId?: string | null;
   vatReturn: {
     id: string;
   };
@@ -508,7 +507,6 @@ export interface VatExportMenuProps {
 }
 
 export function VatExportMenu({
-  companyId,
   vatReturn,
   size = "default",
   onPdf,
@@ -517,7 +515,6 @@ export function VatExportMenu({
   pdfTestId,
   xlsxTestId,
 }: VatExportMenuProps) {
-  void companyId;
   const { t, locale } = useTranslation();
   const { toast } = useToast();
   const c = EXPORT_COPY[locale === "ar" ? "ar" : "en"];

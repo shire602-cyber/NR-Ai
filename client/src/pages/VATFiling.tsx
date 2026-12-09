@@ -1412,7 +1412,6 @@ function CompanyVatFiling({ workspace }: { workspace: ReturnType<typeof useDefau
                               </div>
                             )}
                             <VatExportMenu
-                              companyId={companyId}
                               vatReturn={vatReturn}
                               size="sm"
                               onPdf={() => handleExportPDF(vatReturn)}
@@ -1507,7 +1506,6 @@ function CompanyVatFiling({ workspace }: { workspace: ReturnType<typeof useDefau
                                   />
                                 )}
                                 <VatExportMenu
-                                  companyId={companyId}
                                   vatReturn={vatReturn}
                                   size="sm"
                                   onPdf={() => handleExportPDF(vatReturn)}
@@ -1701,7 +1699,6 @@ function CompanyVatFiling({ workspace }: { workspace: ReturnType<typeof useDefau
             </Button>
             {selectedReturn && (
               <VatExportMenu
-                companyId={companyId}
                 vatReturn={selectedReturn}
                 onPdf={() => handleExportPDF(selectedReturn)}
                 onXlsx={() => void handleExportExcel(selectedReturn)}
