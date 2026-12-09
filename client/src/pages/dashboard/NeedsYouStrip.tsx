@@ -6,6 +6,8 @@ import { canPerform, companyAccessQueryKey, type CompanyAccess } from "@/lib/aut
 import { useEdgeFade } from "@/components/ui/use-scroll-fade";
 import { Link } from "wouter";
 import { ArrowRight, CheckCircle2 } from "lucide-react";
+import { EInvoiceAttentionChip } from "@/components/einvoice/EInvoiceAttentionChip";
+import { useEInvoiceAttention } from "@/components/einvoice/einvoice-attention";
 import { Skeleton } from "@/components/ui/skeleton";
 import { LoadErrorState } from "@/components/ui/load-error-state";
 import { classifyLoadError } from "@/lib/loadError";
@@ -87,6 +89,7 @@ export function NeedsYouStrip({
     retry: false,
     staleTime: 60_000,
   });
+  const readiness = useEInvoiceAttention(companyId);
   // A refetch of a query that has no data clears `error`; remember the last settled error so a
   // 403 stays "forbidden" and a 500 keeps its copy while the retry runs.
   const retained = {
@@ -95,7 +98,20 @@ export function NeedsYouStrip({
     payroll: useRetainedError(payroll.error),
     compliance: useRetainedError(complianceQuery?.error),
   };
-  if (!companyId || invoices === undefined) return null;
+  if (!companyId) return null;
+  if (invoices === undefined) {
+    return (
+      <nav
+        ref={stripRef}
+        style={fade}
+        aria-label={tt["dashboard.needsYouLabel"]}
+        className="-mx-gutter flex snap-x items-center gap-3 overflow-x-auto px-gutter pb-1 [scrollbar-width:none] sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0 sm:pb-0 [&>*]:snap-start"
+        data-testid="dashboard-needs-you"
+      >
+        <EInvoiceAttentionChip companyId={companyId} className="shrink-0" />
+      </nav>
+    );
+  }
   // A list the role cannot read (403) contributes no chip; any other failure (including the
   // access lookup and the compliance overview, whose failure skips payroll / the VAT chip) means
   // the strip cannot say "nothing needs you", so it must not show the all-clear. A query that
@@ -121,11 +137,14 @@ export function NeedsYouStrip({
     : undefined;
   const retryFailed = () => {
     for (const [, q] of reads) if (q.isError) void q.refetch();
+    if (readiness.failed) readiness.retry();
   };
   // First load: a contributing query that is fetching with no result yet. Until every one has
   // settled the strip cannot know there is nothing to do, so it shows a neutral loading state.
   // A refetch after an error also reports isLoading (the error clears); it has settled before.
-  const loading = reads.some(([, q]) => q.isLoading === true && (q.errorUpdatedAt ?? 0) === 0);
+  const loading =
+    reads.some(([, q]) => q.isLoading === true && (q.errorUpdatedAt ?? 0) === 0) ||
+    readiness.loading;
   const chips = buildNeedsYouChips(
     {
       invoices,
@@ -136,6 +155,8 @@ export function NeedsYouStrip({
     },
     tt
   );
+  const attentionShown = readiness.attention !== null && !readiness.failed;
+  const total = chips.length + (attentionShown ? 1 : 0);
 
   return (
     // Phones: one scrolling row with a fade on the clipped edge (spec 3.6 / G4).
@@ -146,7 +167,7 @@ export function NeedsYouStrip({
       className="-mx-gutter flex snap-x items-center gap-3 overflow-x-auto px-gutter pb-1 [scrollbar-width:none] sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0 sm:pb-0 [&>*]:snap-start"
       data-testid="dashboard-needs-you"
     >
-      {chips.length === 0 && failedRead ? (
+      {total === 0 && failedRead ? (
         <LoadErrorState
           compact
           error={failedRead.error}
@@ -157,7 +178,7 @@ export function NeedsYouStrip({
           forbiddenDescription={tt["dashboard.loadForbiddenBody"]}
           testId="needs-you-load-error"
         />
-      ) : chips.length === 0 && loading ? (
+      ) : total === 0 && loading ? (
         <span
           role="status"
           aria-busy="true"
@@ -167,7 +188,7 @@ export function NeedsYouStrip({
         >
           <Skeleton className="h-10 w-56 rounded-full" />
         </span>
-      ) : chips.length === 0 ? (
+      ) : total === 0 && !readiness.failed ? (
         <span
           className="inline-flex h-10 items-center gap-2 rounded-full border border-border bg-card px-4 text-small text-muted-foreground shadow-card-soft"
           data-testid="needs-you-clear"
@@ -195,6 +216,9 @@ export function NeedsYouStrip({
             </Link>
           );
         })
+      )}
+      {(attentionShown || readiness.failed) && (
+        <EInvoiceAttentionChip companyId={companyId} className="shrink-0" />
       )}
       {chips.length > 0 && failedRead && (
         <button
