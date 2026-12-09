@@ -218,7 +218,7 @@ describe("report catalog discovery route", () => {
     expect(discovery.workspaces[0].quickAccessHref).toContain("#report-quick-access-title");
     expect(discovery.workspaces[0].savedViewsHref).toContain("#report-saved-views-title");
     expect(discovery.workspaces[0].automationImpactHref).toContain(
-      "#report-automation-impact-title"
+      "#report-automation-operations-title"
     );
     expect(discovery.workspaces[0].recommendationsHref).toContain("#recommended-reports-title");
     expect(discovery.workspaces[0].triggerRulesHref).toContain("#trigger-rules-title");
@@ -239,7 +239,9 @@ describe("report catalog discovery route", () => {
     expect(discovery.managementBriefs[0].narrativeSections).toHaveLength(3);
     expect(discovery.quickAccessProfiles[0].href).toContain("#report-quick-access-title");
     expect(discovery.savedViews[0].href).toContain("#report-saved-view-");
-    expect(discovery.automationImpactProfiles[0].href).toContain("#report-automation-impact-title");
+    expect(discovery.automationImpactProfiles[0].href).toContain(
+      "#report-automation-operations-title"
+    );
     expect(discovery.automationImpactProfiles[0].outcomeSignals).toHaveLength(3);
     expect(discovery.automationImpactProfiles[0].outcomeSignals[0].missingCounter).toBeTruthy();
     expect(discovery.productDepthAreas).toHaveLength(5);
@@ -292,7 +294,7 @@ describe("report catalog discovery route", () => {
     expect(ownerCostCenterContext?.reportHref).toBe("/cost-centers");
     expect(ownerCostCenterContext?.quickAccessHref).toContain("#report-quick-access-title");
     expect(ownerCostCenterContext?.automationImpactHref).toContain(
-      "#report-automation-impact-title"
+      "#report-automation-operations-title"
     );
     expect(ownerCostCenterContext?.automationStarters.map((starter) => starter.id)).toContain(
       "owner-tax-spend-autopilot"
@@ -322,7 +324,7 @@ describe("report catalog discovery route", () => {
         expect(context?.workspaceHref).toContain("persona=");
         expect(context?.workflowHref).toContain("workflowSearch=");
         expect(context?.quickAccessHref).toContain("#report-quick-access-title");
-        expect(context?.automationImpactHref).toContain("#report-automation-impact-title");
+        expect(context?.automationImpactHref).toContain("#report-automation-operations-title");
         expect(context?.automationStarters.length).toBeGreaterThan(0);
         expect(context?.deliverySubscriptions.length).toBeGreaterThan(0);
         expect(context?.comparisonPresets.length).toBeGreaterThan(0);
@@ -444,7 +446,7 @@ describe("report catalog discovery route", () => {
       "persona=freelancer#report-saved-views-title"
     );
     expect(res.body.workspaces[0].automationImpactHref).toContain(
-      "persona=freelancer#report-automation-impact-title"
+      "persona=freelancer#report-automation-operations-title"
     );
     expect(res.body.workspaces[0].recommendationsHref).toContain(
       "persona=freelancer#recommended-reports-title"
@@ -493,7 +495,7 @@ describe("report catalog discovery route", () => {
     expect(profitContext.reportHref).toContain("persona=freelancer");
     expect(profitContext.quickAccessHref).toContain("persona=freelancer#report-quick-access-title");
     expect(profitContext.automationImpactHref).toContain(
-      "persona=freelancer#report-automation-impact-title"
+      "persona=freelancer#report-automation-operations-title"
     );
     expect(profitContext.automationStarters.length).toBeGreaterThan(0);
     expect(profitContext.deliverySubscriptions.length).toBeGreaterThan(0);

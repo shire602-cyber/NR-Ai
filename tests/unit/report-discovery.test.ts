@@ -628,7 +628,7 @@ describe("report discoverability", () => {
     expect(catalogSource).toContain("ReportAutomationImpactProfile");
     expect(catalogSource).toContain("reportAutomationImpactProfiles");
     expect(catalogSource).toContain("calculateReportAutomationImpact");
-    expect(catalogSource).toContain('"automation-impact": "report-automation-impact-title"');
+    expect(catalogSource).not.toContain("report-automation-impact-title");
     expect(catalogSource).toContain(".slice(0, 120)");
     expect(catalogSource).toContain("parseReportDeliveryAutomationCommand");
     expect(catalogSource).toContain("getPreferredReportDeliveryAutomationCommand");
@@ -2201,10 +2201,10 @@ describe("report discoverability", () => {
     // T-806: synthetic 'Automation impact' hours-saved section removed from Reports UI.
     expect(reportsSource).not.toContain("Automation impact");
     expect(reportsSource).toContain("reportAutomationImpactProfiles");
-    expect(reportsSource).toContain("calculateReportAutomationImpact");
-    expect(reportsSource).toContain("reportAutomationImpactSummaries");
-    expect(reportsSource).toContain("visibleReportAutomationImpactSummaries");
-    expect(reportsSource).toContain("reportAutomationImpactTotals");
+    expect(reportsSource).not.toContain("calculateReportAutomationImpact");
+    expect(reportsSource).not.toContain("reportAutomationImpactSummaries");
+    expect(reportsSource).not.toContain("visibleReportAutomationImpactSummaries");
+    expect(reportsSource).not.toContain("reportAutomationImpactTotals");
     expect(reportsSource).not.toContain("Outcome signals");
     expect(reportsSource).not.toContain("report-automation-outcome-signal-${signal.id}");
     expect(reportsSource).not.toContain("signal.missingCounter");
@@ -2734,9 +2734,6 @@ describe("report discoverability", () => {
     expect(reportCatalogServiceSource).toContain('reportSectionHref(workspace, "report-suites")');
     expect(reportCatalogServiceSource).toContain('reportSectionHref(workspace, "quick-access")');
     expect(reportCatalogServiceSource).toContain('reportSectionHref(workspace, "saved-views")');
-    expect(reportCatalogServiceSource).toContain(
-      'reportSectionHref(workspace, "automation-impact")'
-    );
     expect(reportCatalogServiceSource).toContain('reportSectionHref(workspace, "recommendations")');
     expect(reportCatalogServiceSource).toContain('reportSectionHref(workspace, "trigger-rules")');
     expect(reportCatalogServiceSource).toContain(
