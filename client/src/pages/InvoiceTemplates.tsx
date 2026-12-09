@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
@@ -216,6 +216,7 @@ function DocumentsSettings({
   });
 
   // One Save action persists company document branding and (when available) the default template.
+  const saveStep = useRef<"branding" | "template">("branding");
   const saveSettings = useMutation({
     mutationFn: async ({
       branding,
@@ -226,8 +227,10 @@ function DocumentsSettings({
       template: TemplateDraft;
       includeTemplate: boolean;
     }) => {
+      saveStep.current = "branding";
       await apiRequest("PATCH", `/api/companies/${companyId}`, branding);
       if (!includeTemplate) return;
+      saveStep.current = "template";
       if (!templatesLoaded) throw new Error(tt["invoiceDesign.documents.notLoaded"]);
       if (defaultTemplate) {
         await apiRequest("PUT", `/api/invoice-templates/${defaultTemplate.id}`, template);
@@ -249,16 +252,23 @@ function DocumentsSettings({
         queryClient.invalidateQueries({ queryKey: templatesKey });
       }
       toast({
-        title: t["invoices.toastBrandingUpdated"],
+        title: t["invoices.toastSettingsSaved"],
         description: t["invoices.toastBrandingBody"],
       });
     },
     onError: (error: Error) => {
       queryClient.invalidateQueries({ queryKey: ["/api/companies", companyId] });
       queryClient.invalidateQueries({ queryKey: ["/api/companies"] });
+      const templateStepFailed = saveStep.current === "template";
+      if (templateStepFailed) {
+        // A created template may exist already; refresh so a retry does not duplicate it.
+        queryClient.invalidateQueries({ queryKey: templatesKey });
+      }
       toast({
         variant: "destructive",
-        title: t["invoices.toastBrandingFailed"],
+        title: templateStepFailed
+          ? t["invoices.toastTemplateNotSaved"]
+          : t["invoices.toastBrandingFailed"],
         description: error?.message || t["invoices.toastTryAgain"],
       });
     },

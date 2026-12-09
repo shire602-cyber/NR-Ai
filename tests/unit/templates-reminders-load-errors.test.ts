@@ -16,7 +16,15 @@ import { ApiError } from "../../client/src/lib/queryClient";
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
-const net = vi.hoisted(() => ({ writes: [] as string[], bodies: [] as unknown[] }));
+const net = vi.hoisted(() => ({
+  writes: [] as string[],
+  bodies: [] as unknown[],
+  failOn: null as string | null,
+  toasts: [] as Array<{ title?: string }>,
+}));
+vi.mock("../../client/src/hooks/use-toast", () => ({
+  useToast: () => ({ toast: (t: { title?: string }) => net.toasts.push(t) }),
+}));
 vi.mock("../../client/src/lib/queryClient", async (orig) => {
   const actual = await orig<typeof import("../../client/src/lib/queryClient")>();
   return {
@@ -24,6 +32,7 @@ vi.mock("../../client/src/lib/queryClient", async (orig) => {
     apiRequest: async (m: string, url: string, body?: unknown) => {
       net.writes.push(`${m} ${url}`);
       net.bodies.push(body);
+      if (net.failOn && `${m} ${url}`.startsWith(net.failOn)) throw new Error("write failed");
       return { id: "new1" };
     },
   };
@@ -69,6 +78,8 @@ afterEach(async () => {
   node = null;
   net.writes.length = 0;
   net.bodies.length = 0;
+  net.failOn = null;
+  net.toasts.length = 0;
   useI18n.setState({ locale: "en" });
 });
 
@@ -124,6 +135,31 @@ describe.each(["en", "ar"] as const)("Templates and reminders load errors (%s)",
     expect(tid("invoice-templates-load-error")).not.toBeNull();
     expect(node!.textContent).not.toContain("Server exploded");
     expect(net.writes.filter((w) => w.startsWith("POST"))).toEqual([]);
+    const save = tid("button-save-branding") as HTMLButtonElement | null;
+    if (save) {
+      await act(async () => save.click());
+      await settle();
+    }
+    expect(net.writes).toEqual(save ? ["PATCH /api/companies/c1"] : []);
+  });
+
+  it("invoice templates: branding saved but template write failing shows the template-specific title", async () => {
+    const { default: InvoiceTemplates } = await import("../../client/src/pages/InvoiceTemplates");
+    await mount(InvoiceTemplates as never, {}, locale, (p) =>
+      p.includes("invoice-templates")
+        ? [{ id: "t1", name: "Std", isDefault: true, primaryColor: "#112233" }]
+        : []
+    );
+    net.failOn = "PUT";
+    const save = tid("button-save-branding") as HTMLButtonElement;
+    await act(async () => save.click());
+    await settle();
+    expect(net.writes).toEqual(["PATCH /api/companies/c1", "PUT /api/invoice-templates/t1"]);
+    expect(net.toasts.map((t) => t.title)).toEqual([
+      locale === "en"
+        ? "Branding saved, but the template could not be saved"
+        : "تم حفظ الهوية، لكن تعذّر حفظ القالب",
+    ]);
   });
 
   it("invoice templates: a successful load keeps the editor and Save", async () => {
