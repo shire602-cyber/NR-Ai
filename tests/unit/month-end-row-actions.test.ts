@@ -109,7 +109,11 @@ describe("month-end close row actions", () => {
     await mountPage({ canLock: true, canUnlock: true, canReopenHardClose: false });
     const table = document.querySelector("table")!;
 
-    expect(table.querySelector('[data-testid="button-unlock-2025-01-31"]')).not.toBeNull();
+    const unlockButton = table.querySelector<HTMLElement>(
+      '[data-testid="button-unlock-2025-01-31"]'
+    );
+    expect(unlockButton).not.toBeNull();
+    expect(unlockButton!.textContent).toContain(t.en["monthEnd.unlock"]);
     expect(table.querySelector('[data-testid="button-reopen-2025-01-31"]')).toBeNull();
     expect(document.querySelector('[data-testid="button-reopen-2025-01-31"]')).toBeNull();
 
@@ -130,6 +134,19 @@ describe("month-end close row actions", () => {
     expect(reopenItem!.getAttribute("role")).toBe("menuitem");
     expect(reopenItem!.textContent).toContain(t.en["compliance.closeRequestReopen"]);
     expect(table.querySelector('[data-testid="button-reopen-2025-01-31"]')).toBeNull();
+  });
+
+  it("shows the visible Unlock button with no menu when canUnlock is true and canLock is false", async () => {
+    await mountPage({ canLock: false, canUnlock: true, canReopenHardClose: false });
+    const table = document.querySelector("table")!;
+
+    const unlockButton = table.querySelector<HTMLElement>(
+      '[data-testid="button-unlock-2025-01-31"]'
+    );
+    expect(unlockButton).not.toBeNull();
+    expect(unlockButton!.textContent).toContain(t.en["monthEnd.unlock"]);
+    expect(document.querySelector('[data-testid="button-row-actions-2025-01-31"]')).toBeNull();
+    expect(document.querySelector('[data-testid="button-reopen-2025-01-31"]')).toBeNull();
   });
 
   it("keeps Request reopen inline with no menu when canLock is true and canUnlock is false", async () => {
