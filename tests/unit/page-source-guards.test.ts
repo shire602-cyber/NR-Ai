@@ -129,7 +129,10 @@ describe("consolidated navigation redirects (App source)", () => {
     // WP-A/WP-E: the More sheet renders the shared nav config (Assistant entry → /assistant).
     expect(read("client/src/components/MobileNav.tsx")).toContain("useNavGroups");
     expect(read("client/src/components/layout/nav-config.ts")).toContain('url: "/assistant"');
-    expect(read("client/src/components/CommandPalette.tsx")).toContain('href: "/ai?tab=chat"');
+    // T-863: the palette no longer hard-codes /ai?tab=chat (a retired route); its Go-to list comes
+    // from the same nav config as the sidebar, so the assistant is offered via that config entry.
+    expect(read("client/src/components/CommandPalette.tsx")).not.toContain("/ai?tab=chat");
+    expect(read("client/src/components/CommandPalette.tsx")).toContain("useNavGroups");
     // DF3 (Fable P-b): the dashboard menu links straight to the Assistant.
     expect(readDashboardSource()).toContain('<Link href="/assistant">');
   });
