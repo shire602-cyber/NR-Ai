@@ -271,6 +271,7 @@
   "einvoicing.leStatus_active": "متصل",
   "einvoicing.leStatus_inactive": "أُلغي الربط",
   "einvoicing.modelTitle": "كيف تعمل الفوترة الإلكترونية في الإمارات",
+  "einvoicing.guideTitle": "كيف تعمل الفوترة الإلكترونية في الإمارات والجدول الزمني والنطاق",
   "einvoicing.cornerLabel": "الركن {n}",
   "einvoicing.corner1Title": "أنت، في [[brand]]",
   "einvoicing.corner1Body": "تُصدر الفاتورة.",

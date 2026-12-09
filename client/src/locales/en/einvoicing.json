@@ -271,6 +271,7 @@
   "einvoicing.leStatus_active": "Connected",
   "einvoicing.leStatus_inactive": "Delinked",
   "einvoicing.modelTitle": "How UAE e-invoicing works",
+  "einvoicing.guideTitle": "How UAE e-invoicing works, mandate timeline and scope",
   "einvoicing.cornerLabel": "Corner {n}",
   "einvoicing.corner1Title": "You, in Ticked",
   "einvoicing.corner1Body": "You issue the invoice.",
