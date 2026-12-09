@@ -14,6 +14,9 @@ vi.setConfig({ testTimeout: 10000, hookTimeout: 10000 });
 const enInvoices = JSON.parse(
   readFileSync(resolve(process.cwd(), "client/src/locales/en/invoices.json"), "utf8")
 ) as Record<string, string>;
+const arInvoices = JSON.parse(
+  readFileSync(resolve(process.cwd(), "client/src/locales/ar/invoices.json"), "utf8")
+) as Record<string, string>;
 
 let container: HTMLDivElement;
 let root: Root;
@@ -167,5 +170,22 @@ describe("T-895: plain invoice messages", () => {
     const collapsedDetail = paragraphs.find((p) => p.textContent?.trim() === technicalDetail);
     expect(collapsedDetail).toBeDefined();
     expect(collapsedDetail!.closest("[hidden]")).not.toBeNull();
+  });
+
+  it("resolves buyer-endpoint Details key in en and ar catalogs", async () => {
+    const { einvoiceIssueDetailKey, einvoiceIssueTextKey } =
+      await import("../../client/src/lib/einvoice-issues");
+
+    const detailKey = einvoiceIssueDetailKey(
+      einvoiceIssueTextKey("EINVOICE_BUYER_ENDPOINT_MISSING")
+    );
+    expect(detailKey).toBe("invoices.einvoiceIssue.buyerEndpointMissingDetails");
+    expect(einvoiceIssueDetailKey(null)).toBeNull();
+
+    const key = detailKey as string;
+    expect(typeof enInvoices[key]).toBe("string");
+    expect(enInvoices[key].trim().length).toBeGreaterThan(0);
+    expect(typeof arInvoices[key]).toBe("string");
+    expect(arInvoices[key].trim().length).toBeGreaterThan(0);
   });
 });

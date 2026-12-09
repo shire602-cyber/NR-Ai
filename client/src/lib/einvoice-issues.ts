@@ -89,6 +89,10 @@ export function einvoiceIssueTextKey(code: string | undefined): string | null {
   return code ? (ISSUE_TEXT_KEYS[code] ?? `einvoicing.issue_${code}`) : null;
 }
 
+export function einvoiceIssueDetailKey(textKey: string | null): string | null {
+  return textKey ? `${textKey}Details` : null;
+}
+
 export function einvoiceRuleTextKey(ruleId: string | undefined): string | null {
   const codes: Record<string, string> = {
     "ibr-127-ae": "EINVOICE_DUE_DATE_INVALID",
