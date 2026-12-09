@@ -82,10 +82,18 @@ interface ProfitLossData {
     grossProfit: number;
     otherIncome: number;
     netProfit: number;
+    operatingExpenses?: number;
+    otherExpenses?: number;
+    incomeTaxExpense?: number;
+    operatingProfit?: number;
+    profitBeforeTax?: number;
     sections: {
       revenue: StatementSection;
       costOfSales: StatementSection;
       otherIncome: StatementSection;
+      operatingExpenses?: StatementSection;
+      otherExpenses?: StatementSection;
+      incomeTax?: StatementSection;
     };
     comparison?: {
       label: string;
@@ -188,6 +196,62 @@ function SubtotalRow({
       <span className="tabular-nums">
         <Money amount={amount} currency={currency} />
       </span>
+    </div>
+  );
+}
+
+/**
+ * T-1009: the server's P&L lines below operating expenses, in the server's order: operating
+ * profit, other expenses, profit before tax, income tax. Every figure is the server's.
+ */
+function ServerPlTail({
+  statement,
+  currency,
+  locale,
+}: {
+  statement: NonNullable<ProfitLossData["statement"]>;
+  currency: string;
+  locale: string;
+}) {
+  const s = statement.sections;
+  const rows: Array<{ key: string; label: string; amount: number; lines?: AccountBreakdown[] }> =
+    [];
+  if (statement.operatingProfit !== undefined)
+    rows.push({
+      key: "op",
+      label: "reportCenter.operatingProfit",
+      amount: statement.operatingProfit,
+    });
+  if (statement.otherExpenses)
+    rows.push({
+      key: "oe",
+      label: "reportCenter.otherExpenses",
+      amount: statement.otherExpenses,
+      lines: s.otherExpenses?.lines,
+    });
+  if (statement.profitBeforeTax !== undefined)
+    rows.push({
+      key: "pbt",
+      label: "reportCenter.profitBeforeTax",
+      amount: statement.profitBeforeTax,
+    });
+  if (statement.incomeTaxExpense)
+    rows.push({
+      key: "tax",
+      label: "reportCenter.incomeTaxExpense",
+      amount: statement.incomeTaxExpense,
+      lines: s.incomeTax?.lines,
+    });
+  return (
+    <div data-testid="pl-server-tail">
+      {rows.map((r) => (
+        <div key={r.key}>
+          <SubtotalRow label={r.label} amount={r.amount} currency={currency} locale={locale} />
+          {r.lines && r.lines.length > 0 ? (
+            <BreakdownTable items={r.lines} locale={locale} currency={currency} />
+          ) : null}
+        </div>
+      ))}
     </div>
   );
 }
@@ -390,9 +454,12 @@ function ProfitLossTab({
     data?.expenses ?? 0,
     data?.netIncome ?? 0
   );
-  const operatingExpenseLines = data
-    ? operatingExpenseLinesOf(data.breakdown.expenses, data.statement?.sections.costOfSales.lines)
-    : [];
+  const sections = data?.statement?.sections;
+  const operatingExpenseLines = !data
+    ? []
+    : totals.fromServerSections && sections?.operatingExpenses
+      ? sections.operatingExpenses.lines
+      : operatingExpenseLinesOf(data.breakdown.expenses, sections?.costOfSales.lines);
 
   return (
     <div className="space-y-4">
@@ -589,12 +656,21 @@ function ProfitLossTab({
                 data-testid="pl-operating-expenses"
               >
                 <span>
-                  <T k={data.statement ? "statements.operatingExpenses" : "pages.totalExpenses"} />
+                  <T
+                    k={
+                      totals.fromServerSections
+                        ? "statements.operatingExpenses"
+                        : "statements.totalExpensesExclCostOfSales"
+                    }
+                  />
                 </span>
                 <span className="tabular-nums">
                   <Money amount={totals.operatingExpenses} currency={currency} />
                 </span>
               </div>
+              {totals.fromServerSections && data.statement && (
+                <ServerPlTail statement={data.statement} currency={currency} locale={locale} />
+              )}
               {data.statement && (
                 <div data-testid="pl-net-profit">
                   <SubtotalRow
