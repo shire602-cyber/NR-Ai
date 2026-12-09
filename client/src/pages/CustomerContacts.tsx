@@ -1293,6 +1293,7 @@ export default function CustomerContacts() {
           </DialogHeader>
           {editContact && (
             <ContactForm
+              key={editContact.id}
               contact={editContact}
               onSubmit={(data) => updateMutation.mutate({ id: editContact.id, data })}
               onCancel={() => setEditContact(null)}
