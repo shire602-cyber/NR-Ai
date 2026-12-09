@@ -91,9 +91,9 @@ it("T-704: a filed monthly March return does not leak onto the quarterly Q1 peri
   const dues = await listDueDates([t.company.id], new Date("2026-04-10T00:00:00Z"));
   const mine = dues.find((d) => d.companyId === t.company.id);
   expect(mine).toBeTruthy();
-  // The filed March return covers everything up to 2026-03-31, so the next period is Q2; it has
-  // no return of its own, and the filed March return is never attached to it.
-  expect(mine?.periodEnd.toISOString().slice(0, 10)).toBe("2026-06-30");
+  // T-795: a filed March month does not contain Q1 (January and February are unfiled), so Q1 is
+  // still to file; it has no return of its own, and the filed March return is never attached to it.
+  expect(mine?.periodEnd.toISOString().slice(0, 10)).toBe("2026-03-31");
   expect(mine?.lifecycle).toBeNull();
 
   // Detail, finalised branch: the Q1 return's own figures, in the same string shape.
