@@ -252,7 +252,6 @@
   "marketing.forgotDevLink": "Development mode: open this link to reset",
   "marketing.forgotSending": "Sending…",
   "marketing.forgotSubmit": "Send reset link",
-  "marketing.forgotRemembered": "Remembered your password?",
   "marketing.resetErrorTitle": "Password reset failed",
   "marketing.resetErrorBody": "Please try again or request a new link.",
   "marketing.resetDescription": "Choose a password of at least 8 characters.",
