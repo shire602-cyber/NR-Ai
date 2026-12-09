@@ -698,8 +698,20 @@ async function einvoicingMilestoneSpecsAnyYear(companyId: string): Promise<Oblig
  * is completed still wins (the filing is done). When $14 is false and the stored row is dismissed
  * for a different period range, the WHERE skips the update (no row returned) and the caller falls
  * through to the locked T-2004 transaction, which applies and audits the drop.
+ *
+ * T-2017 closes the reverse direction. $15 is the stored status the run's status was carried over
+ * from (a snapshot 'dismissed', or 'completed' on a non-derived row; null when nothing was
+ * carried). If the stored status has changed since the snapshot (the user reopened the row), the
+ * WHERE skips the update, so a carried status never overwrites a different stored one, and the
+ * caller re-decides under the row lock. $16 is true only inside that locked transaction: a
+ * dismissed row flipping to completed (a filed return outranks the dismissal) is applied only
+ * there, where the flip is audited with the system actor. A user-completed non-derived row is
+ * likewise never reopened by a snapshot that saw it open: the update is skipped and the locked
+ * path keeps the stored 'completed'.
  */
-const UPSERT_OBLIGATION_SQL = `INSERT INTO compliance_calendar
+const DERIVED_TYPES_SQL = DERIVED_STATUS_TYPES.map((t) => `'${t}'`).join(", ");
+
+export const UPSERT_OBLIGATION_SQL = `INSERT INTO compliance_calendar
          (company_id, event_type, description, event_date, reminder_days, status, completed_at,
           source, obligation_key, obligation_type, title_ar, period_start, period_end,
           related_entity_id, legal_source)
@@ -728,11 +740,17 @@ const UPSERT_OBLIGATION_SQL = `INSERT INTO compliance_calendar
          related_entity_id = EXCLUDED.related_entity_id,
          legal_source = EXCLUDED.legal_source,
          updated_at = now()
-       WHERE $14::boolean OR NOT (
+       WHERE ($14::boolean OR NOT (
          compliance_calendar.status = 'dismissed'
          AND (compliance_calendar.period_start IS DISTINCT FROM EXCLUDED.period_start
               OR compliance_calendar.period_end IS DISTINCT FROM EXCLUDED.period_end)
-         AND (EXCLUDED.period_start IS NOT NULL OR EXCLUDED.period_end IS NOT NULL))
+         AND (EXCLUDED.period_start IS NOT NULL OR EXCLUDED.period_end IS NOT NULL)))
+         AND ($15::text IS NULL OR compliance_calendar.status = $15::text)
+         AND ($16::boolean OR $14::boolean OR NOT (
+           compliance_calendar.status = 'dismissed' AND EXCLUDED.status = 'completed'))
+         AND NOT (
+           compliance_calendar.status = 'completed' AND EXCLUDED.status <> 'completed'
+           AND EXCLUDED.obligation_type NOT IN (${DERIVED_TYPES_SQL}))
        RETURNING id`;
 
 /** Generate (upsert) the obligations of `year`; idempotent. */
@@ -774,8 +792,16 @@ export async function generateObligations(
   );
   const statusOf = new Map<string, ObligationStatus>([...storedOf].map(([k, v]) => [k, v.status]));
   const upsert = async (spec: ObligationSpec) => {
-    const run = async (q: Queryable, stored: StoredPeriodStatus | null) => {
-      const status = deriveStatus(spec, statusForRegeneration(spec, stored), today);
+    const run = async (q: Queryable, stored: StoredPeriodStatus | null, locked: boolean) => {
+      const carried = statusForRegeneration(spec, stored);
+      const status = deriveStatus(spec, carried, today);
+      // T-2017: the stored status this run's status was carried over from (see the SQL comment).
+      const carriedFrom =
+        carried != null &&
+        status === carried &&
+        (carried === "dismissed" || carried === "completed")
+          ? carried
+          : null;
       const res = await q.query(UPSERT_OBLIGATION_SQL, [
         companyId,
         EVENT_TYPE[spec.type],
@@ -791,13 +817,16 @@ export async function generateObligations(
         spec.relatedEntityId ?? null,
         spec.legalSource,
         dismissalDropped(spec, stored),
+        carriedFrom,
+        locked,
       ]);
       return { status, applied: res.rows.length > 0 };
     };
     const prior = storedOf.get(spec.key) ?? null;
     if (!dismissalDropped(spec, prior)) {
-      if ((await run(pool, prior)).applied) return;
-      // The row was dismissed with another period range since the snapshot: take the locked path.
+      if ((await run(pool, prior, false)).applied) return;
+      // The row changed since the snapshot (dismissed with another period range, reopened, or a
+      // dismissal that a filed return now supersedes): take the locked path.
     }
     // T-2004: the dismissal ("filed elsewhere") is dropped because the period range changed. Lock
     // the row and re-read it, so two regenerations racing on the same row audit the drop once (the
@@ -823,7 +852,7 @@ export async function generateObligations(
       const fresh: StoredPeriodStatus | null = row
         ? { status: row.status, periodStart: row.period_start, periodEnd: row.period_end }
         : null;
-      const { status, applied } = await run(client, fresh);
+      const { status, applied } = await run(client, fresh, true);
       if (!applied) {
         // Cannot happen under the row lock ($14 matches the re-read row); never fail the run.
         log.warn(
@@ -857,6 +886,40 @@ export async function generateObligations(
           client,
           required: true,
         });
+      }
+      if (row && fresh?.status === "dismissed" && status === "completed" && applied) {
+        if (!dismissalDropped(spec, fresh)) {
+          // T-2017: a filed return outranks the dismissal ("filed elsewhere"); audit the flip.
+          // If the filing is later undone the row reopens (overdue/upcoming) and the dismissal is
+          // NOT restored: a dismissal asserts the obligation was met elsewhere, and a withdrawn
+          // filing makes that unverifiable, so open is the safe state; the user re-dismisses
+          // with a fresh note if it still applies. The trail above shows what was superseded.
+          const { recordAudit } = await import("./audit.service");
+          await recordAudit({
+            userId: null, // system actor: regeneration, not a person
+            companyId,
+            action: "compliance_obligation.dismissal_superseded",
+            entityType: "compliance_calendar",
+            entityId: row.id,
+            before: { status: "dismissed" },
+            after: { status: "completed" },
+            extra: {
+              obligationKey: spec.key,
+              relatedEntityId: spec.relatedEntityId ?? null,
+              periodStart: spec.periodStart ?? null,
+              periodEnd: spec.periodEnd ?? null,
+              supersededBy: "system_regeneration",
+              reason:
+                spec.type === "vat_return" || spec.type === "corporate_tax_return"
+                  ? "return_filed"
+                  : spec.type === "ct_registration"
+                    ? "registration_recorded"
+                    : "obligation_satisfied",
+            },
+            client,
+            required: true,
+          });
+        }
       }
       await client.query("COMMIT");
     } catch (err) {
