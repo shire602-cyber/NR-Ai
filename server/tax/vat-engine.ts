@@ -1559,12 +1559,17 @@ async function collectExpenseClaims(
             (SELECT COALESCE(SUM(ROUND(i.amount * 100)), 0)
                FROM expense_claim_items i
               WHERE i.claim_id = c.id AND i.vat_recoverable = true
-                AND COALESCE(i.vat_amount, 0) > 0) AS net_fils
+                AND COALESCE(i.vat_amount, 0) > 0
+                -- T-2009: an item dated before the registration date posts its VAT to expense
+                AND (co.tax_registration_date IS NULL
+                     OR i.expense_date::date >= ((co.tax_registration_date + interval '4 hours')::date))
+            ) AS net_fils
        FROM journal_entries je
        LEFT JOIN journal_entries orig
          ON orig.id = je.reversed_entry_id AND orig.company_id = je.company_id
        JOIN expense_claims c ON c.company_id = je.company_id
         AND c.id = CASE WHEN je.entry_kind = 'reversal' THEN orig.source_id ELSE je.source_id END
+       JOIN companies co ON co.id = je.company_id
       WHERE je.company_id = $1
         AND je.date >= $2::date AND je.date <= $3::date
         AND je.status = 'posted'

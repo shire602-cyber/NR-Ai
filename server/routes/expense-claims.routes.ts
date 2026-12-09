@@ -761,10 +761,18 @@ export function registerExpenseClaimRoutes(app: Express) {
         .map((r) => new Date(r.expense_date).toISOString().slice(0, 10))
         .sort()
         .pop()!;
-      // E3 (J2-r3) / T-748: input VAT is recoverable only for a VAT registered company and a
-      // claim dated on or after the registration date (the journal is dated `latest`, the date
-      // the VAT engine clamps on); otherwise the VAT stays in the expense line.
-      const vatRegistered = await companyIsVatRegisteredOn(claim.company_id, latest);
+      // E3 (J2-r3) / T-748 / T-2009: input VAT is recoverable per item: only for a VAT registered
+      // company and an item dated on or after the registration date (by the item's own date, so a
+      // claim straddling the date recovers only its later items); otherwise that item's VAT stays
+      // in its expense line. The journal is dated `latest` (the date the VAT engine clamps on).
+      const itemIso = (r: { expense_date: string }) =>
+        new Date(r.expense_date).toISOString().slice(0, 10);
+      const recoverableOn = new Map<string, boolean>();
+      for (const r of items) {
+        const d = itemIso(r);
+        if (!recoverableOn.has(d))
+          recoverableOn.set(d, await companyIsVatRegisteredOn(claim.company_id, d));
+      }
       const accounts = await storage.getAccountsByCompanyId(claim.company_id);
       const codeToId = new Map(
         accounts.filter((a) => a.isActive !== false).map((a) => [a.code, a.id])
@@ -774,7 +782,7 @@ export function registerExpenseClaimRoutes(app: Express) {
           category: r.category,
           amountFils: toFils(String(r.amount), { rounding: "halfUp" }),
           vatFils: toFils(String(r.vat_amount ?? 0), { rounding: "halfUp" }),
-          vatRecoverable: vatRegistered && r.vat_recoverable === true,
+          vatRecoverable: recoverableOn.get(itemIso(r)) === true && r.vat_recoverable === true,
         })),
         resolveByCode: (code) => codeToId.get(code) ?? null,
       });
