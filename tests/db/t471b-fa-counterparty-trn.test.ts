@@ -429,3 +429,120 @@ describe("T-471b FAF fixed-asset counterparty TRN snapshot", () => {
     expect(a.boxesFils.box9ExpensesVat).toBeGreaterThan(0);
   });
 });
+
+describe("T-2016 capitalize supplier merge rule: a stored TRN with no stored name", () => {
+  type Cols = { v: string | null; n: string | null; t: string | null };
+
+  async function capitalized(
+    t: Tenant,
+    name: string,
+    stored: Record<string, unknown>,
+    body: Record<string, unknown>
+  ) {
+    const bank = await accountByCode(t, "1020");
+    const a = await t.as.post(`${base(t)}/fixed-assets`, {
+      assetName: name,
+      category: "Machinery",
+      purchaseDate: "2026-02-10",
+      purchaseCost: 20000,
+      usefulLifeYears: 4,
+      ...stored,
+    });
+    expect(a.status, a.text).toBe(201);
+    const r = await t.as.post(`/api/fixed-assets/${a.body.id}/capitalize`, {
+      paymentAccountId: bank.id,
+      inputVat: 1000,
+      date: "2026-02-10",
+      ...body,
+    });
+    expect(r.status, r.text).toBe(200);
+    const [cols] = await h.sql<Cols>(
+      `SELECT supplier_vendor_id AS v, supplier_name AS n, supplier_trn AS t
+         FROM fixed_assets WHERE id = $1`,
+      [a.body.id]
+    );
+    return cols;
+  }
+
+  it("drops the stored TRN when only a name is typed, and keeps Box 9 and the VAT issues clean", async () => {
+    const t = await tenant();
+    const cols = await capitalized(
+      t,
+      "Case 1",
+      { supplierTrn: SUPPLIER_TRN },
+      { supplierName: "Typed Co" }
+    );
+    expect(cols).toEqual({ v: null, n: "Typed Co", t: null });
+    const f = await faf(t);
+    const row = f.purchases.find((p) => p.invoiceNo === "Case 1");
+    expect(row?.supplierName).toBe("Typed Co");
+    expect(row?.supplierTrn).toBe("");
+
+    const { computeVat201 } = await import("../../server/tax/vat-engine");
+    const vat = await computeVat201({ companyId: t.company.id, ...Q1, allowIncomplete: true });
+    expect(vat.boxesFils.box9ExpensesVat).toBeGreaterThan(0);
+    expect(vat.issues.some((i) => i.code === "INPUT_VAT_NO_SUPPLIER_TRN")).toBe(false);
+  });
+
+  it("keeps the stored TRN when the body sends the same TRN with the name", async () => {
+    const t = await tenant();
+    const cols = await capitalized(
+      t,
+      "Case 2",
+      { supplierTrn: SUPPLIER_TRN },
+      { supplierName: "Typed Co", supplierTrn: SUPPLIER_TRN }
+    );
+    expect(cols).toEqual({ v: null, n: "Typed Co", t: SUPPLIER_TRN });
+    const f = await faf(t);
+    expect(f.purchases.find((p) => p.invoiceNo === "Case 2")).toMatchObject({
+      supplierName: "Typed Co",
+      supplierTrn: SUPPLIER_TRN,
+    });
+  });
+
+  it("a different typed TRN with the name wins", async () => {
+    const t = await tenant();
+    const cols = await capitalized(
+      t,
+      "Case 3",
+      { supplierTrn: SUPPLIER_TRN },
+      { supplierName: "Typed Co", supplierTrn: TYPED_TRN }
+    );
+    expect(cols).toEqual({ v: null, n: "Typed Co", t: TYPED_TRN });
+  });
+
+  it("a vendorId with no TRN replaces the stored TRN", async () => {
+    const t = await tenant();
+    const vendorId = await vendor(t, "Plain Vendor");
+    const cols = await capitalized(t, "Case 4", { supplierTrn: SUPPLIER_TRN }, { vendorId });
+    expect(cols).toEqual({ v: vendorId, n: "Plain Vendor", t: null });
+  });
+
+  it("no supplier fields keeps the stored TRN", async () => {
+    const t = await tenant();
+    const cols = await capitalized(t, "Case 5", { supplierTrn: SUPPLIER_TRN }, {});
+    expect(cols).toEqual({ v: null, n: null, t: SUPPLIER_TRN });
+  });
+
+  it("a stored name with only a typed TRN keeps the name", async () => {
+    const t = await tenant();
+    const cols = await capitalized(
+      t,
+      "Case 6",
+      { supplierName: "Named Co" },
+      { supplierTrn: TYPED_TRN }
+    );
+    expect(cols).toEqual({ v: null, n: "Named Co", t: TYPED_TRN });
+  });
+
+  it("the same name (case and spacing aside) keeps the stored TRN", async () => {
+    const t = await tenant();
+    const cols = await capitalized(
+      t,
+      "Case 7",
+      { supplierName: "Named Co", supplierTrn: SUPPLIER_TRN },
+      { supplierName: "  named co " }
+    );
+    expect(cols).toEqual({ v: null, n: "named co", t: SUPPLIER_TRN });
+  });
+});
