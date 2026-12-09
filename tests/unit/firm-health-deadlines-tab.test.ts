@@ -13,9 +13,8 @@ import { Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
 import { loadLocale, useI18n } from "../../client/src/lib/i18n";
 import { ApiError } from "../../client/src/lib/queryClient";
-import FirmCommandCenter, {
-  resolveCommandCentreTab,
-} from "../../client/src/pages/FirmCommandCenter";
+import FirmCommandCenter from "../../client/src/pages/FirmCommandCenter";
+import { resolveCommandCentreTab } from "../../client/src/components/firm/commandCentreTabs";
 import { FirmDeadlinesCard } from "../../client/src/components/firm/FirmDeadlines";
 
 vi.mock("../../client/src/pages/firm/PracticePlanTab", () => ({

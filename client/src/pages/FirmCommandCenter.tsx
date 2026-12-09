@@ -5,6 +5,7 @@ import type * as React from "react";
  * Executive dashboard for firm owners with key metrics, client health table,
  * alerts feed, period comparison, and batch ops.
  */
+import { resolveCommandCentreTab } from "@/components/firm/commandCentreTabs";
 import { FirmDeadlinesCard } from "@/components/firm/FirmDeadlines";
 import { FirmHealthTable } from "@/components/firm/FirmHealthTable";
 import { Disclosure } from "@/components/ui/disclosure";
@@ -243,13 +244,6 @@ function MetricCard({
 // ─── Main page ──────────────────────────────────────────────────────────
 
 const CLIENTS_PAGE_SIZE = 25;
-
-const COMMAND_CENTRE_TABS = ["clients", "alerts", "comparison", "plan"] as const;
-
-/** Deep link target (?tab=): unknown or missing values fall back to Client health. */
-export function resolveCommandCentreTab(raw: string | null): (typeof COMMAND_CENTRE_TABS)[number] {
-  return COMMAND_CENTRE_TABS.find((tab) => tab === raw) ?? "clients";
-}
 
 export default function FirmCommandCenter() {
   const [location, navigate] = useLocation();
@@ -867,7 +861,7 @@ export default function FirmCommandCenter() {
           </Card>
           <FirmDeadlinesCard />
           <Disclosure
-            title={t["firmOps.navClientHealth"]}
+            title={t.clientHealthTable}
             onOpenChange={(open) => open && setChecksOpened(true)}
             data-testid="firm-client-checks"
           >
