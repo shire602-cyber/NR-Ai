@@ -89,7 +89,7 @@ const vatRowSchema = z.object({
   adjustmentAmount: z.coerce.number().optional().nullable(),
   grossAmount: z.coerce.number().optional().nullable(),
   status: z.enum(["draft", "approved", "excluded"]).optional(),
-  sourceMethod: z.enum(["manual", "ocr", "import", "generated"]).optional(),
+  sourceMethod: z.enum(["manual", "ocr", "import"]).optional(),
   sourceDocumentType: z.string().trim().max(80).optional().nullable(),
   sourceDocumentId: z.string().guid().optional().nullable(),
   notes: z.string().trim().max(4000).optional().nullable(),

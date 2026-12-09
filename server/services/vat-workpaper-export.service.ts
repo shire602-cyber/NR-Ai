@@ -23,7 +23,7 @@ const CATEGORY_LABELS: Record<string, string> = {
   import_adjustment: "Import adjustment",
   standard_expense: "Standard-rated expense",
   reverse_charge_input: "Reverse charge (input)",
-  import_recovery: "Import recovery (Box 10)",
+  import_recovery: "Import recovery",
   manual_adjustment: "Manual adjustment",
 };
 

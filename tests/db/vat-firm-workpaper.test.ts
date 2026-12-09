@@ -89,9 +89,18 @@ describe("W4-E firm VAT workpaper", () => {
     );
     expect(freeText.status, freeText.text).toBe(422);
     expect(freeText.body.code).toBe("VAT_RATE_MISMATCH");
-    const ok = await t.as.post(
+    // A listed reason is bound to its category: it does not unlock a standard_sale.
+    const wrongCategory = await t.as.post(
       `${base}/rows`,
       row({ vatAmount: 900, vatOverrideReason: "Customs import VAT" })
+    );
+    expect(wrongCategory.status, wrongCategory.text).toBe(422);
+    const ok = await t.as.post(
+      `${base}/rows`,
+      row({
+        vatAmount: 0,
+        vatOverrideReason: "Domestic reverse-charge supply: no VAT charged",
+      })
     );
     expect(ok.status, ok.text).toBe(201);
     const badTrn = await t.as.post(`${base}/rows`, row({ counterpartyTrn: "12345" }));
@@ -302,11 +311,18 @@ describe("W4-E firm VAT workpaper", () => {
 
   it("[T-633] a posted row's journal VAT line equals the row VAT; a row VAT no rate produces is refused", async () => {
     const { t, base } = await setup();
-    const override = "Recoverable input VAT as posted";
+    const override = "Partial exemption agreed with client";
     for (const vatAmount of [0, 3.33]) {
+      // Input-side rows may under-recover (0 <= VAT <= 5%) with a reason.
       const bad = await t.as.post(
         `${base}/rows`,
-        row({ taxableAmount: 100, vatAmount, vatOverrideReason: override })
+        row({
+          rowCategory: "standard_expense",
+          counterpartyName: "Local Supplier",
+          taxableAmount: 100,
+          vatAmount,
+          vatOverrideReason: override,
+        })
       );
       expect(bad.status, bad.text).toBe(201);
       const refused = await t.as.post(`${base}/rows/${bad.body.id}/post`, {});

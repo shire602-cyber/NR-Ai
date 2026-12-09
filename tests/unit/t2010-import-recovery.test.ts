@@ -1,13 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
   IMPORT_RECOVERY_REASON,
-  KNOWN_VAT_OVERRIDE_REASONS,
+  assertImportRecoveryWithinImportVat,
   calculateVatWorkpaperTotals,
   isImportRecoveryRow,
+  reverseChargeImbalanceWarning,
   validateVatWorkpaperRow,
 } from "../../server/services/firm-vat-workspace.service";
 
-const wp = { periodStart: new Date("2026-07-01"), periodEnd: new Date("2026-09-30") };
+const wp = { periodStart: new Date("2026-07-01"), periodEnd: new Date("2026-09-30") } as never;
 const base = {
   vat201Box: null,
   emirate: null,
@@ -17,6 +18,8 @@ const base = {
   status: "approved",
 };
 const importRow = { ...base, rowCategory: "import", taxableAmount: "10000", vatAmount: "500" };
+const check = (row: Record<string, unknown>, opts?: Record<string, boolean>) =>
+  validateVatWorkpaperRow(wp, row as never, opts);
 
 describe("T-2010 import recovery category", () => {
   it("counts an import_recovery row in Box 10 and Box 13 without mirroring the import", () => {
@@ -40,25 +43,72 @@ describe("T-2010 import recovery category", () => {
     expect(calculateVatWorkpaperTotals([importRow, row] as never).box13RecoverableTax).toBe(300);
   });
 
-  it("a free-text reason no longer skips the 5% check; a listed reason does", () => {
-    const row = {
-      rowCategory: "standard_expense",
-      taxableAmount: 1000,
-      vatAmount: 300,
-    } as never;
+  it("a reason never lifts a manual row above 5%, and is category-bound", () => {
+    const over = { rowCategory: "standard_expense", taxableAmount: 1000, vatAmount: 300 };
+    expect(() => check({ ...over, vatOverrideReason: "trust me" })).toThrow();
     expect(() =>
-      validateVatWorkpaperRow(
-        wp as never,
-        { ...(row as object), vatOverrideReason: "trust me" } as never
-      )
+      check({
+        ...over,
+        rowCategory: "standard_sale",
+        vatOverrideReason: "Customs import VAT",
+        emirate: "dubai",
+      })
     ).toThrow();
-    for (const reason of KNOWN_VAT_OVERRIDE_REASONS) {
-      expect(() =>
-        validateVatWorkpaperRow(
-          wp as never,
-          { ...(row as object), vatOverrideReason: reason } as never
-        )
-      ).not.toThrow();
-    }
+    expect(() =>
+      check({ ...over, rowCategory: "zero_rated_sale", vatOverrideReason: "x" })
+    ).toThrow();
+    // under-recovery on an input-side row with a reason is fine
+    expect(() =>
+      check({ ...over, vatAmount: 20, vatOverrideReason: "partial exemption" })
+    ).not.toThrow();
+    expect(() => check({ ...over, vatAmount: 20 })).toThrow();
+    // bound reasons
+    expect(() =>
+      check({
+        rowCategory: "import",
+        taxableAmount: 10000,
+        vatAmount: 512.4,
+        vatOverrideReason: "Customs import VAT",
+      })
+    ).not.toThrow();
+  });
+
+  it("skips the rate check only for engine / stored generated rows", () => {
+    const row = { rowCategory: "standard_expense", taxableAmount: 1000, vatAmount: 300 };
+    expect(() => check(row, { engineGenerated: true })).not.toThrow();
+    expect(() => check(row, { storedGenerated: true })).not.toThrow();
+    expect(() => check({ ...row, sourceMethod: "generated" })).toThrow();
+  });
+
+  it("import_recovery must be 0 <= VAT <= 5% of taxable", () => {
+    const rec = { rowCategory: "import_recovery" };
+    expect(() => check({ ...rec, taxableAmount: 0, vatAmount: 50000 })).toThrow();
+    expect(() => check({ ...rec, taxableAmount: 1000, vatAmount: -5 })).toThrow();
+    expect(() => check({ ...rec, taxableAmount: 1000, vatAmount: 30 })).not.toThrow();
+    expect(() => check({ ...rec, taxableAmount: 1000, vatAmount: 50 })).not.toThrow();
+  });
+
+  it("refuses approved import_recovery above approved import VAT", () => {
+    const rec = { rowCategory: "import_recovery", status: "approved", vatAmount: "300" };
+    expect(() => assertImportRecoveryWithinImportVat([rec])).toThrow();
+    expect(() => assertImportRecoveryWithinImportVat([rec, importRow as never])).not.toThrow();
+    expect(() => assertImportRecoveryWithinImportVat([{ ...rec, status: "draft" }])).not.toThrow();
+  });
+
+  it("imbalance warning ignores import-recovery VAT", () => {
+    const totals = { box3ReverseChargeVat: 100, box10ReverseChargeVat: 400 };
+    expect(reverseChargeImbalanceWarning(totals)).not.toBeNull();
+    expect(reverseChargeImbalanceWarning(totals, 300)).toBeNull();
+  });
+});
+
+describe("T-2010 export label round-trip", () => {
+  it("the exported import_recovery label and value parse back to import_recovery", async () => {
+    const { normalizeVatRowCategory } = await import("../../shared/vat-workpaper-grid");
+    expect(normalizeVatRowCategory("Import recovery")).toBe("import_recovery");
+    expect(normalizeVatRowCategory("import_recovery")).toBe("import_recovery");
+    expect(normalizeVatRowCategory("Import recoveries")).toBe("import_recovery");
+    expect(normalizeVatRowCategory("Import")).toBe("import");
+    expect(normalizeVatRowCategory("Import adjustments")).toBe("import_adjustment");
   });
 });
