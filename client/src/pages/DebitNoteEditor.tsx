@@ -12,6 +12,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Money } from "@/components/ui/money";
 import { FormSection, FormTotals } from "@/components/ui/form-layout";
+import { DebitNoteRecordedHint } from "@/components/purchases/DebitNoteRecordedHint";
 import {
   Select,
   SelectContent,
@@ -236,7 +237,15 @@ export default function DebitNoteEditor() {
       backLabel={t["purchases.debitNote.listTitle"]}
       eyebrow={t["purchases.eyebrow"]}
       title={t["purchases.debitNote.new"]}
-      description={t["purchases.debitNote.editorDesc"]}
+      description={
+        <>
+          {t["purchases.debitNote.editorDesc"]}{" "}
+          <DebitNoteRecordedHint
+            detail={t["purchases.debitNote.recordedEditorDetail"]}
+            testId="debit-note-recorded-editor"
+          />
+        </>
+      }
       footerSummary={
         <span className="flex flex-wrap items-baseline gap-x-2">
           <span>{t["purchases.debitNote.total"]}</span>
@@ -372,7 +381,15 @@ export default function DebitNoteEditor() {
 
       <FormSection
         title={t["purchases.debitNote.sectionLines"]}
-        description={t["purchases.debitNote.linesDesc"]}
+        description={
+          <>
+            {t["purchases.debitNote.linesDesc"]}{" "}
+            <DebitNoteRecordedHint
+              detail={t["purchases.debitNote.recordedLinesDetail"]}
+              testId="debit-note-recorded-lines"
+            />
+          </>
+        }
         actions={
           <Button
             type="button"
