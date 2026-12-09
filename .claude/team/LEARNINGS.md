@@ -119,6 +119,8 @@ practical, non-obvious things that rules don't say.
 - (12-05) Gating tickets: Outbox/migration worktree flow: stacked PRs diff with three dots and merge the parent head into the child when the parent gains a commit; a merged PR number does not prove its last commits are on the base (`git merge-base --is-ancestor`); a builder reusing a merged PR's branch leaves commits in no open PR; owner commits can land mid-ticket (fetch and grep the base before starting).
 
 ## Briefing (how to write tickets that come back right the first time)
+- (12-09) Test any allocation heuristic with a zero amount and a pro-rata amount. An explicit nil row is a statement, not an absence. Over-claiming input VAT is penalty territory; under-claiming only defers.
+- (12-09) With 2+ builders running, tsc can take 30+ minutes; push first and let CI do the typecheck. A background command piped through tail writes nothing until it exits.
 - (12-09) Guarding a write on a display-derived status: use the set of stored values that map to it. A second read only narrows the race.
 - (12-09) getCalendarRow/toRow returns a DISPLAY status (stored upcoming shows overdue once past due). Never compare it with the stored column in SQL; read the raw status. Optimistic guards must use stored values.
 - (12-09) A SQL literal that mirrors a TS constant (e.g. derived obligation types) must be generated from the constant or pinned by a test; drift fails silently.
@@ -191,3 +193,5 @@ practical, non-obvious things that rules don't say.
 - 2026-12-09: agy SUCCESS often lacks the requested NEW test file (read_file soft-denied); drivers must check the new file exists in the result and reroute the test-writing part to a Sonnet builder right away. Name every source-text pin (page-source-guards) of a removed link in the brief's allowed files.
 - 2026-12-09: Gemini re-indents wrapped blocks; judge diff scope with git diff --ignore-cr-at-eol (and -w) before rejecting.
 - 2026-12-09: New nav consumers must copy MobileNav's isCustomerOnlyRoute filter (useNavGroups doesn't filter by userType); admin nav parity includes NRA_GROUP. The i18n ratchet counts ?? "English" fallbacks in JSX.
+- 2026-12-09: Arabic catalog strings must write tanween as fathatan before alif (أولًا, not أولاً); step4-plan-states rejects alif+fathatan.
+- 2026-12-09: With two computers, check open PRs (gh pr list --search T-<id>) before starting any ticket; PC1 duplicated two PC2 tickets because the board lagged behind PC2's claims.
