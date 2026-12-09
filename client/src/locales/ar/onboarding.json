@@ -247,5 +247,5 @@
   "onboarding.wq7Cutover": "تاريخ الانتقال",
   "onboarding.wq7CutoverHelp": "أرصدتك الافتتاحية كما في نهاية هذا اليوم.",
   "onboarding.wq7CutoverRequired": "اختر تاريخ الانتقال.",
-  "onboarding.trialStartedNote": "تجربة مجانية: {days} يومًا. راجع الحدود في الإعدادات › {billing}."
+  "onboarding.trialStartedNote": "تجربة مجانية: {days} يومًا، تشمل ما يصل إلى {companies} شركات، و{credits} من أرصدة الذكاء الاصطناعي شهريًا، و{storageGb} غيغابايت من التخزين. راجع الإعدادات › {billing}."
 }

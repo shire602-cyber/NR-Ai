@@ -54,7 +54,7 @@
   "forms.col.account": "الحساب",
   "forms.col.debit": "مدين",
   "forms.col.credit": "دائن",
-  "forms.removeLine": "حذف البند {n}",
+  "forms.removeLine": "إزالة السطر {n}",
   "forms.lineN": "البند {n}",
   "forms.lineQty": "كمية البند {n}",
   "forms.linePrice": "سعر وحدة البند {n}",

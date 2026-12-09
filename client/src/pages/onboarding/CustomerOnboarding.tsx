@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { TRIAL_DAYS } from "@shared/trial";
+import { TRIAL_LIMITS } from "@shared/plans";
 import { Link, useLocation } from "wouter";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import {
@@ -371,6 +372,9 @@ function Wizard({
           >
             {formatMessage(t["onboarding.trialStartedNote"], {
               days: TRIAL_DAYS,
+              companies: TRIAL_LIMITS.maxCompanies,
+              credits: TRIAL_LIMITS.aiCreditsPerMonth,
+              storageGb: TRIAL_LIMITS.maxStorageMb / 1024,
               billing: t["components.ui.settingsNav.billing"],
             })}
           </p>

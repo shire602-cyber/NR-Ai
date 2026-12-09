@@ -647,7 +647,7 @@ export default function CreditNotes() {
                 <LineItem
                   key={field.id}
                   index={index}
-                  onRemove={() => remove(index)}
+                  onRemove={fields.length > 1 ? () => remove(index) : undefined}
                   canRemove={fields.length > 1}
                   gridClassName="sm:grid-cols-[5.5rem_7.5rem_9.5rem_minmax(0,1fr)]"
                   main={
