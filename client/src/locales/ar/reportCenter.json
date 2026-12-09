@@ -854,7 +854,7 @@
   "reportCenter.text.ctTaxable": "الدخل الخاضع للضريبة",
   "reportCenter.text.ctTaxableNote": "الدخل قبل تطبيق شريحة النسبة الصفرية.",
   "reportCenter.text.ctBand": "ناقصًا: شريحة النسبة الصفرية",
-  "reportCenter.text.ctBandNote": "الحد الذي يعيده احتساب ضريبة الشركات.",
+  "reportCenter.text.ctBandNote": "الحد المستخدم في هذا الاحتساب.",
   "reportCenter.text.ctAbove": "الدخل فوق شريحة النسبة الصفرية",
   "reportCenter.text.ctAboveNote": "الدخل الموجب فوق شريحة النسبة الصفرية قبل تطبيق النسبة المحسوبة.",
   "reportCenter.text.ctPayable": "ضريبة الشركات المستحقة",
@@ -1029,5 +1029,8 @@
   "reportCenter.bsAsOf.pickDate": "اختر تاريخًا",
   "reportCenter.bsAsOf.heading": "كما في {date}",
   "reportCenter.bsAsOf.equityNote": "تشمل حقوق الملكية أرباح السنة الحالية من بداية السنة المالية حتى هذا التاريخ.",
-  "reportCenter.bsAsOf.priorYearEndColumn": "نهاية السنة السابقة ({date})"
+  "reportCenter.bsAsOf.priorYearEndColumn": "نهاية السنة السابقة ({date})",
+  "reportCenter.invoiceStatusChasingLinkHint": "المكان الذي تتم فيه متابعة أرصدة العملاء المتأخرة وإرسال التذكيرات.",
+  "reportCenter.invoiceStatusInvoicesLinkHint": "الفواتير الفردية وحالتها ومستنداتها الداعمة.",
+  "reportCenter.openInvoicesList": "فتح الفواتير"
 }

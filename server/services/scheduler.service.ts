@@ -1,5 +1,6 @@
 import { sql, eq } from "drizzle-orm";
 import { invoiceHref } from "../../shared/app-links";
+import { notificationCopy, renderServerCopy } from "../../shared/server-copy";
 import { storage } from "../storage";
 import { db, pool } from "../db";
 import {
@@ -364,10 +365,21 @@ async function dunOne(args: {
         type: "invoice.overdue",
         entityId: inv.id,
         eventKey: `dunning:${setting.id}:${inv.id}:${level}`,
-        title: `Reminder ${level} for invoice ${inv.number}`,
-        message: contact
-          ? `Payment reminder ${level} for invoice ${inv.number} is due for ${contact.name}.`
-          : `Invoice ${inv.number} has no customer contact; the customer cannot be reminded.`,
+        ...(contact
+          ? notificationCopy(
+              "notification.dunningReminder.title",
+              "notification.dunningReminder.message",
+              { level, number: inv.number, customer: contact.name }
+            )
+          : {
+              title: renderServerCopy("notification.dunningReminder.title", {
+                level,
+                number: inv.number,
+              }),
+              message: renderServerCopy("notification.dunningNoContact.message", {
+                number: inv.number,
+              }),
+            }),
         priority: daysOverdue > 14 ? "urgent" : daysOverdue > 0 ? "high" : "normal",
         relatedEntityType: "invoice",
         actionUrl: invoiceHref(inv.id),

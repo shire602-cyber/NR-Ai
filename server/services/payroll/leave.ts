@@ -124,6 +124,8 @@ export interface LeaveBalance {
   nameEn: string;
   nameAr: string | null;
   isPaid: boolean;
+  /** The leave type's accrual method ("monthly" | "annual" | "none"); display hint only. */
+  accrualMethod: string;
   entitlementDays: number;
   accruedDays: number;
   /** Unused days carried in from earlier years (capped at the type's carry_forward_max_days). */
@@ -318,6 +320,7 @@ export async function leaveBalances(
       nameEn: t.name_en,
       nameAr: t.name_ar,
       isPaid: t.is_paid,
+      accrualMethod: t.accrual_method,
       entitlementDays: entitlement,
       accruedDays: accrued,
       carriedInDays: carried,

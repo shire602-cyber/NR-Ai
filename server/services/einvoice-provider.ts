@@ -157,7 +157,11 @@ export interface EInvoiceProvider {
    * T-746: strict, read-only proof that the provider holds exactly this document id (the answer
    * itself names the id and a recognised, non-terminal-failure status). null when not proven.
    */
-  verifyDocument?(providerMessageId: string): Promise<EInvoiceProviderResult | null>;
+  verifyDocument?(
+    providerMessageId: string,
+    /** T-790: when the provider's answer exposes the invoice number or uuid, they must match. */
+    expected?: { invoiceNumber?: string | null; uuid?: string | null }
+  ): Promise<EInvoiceProviderResult | null>;
   /** Opaque identity of the current provider account and outbound routing configuration. */
   getSubmissionScope?(companyId: string, context?: EInvoiceProviderContext): Promise<string | null>;
   /** Read-only verification of a tracked provider reference after credential rotation. */

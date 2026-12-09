@@ -854,7 +854,7 @@
   "reportCenter.text.ctTaxable": "Taxable income",
   "reportCenter.text.ctTaxableNote": "Income before applying the zero-rate band.",
   "reportCenter.text.ctBand": "Less: zero-rate band",
-  "reportCenter.text.ctBandNote": "Threshold returned by the Corporate Tax calculation endpoint.",
+  "reportCenter.text.ctBandNote": "Threshold used for this calculation.",
   "reportCenter.text.ctAbove": "Income above zero-rate band",
   "reportCenter.text.ctAboveNote": "Positive income above the zero-rate band before applying the returned rate.",
   "reportCenter.text.ctPayable": "Corporate tax payable",
@@ -1029,5 +1029,8 @@
   "reportCenter.bsAsOf.pickDate": "Pick a date",
   "reportCenter.bsAsOf.heading": "As of {date}",
   "reportCenter.bsAsOf.equityNote": "Equity includes current-year earnings from the start of the fiscal year to this date.",
-  "reportCenter.bsAsOf.priorYearEndColumn": "Prior year end ({date})"
+  "reportCenter.bsAsOf.priorYearEndColumn": "Prior year end ({date})",
+  "reportCenter.invoiceStatusChasingLinkHint": "Where overdue customer balances are chased and reminders are sent.",
+  "reportCenter.invoiceStatusInvoicesLinkHint": "Individual invoices, their status and proof documents.",
+  "reportCenter.openInvoicesList": "Open invoices"
 }

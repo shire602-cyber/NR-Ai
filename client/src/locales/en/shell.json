@@ -326,5 +326,9 @@
   "offlineMessage": "You are currently offline",
   "shell.reconnecting": "Reconnecting…",
   "shell.nav.adminPricing": "Pricing",
-  "shell.nav.adminGrowth": "Growth prospects"
+  "shell.nav.adminGrowth": "Growth prospects",
+  "shell.trialPillLabel": "Trial status",
+  "shell.trialPillDaysLeft": "{count, plural, one {# day left in your free trial} other {# days left in your free trial}}",
+  "shell.trialPillSeePlans": "See plans",
+  "shell.trialPillSeePlan": "See plan"
 }

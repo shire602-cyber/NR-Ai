@@ -341,7 +341,7 @@ export default function JournalEntryDetail() {
       <PageHeader
         backHref="/journal"
         backLabel={t["pageLabels.viewAllEntries"]}
-        eyebrow="Accounting"
+        eyebrow={t["journal.pageEyebrow"]}
         title={
           <>
             {t["screens.journalEntry"]}{" "}

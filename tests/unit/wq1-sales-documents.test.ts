@@ -368,7 +368,14 @@ describe("WQ1 invoice editor", () => {
 
   it("the source filter asks the server for API invoices only (13.5)", async () => {
     setFixtures({
-      [`${C}/invoices?limit=50`]: { items: [], nextCursor: null },
+      // The filter is shown only when the list holds more than one source, so seed two.
+      [`${C}/invoices?limit=50`]: {
+        items: [
+          INVOICE,
+          { ...INVOICE, id: "e0000000-0000-4000-8000-000000000002", source: "cash_sale" },
+        ],
+        nextCursor: null,
+      },
       [`${C}/invoices?limit=50&source=api`]: { items: [], nextCursor: null },
     });
     const { default: Invoices } = await import("../../client/src/pages/Invoices");
@@ -376,6 +383,15 @@ describe("WQ1 invoice editor", () => {
     await pickOption(byTestId("select-invoice-source"), "Source: API");
     await flush();
     expect(apiCalls("GET").some((c) => c.url === `${C}/invoices?limit=50&source=api`)).toBe(true);
+  });
+
+  it("keeps the source filter while more pages remain, even if the first page has one source", async () => {
+    setFixtures({
+      [`${C}/invoices?limit=50`]: { items: [INVOICE], nextCursor: "cursor-2" },
+    });
+    const { default: Invoices } = await import("../../client/src/pages/Invoices");
+    await renderPage(Invoices);
+    expect(byTestId("select-invoice-source")).not.toBeNull();
   });
 });
 

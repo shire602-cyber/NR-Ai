@@ -183,12 +183,18 @@ describe("WQ2 bill status tabs", () => {
   });
 
   it("[8.15] a drill-through status selects its tab; statuses without a tab show under All", () => {
-    expect(billTabForFilter(billStatusFilterFromSearch("?status=overdue"))).toBe("overdue");
+    expect(billTabForFilter(billStatusFilterFromSearch("?status=overdue"))).toBe("to_pay");
     expect(billTabForFilter(billStatusFilterFromSearch("?status=open"))).toBe("to_pay");
     expect(billTabForFilter(billStatusFilterFromSearch("?status=pending"))).toBe("to_approve");
     expect(billTabForFilter(billStatusFilterFromSearch("?status=to_complete"))).toBe("to_complete");
     expect(billTabForFilter("approved")).toBe("all");
-    expect(BILL_LIST_TABS.filter((t) => t.id !== "all")).toHaveLength(5);
+    expect(BILL_LIST_TABS.map((t) => t.id)).toEqual([
+      "all",
+      "to_complete",
+      "to_approve",
+      "to_pay",
+      "paid",
+    ]);
   });
 });
 

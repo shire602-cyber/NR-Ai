@@ -4,7 +4,7 @@ import { dateFnsOptions } from "@/lib/date-locale";
 import { displayObligationTitle, formatDate, parseCalendarDate } from "@/lib/format-date";
 import { lazy, Suspense, useState, useMemo } from "react";
 import { useLocation, useSearch } from "wouter";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { LoadErrorState } from "@/components/ui/load-error-state";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { useQuery } from "@tanstack/react-query";
@@ -20,7 +20,7 @@ import {
   isBefore,
   differenceInDays,
 } from "date-fns";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -38,6 +38,7 @@ import {
   Receipt,
   Building2,
   CreditCard,
+  X,
 } from "lucide-react";
 
 /** Generated + manual obligations from /compliance-calendar (W4-A, R08-21). */
@@ -63,7 +64,7 @@ function obligationCategory(o: Pick<ComplianceObligation, "obligationType" | "ev
   }
 }
 
-const CATEGORY_ICONS: Record<string, any> = {
+const CATEGORY_ICONS: Record<string, typeof Clock> = {
   vat_filing: Receipt,
   corporate_tax: Building2,
   payment: CreditCard,
@@ -82,12 +83,12 @@ const LEGEND_LABELS: Record<string, { en: string; ar: string }> = {
 };
 
 const CATEGORY_COLORS: Record<string, string> = {
-  vat_filing: "bg-info-subtle text-info-subtle-foreground ",
-  corporate_tax: "bg-chart-5/10 text-chart-5 ",
-  payment: "bg-success-subtle text-success-subtle-foreground ",
-  document_upload: "bg-warning-subtle text-warning-subtle-foreground ",
-  review: "bg-info-subtle text-info-subtle-foreground ",
-  other: "bg-muted text-foreground ",
+  vat_filing: "bg-info-subtle text-info-subtle-foreground",
+  corporate_tax: "bg-chart-5/10 text-chart-5",
+  payment: "bg-success-subtle text-success-subtle-foreground",
+  document_upload: "bg-warning-subtle text-warning-subtle-foreground",
+  review: "bg-chart-3/10 text-chart-3",
+  other: "bg-muted text-foreground",
 };
 
 const TaskListPanel = lazy(() =>
@@ -102,6 +103,8 @@ export default function ComplianceCalendar() {
   const { companyId, isLoading: isLoadingCompany } = useDefaultCompany();
   const [currentDate, setCurrentDate] = useState(() => uaeTodayAsLocalDate());
   const [selectedDate, setSelectedDate] = useState<Date | null>(null);
+  // null until the user picks a tab: the default follows the data (overdue first when any).
+  const [railTabChoice, setRailTabChoice] = useState<"upcoming" | "overdue" | null>(null);
 
   // The only observers of both sources: the List view gets the data as props.
   const tasksQuery = useQuery<ComplianceTask[]>({
@@ -196,6 +199,8 @@ export default function ComplianceCalendar() {
       .filter((e) => isBefore(e.date, now) && e.status !== "completed")
       .sort((a, b) => b.date.getTime() - a.date.getTime());
   }, [allEvents]);
+
+  const railTab = railTabChoice ?? (overdueEvents.length > 0 ? "overdue" : "upcoming");
 
   const statusLabel = (status: string) => {
     const key = `complianceCalendar.status.${status}`;
@@ -328,7 +333,10 @@ export default function ComplianceCalendar() {
             <ul className="flex flex-wrap gap-x-4 gap-y-1 px-6 pb-2 text-caption text-muted-foreground">
               {Object.entries(CATEGORY_COLORS).map(([key, color]) => (
                 <li key={key} className="flex items-center gap-1.5">
-                  <span aria-hidden className={`inline-block h-2.5 w-2.5 rounded-sm ${color}`} />
+                  <span
+                    aria-hidden
+                    className={`inline-block h-2.5 w-2.5 rounded-sm border border-border/60 ${color}`}
+                  />
                   {locale === "ar" ? LEGEND_LABELS[key].ar : LEGEND_LABELS[key].en}
                 </li>
               ))}
@@ -372,7 +380,9 @@ export default function ComplianceCalendar() {
                       } ${isSameDay(day, uaeTodayAsLocalDate()) ? "border-primary bg-primary/5" : ""} ${
                         isSelected ? "ring-2 ring-primary" : ""
                       }`}
-                      onClick={() => setSelectedDate(day)}
+                      onClick={() =>
+                        setSelectedDate((prev) => (prev && isSameDay(prev, day) ? null : day))
+                      }
                     >
                       <span
                         className={`text-sm font-medium ${isSameDay(day, uaeTodayAsLocalDate()) ? "text-primary" : ""}`}
@@ -414,46 +424,59 @@ export default function ComplianceCalendar() {
             </CardContent>
           </Card>
 
-          {/* Flex gap (not space-y): the hidden, absolutely positioned status adds no gap. */}
-          <div className="flex min-w-0 flex-col gap-6">
-            {/* Always mounted, so screen readers announce each selection's empty-day text. */}
-            <div
-              role="status"
-              data-testid="compliance-day-status"
-              className={
-                selectedDate && selectedDateEvents.length === 0
-                  ? "rounded-md border bg-card p-4 text-sm text-muted-foreground"
-                  : "sr-only"
-              }
-            >
-              {selectedDate && selectedDateEvents.length === 0
-                ? `${formatDate(selectedDate, locale)}: ${
-                    sourcesReady ? t["complianceCalendar.noEventsOnDay"] : notReadyText
-                  }`
-                : ""}
-            </div>
-            {selectedDate && selectedDateEvents.length > 0 && (
-              <Card>
-                <CardHeader>
-                  <CardTitle className="text-sm">
-                    {format(selectedDate, "EEEE", dateFnsOptions(locale))}
-                    {locale === "ar" ? "، " : ", "}
-                    {formatDate(selectedDate, locale)}
-                  </CardTitle>
-                </CardHeader>
-                <CardContent>
-                  <ScrollArea className="h-48">
+          <Card className="min-w-0" data-testid="compliance-right-rail">
+            {selectedDate ? (
+              <CardHeader className="flex flex-row items-start justify-between gap-2 space-y-0">
+                <CardTitle className="text-sm leading-snug">
+                  {format(selectedDate, "EEEE", dateFnsOptions(locale))}
+                  {locale === "ar" ? "، " : ", "}
+                  {formatDate(selectedDate, locale)}
+                </CardTitle>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-7 shrink-0 px-2 text-xs text-muted-foreground"
+                  onClick={() => setSelectedDate(null)}
+                  aria-label={t["complianceCalendar.clearSelectedDay"]}
+                  data-testid="compliance-clear-day"
+                >
+                  <X className="me-1 h-3.5 w-3.5" aria-hidden />
+                  {t["complianceCalendar.clearDay"]}
+                </Button>
+              </CardHeader>
+            ) : null}
+            <CardContent className={selectedDate ? undefined : "pt-card"}>
+              {/* Always mounted, so screen readers announce each selection's empty-day text. */}
+              <div
+                role="status"
+                data-testid="compliance-day-status"
+                className={
+                  selectedDate && selectedDateEvents.length === 0
+                    ? "py-4 text-sm text-muted-foreground"
+                    : "sr-only"
+                }
+              >
+                {selectedDate && selectedDateEvents.length === 0
+                  ? `${formatDate(selectedDate, locale)}: ${
+                      sourcesReady ? t["complianceCalendar.noEventsOnDay"] : notReadyText
+                    }`
+                  : ""}
+              </div>
+
+              {selectedDate ? (
+                selectedDateEvents.length > 0 && (
+                  <ScrollArea className="h-80">
                     <div className="space-y-2">
                       {selectedDateEvents.map((event) => {
                         const Icon = CATEGORY_ICONS[event.category] || Clock;
                         return (
                           <div
                             key={event.id}
-                            className={`p-2 rounded-md ${CATEGORY_COLORS[event.category] ?? CATEGORY_COLORS.other}`}
+                            className={`rounded-md p-2 ${CATEGORY_COLORS[event.category] ?? CATEGORY_COLORS.other}`}
                           >
                             <div className="flex items-center gap-2">
-                              <Icon className="w-4 h-4" />
-                              <span className="font-medium text-sm">{event.title}</span>
+                              <Icon className="h-4 w-4 shrink-0" aria-hidden />
+                              <span className="text-sm font-medium">{event.title}</span>
                             </div>
                             {event.status && (
                               <Badge
@@ -469,110 +492,140 @@ export default function ComplianceCalendar() {
                       })}
                     </div>
                   </ScrollArea>
-                </CardContent>
-              </Card>
-            )}
-
-            <Card>
-              <CardHeader>
-                <CardTitle className="text-sm flex items-center gap-2">
-                  <Clock className="w-4 h-4" />
-                  {locale === "ar" ? "المواعيد القادمة" : t["complianceCalendar.upcomingDeadlines"]}
-                </CardTitle>
-                <CardDescription>{t["complianceCalendar.next30Days"]}</CardDescription>
-              </CardHeader>
-              <CardContent>
-                <ScrollArea className="h-64">
-                  {upcomingEvents.length === 0 ? (
-                    <div
-                      className="text-center py-4 text-muted-foreground"
-                      data-testid="compliance-upcoming-empty"
-                    >
-                      {sourcesReady ? (
-                        <CheckCircle2 className="w-8 h-8 mx-auto mb-2 opacity-50" aria-hidden />
-                      ) : (
-                        <Clock className="w-8 h-8 mx-auto mb-2 opacity-50" aria-hidden />
+                )
+              ) : (
+                <Tabs
+                  value={railTab}
+                  onValueChange={(v) => setRailTabChoice(v as "upcoming" | "overdue")}
+                >
+                  <TabsList className="grid w-full grid-cols-2">
+                    <TabsTrigger value="upcoming" data-testid="tab-rail-upcoming">
+                      {t["complianceCalendar.upcomingTab"]}
+                      {sourcesReady && (
+                        <span className="ms-1 text-xs tabular-nums text-muted-foreground">
+                          ({upcomingEvents.length})
+                        </span>
                       )}
-                      <p className="text-sm">
-                        {!sourcesReady
-                          ? notReadyText
-                          : allEvents.length === 0
-                            ? t["complianceCalendar.noDeadlinesYet"]
-                            : locale === "ar"
-                              ? "لا توجد مواعيد قادمة"
-                              : t["pageLabels.noUpcomingDeadlines"]}
-                      </p>
-                    </div>
-                  ) : (
-                    <div className="space-y-3">
-                      {upcomingEvents.map((event) => {
-                        const Icon = CATEGORY_ICONS[event.category] || Clock;
-                        const daysLeft = differenceInDays(event.date, uaeTodayAsLocalDate());
-                        return (
-                          <div
-                            key={event.id}
-                            className="flex items-start gap-3 p-2 rounded-md border"
-                          >
-                            <div
-                              className={`p-2 rounded-md ${CATEGORY_COLORS[event.category] ?? CATEGORY_COLORS.other}`}
-                            >
-                              <Icon className="w-4 h-4" />
-                            </div>
-                            <div className="flex-1 min-w-0">
-                              <p className="font-medium text-sm truncate">{event.title}</p>
-                              <p className="text-xs text-muted-foreground">
-                                {formatDate(event.date, locale)}
-                              </p>
-                            </div>
-                            <Badge
-                              variant={daysLeft <= 7 ? "destructive" : "secondary"}
-                              className="text-xs"
-                            >
-                              {daysLeft === 0
-                                ? t["complianceCalendar.today"]
-                                : formatMessage(t["complianceCalendar.daysShort"], {
-                                    count: daysLeft,
-                                  })}
-                            </Badge>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </ScrollArea>
-              </CardContent>
-            </Card>
+                    </TabsTrigger>
+                    <TabsTrigger value="overdue" data-testid="tab-rail-overdue">
+                      {t["complianceCalendar.overdue"]}
+                      {sourcesReady && overdueEvents.length > 0 && (
+                        <span className="ms-1 inline-flex items-center rounded-full bg-danger-subtle px-1.5 py-0.5 text-[11px] font-medium leading-none tabular-nums text-danger-subtle-foreground">
+                          {overdueEvents.length}
+                        </span>
+                      )}
+                    </TabsTrigger>
+                  </TabsList>
 
-            {overdueEvents.length > 0 && (
-              <Card>
-                <CardHeader>
-                  <CardTitle className="text-sm flex items-center gap-2">
-                    <AlertTriangle className="w-4 h-4 text-danger" aria-hidden />
-                    {t["complianceCalendar.overdue"]}
-                  </CardTitle>
-                </CardHeader>
-                <CardContent>
-                  <ScrollArea className="h-32">
-                    <div className="space-y-2">
-                      {overdueEvents.map((event) => (
+                  <TabsContent value="upcoming">
+                    <p className="mb-3 text-small text-muted-foreground">
+                      {t["complianceCalendar.next30Days"]}
+                    </p>
+                    <ScrollArea className="h-80">
+                      {upcomingEvents.length === 0 ? (
                         <div
-                          key={event.id}
-                          className="flex items-center justify-between gap-2 border-b border-border/70 py-2 last:border-b-0"
+                          className="py-4 text-center text-muted-foreground"
+                          data-testid="compliance-upcoming-empty"
                         >
-                          <span className="text-sm font-medium truncate">{event.title}</span>
-                          <StatusBadge tone="danger" className="shrink-0 text-xs">
-                            {formatMessage(t["complianceCalendar.daysAgo"], {
-                              count: Math.abs(differenceInDays(event.date, uaeTodayAsLocalDate())),
-                            })}
-                          </StatusBadge>
+                          {sourcesReady ? (
+                            <CheckCircle2 className="mx-auto mb-2 h-8 w-8 opacity-50" aria-hidden />
+                          ) : (
+                            <Clock className="mx-auto mb-2 h-8 w-8 opacity-50" aria-hidden />
+                          )}
+                          <p className="text-sm">
+                            {!sourcesReady
+                              ? notReadyText
+                              : allEvents.length === 0
+                                ? t["complianceCalendar.noDeadlinesYet"]
+                                : locale === "ar"
+                                  ? "لا توجد مواعيد قادمة"
+                                  : t["pageLabels.noUpcomingDeadlines"]}
+                          </p>
                         </div>
-                      ))}
-                    </div>
-                  </ScrollArea>
-                </CardContent>
-              </Card>
-            )}
-          </div>
+                      ) : (
+                        <div className="space-y-3">
+                          {upcomingEvents.map((event) => {
+                            const Icon = CATEGORY_ICONS[event.category] || Clock;
+                            const daysLeft = differenceInDays(event.date, uaeTodayAsLocalDate());
+                            return (
+                              <div
+                                key={event.id}
+                                className="flex items-start gap-3 rounded-md border p-2"
+                              >
+                                <div
+                                  className={`rounded-md p-2 ${CATEGORY_COLORS[event.category] ?? CATEGORY_COLORS.other}`}
+                                >
+                                  <Icon className="h-4 w-4" aria-hidden />
+                                </div>
+                                <div className="min-w-0 flex-1">
+                                  <p className="truncate text-sm font-medium">{event.title}</p>
+                                  <p className="text-xs text-muted-foreground">
+                                    {formatDate(event.date, locale)}
+                                  </p>
+                                </div>
+                                <Badge
+                                  variant={daysLeft <= 7 ? "destructive" : "secondary"}
+                                  className="shrink-0 text-xs"
+                                >
+                                  {daysLeft === 0
+                                    ? t["complianceCalendar.today"]
+                                    : formatMessage(t["complianceCalendar.daysShort"], {
+                                        count: daysLeft,
+                                      })}
+                                </Badge>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </ScrollArea>
+                  </TabsContent>
+
+                  <TabsContent value="overdue">
+                    <ScrollArea className="h-80">
+                      {overdueEvents.length === 0 ? (
+                        <div
+                          className="py-4 text-center text-muted-foreground"
+                          data-testid="compliance-overdue-empty"
+                        >
+                          {sourcesReady ? (
+                            <CheckCircle2 className="mx-auto mb-2 h-8 w-8 opacity-50" aria-hidden />
+                          ) : (
+                            <Clock className="mx-auto mb-2 h-8 w-8 opacity-50" aria-hidden />
+                          )}
+                          <p className="text-sm">
+                            {!sourcesReady
+                              ? notReadyText
+                              : allEvents.length === 0
+                                ? t["complianceCalendar.noDeadlinesYet"]
+                                : t["complianceCalendar.noOverdueDeadlines"]}
+                          </p>
+                        </div>
+                      ) : (
+                        <div className="space-y-2">
+                          {overdueEvents.map((event) => (
+                            <div
+                              key={event.id}
+                              className="flex items-center justify-between gap-2 border-b border-border/70 py-2 last:border-b-0"
+                            >
+                              <span className="truncate text-sm font-medium">{event.title}</span>
+                              <StatusBadge tone="danger" className="shrink-0 text-xs">
+                                {formatMessage(t["complianceCalendar.daysAgo"], {
+                                  count: Math.abs(
+                                    differenceInDays(event.date, uaeTodayAsLocalDate())
+                                  ),
+                                })}
+                              </StatusBadge>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </ScrollArea>
+                  </TabsContent>
+                </Tabs>
+              )}
+            </CardContent>
+          </Card>
         </div>
       )}
     </div>

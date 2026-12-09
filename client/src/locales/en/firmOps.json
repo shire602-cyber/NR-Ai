@@ -180,8 +180,10 @@
   "firmOps.chaseCalendarDescription": "UAE deadlines (trade licence, visas, FTA filings, ESR).",
   "firmOps.edit": "Edit",
   "firmOps.clientTabOverview": "Overview",
+  "firmOps.clientTabDetails": "Details",
   "firmOps.clientTabDocuments": "Documents",
   "firmOps.clientTabTasks": "Tasks",
+  "firmOps.clientKeyFacts": "Key facts",
   "firmOps.clientDocumentsTitle": "Documents requested from this client",
   "firmOps.clientDocumentsEmpty": "No documents are requested from this client.",
   "firmOps.clientTasksTitle": "Tasks for this client",
@@ -308,5 +310,10 @@
   "firmOps.einvCsvInvoices": "Invoices (12 months)",
   "firmOps.einvCsvBills": "Bills (12 months)",
   "firmOps.einvCsvDocs": "E-invoice documents (this year)",
-  "firmOps.einvSwitchFailed": "Could not open this client's settings"
+  "firmOps.einvSwitchFailed": "Could not open this client's settings",
+  "firmOps.chaseClientLabel": "Client",
+  "firmOps.chaseClientPlaceholder": "Select a client",
+  "firmOps.chaseSwitchFailed": "Could not switch client",
+  "firmOps.chaseEffectivenessSummary": "Total chased: {chased} · Total received: {received}",
+  "firmOps.chaseOpenComplianceCalendar": "Open compliance calendar"
 }

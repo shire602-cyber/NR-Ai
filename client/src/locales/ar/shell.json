@@ -326,5 +326,9 @@
   "offlineMessage": "أنت غير متصل بالإنترنت حاليًا",
   "shell.reconnecting": "جارٍ إعادة الاتصال…",
   "shell.nav.adminPricing": "الأسعار",
-  "shell.nav.adminGrowth": "العملاء المحتملون"
+  "shell.nav.adminGrowth": "العملاء المحتملون",
+  "shell.trialPillLabel": "حالة الفترة التجريبية",
+  "shell.trialPillDaysLeft": "{count, plural, zero {انتهت التجربة اليوم} one {بقي يوم واحد في تجربتك المجانية} two {بقي يومان في تجربتك المجانية} few {بقيت # أيام في تجربتك المجانية} many {بقي # يومًا في تجربتك المجانية} other {بقي # يوم في تجربتك المجانية}}",
+  "shell.trialPillSeePlans": "عرض الخطط",
+  "shell.trialPillSeePlan": "عرض الخطة"
 }

@@ -25,5 +25,11 @@
   "settingsNumbering.numberingSaveFailed": "Could not save numbering. Try again in a moment.",
   "settingsNumbering.numberingWaiting": "Waiting to load numbering settings.",
   "settingsNumbering.numberingRefreshFailed": "Could not refresh your numbering settings.",
-  "settingsNumbering.numberingSaveWaiting": "Waiting for a connection. Keep this page open to save when you reconnect."
+  "settingsNumbering.numberingSaveWaiting": "Waiting for a connection. Keep this page open to save when you reconnect.",
+  "settingsNumbering.numberingColDocument": "Document",
+  "settingsNumbering.numberingColPreview": "Preview",
+  "settingsNumbering.numberingColYearlyReset": "Yearly reset",
+  "settingsNumbering.numberingLastIssuedShort": "Last: {last}",
+  "settingsNumbering.numberingPartialSaved": "Some numbering changes were saved. Review the errors below.",
+  "settingsNumbering.numberingUnsavedCount": "{count, plural, one {# unsaved change} other {# unsaved changes}}"
 }

@@ -415,6 +415,24 @@ describe("bank reconciliation transactions offline state", () => {
 });
 
 describe("bank reconciliation match dialog states", () => {
+  it("shows the bank reference in the match dialog summary, in English and Arabic", async () => {
+    await mountPage("en");
+    await openMatchDialog();
+    expect(byTestId("match-dialog-summary")!.textContent).toContain(
+      (enBanking as Record<string, string>)["banking.common.reference"]
+    );
+    expect(byTestId("match-dialog-reference")!.textContent).toContain("FEE-0613");
+  }, 60_000);
+
+  it("shows the Arabic reference label in the match dialog summary", async () => {
+    await mountPage("ar");
+    await openMatchDialog();
+    expect(byTestId("match-dialog-reference")!.textContent).toContain(
+      (arBanking as Record<string, string>)["banking.common.reference"]
+    );
+    expect(byTestId("match-dialog-reference")!.textContent).toContain("FEE-0613");
+  }, 60_000);
+
   it("shows the offline status, not 'no matches', when the first fetch never ran, then a real empty result after reconnect", async () => {
     await mountPage("en");
     onlineManager.setOnline(false);

@@ -267,6 +267,7 @@
   "activityLog.action.delete": "Deleted",
   "activityLog.action.void": "Voided",
   "activityLog.action.view": "Viewed",
+  "activityLog.action.verify": "Verified",
   "activityLog.action.login": "Signed in",
   "activityLog.action.logout": "Signed out",
   "activityLog.entity.user": "User",
@@ -902,5 +903,9 @@
   "activityLog.action.firm_time_entry_rate": "Time entry billing rate changed",
   "activityLog.action.firm_time_entry_write_off": "Time entry written off",
   "activityLog.entity.firm_time_entry": "Time entry",
-  "activityLog.action.payment_link.review_resolved": "Gateway payment marked reviewed"
+  "activityLog.action.payment_link.review_resolved": "Gateway payment marked reviewed",
+  "admin.auditMovedDescription": "The platform audit log now lives under Activity logs.",
+  "admin.openAuditLog": "Open audit log",
+  "activityLogs.exportAuditLog": "Export audit log",
+  "activityLogs.auditLoadFailedTitle": "Audit logs could not be loaded"
 }

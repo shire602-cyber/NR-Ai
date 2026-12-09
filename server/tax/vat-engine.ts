@@ -252,6 +252,25 @@ export interface ComputeVatInput {
   includeGroup?: boolean;
 }
 
+const VAT_PERIOD_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * T-789: `from`/`to` are calendar dates (YYYY-MM-DD). The type says so, but tests are excluded
+ * from tsc, so a Date or ISO timestamp could reach the SQL date comparisons and shift the period.
+ */
+export function assertVatPeriodDates(input: { from: unknown; to: unknown }): void {
+  for (const value of [input.from, input.to]) {
+    if (typeof value !== "string" || !VAT_PERIOD_DATE_RE.test(value)) {
+      throw new DomainError("VAT_PERIOD_DATE_INVALID", 400);
+    }
+    // Real calendar date: 2026-02-30 and 2026-13-01 round-trip to a different day (or NaN).
+    const d = new Date(`${value}T00:00:00.000Z`);
+    if (Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== value) {
+      throw new DomainError("VAT_PERIOD_DATE_INVALID", 400);
+    }
+  }
+}
+
 // ─── Company config ──────────────────────────────────────────────────────
 
 export async function loadVatCompany(companyId: string, tx?: LedgerTx): Promise<VatCompanyConfig> {
@@ -342,6 +361,7 @@ export async function computeVat201(
   tx?: LedgerTx,
   filingVatGroup?: VatGroupInfo | null
 ): Promise<VatComputation> {
+  assertVatPeriodDates(input);
   const company = await loadVatCompany(input.companyId, tx);
   if (input.includeGroup !== false) {
     const configured =
@@ -1439,7 +1459,7 @@ async function collectReceipts(
     [companyId, from, to]
   );
   for (const r of rows) {
-    if (r.supplier_trn && eliminateTrns.has(String(r.supplier_trn).trim())) continue;
+    if (isEliminatedTrn(r.supplier_trn, eliminateTrns)) continue;
     const bookRate = rateText(r.currency, r.exchange_rate, baseCurrency) ?? "1";
     const split: Array<{ amount: unknown; vatAmount?: unknown }> =
       Array.isArray(r.lines) && r.lines.length > 0
@@ -2337,6 +2357,63 @@ interface LedgerVat {
 
 // ─── VAT groups ──────────────────────────────────────────────────────────
 
+/** The TRNs whose documents a VAT group eliminates: the group TRN and every member's own TRN. */
+export function groupEliminationTrns(
+  group: Pick<VatGroupInfo, "groupTrn">,
+  memberRows: Array<{ trn_vat_number: string | null }>
+): Set<string> {
+  const trns = new Set<string>([group.groupTrn]);
+  for (const r of memberRows) if (r.trn_vat_number) trns.add(String(r.trn_vat_number).trim());
+  return trns;
+}
+
+/** The engine's elimination rule for a document counterparty TRN (receipts, bills, notes). */
+export function isEliminatedTrn(trn: unknown, eliminateTrns: ReadonlySet<string>): boolean {
+  return !!trn && eliminateTrns.has(String(trn).trim());
+}
+
+/**
+ * The VAT 201 scope of a company for read-only audits, as the engine decides it: the TRNs eliminated
+ * when the company is in a configured VAT group (as representative, or as a member of a group whose
+ * representative has member authority), and, for a company outside a group, the registration date
+ * before which documents are not reported (T-555). Today's group, not a filed return's frozen one.
+ */
+export async function loadVatAuditScope(
+  companyId: string,
+  tx?: LedgerTx
+): Promise<{ eliminateTrns: Set<string>; registrationDate: string | null }> {
+  const q = ledgerQueryable(tx);
+  let group = await loadVatGroupForRepresentative(companyId, tx);
+  if (!group) {
+    const {
+      rows: [t],
+    } = await q.query("SELECT to_regclass('public.vat_group_members') AS t");
+    if (t?.t) {
+      const {
+        rows: [m],
+      } = await q.query(
+        `SELECT g.representative_company_id AS rep
+           FROM vat_group_members m JOIN vat_groups g ON g.id = m.group_id
+          WHERE m.company_id = $1 LIMIT 1`,
+        [companyId]
+      );
+      if (m?.rep) group = await loadVatGroupForRepresentative(String(m.rep), tx);
+    }
+  }
+  if (group?.memberAuthority) {
+    const { rows } = await q.query(
+      `SELECT id, trn_vat_number FROM companies WHERE id = ANY($1::uuid[])`,
+      [group.memberIds]
+    );
+    return {
+      eliminateTrns: groupEliminationTrns(group, rows as Array<{ trn_vat_number: string | null }>),
+      registrationDate: null,
+    };
+  }
+  const company = await loadVatCompany(companyId, tx);
+  return { eliminateTrns: new Set(), registrationDate: company.registrationDate };
+}
+
 /** The group path ignores member registration dates: group membership governs the scope (T-555). */
 async function computeGroup(
   input: ComputeVatInput,
@@ -2348,9 +2425,7 @@ async function computeGroup(
     `SELECT id, trn_vat_number FROM companies WHERE id = ANY($1::uuid[])`,
     [group.memberIds]
   );
-  const trns = new Set<string>([group.groupTrn]);
-  for (const r of rows as Array<{ trn_vat_number: string | null }>)
-    if (r.trn_vat_number) trns.add(String(r.trn_vat_number).trim());
+  const trns = groupEliminationTrns(group, rows as Array<{ trn_vat_number: string | null }>);
   const parts: VatComputation[] = [];
   for (const memberId of group.memberIds) {
     const memberCompany = memberId === company.id ? company : await loadVatCompany(memberId, tx);

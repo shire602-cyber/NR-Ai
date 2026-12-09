@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
-import { CircleCheck, FileCheck2, Languages, Pause, Play } from "lucide-react";
+import { Pause, Play } from "lucide-react";
 import type { SiteLocale } from "../routes";
 import { holdRunningTransitions, useCountUp, useInView, usePrefersReducedMotion } from "./motion";
 import { useMarketingText, type MarketingKey } from "./text";
@@ -61,7 +61,7 @@ export default function HeroStage({ locale }: { locale: SiteLocale }) {
   usePointerTilt(ref, animated, paused);
 
   // The hero band owns the motion switch: hero-depth.css and stage-depth.css hold every running
-  // CSS animation (aurora, chips, float, frame effects) while data-motion="paused".
+  // CSS animation (aurora, float, frame effects) while data-motion="paused".
   useEffect(() => {
     const band = ref.current?.closest<HTMLElement>(".mz-hero");
     if (!band || !paused) return;
@@ -232,22 +232,6 @@ export default function HeroStage({ locale }: { locale: SiteLocale }) {
             </div>
           </div>
         </div>
-      </div>
-      {/* Depth chips: decorative labels floating in front of the stage (the stage's own
-          aria-label describes the picture). Hidden on narrow screens. */}
-      <div className="mz-stage-chips" aria-hidden="true" dir={dirOf(locale)} lang={locale}>
-        <span className="mz-stage-chip" data-slot="a">
-          <FileCheck2 />
-          {text("hxChipPint")}
-        </span>
-        <span className="mz-stage-chip" data-slot="b">
-          <Languages />
-          {text("hxChipBilingual")}
-        </span>
-        <span className="mz-stage-chip mz-stage-chip--live" data-slot="c">
-          <CircleCheck />
-          {text("hxHeroStDelivered")}
-        </span>
       </div>
       {animated && (
         <button

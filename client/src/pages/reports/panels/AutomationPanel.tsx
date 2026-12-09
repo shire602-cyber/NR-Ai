@@ -504,33 +504,6 @@ export default function AutomationPanel() {
                       ))}
                     </div>
 
-                    <div className="space-y-2">
-                      <div className="text-xs font-medium text-muted-foreground">
-                        <T k="reportCenter.outcomeSignals" />
-                      </div>
-                      {item.profile.outcomeSignals.map((signal) => (
-                        <div
-                          key={signal.id}
-                          className="rounded-md border p-2 text-xs"
-                          data-testid={`report-automation-outcome-signal-${signal.id}`}
-                        >
-                          <div className="flex flex-wrap items-center gap-2">
-                            <div className="font-medium text-foreground">{signal.label}</div>
-                            <Badge variant="info">
-                              <T k="reportCenter.proxy" />
-                            </Badge>
-                          </div>
-                          <div className="mt-1 text-muted-foreground">{signal.currentProxy}</div>
-                          <div className="mt-2 rounded-md bg-secondary/40 p-2 text-muted-foreground">
-                            {formatMessage(t["reportCenter.missingCounter"], {
-                              value: signal.missingCounter,
-                            })}
-                          </div>
-                          <div className="mt-1 text-muted-foreground">{signal.guardrail}</div>
-                        </div>
-                      ))}
-                    </div>
-
                     <div className="flex flex-wrap gap-1">
                       {item.reports.slice(0, 4).map((report) => (
                         <Badge key={report.id} variant="outline">

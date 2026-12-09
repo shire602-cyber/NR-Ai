@@ -2,6 +2,7 @@
 // Split from the Reports page comparisonRows memo (R20-09); behaviour unchanged.
 import {
   ComparisonRange,
+  EMPTY_BANK_PERIOD_AGGREGATE,
   InvoiceReportRow,
   VendorBillReportRow,
   activityLogInDateRange,
@@ -22,7 +23,6 @@ import {
   payrollRunInDateRange,
   ratioPercent,
   receiptInDateRange,
-  valueInDateRange,
   vendorBillInDateRange,
   vendorBillOutstandingAed,
   vendorBillPaidAed,
@@ -32,7 +32,7 @@ import type { ComparisonRowsInput } from "./comparisonRowsInput";
 
 export function computeDocumentComparisonFigures({
   activityLogs,
-  bankTransactions,
+  bankComparison,
   comparisonCurrentRange,
   comparisonPreviousRange,
   expenseClaims,
@@ -45,7 +45,7 @@ export function computeDocumentComparisonFigures({
 }: Pick<
   ComparisonRowsInput,
   | "activityLogs"
-  | "bankTransactions"
+  | "bankComparison"
   | "comparisonCurrentRange"
   | "comparisonPreviousRange"
   | "expenseClaims"
@@ -84,12 +84,8 @@ export function computeDocumentComparisonFigures({
   const previousReceipts = receipts.filter((receipt) =>
     receiptInDateRange(receipt, comparisonPreviousRange)
   );
-  const currentBankTransactions = bankTransactions.filter((transaction) =>
-    valueInDateRange(transaction.transactionDate, comparisonCurrentRange)
-  );
-  const previousBankTransactions = bankTransactions.filter((transaction) =>
-    valueInDateRange(transaction.transactionDate, comparisonPreviousRange)
-  );
+  const currentBankAggregate = bankComparison?.current ?? EMPTY_BANK_PERIOD_AGGREGATE;
+  const previousBankAggregate = bankComparison?.previous ?? EMPTY_BANK_PERIOD_AGGREGATE;
   const currentExpenseClaims = expenseClaims.filter((claim) =>
     expenseClaimInDateRange(claim, comparisonCurrentRange)
   );
@@ -559,8 +555,8 @@ export function computeDocumentComparisonFigures({
     previousVendorBills,
     currentReceipts,
     previousReceipts,
-    currentBankTransactions,
-    previousBankTransactions,
+    currentBankAggregate,
+    previousBankAggregate,
     currentExpenseClaims,
     previousExpenseClaims,
     currentPayrollRuns,

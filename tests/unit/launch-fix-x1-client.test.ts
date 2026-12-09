@@ -191,7 +191,8 @@ describe("X1 J2: logout and language reachable at phone width", () => {
     const sheet = document.querySelector<HTMLElement>('[role="dialog"]')!;
     expect(sheet).toBeTruthy();
     expect(more.getAttribute("aria-expanded")).toBe("true");
-    expect(sheet.querySelector("[data-testid=mobile-logout]")?.textContent).toBeTruthy();
+    // Logout lives only in the account menu (T-861); the More sheet keeps the language switch.
+    expect(sheet.querySelector("[data-testid=mobile-logout]")).toBeNull();
     const lang = sheet.querySelector<HTMLButtonElement>("[data-testid=mobile-language-toggle]")!;
     expect(lang.textContent).toContain("العربية");
     await act(async () => lang.click());

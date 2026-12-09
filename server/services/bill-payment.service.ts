@@ -908,6 +908,13 @@ async function prepareBillCreate(args: CreateBillArgs) {
       await updateHeader(tx, bill.id, a1Header);
       bill = { ...bill, ...a1Header };
     }
+    await lockPoForLines(
+      tx,
+      companyId,
+      [],
+      newPoLineIds(prepared.lines ?? []),
+      args.purchaseOrderId
+    );
     await writeLines(tx, bill.id, prepared.lines ?? []);
     const lines = await txRows(
       tx,
@@ -924,7 +931,10 @@ export async function createBill(args: CreateBillArgs): Promise<BillWriteResult>
   return withLedgerTx(async (tx) => {
     const out = await write(tx);
     // T-629: a bill created with PO-line links takes that quantity (refused when over-ordered).
-    await recomputePoBilledForBill(tx, args.companyId, String(out.bill.id), { enforce: true });
+    await recomputePoBilledForBill(tx, args.companyId, String(out.bill.id), {
+      enforce: true,
+      refuseCancelled: true,
+    });
     return out;
   }, args.tx);
 }
@@ -940,6 +950,74 @@ async function billPoLineIds(tx: LedgerTx, billId: string): Promise<string[]> {
   return rows.map((r) => String(r.id));
 }
 
+/** PO line ids a prepared bill's lines link to (the lines writeLines will insert). */
+function newPoLineIds(lines: Array<Record<string, unknown>>): string[] {
+  return lines
+    .map((l) => l.purchase_order_line_id)
+    .filter((v): v is string => typeof v === "string" && v.length > 0);
+}
+
+/**
+ * T-766: lock order is bill, then PO rows (id order), then their lines (id order). Cancel and
+ * convert-to-bill take the PO row first but never wait on an existing bill row (cancel reads bills
+ * without a lock, convert only inserts a new one), so the order is cycle free. Taking the PO rows
+ * before writeLines inserts bill lines (an FK key-share on each PO line) keeps those inserts
+ * behind cancel's lock instead of deadlocking with it. The lock set comes from the PO lines the
+ * bill links (line level, a bill may link lines with no header PO). When newLineIds name a
+ * cancelled PO the call is refused (PO_NOT_APPROVED) under the lock.
+ */
+async function lockPoForLines(
+  tx: LedgerTx,
+  companyId: string,
+  lineIds: string[],
+  newLineIds: string[],
+  headerPoId?: string | null
+): Promise<void> {
+  const all = [...new Set([...lineIds, ...newLineIds])];
+  if (all.length === 0 && !headerPoId) return;
+  const pos = await txRows<{ id: string }>(
+    tx,
+    `SELECT DISTINCT po.id FROM purchase_orders po
+       LEFT JOIN purchase_order_lines pol ON pol.purchase_order_id = po.id
+      WHERE po.company_id = $2
+        AND (pol.id = ANY(string_to_array($1, ',')::uuid[]) OR po.id = $3::uuid)`,
+    [all.join(","), companyId, headerPoId ?? null]
+  );
+  const poIds = pos.map((r) => r.id).sort();
+  if (poIds.length === 0) return;
+  await txRows(
+    tx,
+    `SELECT id, status FROM purchase_orders
+      WHERE id = ANY(string_to_array($1, ',')::uuid[]) AND company_id = $2
+      ORDER BY id FOR UPDATE`,
+    [poIds.join(","), companyId]
+  );
+  await txRows(
+    tx,
+    `SELECT id FROM purchase_order_lines
+      WHERE purchase_order_id = ANY(string_to_array($1, ',')::uuid[]) ORDER BY id FOR UPDATE`,
+    [poIds.join(",")]
+  );
+  if (newLineIds.length > 0) {
+    const cancelled = await txRows<{ status: string }>(
+      tx,
+      `SELECT po.status FROM purchase_order_lines pol
+         JOIN purchase_orders po ON po.id = pol.purchase_order_id
+        WHERE pol.id = ANY(string_to_array($1, ',')::uuid[]) AND po.company_id = $2
+          AND po.status = 'cancelled' LIMIT 1`,
+      [newLineIds.join(","), companyId]
+    );
+    if (cancelled.length > 0) {
+      throw new DomainError(
+        "PO_NOT_APPROVED",
+        409,
+        { status: "cancelled" },
+        "Only approved purchase orders can be billed"
+      );
+    }
+  }
+}
+
 /**
  * T-629: purchase_order_lines.quantity_billed is recomputed, never kept by deltas: the sum of the
  * quantities of every bill line linked to the PO line whose bill is not rejected or void. Run after
@@ -951,10 +1029,11 @@ export async function recomputePoBilledQuantity(
   tx: LedgerTx,
   companyId: string,
   poLineIds: Array<string | null | undefined>,
-  opts: { enforce: boolean }
+  opts: { enforce: boolean; refuseCancelled?: boolean }
 ): Promise<void> {
   const ids = [...new Set(poLineIds.filter((v): v is string => !!v))].sort();
   if (ids.length === 0) return;
+  await lockPoForLines(tx, companyId, ids, opts.refuseCancelled ? ids : []);
   await txRows(
     tx,
     `SELECT pol.id FROM purchase_order_lines pol
@@ -993,7 +1072,7 @@ export async function recomputePoBilledForBill(
   tx: LedgerTx,
   companyId: string,
   billId: string,
-  opts: { enforce: boolean }
+  opts: { enforce: boolean; refuseCancelled?: boolean }
 ): Promise<void> {
   await recomputePoBilledQuantity(tx, companyId, await billPoLineIds(tx, billId), opts);
 }
@@ -1048,6 +1127,14 @@ export async function updateBillInPlace(args: {
     await assertPeriodNotLocked(args.companyId, existing.bill_date, tx);
     if (args.input.bill_date) await assertPeriodNotLocked(args.companyId, args.input.bill_date, tx);
     const prepared = await prepareBill(args.companyId, args.input, existing, { tx, savedLines });
+    if (prepared.lines) {
+      await lockPoForLines(
+        tx,
+        args.companyId,
+        await billPoLineIds(tx, args.billId),
+        newPoLineIds(prepared.lines)
+      );
+    }
     await updateHeader(tx, args.billId, prepared.header);
     if (prepared.lines) {
       const before = await billPoLineIds(tx, args.billId);
@@ -1129,6 +1216,13 @@ export async function applyBillRevision(tx: LedgerTx, billId: string, prepared: 
       [billId]
     );
     const companyId = owner[0]?.company_id;
+    if (companyId)
+      await lockPoForLines(
+        tx,
+        companyId,
+        await billPoLineIds(tx, billId),
+        newPoLineIds(prepared.lines)
+      );
     const before = await billPoLineIds(tx, billId);
     await writeLines(tx, billId, prepared.lines);
     if (companyId) {

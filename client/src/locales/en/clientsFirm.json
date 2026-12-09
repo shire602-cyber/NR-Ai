@@ -53,7 +53,7 @@
   "bulkOperations.vatReturnPrepared": "VAT return prepared",
   "bulkOperations.vatNotApplicable": "VAT return not applicable",
   "bulkOperations.bulkOperations": "Bulk operations",
-  "bulkOperations.batchActionsAcrossAllManaged": "Batch actions across all managed clients — OCR receipts, prepare VAT queues, generate invoices, and run period-close checklists.",
+  "bulkOperations.batchActionsAcrossAllManaged": "Batch actions across all managed clients — OCR receipts, prepare VAT queues, and run period-close checklists.",
   "clientPortfolio.createANewClientCompany": "Create a new client company. A UAE chart of accounts will be seeded automatically.",
   "clientPortfolio.chooseOnlyTheServicesNra": "Choose only the services NRA is contracted to deliver for this client.",
   "clientPortfolio.clientCreatedSuccessfully": "Client created successfully",

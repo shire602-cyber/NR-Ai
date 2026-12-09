@@ -713,6 +713,11 @@ export function SifIssuesDialog({
   );
 }
 
+function hasNonZero(v: string | number | null | undefined): boolean {
+  const n = Number(v);
+  return Number.isFinite(n) && n !== 0;
+}
+
 function RunDetail({
   run,
   onBack,
@@ -752,6 +757,23 @@ function RunDetail({
   });
 
   const fmt = (v: string) => formatCurrency(Number(v), "AED", locale);
+  const showOvertime = items.some((i) => hasNonZero(i.overtime));
+  const showUnpaidLeave = items.some(
+    (i) => hasNonZero(i.unpaid_leave_days) || hasNonZero(i.unpaid_leave_deduction)
+  );
+  const showPension = items.some((i) => hasNonZero(i.pension_employee));
+  const showDeductions = items.some((i) => hasNonZero(i.deductions));
+  const runTotals = run as PayrollRun & {
+    total_pension_employee?: string | null;
+    total_pension_employer?: string | null;
+  };
+  const hasPensionContributions =
+    showPension ||
+    items.some((i) =>
+      hasNonZero((i as PayrollItem & { pension_employer?: string | null }).pension_employer)
+    ) ||
+    hasNonZero(runTotals.total_pension_employee) ||
+    hasNonZero(runTotals.total_pension_employer);
 
   return (
     <Card>
@@ -775,7 +797,7 @@ function RunDetail({
               {tx("hr.downloadSif")}
             </Button>
           )}
-          {["approved", "paid"].includes(run.status) && (
+          {["approved", "paid"].includes(run.status) && hasPensionContributions && (
             <Button
               variant="outline"
               size="sm"
@@ -802,10 +824,10 @@ function RunDetail({
               <TableHead>{tx("hr.field.fullName")}</TableHead>
               <TableHead data-numeric>{tx("hr.field.basicSalary")}</TableHead>
               <TableHead data-numeric>{tx("hr.allowances")}</TableHead>
-              <TableHead data-numeric>{tx("hr.overtime")}</TableHead>
-              <TableHead data-numeric>{tx("hr.unpaidLeave")}</TableHead>
-              <TableHead data-numeric>{tx("hr.pension")}</TableHead>
-              <TableHead data-numeric>{tx("hr.deductions")}</TableHead>
+              {showOvertime && <TableHead data-numeric>{tx("hr.overtime")}</TableHead>}
+              {showUnpaidLeave && <TableHead data-numeric>{tx("hr.unpaidLeave")}</TableHead>}
+              {showPension && <TableHead data-numeric>{tx("hr.pension")}</TableHead>}
+              {showDeductions && <TableHead data-numeric>{tx("hr.deductions")}</TableHead>}
               <TableHead data-numeric>{tx("hr.net")}</TableHead>
               <TableHead />
             </TableRow>
@@ -826,20 +848,28 @@ function RunDetail({
                     )
                   )}
                 </TableCell>
-                <TableCell data-numeric>
-                  <Money amount={Number(i.overtime)} currency="AED" />
-                </TableCell>
-                <TableCell data-numeric>
-                  {Number(i.unpaid_leave_days) > 0
-                    ? `${i.unpaid_leave_days} · ${fmt(i.unpaid_leave_deduction)}`
-                    : "—"}
-                </TableCell>
-                <TableCell data-numeric>
-                  <Money amount={Number(i.pension_employee)} currency="AED" />
-                </TableCell>
-                <TableCell data-numeric>
-                  <Money amount={Number(i.deductions)} currency="AED" />
-                </TableCell>
+                {showOvertime && (
+                  <TableCell data-numeric>
+                    <Money amount={Number(i.overtime)} currency="AED" />
+                  </TableCell>
+                )}
+                {showUnpaidLeave && (
+                  <TableCell data-numeric>
+                    {Number(i.unpaid_leave_days) > 0
+                      ? `${i.unpaid_leave_days} · ${fmt(i.unpaid_leave_deduction)}`
+                      : "—"}
+                  </TableCell>
+                )}
+                {showPension && (
+                  <TableCell data-numeric>
+                    <Money amount={Number(i.pension_employee)} currency="AED" />
+                  </TableCell>
+                )}
+                {showDeductions && (
+                  <TableCell data-numeric>
+                    <Money amount={Number(i.deductions)} currency="AED" />
+                  </TableCell>
+                )}
                 <TableCell data-numeric className="font-medium">
                   <Money amount={Number(i.net_salary)} currency="AED" />
                 </TableCell>

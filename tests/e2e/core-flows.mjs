@@ -1367,7 +1367,7 @@ const FLOWS = [
       await goto(page, "/settings/numbering");
       expect(await visible(page, "numbering-cash_sale"), "no cash sale row");
       await fill(page, "numbering-prefix-quote", "QTX");
-      await click(page, "numbering-save-quote");
+      await click(page, "numbering-save");
       await settle(page, 800);
       const rows = (await api(owner.token, "GET", `/api/companies/${owner.companyId}/numbering`))
         .body;
