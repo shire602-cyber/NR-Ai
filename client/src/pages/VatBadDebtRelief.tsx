@@ -303,6 +303,16 @@ export default function VatBadDebtRelief() {
                               ? t["vatBadDebtRelief.statusClaimed"]
                               : t["vatBadDebtRelief.statusReversed"]}
                           </Badge>
+                          {claimed && claim.reversalReturns?.length ? (
+                            <span
+                              className="ms-2 text-caption text-muted-foreground"
+                              data-testid={`relief-partly-reversed-${claim.id}`}
+                            >
+                              {formatMessage(t["vatBadDebtRelief.partlyReversed"], {
+                                count: claim.reversalReturns.length,
+                              })}
+                            </span>
+                          ) : null}
                         </TableCell>
                         <TableCell>
                           <div className="flex flex-wrap items-center gap-2">

@@ -22,6 +22,7 @@ import {
   flush,
   formHarnessCompanyMock,
   formHarnessQueryClientMock,
+  pickDate,
   pickOption,
   renderPage,
   resetHarness,
@@ -253,6 +254,33 @@ describe("VAT bad-debt relief screen", () => {
     expect(cell).toContain("VAT return 1 Oct 2026–31 Dec 2026 (forecast, no return recorded yet)");
   });
 
+  it("marks a still-claimed row that has partial add-backs, in both languages, and no other row", async () => {
+    setFixtures({
+      [CLAIMS_URL]: [
+        claim({
+          reversalReturns: [
+            { from: "2026-07-01", to: "2026-09-30", status: "filed", source: "company" },
+            { from: "2026-10-01", to: "2026-12-31", status: "open", source: "company" },
+          ],
+        }),
+        REVERSED,
+      ],
+      [ELIGIBLE_URL]: ELIGIBLE,
+    });
+    await renderPage(VatBadDebtRelief);
+    expect(byTestId(`relief-partly-reversed-${CLAIM_ID}`)!.textContent).toBe("Partly reversed (2)");
+    expect(byTestId(`relief-partly-reversed-${REVERSED_ID}`)).toBeNull();
+    await unmountPage();
+    state.lang = "ar";
+    await renderPage(VatBadDebtRelief);
+    expect(byTestId(`relief-partly-reversed-${CLAIM_ID}`)!.textContent).toBe("معكوسة جزئيًا (2)");
+  });
+
+  it("shows no partly-reversed marker on a plain claimed row", async () => {
+    await renderPage(VatBadDebtRelief);
+    expect(byTestId(`relief-partly-reversed-${CLAIM_ID}`)).toBeNull();
+  });
+
   it("does not gate the reverse button on the return status (the server owns locks)", async () => {
     setFixtures({
       [CLAIMS_URL]: [claim({ claimReturn: FILED_Q3 })],
@@ -410,6 +438,28 @@ describe("VAT bad-debt relief screen", () => {
     expect(document.getElementById("relief-notified-at")).not.toBeNull();
     await click(byTestId("check-notified"));
     expect(document.getElementById("relief-notified-at")).toBeNull();
+  });
+
+  it("unticking customer notified after setting a date disables the claim, so nothing is posted", async () => {
+    await renderPage(VatBadDebtRelief);
+    await click(byTestId("button-claim-relief"));
+    await pickOption(byTestId("select-relief-invoice"), /INV-0043/);
+    await click(byTestId("check-written-off"));
+    await click(byTestId("check-notified"));
+    await pickDate(document.getElementById("relief-notified-at"), 10);
+    await click(byTestId("check-notified"));
+    const confirm = byTestId("button-confirm-claim") as HTMLButtonElement;
+    expect(confirm.disabled).toBe(true);
+    await click(confirm);
+    await flush(5);
+    expect(apiCalls("POST")).toHaveLength(0);
+    // Ticking again keeps the date the user picked: it is part of the posted body.
+    await click(byTestId("check-notified"));
+    await click(byTestId("button-confirm-claim"));
+    await flush(5);
+    const body = apiCalls("POST")[0].body as Record<string, unknown>;
+    expect(body.customerNotified).toBe(true);
+    expect(body.customerNotifiedAt).toMatch(/^\d{4}-\d{2}-10$/);
   });
 
   it("shows the empty state", async () => {
