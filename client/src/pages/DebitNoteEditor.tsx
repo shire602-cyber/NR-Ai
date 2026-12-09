@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useLocation, useSearch } from "wouter";
-import { Info, Plus, Trash2 } from "lucide-react";
+import { Plus, Trash2 } from "lucide-react";
 import { LoadErrorState } from "@/components/ui/load-error-state";
 import { EditorShell } from "@/components/ui/editor-shell";
 import { Button } from "@/components/ui/button";
@@ -12,7 +12,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Money } from "@/components/ui/money";
 import { FormSection, FormTotals } from "@/components/ui/form-layout";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { DebitNoteRecordedHint } from "@/components/purchases/DebitNoteRecordedHint";
 import {
   Select,
   SelectContent,
@@ -508,28 +508,5 @@ export default function DebitNoteEditor() {
         )}
       </FormSection>
     </EditorShell>
-  );
-}
-
-function DebitNoteRecordedHint({ detail, testId }: { detail: string; testId: string }) {
-  const { t } = useTranslation();
-  return (
-    <Popover>
-      <PopoverTrigger asChild>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          className="ms-1 h-6 w-6 align-middle text-muted-foreground hover:text-foreground"
-          aria-label={t["purchases.debitNote.howRecorded"]}
-          data-testid={testId}
-        >
-          <Info className="h-3.5 w-3.5" aria-hidden />
-        </Button>
-      </PopoverTrigger>
-      <PopoverContent align="start" className="text-sm leading-relaxed">
-        {detail}
-      </PopoverContent>
-    </Popover>
   );
 }

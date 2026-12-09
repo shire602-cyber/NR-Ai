@@ -38,7 +38,6 @@ const SINGLE_SENTENCE_KEYS = [
   "purchases.debitNote.listDesc",
   "purchases.debitNote.editorDesc",
   "purchases.debitNote.linesDesc",
-  "purchases.debitNote.vatHint",
 ] as const;
 
 const NOTES = [
@@ -150,6 +149,13 @@ describe("debit note helper copy", () => {
     expect(trigger).not.toBeNull();
     expect(trigger?.tagName).toBe("BUTTON");
     expect(trigger?.getAttribute("aria-label")).toBe("How this is recorded");
+    await act(async () => {
+      trigger?.click();
+    });
+    await flush();
+    expect(document.body.textContent).toContain(
+      enCatalog["purchases.debitNote.recordedListDetail"]
+    );
   });
 
   it("renders the list page popover trigger with the Arabic aria-label", async () => {
