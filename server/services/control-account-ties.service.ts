@@ -335,8 +335,8 @@ export async function controlAccountTies(
   // T-2008: the stored revaluation (aging fxRevaluation) against what the exposure engine
   // computes now. Receivable gains add to the receivable balance; the aging payable figure is
   // the liability increase, i.e. the negative of the engine's payable gain. Only checked when an
-  // active (not undone) revaluation exists at the period end, and not in a locked period, where
-  // "undo it and run it again" cannot be done.
+  // active (not undone) revaluation exists at the period end, and not in a hard-locked period,
+  // where "undo it and run it again" cannot be done (a soft lock still allows it with a reason).
   const FX_TOLERANCE_FILS = 1;
   let arStale = false;
   let apStale = false;
@@ -345,7 +345,8 @@ export async function controlAccountTies(
       WHERE company_id = $1 AND as_of = $2::date AND status <> 'undone' LIMIT 1`,
     [companyId, periodEnd]
   );
-  if (active.rows.length > 0 && !(await getEffectiveLock(companyId, periodEnd, tx))) {
+  const lock = active.rows.length > 0 ? await getEffectiveLock(companyId, periodEnd, tx) : null;
+  if (active.rows.length > 0 && lock?.lockType !== "hard") {
     const exposure = opts.exposure ?? (await computeFxExposure(companyId, periodEnd, {}, tx));
     arStale = Math.abs(fils(ar.fxRevaluation) - exposure.totals.receivableFils) > FX_TOLERANCE_FILS;
     apStale = Math.abs(fils(ap.fxRevaluation) + exposure.totals.payableFils) > FX_TOLERANCE_FILS;

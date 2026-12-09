@@ -128,7 +128,14 @@ async function enforceChecklist(
     throw new DomainError(
       "CLOSE_CHECKLIST_INCOMPLETE",
       422,
-      { incomplete: incomplete.map((c) => ({ id: c.id, title: c.title, details: c.details })) },
+      {
+        incomplete: incomplete.map((c) => ({
+          id: c.id,
+          title: c.title,
+          details: c.details,
+          notes: c.notes,
+        })),
+      },
       `Close checklist incomplete: ${incomplete.length} item(s) outstanding. Complete them or override with a reason.`
     );
   }
@@ -330,6 +337,7 @@ export function registerMonthEndRoutes(app: Express) {
           title: c.title,
           status: c.status,
           details: c.details,
+          notes: c.notes,
           signOff: c.signOff ?? null,
         }));
         const record = await lockPeriod(
@@ -671,20 +679,24 @@ export function registerMonthEndRoutes(app: Express) {
         await assertFiscalYearEnd(companyId, fye, ledgerQueryable(tx));
         assertPeriodEnded(fye);
         const { checklist, overridden } = await enforceChecklist(companyId, fye, body, tx);
-        const snapshot = checklist.map(({ id, title, status, effectiveStatus, signOff }) => ({
-          id,
-          title,
-          status,
-          effectiveStatus: effectiveStatus ?? status,
-          signOff: signOff
-            ? {
-                stepKey: signOff.stepKey,
-                signedOffBy: signOff.signedOffBy,
-                signedOffAt: signOff.signedOffAt,
-                note: signOff.note,
-              }
-            : null,
-        }));
+        const snapshot = checklist.map(
+          ({ id, title, status, effectiveStatus, signOff, details, notes }) => ({
+            id,
+            title,
+            status,
+            details,
+            notes,
+            effectiveStatus: effectiveStatus ?? status,
+            signOff: signOff
+              ? {
+                  stepKey: signOff.stepKey,
+                  signedOffBy: signOff.signedOffBy,
+                  signedOffAt: signOff.signedOffAt,
+                  note: signOff.note,
+                }
+              : null,
+          })
+        );
         const result = await closeFiscalYear(
           companyId,
           fye,

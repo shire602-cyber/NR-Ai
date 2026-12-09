@@ -1111,6 +1111,10 @@ export const MONTH_END_TEMPLATES: readonly CopyTemplate[] = [
   T("monthEnd.controls.tied", "{n} control account(s) tie to their sub-ledgers"),
   T("monthEnd.controls.differences", "{n} control account(s) differ from their sub-ledger: {list}"),
   T("monthEnd.controls.fxStale", "FX revaluation is out of date: undo it and run it again"),
+  T(
+    "monthEnd.controls.vatDriftMore",
+    "VAT engine vs GL differ on debit note(s): {list} and {n} more"
+  ),
   T("monthEnd.controls.vatDrift", "VAT engine vs GL differ on debit note(s): {list}"),
   T("monthEnd.opening.title", "Opening balances complete"),
   T(

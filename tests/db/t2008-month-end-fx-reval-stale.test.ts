@@ -28,6 +28,8 @@ async function rate(t: Tenant, r: number, effectiveDate: string, currency = "USD
   expect(x.status, x.text).toBeLessThan(300);
 }
 
+let lastRevaluationId = "";
+
 async function revaluedUsdInvoice(t: Tenant) {
   const cid = t.company.id;
   await rate(t, 3.6725, "2026-10-01");
@@ -55,6 +57,7 @@ async function revaluedUsdInvoice(t: Tenant) {
     asOf: "2026-10-31",
   });
   expect(run.status, run.text).toBe(201);
+  lastRevaluationId = run.body.revaluation.id as string;
   return inv.body.id as string;
 }
 
@@ -73,6 +76,18 @@ function expectStaleNote(item: Record<string, any>) {
   ]);
   // The details sentence stays a parseable template (localised separately from the note).
   expect(item.copy.details).not.toBeNull();
+}
+
+/** A stale October: revalued USD invoice, then a payment back-dated before the revaluation. */
+async function staleOctober(t: Tenant) {
+  const invoiceId = await revaluedUsdInvoice(t);
+  const bank = await accountByCode(t, "1020");
+  const pay = await t.as.post(`/api/companies/${t.company.id}/invoices/${invoiceId}/payments`, {
+    amount: 1000,
+    date: "2026-10-15",
+    paymentAccountId: bank.id,
+  });
+  expect(pay.status, pay.text).toBe(201);
 }
 
 async function journalCount(t: Tenant): Promise<number> {
@@ -301,5 +316,82 @@ describe("T-2008 month-end step 11 stale FX revaluation", () => {
     const after = await step11(t);
     expect(after.status).toBe("incomplete");
     expectStaleNote(after);
+  });
+
+  it("the stale note reaches the 422 payload and the lock snapshot; a soft lock still flags", async () => {
+    const t = await tenant("StaleLock");
+    await staleOctober(t);
+    const url = `/api/companies/${t.company.id}/month-end/lock-period`;
+    const body = { periodEnd: "2026-10-31", lockType: "soft", lockScope: "through" };
+    const refused = await t.as.post(url, body);
+    expect(refused.status, refused.text).toBe(422);
+    expect(refused.body.code).toBe("CLOSE_CHECKLIST_INCOMPLETE");
+    const item = refused.body.details.incomplete.find((c: any) => c.id === 11);
+    expect(item.notes).toEqual([
+      { text: STALE, copy: { key: "monthEnd.controls.fxStale", params: {} } },
+    ]);
+
+    const locked = await t.as.post(url, {
+      ...body,
+      overrideChecklist: true,
+      reason: "Preparer will rerun the revaluation after the lock",
+    });
+    expect(locked.status, locked.text).toBe(200);
+    const [saved] = await sql<{ checklist_snapshot: Array<Record<string, any>> }>(
+      "SELECT checklist_snapshot FROM month_end_close WHERE id = $1 AND company_id = $2",
+      [locked.body.id, t.company.id]
+    );
+    const snap = saved.checklist_snapshot.find((c) => c.id === 11)!;
+    expect(snap.notes).toEqual([
+      { text: STALE, copy: { key: "monthEnd.controls.fxStale", params: {} } },
+    ]);
+    // A soft lock still allows undo and re-run (with a reason), so the step still flags.
+    expectStaleNote(await step11(t));
+  });
+
+  it("a hard lock skips the stale check (undo and re-run cannot be done there)", async () => {
+    const t = await tenant("StaleHardLock");
+    await staleOctober(t);
+    const url = `/api/companies/${t.company.id}/month-end/lock-period`;
+    const locked = await t.as.post(url, {
+      periodEnd: "2026-10-31",
+      lockType: "hard",
+      lockScope: "through",
+      overrideChecklist: true,
+      reason: "Closing with a known revaluation difference",
+    });
+    expect(locked.status, locked.text).toBe(200);
+    const item = await step11(t);
+    expect(item.notes).toBeUndefined();
+    expect(item.ties.find((x: any) => x.key === "receivables").fxRevaluationStale).toBe(false);
+  });
+
+  it("undoing a stale revaluation clears the flag, step 10 asks for a re-run, and the re-run passes", async () => {
+    const t = await tenant("UndoRerun");
+    const cid = t.company.id;
+    await staleOctober(t);
+    expectStaleNote(await step11(t));
+
+    const undo = await t.as.post(
+      `/api/companies/${cid}/fx-revaluations/${lastRevaluationId}/undo`,
+      {}
+    );
+    expect(undo.status, undo.text).toBeLessThan(300);
+    const afterUndo = await step11(t);
+    expect(afterUndo.notes).toBeUndefined();
+    expect(afterUndo.ties.find((x: any) => x.key === "receivables").fxRevaluationStale).toBe(false);
+    const checklist = await t.as.get(`/api/companies/${cid}/month-end/checklist?period=2026-10`);
+    const step10 = (checklist.body.checklist as Array<Record<string, any>>).find(
+      (c) => c.key === "fx_revaluation"
+    )!;
+    expect(step10.status, step10.details).toBe("incomplete");
+
+    const rerun = await t.as.post(`/api/companies/${cid}/exchange-rates/revalue`, {
+      asOf: "2026-10-31",
+    });
+    expect(rerun.status, rerun.text).toBe(201);
+    const done = await step11(t);
+    expect(done.status, done.details).toBe("complete");
+    expect(done.notes).toBeUndefined();
   });
 });

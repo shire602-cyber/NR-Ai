@@ -522,13 +522,22 @@ export async function getCloseChecklist(
     });
   }
   if (driftNotes.length) {
-    const driftList = `${driftNotes.slice(0, 10).join(", ")}${
-      driftNotes.length > 10 ? ` and ${driftNotes.length - 10} more` : ""
-    }`;
-    notes.push({
-      text: `VAT engine vs GL differ on debit note(s): ${driftList}`,
-      copy: { key: "monthEnd.controls.vatDrift", params: { list: driftList } },
-    });
+    const shown = driftNotes.slice(0, 10).join(", ");
+    const more = driftNotes.length - 10;
+    notes.push(
+      more > 0
+        ? {
+            text: `VAT engine vs GL differ on debit note(s): ${shown} and ${more} more`,
+            copy: {
+              key: "monthEnd.controls.vatDriftMore",
+              params: { list: shown, n: String(more) },
+            },
+          }
+        : {
+            text: `VAT engine vs GL differ on debit note(s): ${shown}`,
+            copy: { key: "monthEnd.controls.vatDrift", params: { list: shown } },
+          }
+    );
   }
   checklist.push({
     id: 11,

@@ -596,6 +596,7 @@
   "components.srv.monthEnd.controls.tied": "{n} control account(s) tie to their sub-ledgers",
   "components.srv.monthEnd.controls.differences": "{n} control account(s) differ from their sub-ledger: {list}",
   "components.srv.monthEnd.controls.fxStale": "FX revaluation is out of date: undo it and run it again",
+  "components.srv.monthEnd.controls.vatDriftMore": "VAT engine vs GL differ on debit note(s): {list} and {n} more",
   "components.srv.monthEnd.controls.vatDrift": "VAT engine vs GL differ on debit note(s): {list}",
   "components.srv.monthEnd.opening.title": "Opening balances complete",
   "components.srv.monthEnd.opening.description": "The open invoices and bills behind the opening trial balance are imported",

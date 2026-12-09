@@ -596,6 +596,7 @@
   "components.srv.monthEnd.controls.tied": "{n} حسابات رقابية مطابقة لدفاترها الفرعية",
   "components.srv.monthEnd.controls.differences": "{n} حسابات رقابية تختلف عن دفترها الفرعي: {list}",
   "components.srv.monthEnd.controls.fxStale": "إعادة تقييم العملات الأجنبية قديمة: تراجَع عنها ثم شغِّلها من جديد",
+  "components.srv.monthEnd.controls.vatDriftMore": "ضريبة القيمة المضافة في المحرك تختلف عن دفتر الأستاذ في إشعارات الخصم: {list} و{n} أخرى",
   "components.srv.monthEnd.controls.vatDrift": "ضريبة القيمة المضافة في المحرك تختلف عن دفتر الأستاذ في إشعارات الخصم: {list}",
   "components.srv.monthEnd.opening.title": "اكتمال الأرصدة الافتتاحية",
   "components.srv.monthEnd.opening.description": "تم استيراد الفواتير المفتوحة وفواتير الموردين التي يستند إليها ميزان المراجعة الافتتاحي",
