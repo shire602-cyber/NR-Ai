@@ -9,6 +9,8 @@ import { format } from "date-fns";
 import { lazy, Suspense } from "react";
 import { ReportPanelFallback } from "../ReportPanelFallback";
 import { useReportsPageContext } from "../context";
+import { useCompanyPermission } from "@/hooks/useCompanyPermission";
+import { canOpenReportDelivery } from "../model/advancedAccess";
 
 const ProfitLossTab = lazy(() => import("../tabs/ProfitLossTab"));
 const BalanceSheetTab = lazy(() => import("../tabs/BalanceSheetTab"));
@@ -28,6 +30,10 @@ export default function ReportsPanel() {
     activeTab,
     dateRange,
     effectiveReportPersona,
+    handleExportWorkspacePack,
+    isExporting,
+    packSourcesLoading,
+    visibleWorkspaceSummaries,
     hasFocusedReportSelection,
     openReportViewerOption,
     reportViewerGroups,
@@ -36,8 +42,19 @@ export default function ReportsPanel() {
     selectedCompanyId,
     setActiveTab,
     setReportWorkspaceTab,
+    advancedAccess,
     t,
   } = useReportsPageContext();
+  const { can, known } = useCompanyPermission();
+  // Scheduled delivery and the report pack export are for settings.company or advanced access.
+  const canUseDelivery = canOpenReportDelivery({
+    canManageCompany: known && can("settings.company"),
+    advancedAllowed: advancedAccess.allowed,
+  });
+  // The pack for the persona the Setup workspace would offer (the active role focus, default owner).
+  const packWorkspace = visibleWorkspaceSummaries.find(
+    (workspace) => workspace.persona === effectiveReportPersona
+  );
   return (
     <>
       <div className={reportWorkspacePanelClass("reports", "space-y-6")}>
@@ -47,7 +64,16 @@ export default function ReportsPanel() {
             baseCurrency={selectedCompany?.baseCurrency}
             from={dateRange.from ? format(dateRange.from, "yyyy-MM-dd") : undefined}
             to={dateRange.to ? format(dateRange.to, "yyyy-MM-dd") : undefined}
-            onShowAdvanced={() => setReportWorkspaceTab("home")}
+            onShowAdvanced={
+              advancedAccess.allowed ? () => setReportWorkspaceTab("home") : undefined
+            }
+            onShowDelivery={canUseDelivery ? () => setReportWorkspaceTab("delivery") : undefined}
+            onExportPack={
+              canUseDelivery && packWorkspace
+                ? () => handleExportWorkspacePack(packWorkspace)
+                : undefined
+            }
+            exportPackDisabled={isExporting || packSourcesLoading}
           />
         ) : null}
         {!hasFocusedReportSelection ? (

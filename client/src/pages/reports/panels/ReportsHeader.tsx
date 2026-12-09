@@ -1,15 +1,6 @@
 // Reports > header (always shown).
 // Split out of Reports.tsx (W5-A, R20-09); state comes from useReportsPage via context.
-import {
-  ArrowLeft,
-  ArrowRight,
-  ChevronDown,
-  Download,
-  FileSpreadsheet,
-  FileText,
-  X,
-} from "lucide-react";
-import { Badge } from "@/components/ui/badge";
+import { ArrowLeft, ChevronDown, Download, FileSpreadsheet, FileText } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DateRangeFilter } from "@/components/DateRangeFilter";
 import {
@@ -27,9 +18,9 @@ import { Label } from "@/components/ui/label";
 import { Link } from "wouter";
 import { PageHeader } from "@/components/ui/page-header";
 import { BooksStatusStrip } from "@/components/reports/BooksStatusStrip";
-import { ReportWorkspaceTab, personaFilters, reportWorkspaceTabs } from "../shared";
+import { ReportWorkspaceTab, reportWorkspaceTabs } from "../shared";
 import { SiGooglesheets } from "react-icons/si";
-import { formatMessage, useI18n } from "@/lib/i18n";
+import { useI18n } from "@/lib/i18n";
 import {
   pdfLanguageOptions,
   statementDownloadPath,
@@ -67,7 +58,6 @@ export default function ReportsHeader() {
   const sheetsConnected = integrationStatus?.googleSheets?.connected === true;
   const {
     activeReportViewerOption,
-    activeReportWorkflowGapFilterLabel,
     activeReportWorkspaceTab,
     backToReportsHref,
     balanceSheet,
@@ -76,24 +66,16 @@ export default function ReportsHeader() {
     handleExportExcel,
     handleExportGoogleSheets,
     hasFocusedReportSelection,
-    hasReportWorkflowContextFilters,
     isExporting,
     openReportViewerOption,
-    personaFilter,
-    personaFilterLabel,
-    personaScopeDescription,
     reportViewerDescription,
     reportViewerGroups,
     reportViewerMenuDescription,
     reportViewerMenuLabel,
     reportViewerTitle,
-    reportWorkflowContextSearchLabel,
-    reportWorkflowContextShareHref,
-    resetReportWorkflowContext,
     selectedCompanyId,
     setBalanceSheetAsOf,
     setDateRange,
-    setReportPersonaFilter,
     setReportWorkspaceTab,
     t,
   } = useReportsPageContext();
@@ -374,107 +356,6 @@ export default function ReportsHeader() {
       ) : null}
       {activeReportWorkspaceTab !== "reports" ? (
         <>
-          <section className="space-y-3" aria-labelledby="role-focus-title">
-            <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
-              <div>
-                <h2 id="role-focus-title" className="text-h2 font-semibold text-foreground">
-                  <T k="reportCenter.roleFocus" />
-                </h2>
-                <p className="mt-0.5 text-small text-muted-foreground">{personaScopeDescription}</p>
-              </div>
-              <Badge
-                variant={personaFilter === "all" ? "outline" : "info"}
-                className="hidden sm:inline-flex"
-              >
-                {personaFilterLabel}
-              </Badge>
-            </div>
-            <div
-              className="flex flex-wrap gap-2"
-              role="group"
-              aria-label={t["reportCenter.roleFocusAria"]}
-            >
-              {personaFilters.map((filter) => (
-                <Button
-                  key={filter.id}
-                  type="button"
-                  size="sm"
-                  variant={personaFilter === filter.id ? "default" : "outline"}
-                  onClick={() => setReportPersonaFilter(filter.id)}
-                  data-testid={`button-role-focus-${filter.id}`}
-                >
-                  {filter.label}
-                </Button>
-              ))}
-            </div>
-            <div
-              className="rounded-md border border-border/70 bg-muted/20 p-3"
-              data-testid="reports-workflow-context-summary"
-            >
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <div className="min-w-0">
-                  <div className="text-caption font-semibold text-muted-foreground">
-                    <T k="reportCenter.savedReportingContext" />
-                  </div>
-                  <div className="mt-2 flex flex-wrap gap-2">
-                    <Badge variant="info" data-testid="reports-workflow-context-role">
-                      {formatMessage(t["reportCenter.contextRole"], { value: personaFilterLabel })}
-                    </Badge>
-                    {reportWorkflowContextSearchLabel ? (
-                      <Badge variant="outline" data-testid="reports-workflow-context-search">
-                        <span className="max-w-[14rem] truncate">
-                          {formatMessage(t["reportCenter.contextSearch"], {
-                            value: reportWorkflowContextSearchLabel,
-                          })}
-                        </span>
-                      </Badge>
-                    ) : (
-                      <Badge variant="outline">
-                        <T k="reportCenter.noSavedSearch" />
-                      </Badge>
-                    )}
-                    {activeReportWorkflowGapFilterLabel ? (
-                      <Badge variant="outline" data-testid="reports-workflow-context-gap">
-                        <span className="max-w-[14rem] truncate">
-                          {formatMessage(t["reportCenter.contextGap"], {
-                            value: activeReportWorkflowGapFilterLabel,
-                          })}
-                        </span>
-                      </Badge>
-                    ) : (
-                      <Badge variant="outline">
-                        <T k="reportCenter.noGapFilter" />
-                      </Badge>
-                    )}
-                  </div>
-                </div>
-                {hasReportWorkflowContextFilters ? (
-                  <div className="flex shrink-0 flex-wrap gap-2">
-                    <Button asChild size="sm" variant="outline">
-                      <Link
-                        href={reportWorkflowContextShareHref}
-                        data-testid="button-open-report-workflow-context-link"
-                      >
-                        <T k="reportCenter.openShareLink" />
-                        <ArrowRight className="h-3.5 w-3.5 rtl:-scale-x-100" aria-hidden />
-                      </Link>
-                    </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      onClick={resetReportWorkflowContext}
-                      data-testid="button-reset-report-workflow-context"
-                    >
-                      <X className="h-3.5 w-3.5" />
-                      <T k="reportCenter.resetContext" />
-                    </Button>
-                  </div>
-                ) : null}
-              </div>
-            </div>
-          </section>
-
           <div className="sticky top-0 z-10 -mx-1 bg-background/95 px-1 py-2 backdrop-blur-sm supports-[backdrop-filter]:bg-background/80">
             <Tabs
               value={activeReportWorkspaceTab}

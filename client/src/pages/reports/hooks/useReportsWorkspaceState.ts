@@ -58,6 +58,8 @@ import { useDefaultCompany } from "@/hooks/useDefaultCompany";
 import { useLocation, useSearch } from "wouter";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { effectiveBalanceSheetAsOf, parseAsOfDate } from "../model/balanceSheetAsOf";
+import { useAdvancedReportsAccess } from "../useAdvancedReportsAccess";
+import { reportsRedirectHref, resolveReportWorkspaceTab } from "../model/advancedAccess";
 import { useToast } from "@/hooks/use-toast";
 import { formatMessage, translateNow, useTranslation } from "@/lib/i18n";
 
@@ -120,13 +122,24 @@ export function useReportsWorkspaceState() {
       ),
     [locationSearch]
   );
-  const [activeReportWorkspaceTab, setActiveReportWorkspaceTabState] = useState<ReportWorkspaceTab>(
-    () =>
+  const [requestedReportWorkspaceTab, setActiveReportWorkspaceTabState] =
+    useState<ReportWorkspaceTab>(() =>
       reportWorkspaceTabFromLocation(
         typeof window === "undefined" ? "" : window.location.search,
         typeof window === "undefined" ? "" : window.location.hash
       )
-  );
+    );
+  // Advanced workspaces are for accountants and firm users; anyone else is sent to the default view.
+  const advancedAccess = useAdvancedReportsAccess();
+  const { tab: activeReportWorkspaceTab, redirect: redirectAdvancedWorkspace } =
+    resolveReportWorkspaceTab(requestedReportWorkspaceTab, advancedAccess);
+  useEffect(() => {
+    if (!redirectAdvancedWorkspace) return;
+    // Keep ?tab=, ?report= and the rest of the URL state; drop only the workspace param and hash.
+    const params = new URLSearchParams(window.location.search);
+    params.delete("workspace");
+    navigate(reportsRedirectHref(params.toString()), { replace: true });
+  }, [redirectAdvancedWorkspace, navigate]);
   const [preferredReportPersona, setPreferredReportPersonaState] = useState<ReportPersona | null>(
     () => getPreferredReportPersona()
   );
@@ -169,6 +182,8 @@ export function useReportsWorkspaceState() {
     [navigate, personaFilter]
   );
   const setReportWorkspaceTab = (tab: ReportWorkspaceTab) => {
+    if (advancedAccess.known && !advancedAccess.allowed && tab !== "reports" && tab !== "delivery")
+      return;
     setActiveReportWorkspaceTabState(tab);
     navigate(
       reportsWorkspaceHref({
@@ -587,6 +602,7 @@ export function useReportsWorkspaceState() {
     reportActionContextByPersonaReportId,
     setActiveTab,
     setReportWorkspaceTab,
+    advancedAccess,
     setReportPersonaFilter,
     effectiveReportPersona,
     reportViewerGroups,

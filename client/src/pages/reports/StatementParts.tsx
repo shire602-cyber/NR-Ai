@@ -377,12 +377,21 @@ export function StatementsQuickPanel({
   from,
   to,
   onShowAdvanced,
+  onShowDelivery,
+  onExportPack,
+  exportPackDisabled,
 }: {
   companyId: string | null | undefined;
   baseCurrency?: string | null;
   from?: string;
   to?: string;
-  onShowAdvanced: () => void;
+  /** Omitted for roles without access to the advanced tools: the entry is not rendered. */
+  onShowAdvanced?: () => void;
+  /** Opens the delivery workspace; omitted for roles that cannot manage delivery. */
+  onShowDelivery?: () => void;
+  /** Exports the report pack (same handler as the Setup workspace); omitted for roles that cannot. */
+  onExportPack?: () => void;
+  exportPackDisabled?: boolean;
 }) {
   const { t, locale } = useTranslation();
   if (!companyId) return null;
@@ -434,15 +443,41 @@ export function StatementsQuickPanel({
               <T k="reportCenter.partyStatementsTitle" />
             </Link>
           </Button>
-          <Button
-            type="button"
-            size="sm"
-            variant="ghost"
-            onClick={onShowAdvanced}
-            data-testid="button-reports-advanced-tools"
-          >
-            <T k="reportCenter.advancedTools" />
-          </Button>
+          {onShowDelivery ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={onShowDelivery}
+              data-testid="button-reports-scheduled-delivery"
+            >
+              <T k="reportCenter.scheduledDelivery" />
+            </Button>
+          ) : null}
+          {onExportPack ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={exportPackDisabled}
+              onClick={onExportPack}
+              data-testid="button-reports-export-pack"
+            >
+              <Download className="h-4 w-4" aria-hidden />
+              <T k="reportCenter.exportPack" />
+            </Button>
+          ) : null}
+          {onShowAdvanced ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              onClick={onShowAdvanced}
+              data-testid="button-reports-advanced-tools"
+            >
+              <T k="reportCenter.advancedTools" />
+            </Button>
+          ) : null}
         </div>
       </div>
     </section>
