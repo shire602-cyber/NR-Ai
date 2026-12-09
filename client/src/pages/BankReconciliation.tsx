@@ -384,7 +384,7 @@ function CompanyBankReconciliation({ company }: { company: ReturnType<typeof use
     return tab === "suggestions" || tab === "rules" ? tab : "transactions";
   });
   const [scanRequest, setScanRequest] = useState(0);
-  // E3 (J1-r3): lines with a suggested match from the last "Find matches" search (null = none run).
+  // E3 (J1-r3): lines with a suggested match from the last "Match to invoices and bills" search (null = none run).
   const [scanSuggested, setScanSuggested] = useState<number | null>(null);
   const [matchDialogOpen, setMatchDialogOpen] = useState(false);
   // T-458: a flagged foreign-currency suggestion being matched with a rate.
@@ -1046,6 +1046,7 @@ function CompanyBankReconciliation({ company }: { company: ReturnType<typeof use
               setScanRequest((n) => n + 1);
             }}
             data-testid="button-auto-reconcile"
+            {...gate("documents.write")}
           >
             <Search aria-hidden />
             {t["banking.recon.findMatches"]}
@@ -1126,6 +1127,9 @@ function CompanyBankReconciliation({ company }: { company: ReturnType<typeof use
           </TabsTrigger>
         </TabsList>
         <TabsContent value="transactions" className="mt-0">
+          <p className="text-sm text-muted-foreground" data-testid="tab-recon-transactions-hint">
+            {t["banking.recon.tabTransactionsHint"]}
+          </p>
           {/* ── Filters (one row, not in a card) ── */}
           <section className="space-y-4" aria-labelledby="bank-transactions-title">
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1545,6 +1549,9 @@ function CompanyBankReconciliation({ company }: { company: ReturnType<typeof use
           </section>
         </TabsContent>
         <TabsContent value="suggestions" className="mt-0">
+          <p className="text-sm text-muted-foreground" data-testid="tab-recon-suggestions-hint">
+            {t["banking.recon.tabSuggestionsHint"]}
+          </p>
           <MatchSuggestions
             companyId={companyId}
             scanRequest={scanRequest}
@@ -1552,6 +1559,9 @@ function CompanyBankReconciliation({ company }: { company: ReturnType<typeof use
           />
         </TabsContent>
         <TabsContent value="rules" className="mt-0">
+          <p className="text-sm text-muted-foreground" data-testid="tab-recon-rules-hint">
+            {t["banking.recon.tabRulesHint"]}
+          </p>
           <ReconciliationRulesPanel />
         </TabsContent>
       </Tabs>

@@ -284,11 +284,16 @@ export function PensionTab({ companyId }: { companyId: string }) {
                     <p className="min-w-0 truncate text-sm font-medium text-foreground">
                       {tx(`hr.pension.fund.${p.fund}`)}
                     </p>
-                    <Money
-                      amount={Number(p.amount)}
-                      currency="AED"
-                      className="shrink-0 text-sm font-semibold text-foreground"
-                    />
+                    <div className="shrink-0 text-end">
+                      <span className="me-1.5 text-caption text-muted-foreground">
+                        {tx("hr.pension.amount")}:
+                      </span>
+                      <Money
+                        amount={Number(p.amount)}
+                        currency="AED"
+                        className="text-sm font-semibold text-foreground"
+                      />
+                    </div>
                   </div>
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-caption text-muted-foreground">
                     <span className="tabular-nums">{formatDate(p.payment_date, locale)}</span>

@@ -11,7 +11,6 @@ import {
   LayoutDashboard,
   Receipt,
   Repeat,
-  Scale,
   Sprout,
   UserRoundCheck,
   type LucideIcon,
@@ -292,8 +291,7 @@ function Wizard({
       if (start === "accountant" && accountant.trim()) {
         await sendTeamInvite(target.id, accountant.trim(), "accountant");
       }
-      const cutover =
-        (start === "migrating" || start === "opening-balances") && goLive ? goLive : null;
+      const cutover = start === "opening-balances" && goLive ? goLive : null;
       await saveOnboardingProgress(target.id, { startingPoint: start, cutoverDate: cutover });
       if (start === "opening-balances") {
         // 1.4: opening balances are D1's go-live import; finish here and open it at the date.
@@ -554,12 +552,6 @@ function Wizard({
         body: t["onboarding.v3StartMovingBody"],
       },
       {
-        id: "opening-balances",
-        icon: Scale,
-        title: t["onboarding.wq7StartOpening"],
-        body: t["onboarding.wq7StartOpeningBody"],
-      },
-      {
         id: "accountant",
         icon: UserRoundCheck,
         title: t["onboarding.v3StartAccountant"],
@@ -606,14 +598,25 @@ function Wizard({
             data-testid="onboarding-starting-point"
           >
             {choices.map(({ id, icon: Icon, title, body }) => {
-              const active = start === id;
+              const active =
+                id === "migrating"
+                  ? start === "migrating" || start === "opening-balances"
+                  : start === id;
               return (
                 <div key={id}>
                   <button
                     type="button"
                     role="radio"
                     aria-checked={active}
-                    onClick={() => setStart(id)}
+                    onClick={() =>
+                      setStart(
+                        id === "migrating"
+                          ? start === "opening-balances"
+                            ? "opening-balances"
+                            : "migrating"
+                          : id
+                      )
+                    }
                     data-testid={`onboarding-start-${id}`}
                     className={cn(
                       "flex min-h-16 w-full items-center gap-4 rounded-lg border bg-card px-4 py-3 text-start transition-colors duration-fast",
@@ -636,38 +639,78 @@ function Wizard({
                       <span className="block text-small text-muted-foreground">{body}</span>
                     </span>
                   </button>
-                  {active && id === "opening-balances" ? (
-                    <div className="mb-4 mt-3 ps-4">
-                      <Field
-                        label={t["onboarding.wq7Cutover"]}
-                        htmlFor="ob-cutover"
-                        help={t["onboarding.wq7CutoverHelp"]}
-                      >
-                        <DatePicker
-                          id="ob-cutover"
-                          value={goLive}
-                          onChange={setGoLive}
-                          placeholder={t["onboarding.v3GoLivePlaceholder"]}
-                          data-testid="onboarding-cutover"
-                        />
-                      </Field>
-                    </div>
-                  ) : null}
                   {active && id === "migrating" ? (
-                    <div className="mb-4 mt-3 ps-4">
-                      <Field
-                        label={t["onboarding.v3GoLive"]}
-                        htmlFor="ob-go-live"
-                        help={t["onboarding.v3GoLiveHelp"]}
+                    <div
+                      role="radiogroup"
+                      aria-label={t["onboarding.v3StartMoving"]}
+                      data-testid="onboarding-moving-choice"
+                      className="space-y-2 mb-4 mt-3 ps-4"
+                    >
+                      <div>
+                        <button
+                          type="button"
+                          role="radio"
+                          aria-checked={start === "opening-balances"}
+                          onClick={() => setStart("opening-balances")}
+                          data-testid="onboarding-moving-balances"
+                          className={cn(
+                            "flex w-full items-center gap-4 rounded-lg border bg-card px-4 py-3 text-start transition-colors duration-fast",
+                            "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                            start === "opening-balances"
+                              ? "border-primary ring-1 ring-primary"
+                              : "border-border hover:border-border-strong"
+                          )}
+                        >
+                          <span className="min-w-0">
+                            <span className="block text-[0.9375rem] font-semibold">
+                              {t["onboarding.wq7StartOpening"]}
+                            </span>
+                            <span className="block text-small text-muted-foreground">
+                              {t["onboarding.wq7StartOpeningBody"]}
+                            </span>
+                          </span>
+                        </button>
+                        {start === "opening-balances" ? (
+                          <div className="mb-2 mt-3 ps-4">
+                            <Field
+                              label={t["onboarding.wq7Cutover"]}
+                              htmlFor="ob-cutover"
+                              help={t["onboarding.wq7CutoverHelp"]}
+                            >
+                              <DatePicker
+                                id="ob-cutover"
+                                value={goLive}
+                                onChange={setGoLive}
+                                placeholder={t["onboarding.v3GoLivePlaceholder"]}
+                                data-testid="onboarding-cutover"
+                              />
+                            </Field>
+                          </div>
+                        ) : null}
+                      </div>
+                      <button
+                        type="button"
+                        role="radio"
+                        aria-checked={start === "migrating"}
+                        onClick={() => setStart("migrating")}
+                        data-testid="onboarding-moving-later"
+                        className={cn(
+                          "flex w-full items-center gap-4 rounded-lg border bg-card px-4 py-3 text-start transition-colors duration-fast",
+                          "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                          start === "migrating"
+                            ? "border-primary ring-1 ring-primary"
+                            : "border-border hover:border-border-strong"
+                        )}
                       >
-                        <DatePicker
-                          id="ob-go-live"
-                          value={goLive}
-                          onChange={setGoLive}
-                          placeholder={t["onboarding.v3GoLivePlaceholder"]}
-                          data-testid="onboarding-go-live"
-                        />
-                      </Field>
+                        <span className="min-w-0">
+                          <span className="block text-[0.9375rem] font-semibold">
+                            {t["onboarding.v3MovingLaterTitle"]}
+                          </span>
+                          <span className="block text-small text-muted-foreground">
+                            {t["onboarding.v3MovingLaterBody"]}
+                          </span>
+                        </span>
+                      </button>
                     </div>
                   ) : null}
                   {active && id === "accountant" ? (

@@ -11,13 +11,21 @@ import { useReportsAutomationOverview } from "./hooks/useReportsAutomationOvervi
 import { useReportsDeliveryActions } from "./hooks/useReportsDeliveryActions";
 import { useReportsWorkspacePack } from "./hooks/useReportsWorkspacePack";
 import { useReportsExports } from "./hooks/useReportsExports";
+import { useCompanyPermission } from "@/hooks/useCompanyPermission";
+import { canOpenReportDelivery } from "./model/advancedAccess";
 import { useCatalogText } from "@/lib/reportCatalogText";
 
 export function useReportsPage() {
   const ct = useCatalogText();
   const workspaceState = useReportsWorkspaceState();
   const workspaceSummaryState = useReportsWorkspaceSummaries(workspaceState);
-  const dataQueries = useReportsDataQueries(workspaceState);
+  const { can, known } = useCompanyPermission();
+  // Same condition ReportsPanel uses to show the export pack button (its sources load only then).
+  const packButtonShown = canOpenReportDelivery({
+    canManageCompany: known && can("settings.company"),
+    advancedAllowed: workspaceState.advancedAccess.allowed,
+  });
+  const dataQueries = useReportsDataQueries({ ...workspaceState, packButtonShown });
   const derivedReports = useReportsDerivedReports({ ...dataQueries, ...workspaceState });
   const comparisonsAndClose = useReportsComparisonsAndClose({
     ...dataQueries,
@@ -93,6 +101,7 @@ export function useReportsPage() {
     reportWorkflowGapFilter,
     setActiveTab,
     setReportWorkspaceTab,
+    advancedAccess,
     setReportPersonaFilter,
     effectiveReportPersona,
     reportViewerGroups,
@@ -462,6 +471,7 @@ export function useReportsPage() {
     setReportDeliveryRunStatusFilter,
     setReportPersonaFilter,
     setReportWorkspaceTab,
+    advancedAccess,
     startEditingReportDeliverySubscription,
     statusSummary,
     t,

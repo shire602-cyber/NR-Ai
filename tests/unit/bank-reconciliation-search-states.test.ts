@@ -1028,7 +1028,7 @@ describe("bank reconciliation match and unmatch cache writes", () => {
     ["Unmatch", reconciled, "pageLabels.unmatch"],
     ["Match", suggested, "pages.accept"],
   ] as const) {
-    /** Holds a row write on t-1 from the list, then runs "Find matches" on the real page. */
+    /** Holds a row write on t-1 from the list, then runs "Match to invoices and bills" on the real page. */
     const holdThenScan = async () => {
       const client = await mountPage("en");
       if (row.isReconciled) await showReconciledRows();

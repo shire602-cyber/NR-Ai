@@ -281,7 +281,7 @@ describe("[E3][J1-r3] line account defaults and pickers", () => {
   });
 });
 
-describe("[E3][J1-r3] bank reconciliation summary after Find matches", () => {
+describe("[E3][J1-r3] bank reconciliation summary after Match to invoices and bills", () => {
   it("the 'with a suggested match' count is the search's own count", async () => {
     const tx = (id: string, amount: number) => ({
       id,

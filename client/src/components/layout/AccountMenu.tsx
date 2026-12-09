@@ -57,6 +57,7 @@ export function AccountMenu() {
   const { signOut } = useSessionActions();
   // STEP5: a login that accepted a supplier's invitation can open that supplier's portal.
   const { data: me } = useCurrentUser();
+  const hasIdentity = Boolean(me?.name || me?.email);
   const hasPortals = Number(me?.portalAccounts) > 0;
   // A customer (owner) adds another company here; the plan's company cap is enforced by the
   // server and explained by the PlanLimitDialog.
@@ -88,6 +89,24 @@ export function AccountMenu() {
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-64" data-testid="menu-account">
+          {hasIdentity && (
+            <>
+              <DropdownMenuLabel className="flex min-w-0 flex-col gap-0.5 py-2">
+                {me?.name && (
+                  <span className="truncate text-small font-medium text-foreground">{me.name}</span>
+                )}
+                {me?.email && (
+                  <span
+                    dir="ltr"
+                    className="text-start text-caption font-normal text-muted-foreground [overflow-wrap:anywhere]"
+                  >
+                    {me.email}
+                  </span>
+                )}
+              </DropdownMenuLabel>
+              <DropdownMenuSeparator />
+            </>
+          )}
           {hasPortals && (
             <>
               <DropdownMenuItem asChild>

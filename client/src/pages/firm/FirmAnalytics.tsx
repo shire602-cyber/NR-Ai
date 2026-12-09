@@ -183,31 +183,6 @@ export default function FirmAnalytics() {
           )}
         </SectionCard>
       </div>
-
-      <SectionCard title={t["firmOps.staffUtilization"]}>
-        <dl className="grid gap-4 sm:grid-cols-3">
-          <div>
-            <dt className="text-caption text-muted-foreground">{t["firmOps.totalStaff"]}</dt>
-            <dd className="text-h2 font-semibold tabular-nums">{utilization?.staffCount ?? 0}</dd>
-          </div>
-          <div>
-            <dt className="text-caption text-muted-foreground">
-              {t["firmOps.statClientsPerStaff"]}
-            </dt>
-            <dd className="text-h2 font-semibold tabular-nums">
-              {utilization?.clientsPerStaff ?? 0}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-caption text-muted-foreground">
-              {t["firmOps.avgClientsPerAdmin"]}
-            </dt>
-            <dd className="text-h2 font-semibold tabular-nums">
-              {utilization?.avgClientsPerAdmin ?? 0}
-            </dd>
-          </div>
-        </dl>
-      </SectionCard>
     </div>
   );
 }
