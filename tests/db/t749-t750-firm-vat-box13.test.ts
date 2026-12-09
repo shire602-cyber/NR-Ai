@@ -111,6 +111,45 @@ describe("T-749 Box 13 import mirror", () => {
     expect(detail.body.totals.box13RecoverableTax).toBe(340);
   });
 
+  it("untagged ticket scenario: generated reverse charge no longer absorbs the preparer Box 10 row (Box 13 = 540)", async () => {
+    const { t, wpId, base } = await setup();
+    const rcBill = randomUUID();
+    await insertRow(t, wpId, {
+      category: "reverse_charge_output",
+      box: "box3ReverseChargeAmount",
+      taxable: 2000,
+      vat: 100,
+      method: "generated",
+      docId: rcBill,
+    });
+    await insertRow(t, wpId, {
+      category: "reverse_charge_input",
+      box: "box10ReverseChargeAmount",
+      taxable: 800,
+      vat: 40,
+      method: "generated",
+      docId: rcBill,
+    });
+    await insertRow(t, wpId, {
+      category: "import",
+      box: "box6ImportsAmount",
+      taxable: 10000,
+      vat: 500,
+      method: "manual",
+    });
+    await insertRow(t, wpId, {
+      category: "reverse_charge_input",
+      box: "box10ReverseChargeAmount",
+      taxable: 6000,
+      vat: 300,
+      method: "manual",
+    });
+    const detail = await t.as.get(base);
+    expect(detail.status, detail.text).toBe(200);
+    // Box 10 = 340, mirror = 500 - 300 = 200.
+    expect(detail.body.totals.box13RecoverableTax).toBe(540);
+  });
+
   it("an untagged manual services reverse charge next to a manual import keeps the full mirror", async () => {
     const { t, wpId, base } = await setup();
     await insertRow(t, wpId, {

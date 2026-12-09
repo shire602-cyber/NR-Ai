@@ -319,16 +319,15 @@ export function calculateVatWorkpaperTotals(
   // Pair on the recovery row existing, whatever its status: a draft, excluded or nil row means
   // "recovery is the row's amount (zero while it is not approved)", never the full mirror.
   const recoveryDocs = new Set<string>();
-  const approvedImportDocs = new Set<string>();
   for (const row of rows) {
     const key = generatedKey(row);
     if (!key) continue;
     if (row.rowCategory === "reverse_charge_input") recoveryDocs.add(key);
-    if (row.status === "approved" && row.rowCategory === "import") approvedImportDocs.add(key);
   }
   let pairedImportVatFils = 0;
-  let pairedBox10Fils = 0;
   let explicitBox10Rows = 0;
+  let manualBox10Fils = 0;
+  let manualBox3Fils = 0;
   for (const row of rows) {
     if (row.status !== "approved") continue;
     const category = row.rowCategory as VatWorkpaperCategory;
@@ -342,9 +341,11 @@ export function calculateVatWorkpaperTotals(
       row.vatOverrideReason?.trim() === IMPORT_RECOVERY_REASON
     )
       explicitBox10Rows += 1;
-    if (category === "reverse_charge_input" && key && recoveryDocs.has(key)) {
-      // Only counts when the document also has an approved import row (not a pulled RC bill).
-      if (approvedImportDocs.has(key)) pairedBox10Fils += toWorkpaperFils(row.vatAmount);
+    // T-749: the fallback offset uses only rows the preparer entered; generated reverse-charge
+    // rows (a pulled RC bill, partly recovered) must not absorb the preparer's Box 10 row.
+    if (row.sourceMethod !== "generated") {
+      if (category === "reverse_charge_input") manualBox10Fils += toWorkpaperFils(row.vatAmount);
+      if (category === "reverse_charge_output") manualBox3Fils += toWorkpaperFils(row.vatAmount);
     }
     const taxableFils = toWorkpaperFils(row.taxableAmount);
     const vatFils = toWorkpaperFils(row.vatAmount);
@@ -407,7 +408,6 @@ export function calculateVatWorkpaperTotals(
   // preparer who also enters a Box 10 row is not counted twice.
   const importVatFils =
     (fils.box6ImportsVat ?? 0) + (fils.box7ImportsAdjVat ?? 0) - pairedImportVatFils;
-  const box10Fils = (fils.box10ReverseChargeVat ?? 0) - pairedBox10Fils;
   // T-749: a non-generated reverse_charge_input row tagged vatOverrideReason =
   // IMPORT_RECOVERY_REASON IS the import recovery, so the import is not mirrored on top (the row
   // is already in Box 11 above). Untagged manual Box 10 rows (e.g. a services reverse charge)
@@ -419,10 +419,7 @@ export function calculateVatWorkpaperTotals(
     ? 0
     : Math.max(
         0,
-        Math.min(
-          importVatFils,
-          importVatFils - Math.max(0, box10Fils - (fils.box3ReverseChargeVat ?? 0))
-        )
+        Math.min(importVatFils, importVatFils - Math.max(0, manualBox10Fils - manualBox3Fils))
       );
   fils.box13RecoverableTax = fils.box11TotalVat + fils.box11TotalAdj + importVatRecoverableFils;
   // T-086: this is the workpaper's own reconciliation sum (approved workpaper rows only),
