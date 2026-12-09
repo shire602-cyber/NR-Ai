@@ -59,6 +59,16 @@ import { formatCurrency } from "@/lib/format";
 import { Money } from "@/components/ui/money";
 import { PageHeader } from "@/components/ui/page-header";
 import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -369,6 +379,12 @@ export default function CorporateTax() {
   const [fileTarget, setFileTarget] = useState<CorporateTaxReturn | null>(null);
   const [filingReference, setFilingReference] = useState("");
   const [filedOn, setFiledOn] = useState(todayIso);
+  // T-994: Void and Send back confirm before the transition fires.
+  const [confirmTransition, setConfirmTransition] = useState<{
+    id: string;
+    to: "computed" | "void";
+  } | null>(null);
+  const closeConfirmTransition = () => setConfirmTransition(null);
   const [unfileTarget, setUnfileTarget] = useState<CorporateTaxReturn | null>(null);
   const [unfileReason, setUnfileReason] = useState("");
   const openFileDialog = (r: CorporateTaxReturn) => {
@@ -1028,7 +1044,7 @@ export default function CorporateTax() {
                                     {t["corporateTax.amendShort"]}
                                   </Button>
                                 )}
-                                <DropdownMenu>
+                                <DropdownMenu modal={false}>
                                   <DropdownMenuTrigger asChild>
                                     <Button
                                       variant="ghost"
@@ -1090,11 +1106,9 @@ export default function CorporateTax() {
                                     {taxReturn.status === "reviewed" && (
                                       <DropdownMenuItem
                                         onSelect={() =>
-                                          transitionMutation.mutate({
-                                            id: taxReturn.id,
-                                            to: "computed",
-                                          })
+                                          setConfirmTransition({ id: taxReturn.id, to: "computed" })
                                         }
+                                        data-testid={`menu-ct-sendback-${taxReturn.id}`}
                                         disabled={transitionMutation.isPending}
                                         {...gate("documents.write")}
                                       >
@@ -1131,11 +1145,9 @@ export default function CorporateTax() {
                                       taxReturn.status === "computed") && (
                                       <DropdownMenuItem
                                         onSelect={() =>
-                                          transitionMutation.mutate({
-                                            id: taxReturn.id,
-                                            to: "void",
-                                          })
+                                          setConfirmTransition({ id: taxReturn.id, to: "void" })
                                         }
+                                        data-testid={`menu-ct-void-${taxReturn.id}`}
                                         disabled={transitionMutation.isPending}
                                         {...gate("documents.write")}
                                       >
@@ -2021,6 +2033,45 @@ export default function CorporateTax() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* T-994: confirm Void / Send back. Lives outside the row menu; one close handler clears state. */}
+      <AlertDialog
+        open={confirmTransition !== null}
+        onOpenChange={(open) => {
+          if (!open) closeConfirmTransition();
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {confirmTransition?.to === "void"
+                ? t["corporateTax.voidConfirmTitle"]
+                : t["corporateTax.sendBackConfirmTitle"]}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {confirmTransition?.to === "void"
+                ? t["corporateTax.voidConfirmBody"]
+                : t["corporateTax.sendBackConfirmBody"]}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel data-testid="button-ct-transition-cancel">
+              {t["corporateTax.cancelAction"]}
+            </AlertDialogCancel>
+            <AlertDialogAction
+              data-testid="button-ct-transition-confirm"
+              onClick={() => {
+                if (confirmTransition) transitionMutation.mutate(confirmTransition);
+                closeConfirmTransition();
+              }}
+            >
+              {confirmTransition?.to === "void"
+                ? t["corporateTax.voidReturn"]
+                : t["corporateTax.sendBack"]}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       {/* Mark not filed (X4/J3): audited undo of a mistaken filing record */}
       <Dialog

@@ -148,5 +148,9 @@
   "corporateTax.adjUnsaved": "Unsaved adjustments are not included in the summary yet.",
   "corporateTax.tabReturnsCalculator": "Returns & calculator",
   "corporateTax.tabProfileYearEnd": "Profile & year-end",
-  "corporateTax.amendShort": "Amend"
+  "corporateTax.amendShort": "Amend",
+  "corporateTax.voidConfirmTitle": "Void this draft?",
+  "corporateTax.voidConfirmBody": "The return is removed from the list and can no longer be filed. This cannot be undone.",
+  "corporateTax.sendBackConfirmTitle": "Send back for changes?",
+  "corporateTax.sendBackConfirmBody": "The reviewed return goes back to computed so it can be changed and reviewed again."
 }
