@@ -25,6 +25,7 @@ import { Home } from "./home/Home";
 import { FinalCta } from "./home/FinalCta";
 import { SiteFooter } from "./home/SiteFooter";
 import { useMarketingText } from "./home/text";
+import type { SectionProps } from "./home/types";
 import { PricingLead, PricingPage } from "./pages/PricingPage";
 import { Picture, type Translate } from "./shared";
 import { metaText, type MetaKey } from "./meta-text";
@@ -69,6 +70,9 @@ function lazyPage<P extends object>(
 type CompareProps = ComponentProps<typeof import("./pages/ComparePage").CompareTop>;
 const EinvoicingHub = lazyPage("marketing-einvoicing-hub", () => import("./pages/EinvoicingHub"));
 const ToolsIndex = lazyPage("marketing-tools-index", () => import("./pages/ToolsIndex"));
+const SavingsCalculator = lazyPage<SectionProps>("marketing-savings-calculator", () =>
+  import("./home/SavingsCalculator").then((m) => ({ default: m.SavingsCalculator }))
+);
 const SolutionPage = lazyPage("marketing-solution", () => import("./pages/SolutionPage"));
 const CompareTop = lazyPage<CompareProps>("marketing-compare", () =>
   import("./pages/ComparePage").then((m) => ({ default: m.CompareTop }))
@@ -323,7 +327,12 @@ export default function PhaseSite() {
             </section>
             <Suspense fallback={null}>
               {hub && <EinvoicingHub base={base} locale={locale} tr={tr} />}
-              {toolsIndex && <ToolsIndex base={base} locale={locale} tr={tr} />}
+              {toolsIndex && (
+                <>
+                  <ToolsIndex base={base} locale={locale} tr={tr} />
+                  <SavingsCalculator base={base} locale={locale} />
+                </>
+              )}
               {audience && (
                 <SolutionPage slug={audience.slug} base={base} locale={locale} tr={tr} />
               )}

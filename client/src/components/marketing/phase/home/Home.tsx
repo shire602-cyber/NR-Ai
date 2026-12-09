@@ -8,7 +8,6 @@ import { Hero } from "./Hero";
 import { Migration } from "./Migration";
 import { PricingSection } from "./PricingSection";
 import { ProductTour } from "./ProductTour";
-import { SavingsCalculator } from "./SavingsCalculator";
 import { Showcase } from "./Showcase";
 import { SwitchStrip } from "./SwitchStrip";
 import { TrustChips } from "./TrustChips";
@@ -27,7 +26,6 @@ export function Home({ base, locale, tr }: LegacySectionProps) {
       <Showcase {...section} />
       <FirmsBand {...section} />
       <DeadlineFinder {...section} />
-      <SavingsCalculator {...section} />
       <SwitchStrip {...section} />
       <TrustSecurity {...section} />
       <Migration {...section} />
