@@ -8,6 +8,7 @@ import { formatMessage } from "@/lib/i18n";
 import { Link } from "wouter";
 import { formatDate } from "@/lib/format";
 import { KpiCard } from "./KpiCard";
+import { PeriodSelector } from "./PeriodSelector";
 import type { DashboardModel } from "./useCustomerDashboardModel";
 
 /**
@@ -16,7 +17,18 @@ import type { DashboardModel } from "./useCustomerDashboardModel";
  * tile (with its invoice count sub-line), VAT and the corporate-tax estimate share a tile.
  */
 export function DashboardOverview({ m }: { m: DashboardModel }) {
-  const { t, stats, statsLoading, recentInvoices, invoicesLoading, sparks, profit } = m;
+  const {
+    t,
+    locale,
+    stats,
+    statsLoading,
+    recentInvoices,
+    invoicesLoading,
+    sparks,
+    profit,
+    periodChoice,
+    setPeriodChoice,
+  } = m;
   const tt = t as Record<string, string>;
   const counts = useMemo(
     () => receivableCounts(recentInvoices, stats?.asOf),
@@ -53,6 +65,14 @@ export function DashboardOverview({ m }: { m: DashboardModel }) {
             </Alert>
           );
         })()}
+
+      <div className="min-w-0">
+        <PeriodSelector
+          choice={periodChoice ?? { preset: "month" }}
+          onChange={setPeriodChoice ?? (() => {})}
+          locale={locale}
+        />
+      </div>
 
       <section className="space-y-stack" aria-labelledby="dashboard-kpi-heading">
         <h2 id="dashboard-kpi-heading" className="text-h3 text-foreground">
@@ -140,9 +160,14 @@ export function DashboardOverview({ m }: { m: DashboardModel }) {
       </section>
       <section className="space-y-stack" aria-labelledby="dashboard-position-heading">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h2 id="dashboard-position-heading" className="text-h3 text-foreground">
-            {tt["dashboard.positionHeading"]}
-          </h2>
+          <div>
+            <h2 id="dashboard-position-heading" className="text-h3 text-foreground">
+              {tt["dashboard.positionHeading"]}
+            </h2>
+            <p className="text-caption text-muted-foreground" data-testid="dashboard-position-asof">
+              {tt["dashboard.positionAsOfToday"]}
+            </p>
+          </div>
           {stats?.asOf && (
             <time dateTime={stats.asOf} className="text-caption tabular-nums text-muted-foreground">
               {formatDate(stats.asOf, m.locale)}
