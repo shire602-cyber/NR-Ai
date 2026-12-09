@@ -1,6 +1,4 @@
 import { T } from "@/components/layout/T";
-import { PracticeNav } from "@/components/firm/PracticeNav";
-import { PageHeader } from "@/components/ui/page-header";
 import { LoadErrorState } from "@/components/ui/load-error-state";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -26,9 +24,7 @@ import {
 } from "@/components/ui/table";
 import { formatDate } from "@/lib/format-date";
 import { formatMessage, useTranslation } from "@/lib/i18n";
-import { FirmDeadlinesCard, TrafficDot } from "@/components/firm/FirmDeadlines";
-
-export { DeadlineBadge } from "@/components/firm/FirmDeadlines";
+import { TrafficDot } from "@/components/firm/FirmDeadlines";
 
 // ─── Types ─────────────────────────────────────────────────────────────────────
 
@@ -131,7 +127,8 @@ const VAT_ORDER: Record<VatStatus, number> = { overdue: 0, "due-soon": 1, "on-tr
 
 // ─── Main page ─────────────────────────────────────────────────────────────────
 
-export default function FirmHealth() {
+/** Per-client VAT, AR, bank reconciliation and trial balance checks (from /api/firm/health). */
+export function FirmHealthTable() {
   const [, navigate] = useLocation();
   const { t, locale } = useTranslation();
   const [sortField, setSortField] = useState<SortField>("health");
@@ -190,14 +187,6 @@ export default function FirmHealth() {
 
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <PageHeader
-        eyebrow={t["firm.firmLabel"]}
-        title={t.healthDashboard}
-        description={t.healthDashboardDesc}
-      />
-      <PracticeNav />
-
       {/* Summary cards */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         <Card>
@@ -423,8 +412,6 @@ export default function FirmHealth() {
           )}
         </CardContent>
       </Card>
-
-      <FirmDeadlinesCard />
     </div>
   );
 }

@@ -13,7 +13,15 @@ import { Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
 import { loadLocale, useI18n } from "../../client/src/lib/i18n";
 import { ApiError } from "../../client/src/lib/queryClient";
+import FirmCommandCenter, {
+  resolveCommandCentreTab,
+} from "../../client/src/pages/FirmCommandCenter";
 import { FirmDeadlinesCard } from "../../client/src/components/firm/FirmDeadlines";
+
+vi.mock("../../client/src/pages/firm/PracticePlanTab", () => ({
+  PracticePlanTab: () => null,
+  default: () => null,
+}));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
@@ -99,15 +107,13 @@ describe.each(["en", "ar"] as const)("Firm deadlines card (%s)", (locale) => {
 });
 
 describe("T-909 wiring", () => {
-  it("Command Centre Client health tab renders the deadlines card and honours ?tab=", () => {
+  it("Command Centre Client health tab renders the deadlines card and is a lazy Disclosure", () => {
     const src = read("client/src/pages/FirmCommandCenter.tsx");
     const clientsTab = src.slice(
       src.indexOf('<TabsContent value="clients"'),
       src.indexOf('<TabsContent value="alerts"')
     );
     expect(clientsTab).toContain("<FirmDeadlinesCard />");
-    expect(src).toContain("<Tabs defaultValue={initialTab}");
-    expect(src).toContain('.get("tab")');
   });
 
   it("/firm/health redirects to the Command Centre client health tab, same route guard", () => {
@@ -116,7 +122,7 @@ describe("T-909 wiring", () => {
     const block = route.slice(0, route.indexOf("</Route>"));
     expect(block).toContain("<FirmRoute>");
     expect(block).toContain('<Redirect to="/firm/command-center?tab=clients" replace />');
-    expect(src).not.toContain("pages/firm/FirmHealth");
+    expect(src).not.toContain("FirmHealth");
     // old links still load the SPA shell
     expect(read("shared/spa-paths.ts")).toContain('"/firm/health"');
   });
@@ -127,5 +133,76 @@ describe("T-909 wiring", () => {
     expect(read("client/src/pages/onboarding/FirmOnboarding.tsx")).toContain(
       "/firm/command-center?tab=clients"
     );
+  });
+});
+
+describe("resolveCommandCentreTab", () => {
+  it("accepts the four tabs, falls back to clients for anything else", () => {
+    for (const tab of ["clients", "alerts", "comparison", "plan"]) {
+      expect(resolveCommandCentreTab(tab)).toBe(tab);
+    }
+    expect(resolveCommandCentreTab("nope")).toBe("clients");
+    expect(resolveCommandCentreTab("")).toBe("clients");
+    expect(resolveCommandCentreTab(null)).toBe("clients");
+  });
+});
+
+describe("Command Centre ?tab= deep link", () => {
+  const requested: string[] = [];
+  async function mountCenter(path: string) {
+    const client = new QueryClient({
+      defaultOptions: {
+        queries: {
+          retry: false,
+          queryFn: async ({ queryKey }) => {
+            requested.push(String(queryKey[0]));
+            return {};
+          },
+        },
+      },
+    });
+    node = document.createElement("div");
+    document.body.appendChild(node);
+    root = createRoot(node);
+    const loc = memoryLocation({ path, record: true });
+    await act(async () => {
+      root!.render(
+        createElement(
+          QueryClientProvider,
+          { client },
+          createElement(
+            Router,
+            { hook: loc.hook, searchHook: loc.searchHook },
+            createElement(FirmCommandCenter as never)
+          )
+        )
+      );
+    });
+    for (let i = 0; i < 10; i++)
+      await act(async () => void (await new Promise((r) => setTimeout(r, 10))));
+    return loc;
+  }
+  const selected = () =>
+    [...node!.querySelectorAll('[role="tab"][aria-selected="true"]')].map((t) =>
+      t.getAttribute("id")?.split("trigger-").pop()
+    );
+
+  it("opens a non-default tab from ?tab= and writes tab changes back, keeping other params", async () => {
+    const loc = await mountCenter("/firm/command-center?tab=comparison&x=1");
+    expect(selected()).toEqual(["comparison"]);
+    const planTab = node!.querySelector('[data-testid="command-center-tab-plan"]') as HTMLElement;
+    await act(async () => {
+      planTab.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }));
+      planTab.click();
+    });
+    expect(loc.history!.at(-1)).toBe("/firm/command-center?tab=plan&x=1");
+  });
+
+  it("defaults to Client health with no or an unknown tab", async () => {
+    await mountCenter("/firm/command-center?tab=bogus");
+    expect(selected()).toEqual(["clients"]);
+    // the per-client checks load only once the disclosure is opened
+    expect(requested).toContain("/api/firm/health/deadlines");
+    expect(requested).not.toContain("/api/firm/health");
   });
 });

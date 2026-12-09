@@ -6,6 +6,8 @@ import type * as React from "react";
  * alerts feed, period comparison, and batch ops.
  */
 import { FirmDeadlinesCard } from "@/components/firm/FirmDeadlines";
+import { FirmHealthTable } from "@/components/firm/FirmHealthTable";
+import { Disclosure } from "@/components/ui/disclosure";
 import { PracticeNav } from "@/components/firm/PracticeNav";
 import { LoadErrorState } from "@/components/ui/load-error-state";
 import { StaleDataNotice } from "@/components/ui/stale-data-notice";
@@ -245,13 +247,20 @@ const CLIENTS_PAGE_SIZE = 25;
 const COMMAND_CENTRE_TABS = ["clients", "alerts", "comparison", "plan"] as const;
 
 /** Deep link target (?tab=): unknown or missing values fall back to Client health. */
-function resolveCommandCentreTab(raw: string | null): (typeof COMMAND_CENTRE_TABS)[number] {
+export function resolveCommandCentreTab(raw: string | null): (typeof COMMAND_CENTRE_TABS)[number] {
   return COMMAND_CENTRE_TABS.find((tab) => tab === raw) ?? "clients";
 }
 
 export default function FirmCommandCenter() {
-  const [, navigate] = useLocation();
-  const initialTab = resolveCommandCentreTab(new URLSearchParams(useSearch()).get("tab"));
+  const [location, navigate] = useLocation();
+  const urlSearch = useSearch();
+  const activeTab = resolveCommandCentreTab(new URLSearchParams(urlSearch).get("tab"));
+  const [checksOpened, setChecksOpened] = useState(false);
+  const changeTab = (value: string) => {
+    const params = new URLSearchParams(urlSearch);
+    params.set("tab", value);
+    navigate(`${location.split("?")[0]}?${params.toString()}`, { replace: true });
+  };
   const { toast } = useToast();
   const { t } = useTranslation();
   const refreshAlertList = () => refreshAfterWrite(["/api/firm/command-center/alerts"]);
@@ -588,7 +597,7 @@ export default function FirmCommandCenter() {
         </p>
       )}
 
-      <Tabs defaultValue={initialTab} className="space-y-4">
+      <Tabs value={activeTab} onValueChange={changeTab} className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <TabsList>
             <TabsTrigger value="clients">
@@ -857,6 +866,13 @@ export default function FirmCommandCenter() {
             </CardContent>
           </Card>
           <FirmDeadlinesCard />
+          <Disclosure
+            title={t["firmOps.navClientHealth"]}
+            onOpenChange={(open) => open && setChecksOpened(true)}
+            data-testid="firm-client-checks"
+          >
+            {checksOpened && <FirmHealthTable />}
+          </Disclosure>
         </TabsContent>
 
         {/* ─── Alerts tab ─── */}
