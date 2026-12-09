@@ -61,7 +61,7 @@ Each section is delimited by marker lines:
   another tenant is a 404; an invalid TRN is a 400. `/capitalize` keeps one supplier per
   snapshot: a different `vendorId` replaces all three columns from that vendor (typed values still
   win); a typed `supplierName` that differs from the stored one, with no vendor, clears
-  the vendor id (the TRN is the typed one or none; "differs" includes "no name stored", so a stored TRN with no stored name or vendor is dropped unless the body also sends `supplierTrn`: send `supplierTrn` together with `supplierName` to keep it; a name that matches the stored one ignoring case and spaces is the same supplier: the TRN is kept and the typed (trimmed) wording is stored); otherwise each column falls back to what create captured. Credit disposals are
+  the vendor id (the TRN is the typed one or none; "differs" includes "no name stored", so a stored TRN with no stored name or vendor is dropped unless the body also sends `supplierTrn`: send `supplierTrn` together with `supplierName` to keep it; a name that matches the stored one ignoring case and leading/trailing spaces is the same supplier: the TRN is kept and the typed (trimmed) wording is stored); otherwise each column falls back to what create captured. Credit disposals are
   reported from their invoice (its customer TRN), so a `buyerTrn` with `onCredit` is a 400
   (`BUYER_TRN_NOT_ALLOWED_ON_CREDIT`); `buyer_name` falls back to the contact's name; bill-opened assets have no acquisition row. There is no backfill:
   rows recorded before migration 0180 stay blank.

@@ -82,7 +82,7 @@ const sameText = (a: string | null | undefined, b: string | null | undefined): b
  *   "differs from the stored one" includes "no name stored": a stored TRN with no stored name
  *   or vendor is dropped too, unless the body also sends supplierTrn (the capitalize dialog never
  *   shows the stored TRN, so pairing it with a typed name would be a silent, frozen pairing).
- *   A name that matches the stored one ignoring case and spaces is the same supplier: the TRN is
+ *   A name that matches the stored one ignoring case and leading/trailing spaces is the same supplier: the TRN is
  *   kept and the typed (trimmed) wording is stored;
  * - otherwise (same vendor, same name, or only a TRN) each column falls back to the stored value.
  */
