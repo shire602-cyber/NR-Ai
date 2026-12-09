@@ -80,8 +80,6 @@ interface JournalEntry {
   entryKind: string;
   approvalStatus: string | null;
   createdBy?: string | null;
-  createdByName?: string | null;
-  createdByEmail?: string | null;
   reversedByEntryId: string | null;
   reversalOf: string | null;
   reversedByEntry: { id: string; entryNumber: string; date: string } | null;
@@ -339,9 +337,7 @@ export default function JournalEntryDetail() {
   const canReverse = entry.lifecycleStatus === "posted" && entry.entryKind !== "reversal";
   const canApprove = entry.status === "draft" && entry.approvalStatus === "pending";
   const createdByDisplay =
-    entry.createdByName ||
-    entry.createdByEmail ||
-    (entry.createdBy && !UUID_RE.test(entry.createdBy) ? entry.createdBy : null);
+    entry.createdBy && !UUID_RE.test(entry.createdBy) ? entry.createdBy : null;
   const hasSourceDocument = Boolean(entry.source && entry.source !== "manual" && entry.sourceId);
   const sourceProofHref =
     entry.source && entry.source !== "manual" && entry.sourceId
