@@ -361,14 +361,16 @@ function ProfitLossTab({
     if (!data) return;
     try {
       await exportToExcel(
-        prepareProfitLossForExport({
-          revenue: data.breakdown.revenue,
-          expenses: data.breakdown.expenses,
-          totalRevenue: data.revenue,
-          totalExpenses: data.expenses,
-          netProfit: data.netIncome,
-          reportCurrency: currency,
-        }),
+        [
+          prepareProfitLossForExport({
+            revenue: data.breakdown.revenue,
+            expenses: data.breakdown.expenses,
+            totalRevenue: data.revenue,
+            totalExpenses: data.expenses,
+            netProfit: data.netIncome,
+            reportCurrency: currency,
+          }),
+        ],
         `profit-and-loss-${data.startDate.slice(0, 10)}-to-${data.endDate.slice(0, 10)}`
       );
       toast({ title: translateNow("toasts.reportExported") });
@@ -641,18 +643,20 @@ function BalanceSheetTab({
     if (!data) return;
     try {
       await exportToExcel(
-        prepareBalanceSheetForExport(
-          {
-            assets: data.assets.breakdown,
-            totalAssets: data.assets.total,
-            liabilities: data.liabilities.breakdown,
-            totalLiabilities: data.liabilities.total,
-            equity: data.equity.breakdown,
-            totalEquity: data.equity.total,
-            reportCurrency: currency,
-          },
-          { asOf: data.asOfDate }
-        ),
+        [
+          prepareBalanceSheetForExport(
+            {
+              assets: data.assets.breakdown,
+              totalAssets: data.assets.total,
+              liabilities: data.liabilities.breakdown,
+              totalLiabilities: data.liabilities.total,
+              equity: data.equity.breakdown,
+              totalEquity: data.equity.total,
+              reportCurrency: currency,
+            },
+            { asOf: data.asOfDate }
+          ),
+        ],
         `balance-sheet-${data.asOfDate.slice(0, 10)}`
       );
       toast({ title: translateNow("toasts.reportExported") });
