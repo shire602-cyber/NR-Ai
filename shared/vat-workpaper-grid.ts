@@ -111,7 +111,7 @@ export interface ParsedVatPasteRow {
   vatAmount: number;
   grossAmount: number;
   adjustmentAmount: number;
-  status: "approved" | "draft";
+  status: "approved" | "draft" | "excluded";
   sourceMethod: "import";
   notes: string | null;
   auditReason: string;
@@ -483,6 +483,7 @@ const headerAliases: Record<string, string[]> = {
   grossAmount: ["gross", "gross amount", "gross aed", "total", "invoice total", "bill total"],
   adjustmentAmount: ["adjustment", "adjustment amount", "adjustment aed", "adj"],
   notes: ["notes", "description", "memo", "remarks"],
+  status: ["status", "row status"],
 };
 
 function headerIndex(headerCells: string[], field: keyof typeof headerAliases) {
@@ -520,6 +521,19 @@ function pickCell(
   return cells[fallbackIndex];
 }
 
+function importStatus(
+  rawStatus: string | undefined,
+  hasIssues: boolean,
+  headerCells: string[] | null
+): "approved" | "draft" | "excluded" {
+  if (headerCells && headerIndex(headerCells, "status") >= 0) {
+    const status = compactKey(rawStatus);
+    if (status === "excluded") return "excluded";
+    if (status !== "approved") return "draft";
+  }
+  return hasIssues ? "draft" : "approved";
+}
+
 /**
  * `opts.fallbackCategory` is the category the user picked in the form. It applies only when the
  * paste has no category column (no category header; for a headerless paste, column 1 is not a
@@ -532,7 +546,11 @@ export function parseVatPasteRows(
 ): ParsedVatPasteRow[] {
   // Only the line ending is removed: leading empty tab cells (an empty category) must stay so the
   // columns keep their positions. Entirely blank lines are skipped.
-  const lines = text.split(/\r?\n/).filter((line) => line.trim() !== "");
+  const numbered = text
+    .split(/\r?\n/)
+    .map((line, i) => ({ line, lineNumber: i + 1 }))
+    .filter((entry) => entry.line.trim() !== "");
+  const lines = numbered.map((entry) => entry.line);
   if (lines.length === 0) return [];
 
   // Line 1 is a header as soon as it names one known column (plain files, unchanged). Failing
@@ -551,19 +569,30 @@ export function parseVatPasteRows(
     }
   }
   const headerCells = headerLine >= 0 ? parseDelimitedVatLine(lines[headerLine]) : null;
-  const rows = (headerLine >= 0 ? lines.slice(headerLine + 1) : lines).filter((line) => {
-    if (headerLine <= 0) return true;
-    const filled = parseDelimitedVatLine(line).filter((cell) => cell !== "");
-    // The export ends with a "Totals (approved rows)" line, which is not a data row.
-    if (filled.some((cell) => cell.toLowerCase().startsWith("totals ("))) return false;
-    return new Set(filled).size > 1;
-  });
+  const rows = (headerLine >= 0 ? numbered.slice(headerLine + 1) : numbered)
+    .map((entry, index) => ({
+      line: entry.line,
+      // Plain files count from the first data row; an exported workpaper reports the line it
+      // sits on (the sheet row, since blank sheet rows are kept as blank lines).
+      rowNumber: headerLine > 0 ? entry.lineNumber : index + 1,
+    }))
+    .filter(({ line }) => {
+      if (headerLine <= 0) return true;
+      const filled = parseDelimitedVatLine(line).filter((cell) => cell !== "");
+      // The export ends with a "Totals (approved rows)" line, which is not a data row.
+      if (filled.some((cell) => cell.toLowerCase().startsWith("totals ("))) return false;
+      // A section row (one category label, merged across the sheet) is skipped; any other
+      // single-value row stays so it is reported as an unreadable row, not dropped.
+      if (filled.length > 0 && new Set(filled).size === 1 && normalizeVatRowCategory(filled[0])) {
+        return false;
+      }
+      return true;
+    });
 
   return rows
-    .map((line, index) => {
+    .map(({ line, rowNumber }) => {
       const cells = parseDelimitedVatLine(line);
       const issues: VatRowIssue[] = [];
-      const rowNumber = index + 1;
       const taxableAmount = moneyFromCell(
         pickCell(cells, headerCells, "taxableAmount", 6),
         "taxableAmount",
@@ -620,8 +649,14 @@ export function parseVatPasteRows(
         vatAmount,
         grossAmount,
         adjustmentAmount,
-        // A row we could not fully read is never approved on import.
-        status: issues.length > 0 ? ("draft" as const) : ("approved" as const),
+        // A row we could not fully read is never approved on import. With a Status column (the
+        // export's), only an "approved" row is approved, "excluded" stays excluded and anything
+        // else (draft, in review, blank) is imported as a draft: never promoted.
+        status: importStatus(
+          headerCells ? pickCell(cells, headerCells, "status", -1) : undefined,
+          issues.length > 0,
+          headerCells
+        ),
         sourceMethod: "import" as const,
         notes: pickCell(cells, headerCells, "notes", 9) || null,
         auditReason: "Bulk pasted by bookkeeper",
