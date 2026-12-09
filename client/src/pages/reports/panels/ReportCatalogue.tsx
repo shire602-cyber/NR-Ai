@@ -236,7 +236,6 @@ export function ReportCatalogue({
   onOpen,
   ariaLabel,
   moreOpenByDefault = false,
-  searchQuery = "",
 }: {
   groups: ReportViewerGroup[];
   companyId: string | null | undefined;
@@ -246,16 +245,13 @@ export function ReportCatalogue({
   ariaLabel: string;
   /** Role default for "More reports" (accountant, firm staff); a stored user choice wins. */
   moreOpenByDefault?: boolean;
-  /** Optional filter text: matches in either part, and keeps "More reports" open while it is set. */
-  searchQuery?: string;
 }) {
   const { t } = useTranslation();
   const qs = new URLSearchParams();
   if (from) qs.set("from", from);
   if (to) qs.set("to", to);
   const range = qs.toString() ? `&${qs.toString()}` : "";
-  const { core, more } = partitionCatalogueGroups(groups, searchQuery);
-  const searching = searchQuery.trim().length > 0;
+  const { core, more } = partitionCatalogueGroups(groups);
   return (
     <section className="space-y-8" aria-label={ariaLabel} data-testid="report-catalogue">
       {core.map((group, index) => (
@@ -271,10 +267,11 @@ export function ReportCatalogue({
       ))}
       {more.length > 0 ? (
         <Disclosure
+          // The role default can arrive after first mount: remount so it applies (a stored choice still wins).
+          key={`more-${moreOpenByDefault}`}
           title={t["reportCenter.moreReports"]}
           storageKey={MORE_REPORTS_STORAGE_KEY}
           defaultOpen={moreOpenByDefault}
-          forceOpen={searching}
           data-testid="report-catalogue-more"
           contentClassName="space-y-8 p-4"
         >

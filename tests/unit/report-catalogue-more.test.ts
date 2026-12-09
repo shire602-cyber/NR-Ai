@@ -61,11 +61,6 @@ describe("partitionCatalogueGroups", () => {
     expect(core.map((g) => g.options.map((o) => o.id))).toEqual([["a"]]);
     expect(more.map((g) => g.options.map((o) => o.id))).toEqual([["b"], ["c"]]);
   });
-  it("finds reports in both parts when searching", () => {
-    const { core, more } = partitionCatalogueGroups(groups, "stock");
-    expect(core).toEqual([]);
-    expect(more.flatMap((g) => g.options.map((o) => o.id))).toEqual(["c"]);
-  });
   it("keeps everything in the default view when no option is flagged core", () => {
     const flat = groups.map((g) => ({
       ...g,
@@ -143,10 +138,17 @@ describe("ReportCatalogue More reports expander", () => {
     expect(button.getAttribute("aria-expanded")).toBe("false");
   });
 
-  it("opens and shows a match inside More reports while searching", async () => {
-    const button = await render({ searchQuery: "stock" });
+  it("opens when the role default arrives late, but a stored closed choice still wins", async () => {
+    let button = await render({ moreOpenByDefault: false });
+    expect(button.getAttribute("aria-expanded")).toBe("false");
+    button = await render({ moreOpenByDefault: true });
     expect(button.getAttribute("aria-expanded")).toBe("true");
-    expect(container.querySelector("[data-testid='button-report-center-c']")).not.toBeNull();
-    expect(container.querySelector("[data-testid='button-report-center-a']")).toBeNull();
+
+    act(() => root.unmount());
+    root = createRoot(container);
+    localStorage.setItem(MORE_REPORTS_STORAGE_KEY, "false");
+    await render({ moreOpenByDefault: false });
+    button = await render({ moreOpenByDefault: true });
+    expect(button.getAttribute("aria-expanded")).toBe("false");
   });
 });
