@@ -293,6 +293,11 @@ export default function FixedAssets() {
   const assetCategory = useWatch({ control: assetForm.control, name: "category" });
   const disposeOnCredit = useWatch({ control: disposeForm.control, name: "onCredit" });
   const assetErrors = assetForm.formState.errors;
+  const moreDetailsValues = useWatch({
+    control: assetForm.control,
+    name: ["assetNumber", "assetNameAr", "location", "serialNumber", "notes"],
+  });
+  const hasMoreDetailsValue = moreDetailsValues.some((v) => Boolean(v && String(v).trim()));
   const hasMoreDetailsError = Boolean(
     assetErrors.assetNumber ||
     assetErrors.assetNameAr ||
@@ -1227,7 +1232,7 @@ export default function FixedAssets() {
               <Disclosure
                 title={t["forms.section.moreDetails"]}
                 defaultOpen={false}
-                forceOpen={hasMoreDetailsError}
+                forceOpen={hasMoreDetailsError || hasMoreDetailsValue}
                 data-testid="disclosure-asset-more-details"
                 contentClassName="py-4 pe-4 ps-4"
               >
