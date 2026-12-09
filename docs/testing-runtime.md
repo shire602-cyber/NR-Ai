@@ -213,6 +213,32 @@ BASE_URL=http://localhost:<port> CORS_ORIGIN=http://localhost:<port> node dist/i
   `import-cycles.json`). Baselines in `scripts/guard-baselines/` may
   only move down (`--update` after real progress).
 
+### Local Postgres on Windows
+
+`npm run test:db` uses real Postgres when `resolveAdminUrl()` (`tests/db/pg-admin.ts`) can create
+databases, and falls back to PGlite otherwise. To get the real-Postgres mode on a Windows box:
+
+1. Install: `winget install PostgreSQL.PostgreSQL.16` (service `postgresql-16`, port 5432).
+2. Create the default test role (`psql -U postgres`):
+   `CREATE ROLE muhasib LOGIN PASSWORD 'muhasib' CREATEDB;`
+   The harness defaults to `postgresql://muhasib:muhasib@localhost:5432/postgres`; override with
+   `TEST_DATABASE_ADMIN_URL`. Point it at an unreachable URL (for example
+   `postgresql://x:x@localhost:1/postgres`) to force the PGlite fallback.
+3. Confirm the mode: `tests/db/concurrency.test.ts` runs its "real Postgres" block only when
+   `HARNESS_MODE=postgres`; under PGlite it shows one skipped placeholder test.
+
+Worker count: the default is `HARNESS_MAX_WORKERS=2` (each worker boots the app plus a pg pool).
+On an 8-core machine used by one person, 4 is a reasonable upper bound; keep 2 when several agents
+share the box. Every file does `CREATE DATABASE` from a template and `DROP DATABASE ... WITH
+(FORCE)`, and each drop forces a checkpoint. With the default `fsync = on` and several concurrent
+test runs these drops can stall for minutes on Windows. For a throwaway dev instance only, set
+`fsync = off`, `synchronous_commit = off` and `full_page_writes = off` (`ALTER SYSTEM`, then
+`SELECT pg_reload_conf()`); never do that on a database that holds real data. Leftover
+`harness_*` databases from killed runs can be dropped by hand.
+
+The harness spawns the migration child with `process.execPath --import tsx` (not `npx`, which is
+`npx.cmd` on Windows and cannot be spawned without a shell).
+
 ## Firm first load (defect 14)
 
 `npm run build` makes two client bundles of the same sources: `vite build` (public, portal, no-login
