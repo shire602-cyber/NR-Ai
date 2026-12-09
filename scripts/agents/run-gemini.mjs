@@ -7,6 +7,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { readOnlyCommandGrants, selfTest } from "./agy-grants.mjs";
 import { agyInstallHint, findAgy, lessonsDir, resolveOwnerCheckout } from "./agy-env.mjs";
 
 const OWNER_CHECKOUT_PATH = resolveOwnerCheckout();
@@ -19,6 +20,7 @@ Runs \`agy -p\` headless (accept-edits mode) with cwd = the worktree, then recor
 --expect-new: comma list of NEW files the brief asks for (relative to the worktree); any missing after the run
   gives status missing-new-files and exit 1.
 --check-only: skip agy and only run the changed/forbidden/outside checks on the worktree.
+--self-test: check the read-only command grant regexes against allowed/blocked samples, then exit.
 Env AGY_BIN overrides agy. Exit 0 ok, 3 forbidden/outside files, 1 other failure (incl. missing-new-files), 2 usage/agy missing.
 Never uses --dangerously-skip-permissions.`;
 
@@ -61,8 +63,7 @@ function buildSessionSettings(worktreeDir, lessons, modulesDirs) {
         `read_file(${fwd(lessons)})`,
         // Shared node_modules (read-only): Gemini reads library sources and a denied read ends the whole run.
         ...modulesDirs.map((d) => `read_file(${fwd(d)})`),
-        "command(regex:^(rg|grep|findstr|ls|dir|cat|type|head|tail|wc)( .*)?$)",
-        "command(regex:^git (status|diff|log|show|grep|ls-files)( .*)?$)",
+        ...readOnlyCommandGrants(),
       ],
     },
   });
@@ -119,6 +120,15 @@ const isForbidden = (f) =>
 function fail(message) {
   console.error(message);
   process.exit(2);
+}
+
+if (process.argv.includes("--self-test")) {
+  const r = selfTest();
+  console.log(
+    `${r.allowed.length} allowed and ${r.blocked.length} blocked samples: ${r.ok ? "PASS" : "FAIL"}`
+  );
+  r.failures.forEach((x) => console.log(x));
+  process.exit(r.ok ? 0 : 1);
 }
 
 let opts;

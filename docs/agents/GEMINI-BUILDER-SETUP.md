@@ -10,11 +10,11 @@ until then the chief gets `gemini-unavailable` and reroutes to `builder`.
 
 ## Windows vs macOS
 
-| | Windows (PC1) | macOS (PC2) |
-|---|---|---|
-| Install | `irm https://antigravity.google/cli/install.ps1 | iex` | the official macOS install from antigravity.google; verify with `agy --version` |
-| Binary | `%LOCALAPPDATA%agyinagy.exe` | `~/.local/bin/agy` or `/opt/homebrew/bin/agy` |
-| Credentials | Windows Credential Manager | macOS Keychain |
+|                   | Windows (PC1)                                                                    | macOS (PC2)                                                                 |
+| ----------------- | -------------------------------------------------------------------------------- | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| Install           | `irm https://antigravity.google/cli/install.ps1                                  | iex`                                                                        | the official macOS install from antigravity.google; verify with `agy --version` |
+| Binary            | `%LOCALAPPDATA%agyinagy.exe`                                                     | `~/.local/bin/agy` or `/opt/homebrew/bin/agy`                               |
+| Credentials       | Windows Credential Manager                                                       | macOS Keychain                                                              |
 | Paths in commands | `<repo>` = `C:/Users/arahm/Projects/NR-Ai`, `<wt>` = `C:/Users/arahm/muhasib-wt` | `<repo>` = `~/Projects/NR-Ai`, `<wt>` = `~/muhasib-wt` (use absolute paths) |
 
 The scripts look for `agy` via `AGY_BIN`, then PATH, then the per-platform default above, and run it
@@ -41,8 +41,8 @@ without a shell on both. The macOS installer URL is not verified here: follow an
    {
      "permissions": {
        "allow": [
-         "command(regex:git (status|diff|log|show)( .*)?)",
-         "command(regex:node .*(vitest|eslint|prettier).*)"
+         "command(regex:^git (status|diff|log|show)( [A-Za-z0-9_./:=,@%+^-]+)*$)",
+         "command(regex:^node [A-Za-z0-9_./:=,@%+^-]+(vitest|eslint|prettier)[A-Za-z0-9_./:=,@%+^ -]*$)"
        ]
      }
    }
@@ -73,7 +73,7 @@ without a shell on both. The macOS installer URL is not verified here: follow an
 | 2    | usage error, agy not found, or refused owner checkout                                                                                                                                         |
 | 3    | `forbiddenFiles` (ledger, tax, reporting, tenancy, money, schema, migrations, RBAC, plans, outbox, auth/session, .env, package files, .github) or `outsideBrief` non-empty; wins over 0 and 1 |
 
-The script passes session-only `--settings` (never saved) with grants in agy's `action(target)` syntax: `read_file(<worktree>)`, `write_file(<worktree>)`, `read_file(<repo>/.claude/team)`, read-only `read_file` of the shared `node_modules` dirs, and a few read-only `command(regex:...)` rules, plus `--add-dir <repo>/.claude/team`. A bare tool name such as `"read_file"` is an **invalid grant and is silently ignored**. It deliberately does not set `allowNonWorkspaceAccess` (that would expose `.env` files elsewhere on disk).
+The script passes session-only `--settings` (never saved) with grants in agy's `action(target)` syntax: `read_file(<worktree>)`, `write_file(<worktree>)`, `read_file(<repo>/.claude/team)`, read-only `read_file` of the shared `node_modules` dirs, and a few read-only `command(regex:...)` rules (single plain commands only: the regexes live in `scripts/agents/agy-grants.mjs` and reject `; & | > < ` $( )`newlines,`..`/absolute paths, git `--output`/`-o`/`-c`/`--ext-diff`/`--textconv`and rg`--pre`; check them with `node scripts/agents/run-gemini.mjs --self-test`), plus `--add-dir <repo>/.claude/team`. A bare tool name such as `"read_file"`is an **invalid grant and is silently ignored**. It deliberately does not set`allowNonWorkspaceAccess`(that would expose`.env` files elsewhere on disk).
 
 ### Why headless runs ended with SUCCESS and no new files (T-863, T-889, PC2)
 
