@@ -695,7 +695,9 @@ async function einvoicingMilestoneSpecsAnyYear(companyId: string): Promise<Oblig
  * T-2014: $14 is "this run may drop a dismissal" (the T-2004 period-range rule, decided under the
  * row lock). Without it a stored 'dismissed' status survives the update, so a dismissal made after
  * generateObligations took its snapshot is never overwritten with upcoming/overdue. A spec that
- * is completed still wins (the filing is done).
+ * is completed still wins (the filing is done). When $14 is false and the stored row is dismissed
+ * for a different period range, the WHERE skips the update (no row returned) and the caller falls
+ * through to the locked T-2004 transaction, which applies and audits the drop.
  */
 const UPSERT_OBLIGATION_SQL = `INSERT INTO compliance_calendar
          (company_id, event_type, description, event_date, reminder_days, status, completed_at,
@@ -725,7 +727,13 @@ const UPSERT_OBLIGATION_SQL = `INSERT INTO compliance_calendar
          period_end = EXCLUDED.period_end,
          related_entity_id = EXCLUDED.related_entity_id,
          legal_source = EXCLUDED.legal_source,
-         updated_at = now()`;
+         updated_at = now()
+       WHERE $14::boolean OR NOT (
+         compliance_calendar.status = 'dismissed'
+         AND (compliance_calendar.period_start IS DISTINCT FROM EXCLUDED.period_start
+              OR compliance_calendar.period_end IS DISTINCT FROM EXCLUDED.period_end)
+         AND (EXCLUDED.period_start IS NOT NULL OR EXCLUDED.period_end IS NOT NULL))
+       RETURNING id`;
 
 /** Generate (upsert) the obligations of `year`; idempotent. */
 export async function generateObligations(
@@ -768,7 +776,7 @@ export async function generateObligations(
   const upsert = async (spec: ObligationSpec) => {
     const run = async (q: Queryable, stored: StoredPeriodStatus | null) => {
       const status = deriveStatus(spec, statusForRegeneration(spec, stored), today);
-      await q.query(UPSERT_OBLIGATION_SQL, [
+      const res = await q.query(UPSERT_OBLIGATION_SQL, [
         companyId,
         EVENT_TYPE[spec.type],
         spec.detail ? `${spec.title} — ${spec.detail}` : spec.title,
@@ -784,12 +792,12 @@ export async function generateObligations(
         spec.legalSource,
         dismissalDropped(spec, stored),
       ]);
-      return status;
+      return { status, applied: res.rows.length > 0 };
     };
     const prior = storedOf.get(spec.key) ?? null;
     if (!dismissalDropped(spec, prior)) {
-      await run(pool, prior);
-      return;
+      if ((await run(pool, prior)).applied) return;
+      // The row was dismissed with another period range since the snapshot: take the locked path.
     }
     // T-2004: the dismissal ("filed elsewhere") is dropped because the period range changed. Lock
     // the row and re-read it, so two regenerations racing on the same row audit the drop once (the
@@ -815,7 +823,7 @@ export async function generateObligations(
       const fresh: StoredPeriodStatus | null = row
         ? { status: row.status, periodStart: row.period_start, periodEnd: row.period_end }
         : null;
-      const status = await run(client, fresh);
+      const { status } = await run(client, fresh);
       if (row && dismissalDropped(spec, fresh)) {
         const { recordAudit } = await import("./audit.service");
         await recordAudit({
