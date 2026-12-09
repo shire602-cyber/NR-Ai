@@ -226,6 +226,7 @@ export default function CustomerContacts() {
   const [inviteContact, setInviteContact] = useState<PortalSheetContact | null>(null);
   const [bulkInviteOpen, setBulkInviteOpen] = useState(false);
   // Row multi-select (customers only): the bulk "Invite to portal" action acts on the ticked rows.
+  const [bulkMode, setBulkMode] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [bulkFromSelection, setBulkFromSelection] = useState(false);
   const toggleSelected = (id: string, on: boolean) =>
@@ -605,6 +606,7 @@ export default function CustomerContacts() {
                 <DropdownMenuItem
                   onSelect={() => {
                     setBulkFromSelection(false);
+                    setBulkMode(true);
                     setBulkInviteOpen(true);
                   }}
                   data-testid="button-bulk-portal-invite"
@@ -692,7 +694,7 @@ export default function CustomerContacts() {
             </div>
           </div>
 
-          {selectedIds.length > 0 && (
+          {bulkMode && (
             <div
               className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-muted/40 px-4 py-2"
               role="region"
@@ -709,6 +711,7 @@ export default function CustomerContacts() {
                     setBulkFromSelection(true);
                     setBulkInviteOpen(true);
                   }}
+                  disabled={selectedIds.length === 0}
                   {...gate("documents.write")}
                   data-testid="button-bulk-invite-selected"
                 >
@@ -722,6 +725,18 @@ export default function CustomerContacts() {
                   data-testid="button-clear-selection"
                 >
                   {t["portal.select.clear"]}
+                </Button>
+                <Button
+                  variant="ghost"
+                  className="min-h-11"
+                  onClick={() => {
+                    setBulkMode(false);
+                    setSelected(new Set());
+                    setBulkFromSelection(false);
+                  }}
+                  data-testid="button-cancel-bulk-select"
+                >
+                  {t["common.cancel"]}
                 </Button>
               </span>
             </div>
@@ -780,7 +795,7 @@ export default function CustomerContacts() {
             <div className="divide-hairline md:hidden" data-testid="mobile-contact-list">
               {filteredContacts.map((contact) => (
                 <div key={contact.id} className="flex items-start gap-2 px-4 py-3">
-                  {contact.isCustomer !== false && (
+                  {bulkMode && contact.isCustomer !== false && (
                     // The label is the 44px tap target; the box inside stays 20px.
                     <label
                       htmlFor={`select-contact-${contact.id}`}
@@ -835,22 +850,11 @@ export default function CustomerContacts() {
                           {t.edit}
                         </DropdownMenuItem>
                         <DropdownMenuItem
-                          onSelect={() =>
-                            portalLinkMutation.mutate({
-                              contactId: contact.id,
-                              contactName: contact.name,
-                            })
-                          }
-                        >
-                          <Link2 aria-hidden />
-                          {t["screens.portalLink"]}
-                        </DropdownMenuItem>
-                        <DropdownMenuItem
                           onSelect={() => openInvite(contact)}
                           data-testid={`button-portal-access-${contact.id}`}
                         >
                           <UserPlus aria-hidden />
-                          {t["portal.invite.action"]}
+                          {t["customerContacts.portalAccessAction"]}
                         </DropdownMenuItem>
                         <DropdownMenuSeparator />
                         <DropdownMenuItem
@@ -874,33 +878,44 @@ export default function CustomerContacts() {
                 getRowId={(contact) => contact.id}
                 rowTestId={(contact) => `row-contact-${contact.id}`}
                 columns={[
-                  {
-                    key: "select",
-                    header: (
-                      <Checkbox
-                        checked={
-                          allSelected ? true : selectedIds.length > 0 ? "indeterminate" : false
-                        }
-                        onCheckedChange={(v) =>
-                          setSelected(v === true ? new Set(selectableIds) : new Set())
-                        }
-                        aria-label={t["portal.select.all"]}
-                        data-testid="select-all-contacts"
-                      />
-                    ),
-                    width: "44px",
-                    cell: (contact) =>
-                      contact.isCustomer !== false ? (
-                        <Checkbox
-                          checked={selected.has(contact.id)}
-                          onCheckedChange={(v) => toggleSelected(contact.id, v === true)}
-                          aria-label={formatMessage(t["portal.select.row"], {
-                            name: locale === "ar" && contact.nameAr ? contact.nameAr : contact.name,
-                          })}
-                          data-testid={`select-contact-${contact.id}`}
-                        />
-                      ) : null,
-                  },
+                  ...(bulkMode
+                    ? [
+                        {
+                          key: "select",
+                          header: (
+                            <Checkbox
+                              checked={
+                                allSelected
+                                  ? true
+                                  : selectedIds.length > 0
+                                    ? "indeterminate"
+                                    : false
+                              }
+                              onCheckedChange={(v) =>
+                                setSelected(v === true ? new Set(selectableIds) : new Set())
+                              }
+                              aria-label={t["portal.select.all"]}
+                              data-testid="select-all-contacts"
+                            />
+                          ),
+                          width: "44px",
+                          cell: (contact: CustomerContact) =>
+                            contact.isCustomer !== false ? (
+                              <Checkbox
+                                checked={selected.has(contact.id)}
+                                onCheckedChange={(v) => toggleSelected(contact.id, v === true)}
+                                aria-label={formatMessage(t["portal.select.row"], {
+                                  name:
+                                    locale === "ar" && contact.nameAr
+                                      ? contact.nameAr
+                                      : contact.name,
+                                })}
+                                data-testid={`select-contact-${contact.id}`}
+                              />
+                            ) : null,
+                        },
+                      ]
+                    : []),
                   {
                     key: "name",
                     header: t["pages.contactsColName"],
@@ -1019,19 +1034,7 @@ export default function CustomerContacts() {
                           data-testid={`button-edit-contact-${contact.id}`}
                         />
                         <RowActionButton
-                          label={t["screens.portalLink"]}
-                          icon={Link2}
-                          onClick={() =>
-                            portalLinkMutation.mutate({
-                              contactId: contact.id,
-                              contactName: contact.name,
-                            })
-                          }
-                          disabled={portalLinkMutation.isPending}
-                          data-testid={`button-portal-link-${contact.id}`}
-                        />
-                        <RowActionButton
-                          label={t["portal.invite.action"]}
+                          label={t["customerContacts.portalAccessAction"]}
                           icon={UserPlus}
                           onClick={() => openInvite(contact)}
                           data-testid={`button-portal-access-${contact.id}`}
@@ -1309,6 +1312,10 @@ export default function CustomerContacts() {
         companyId={companyId ?? ""}
         supplierName={company?.name ?? ""}
         contact={inviteContact}
+        onCreateLink={(c) => {
+          setInviteContact(null);
+          portalLinkMutation.mutate({ contactId: c.id, contactName: c.name });
+        }}
         onManageLinks={() => {
           if (!inviteContact) return;
           setPortalLinkDialog({
