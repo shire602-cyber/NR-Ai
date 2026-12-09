@@ -26,14 +26,12 @@ import {
   reportMonthYear,
 } from "../shared";
 import { localizeJournalMemo } from "@/lib/journal-memo";
-import { format } from "date-fns";
 import { formatCurrency, formatInteger } from "@/lib/format";
 import { Money } from "@/components/ui/money";
 import { useReportsPageContext } from "../context";
 import { inventoryMovementSign } from "../model/inventoryMovementSign";
 import { ReportBasisCaption } from "../ReportBasisCaption";
 import { SecondaryQueryError } from "../ReportQueryNotice";
-import { StatementDownloads } from "../StatementParts";
 import { AgingTiesToGl } from "@/components/reports/TiesToGlBadge";
 
 export default function BalancesTab() {
@@ -53,7 +51,6 @@ export default function BalancesTab() {
     payableAgingSummary,
     reportSectionClass,
     secondaryLoadErrors,
-    dateRange,
     selectedCompany,
     selectedCompanyId,
   } = useReportsPageContext();
@@ -185,19 +182,11 @@ export default function BalancesTab() {
                 <AgingTiesToGl companyId={selectedCompanyId ?? undefined} kind="payables" />
               </div>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <StatementDownloads
-                companyId={selectedCompanyId}
-                kind="ap-aging"
-                from={dateRange.from ? format(dateRange.from, "yyyy-MM-dd") : undefined}
-                to={dateRange.to ? format(dateRange.to, "yyyy-MM-dd") : undefined}
-              />
-              <Button asChild size="sm" variant="outline" className="min-h-11 md:min-h-8">
-                <Link href="/bill-pay">
-                  <T k="reportCenter.openBillPay" />
-                </Link>
-              </Button>
-            </div>
+            <Button asChild size="sm" variant="outline" className="min-h-11 md:min-h-8">
+              <Link href="/bill-pay">
+                <T k="reportCenter.openBillPay" />
+              </Link>
+            </Button>
           </div>
         </CardHeader>
         <CardContent>

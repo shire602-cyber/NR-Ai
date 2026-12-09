@@ -16,7 +16,6 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { format } from "date-fns";
 import { formatDateRange } from "@/lib/format-date";
 import { formatCurrency } from "@/lib/format";
 import { Money } from "@/components/ui/money";
@@ -25,7 +24,6 @@ import { formatReportDate, ledgerDetailPageSize, reportCodeLabel } from "../shar
 import { useReportsPageContext } from "../context";
 import { useReportBaseCurrency } from "../useReportBaseCurrency";
 import { SecondaryQueryError } from "../ReportQueryNotice";
-import { StatementDownloads } from "../StatementParts";
 import { LedgerCapNotice } from "../LedgerCapNotice";
 
 export default function LedgerTab() {
@@ -46,7 +44,6 @@ export default function LedgerTab() {
     reportSectionClass,
     secondaryLoadErrors,
     setLedgerDetailPage,
-    selectedCompanyId,
   } = useReportsPageContext();
   const baseCurrency = useReportBaseCurrency();
   return (
@@ -306,12 +303,6 @@ export default function LedgerTab() {
                   pages: ledgerDetailPageCount,
                 })}
               </Badge>
-              <StatementDownloads
-                companyId={selectedCompanyId}
-                kind="general-ledger"
-                from={dateRange.from ? format(dateRange.from, "yyyy-MM-dd") : undefined}
-                to={dateRange.to ? format(dateRange.to, "yyyy-MM-dd") : undefined}
-              />
               <Button asChild size="sm" variant="outline">
                 <Link href="/journal">
                   <T k="reportCenter.openJournal" />
