@@ -182,3 +182,18 @@ describe("T-2017 dismissed row completed by a filed return", () => {
     expect(["upcoming", "overdue"]).toContain((await row(t, VAT_KEY)).status);
   });
 });
+
+describe("T-2017 forward lost update on a non-derived completed row", () => {
+  it("a completion made after the snapshot is not reopened by the fast path", async () => {
+    restore = freezeTime("2026-07-05T08:00:00Z");
+    const t = await h.createTenant({ companyColumns: cols });
+    await seed(t);
+    expect((await row(t, UBO_KEY)).status).not.toBe("completed");
+
+    const state = await afterSnapshot(() => setStatus(t, UBO_KEY, "completed")); // the PATCH
+    await generateNow(t);
+
+    expect(state.fired).toBe(true);
+    expect((await row(t, UBO_KEY)).status).toBe("completed");
+  });
+});

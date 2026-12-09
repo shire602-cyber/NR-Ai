@@ -705,7 +705,9 @@ async function einvoicingMilestoneSpecsAnyYear(companyId: string): Promise<Oblig
  * WHERE skips the update, so a carried status never overwrites a different stored one, and the
  * caller re-decides under the row lock. $16 is true only inside that locked transaction: a
  * dismissed row flipping to completed (a filed return outranks the dismissal) is applied only
- * there, where the flip is audited with the system actor.
+ * there, where the flip is audited with the system actor. A user-completed non-derived row is
+ * likewise never reopened by a snapshot that saw it open: the update is skipped and the locked
+ * path keeps the stored 'completed'.
  */
 const UPSERT_OBLIGATION_SQL = `INSERT INTO compliance_calendar
          (company_id, event_type, description, event_date, reminder_days, status, completed_at,
@@ -744,6 +746,10 @@ const UPSERT_OBLIGATION_SQL = `INSERT INTO compliance_calendar
          AND ($15::text IS NULL OR compliance_calendar.status = $15::text)
          AND ($16::boolean OR $14::boolean OR NOT (
            compliance_calendar.status = 'dismissed' AND EXCLUDED.status = 'completed'))
+         AND NOT (
+           compliance_calendar.status = 'completed' AND EXCLUDED.status <> 'completed'
+           AND compliance_calendar.obligation_type NOT IN
+             ('vat_return', 'corporate_tax_return', 'ct_registration'))
        RETURNING id`;
 
 /** Generate (upsert) the obligations of `year`; idempotent. */
@@ -898,8 +904,16 @@ export async function generateObligations(
             after: { status: "completed" },
             extra: {
               obligationKey: spec.key,
+              relatedEntityId: spec.relatedEntityId ?? null,
+              periodStart: spec.periodStart ?? null,
+              periodEnd: spec.periodEnd ?? null,
               supersededBy: "system_regeneration",
-              reason: "return_filed",
+              reason:
+                spec.type === "vat_return" || spec.type === "corporate_tax_return"
+                  ? "return_filed"
+                  : spec.type === "ct_registration"
+                    ? "registration_recorded"
+                    : "obligation_satisfied",
             },
             client,
             required: true,

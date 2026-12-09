@@ -505,6 +505,7 @@
   "activityLog.action.company.einvoicing_approver_link_revoke": "E-invoicing approval link withdrawn",
   "activityLog.action.company.einvoicing_approver_done": "E-invoicing approval marked done",
   "activityLog.action.compliance_obligation.dismissal_dropped": "Dismissal removed because the period changed",
+  "activityLog.action.compliance_obligation.dismissal_superseded": "Dismissal replaced because the obligation was completed",
   "activityLog.action.invoice.attachment_add": "File attached to the invoice",
   "activityLog.action.invoice.attachment_remove": "File removed from the invoice",
   "activityLog.action.invoice.receive_payment": "Customer payment applied to invoices",
