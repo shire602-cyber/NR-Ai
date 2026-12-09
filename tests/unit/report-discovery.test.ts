@@ -857,7 +857,8 @@ describe("report discoverability", () => {
     expect(commandSource).toContain('reportSectionHref(workspace, "quick-access")');
     expect(commandSource).toContain('reportSectionHref(workspace, "saved-views")');
     expect(commandSource).toContain('reportSectionHref(workspace, "automation-operations")');
-    expect(commandSource).toContain('reportSectionHref(workspace, "automation-impact")');
+    // T-806: synthetic 'Automation impact' hours-saved entries removed from palette.
+    expect(commandSource).not.toContain('reportSectionHref(workspace, "automation-impact")');
     expect(commandSource).toContain('reportSectionHref(workspace, "decision-shortcuts")');
     expect(commandSource).toContain('reportSectionHref(workspace, "recommendations")');
     expect(commandSource).toContain('reportSectionHref(workspace, "automation-starters")');
@@ -879,11 +880,11 @@ describe("report discoverability", () => {
     expect(commandSource).toContain("saved report view date range comparison currency dimension");
     expect(commandSource).toContain("id: `report-saved-views-${workspace.persona}`");
     expect(commandSource).toContain("Saved report views - ${workspace.title}");
-    expect(commandSource).toContain("commandAutomationImpactProfiles");
-    expect(commandSource).toContain("syncedReportCatalog?.automationImpactProfiles");
-    expect(commandSource).toContain("id: `report-automation-impact-${workspace.persona}`");
-    expect(commandSource).toContain("Automation impact - ${workspace.title}");
-    expect(commandSource).toContain("automation impact time saved work removed reports");
+    expect(commandSource).not.toContain("commandAutomationImpactProfiles");
+    expect(commandSource).not.toContain("syncedReportCatalog?.automationImpactProfiles");
+    expect(commandSource).not.toContain("id: `report-automation-impact-${workspace.persona}`");
+    expect(commandSource).not.toContain("Automation impact - ${workspace.title}");
+    expect(commandSource).not.toContain("automation impact time saved work removed reports");
     expect(commandSource).toContain("commandDecisionShortcuts.map");
     expect(commandSource).toContain("id: `report-decision-shortcut-${shortcut.id}`");
     expect(commandSource).toContain(
@@ -2197,7 +2198,8 @@ describe("report discoverability", () => {
     expect(reportsSource).toContain("visibleReportQuickAccessSummaries");
     expect(reportsSource).toContain("profile.primaryReports");
     expect(reportsSource).toContain("Report automation operations");
-    expect(reportsSource).toContain("Automation impact");
+    // T-806: synthetic 'Automation impact' hours-saved section removed from Reports UI.
+    expect(reportsSource).not.toContain("Automation impact");
     expect(reportsSource).toContain("reportAutomationImpactProfiles");
     expect(reportsSource).toContain("calculateReportAutomationImpact");
     expect(reportsSource).toContain("reportAutomationImpactSummaries");
@@ -2327,10 +2329,11 @@ describe("report discoverability", () => {
     expect(reportsSource).toContain("Role-specific coverage gaps before report packs");
     expect(reportsSource).toContain("report-automation-operations-${workspace.persona}");
     expect(reportsSource).toContain("report-automation-operations-title");
-    expect(reportsSource).toContain("report-automation-impact-title");
-    expect(reportsSource).toContain('data-testid="report-automation-impact"');
-    expect(reportsSource).toContain("report-automation-impact-${workspace.persona}");
-    expect(reportsSource).toContain("Open autopilot");
+    expect(reportsSource).not.toContain("report-automation-impact-title");
+    expect(reportsSource).not.toContain('data-testid="report-automation-impact"');
+    expect(reportsSource).not.toContain("report-automation-impact-${workspace.persona}");
+    expect(reportsSource).not.toContain("Hours saved");
+    expect(reportsSource).not.toContain("Open autopilot");
     expect(reportsSource).toContain("Recover failed delivery");
     expect(reportsSource).toContain("Open command center");
     expect(reportsSource).toContain("Open delivery");
@@ -2371,7 +2374,11 @@ describe("report discoverability", () => {
     expect(reportsSource).toContain("retryableSubscriptionCount");
     expect(reportsSource).toContain("reviewSubscriptionCount");
     expect(reportsSource).toContain("Retry latest failed delivery");
-    expect(reportsSource).toContain("report-delivery-scheduler-health");
+    // T-806: raw backend scheduler counter tiles removed from Automation starters UI.
+    expect(reportsSource).not.toContain("report-delivery-scheduler-health");
+    expect(reportsSource).not.toContain("Guardrail skips");
+    expect(reportsSource).not.toContain("Actor skips");
+    expect(reportsSource).not.toContain("Scan errors");
     expect(reportsSource).toContain("report-delivery-scheduler-handoff-skips");
     expect(reportsSource).toContain("report-delivery-scheduler-handoff-${review.subscriptionId}");
     expect(reportsSource).toContain("Scheduled sends held for handoff");
