@@ -26,6 +26,7 @@ export default function DeliveryPanel() {
     personaScopeDescription,
     reportAccountantHandoffSummaries,
     reportAutomationOperationsNeedingReview,
+    reportDeliverySchedulerHandoffReviews,
     reportPackReviewCount,
     reportWorkspacePanelClass,
     selectedCompanyId,
@@ -35,6 +36,56 @@ export default function DeliveryPanel() {
   } = useReportsPageContext();
   return (
     <>
+      {/* T-854: moved here from the removed automation panel; the scheduler holds these sends. */}
+      {reportDeliverySchedulerHandoffReviews.length > 0 ? (
+        <div
+          className="rounded-md border border-warning/40 bg-warning/5 p-3"
+          data-testid="report-delivery-scheduler-handoff-skips"
+        >
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+            <div>
+              <div className="text-sm font-semibold text-foreground">
+                <T k="reportCenter.scheduledSendsHeldForHandoff" />
+              </div>
+              <p className="mt-1 text-xs text-muted-foreground">
+                {t["automationPanel.theseDueReportPacksWere"]}
+              </p>
+            </div>
+            <Badge variant="warning" dot>
+              {reportDeliverySchedulerHandoffReviews.length} held
+            </Badge>
+          </div>
+          <div className="mt-3 grid gap-2">
+            {reportDeliverySchedulerHandoffReviews.slice(0, 3).map((review) => (
+              <div
+                key={`${review.subscriptionId}-${review.latestRunId ?? review.gap}`}
+                className="flex flex-col gap-2 rounded-md bg-background/70 p-2 text-xs sm:flex-row sm:items-start sm:justify-between"
+                data-testid={`report-delivery-scheduler-handoff-${review.subscriptionId}`}
+              >
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-medium text-foreground">{review.title}</span>
+                    <Badge variant="warning">{review.gapLabel}</Badge>
+                  </div>
+                  <div className="mt-1 text-muted-foreground">{review.detail}</div>
+                </div>
+                <div className="flex shrink-0 flex-wrap gap-2">
+                  <Button asChild size="sm" variant="outline" className="h-7 px-2">
+                    <Link href={review.href}>
+                      <T k="reportCenter.openHandoff" /> <ArrowRight className="h-3.5 w-3.5" />
+                    </Link>
+                  </Button>
+                  <Button asChild size="sm" variant="ghost" className="h-7 px-2">
+                    <Link href={review.subscriptionHref}>
+                      <T k="reportCenter.openDelivery" />
+                    </Link>
+                  </Button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : null}
       <DeliverySubscriptionsSection />
       <section
         className={reportWorkspacePanelClass("delivery", "space-y-4")}

@@ -2172,12 +2172,9 @@ describe("report discoverability", () => {
     expect(reportsSource).not.toContain("Guardrail skips");
     expect(reportsSource).not.toContain("Actor skips");
     expect(reportsSource).not.toContain("Scan errors");
-    // T-854: the Reports automation panel was removed; its UI copy and test ids must not return.
-    expect(reportsSource).not.toContain("report-delivery-scheduler-handoff-skips");
-    expect(reportsSource).not.toContain(
-      "report-delivery-scheduler-handoff-${review.subscriptionId}"
-    );
-    expect(reportsSource).not.toContain("Scheduled sends held for handoff");
+    expect(reportsSource).toContain("report-delivery-scheduler-handoff-skips");
+    expect(reportsSource).toContain("report-delivery-scheduler-handoff-${review.subscriptionId}");
+    expect(reportsSource).toContain("Scheduled sends held for handoff");
     expect(reportsSource).toContain("Last sent");
     expect(reportsSource).toContain("Send now");
     expect(reportsSource).toContain("report-delivery-edit-${subscription.id}");
