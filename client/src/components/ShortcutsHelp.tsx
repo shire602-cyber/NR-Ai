@@ -1,4 +1,4 @@
-import { Fragment, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { useLocation } from "wouter";
 import {
   Dialog,
@@ -7,7 +7,11 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { useKeyboardShortcuts, formatCombo } from "@/hooks/useKeyboardShortcuts";
+import {
+  useKeyboardShortcuts,
+  formatCombo,
+  OPEN_SHORTCUTS_EVENT,
+} from "@/hooks/useKeyboardShortcuts";
 import { useTranslation } from "@/lib/i18n";
 
 const SHORTCUTS = [
@@ -16,7 +20,7 @@ const SHORTCUTS = [
     items: [
       { combo: "mod+k", label: "components.shortcutsOpenPalette" },
       { combo: "/", label: "components.shortcutsSearch" },
-      { combo: "mod+shift+/", label: "components.shortcutsShowHelp" },
+      { combo: "?", label: "components.shortcutsShowHelp" },
       { combo: "escape", label: "components.shortcutsClose" },
     ],
   },
@@ -28,19 +32,10 @@ const SHORTCUTS = [
       { combo: "g j", label: "components.shortcutsGoJournal" },
       { combo: "g r", label: "components.shortcutsGoReports" },
       { combo: "g c", label: "components.shortcutsGoContacts" },
+      { combo: "g p", label: "components.shortcutsGoPayroll" },
+      { combo: "g v", label: "components.shortcutsGoVat" },
+      { combo: "g b", label: "components.shortcutsGoBank" },
     ],
-  },
-  {
-    group: "components.shortcutsGroupLists",
-    items: [
-      { combo: "j", label: "components.shortcutsMoveDown" },
-      { combo: "k", label: "components.shortcutsMoveUp" },
-      { combo: "enter", label: "components.shortcutsOpenSelected" },
-    ],
-  },
-  {
-    group: "components.shortcutsGroupCreate",
-    items: [{ combo: "n", label: "components.shortcutsNewInvoice" }],
   },
 ];
 
@@ -91,7 +86,7 @@ export function ShortcutsHelp({ open, onOpenChange }: ShortcutsHelpProps) {
 }
 
 /**
- * Wires up the shortcuts help modal (Mod+Shift+/) and the global navigation
+ * Wires up the shortcuts help modal (?) and the global navigation
  * `g` chords. Mount once inside an authenticated layout.
  */
 export function GlobalShortcutsProvider() {
@@ -100,7 +95,7 @@ export function GlobalShortcutsProvider() {
 
   useKeyboardShortcuts([
     {
-      combo: "mod+shift+/",
+      combo: "mod+?",
       handler: () => setHelpOpen(true),
       allowInInputs: true,
       description: "Show keyboard shortcuts",
@@ -111,6 +106,12 @@ export function GlobalShortcutsProvider() {
       description: "Show keyboard shortcuts",
     },
   ]);
+
+  useEffect(() => {
+    const open = () => setHelpOpen(true);
+    window.addEventListener(OPEN_SHORTCUTS_EVENT, open);
+    return () => window.removeEventListener(OPEN_SHORTCUTS_EVENT, open);
+  }, []);
 
   // `g` chords: press 'g' then a target letter within ~1.5s.
   useGoToChord(navigate);
