@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   assertImportRecoveryWithinImportVat,
   calculateVatWorkpaperTotals,
+  importRecoveryMirrorWarning,
 } from "../../server/services/firm-vat-workspace.service";
 
 const base = {
@@ -65,24 +66,57 @@ describe("T-2012 pulled import pair", () => {
     expect(t.box10ReverseChargeVat).toBe(500);
   });
 
-  it("one manual recovery row no longer zeroes the mirror of the other import", () => {
+  describe("explicit recovery row keeps the T-2010 rule (mirror off)", () => {
     const imp = (vat: string) => ({
       ...base,
       rowCategory: "import",
       taxableAmount: "10000",
       vatAmount: vat,
     });
-    const rec = {
+    const rec = (vat: string) => ({
       ...base,
       rowCategory: "import_recovery",
       taxableAmount: "6000",
-      vatAmount: "300",
-    };
-    const t = calculateVatWorkpaperTotals([imp("500"), imp("400"), rec] as never);
-    // recovery covers the 500 import; the 400 import is still mirrored: 300 + 400
-    expect(t.box13RecoverableTax).toBe(700);
-    // single import with its recovery stays as before
-    expect(calculateVatWorkpaperTotals([imp("500"), rec] as never).box13RecoverableTax).toBe(300);
+      vatAmount: vat,
+    });
+
+    it("nil recovery row: import 500 + recovery 0 gives Box 13 of 0", () => {
+      expect(calculateVatWorkpaperTotals([imp("500"), rec("0")] as never).box13RecoverableTax).toBe(
+        0
+      );
+    });
+
+    it("one pro-rata row 600 over imports 500 + 400 + 300 gives Box 13 of 600", () => {
+      const rows = [imp("500"), imp("400"), imp("300"), rec("600")];
+      expect(calculateVatWorkpaperTotals(rows as never).box13RecoverableTax).toBe(600);
+    });
+
+    it("single import 500 + recovery 300 gives 300", () => {
+      expect(
+        calculateVatWorkpaperTotals([imp("500"), rec("300")] as never).box13RecoverableTax
+      ).toBe(300);
+    });
+
+    it("no explicit row: the mirror still covers every manual import", () => {
+      expect(
+        calculateVatWorkpaperTotals([imp("500"), imp("400")] as never).box13RecoverableTax
+      ).toBe(900);
+    });
+
+    it("warns only with an approved explicit row and more than one manual import", () => {
+      expect(importRecoveryMirrorWarning([imp("500"), imp("400"), rec("600")] as never)?.code).toBe(
+        "IMPORT_RECOVERY_MIRROR_OFF"
+      );
+      expect(importRecoveryMirrorWarning([imp("500"), rec("300")] as never)).toBeNull();
+      expect(importRecoveryMirrorWarning([imp("500"), imp("400")] as never)).toBeNull();
+      expect(
+        importRecoveryMirrorWarning([
+          imp("500"),
+          imp("400"),
+          { ...rec("600"), status: "draft" },
+        ] as never)
+      ).toBeNull();
+    });
   });
 });
 
