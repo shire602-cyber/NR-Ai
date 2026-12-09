@@ -13,7 +13,7 @@ parallel. Setup steps are in `docs/agents/SECOND-MACHINE.md`.
 | Merge trains, merges, releases | **only PC1** | never |
 | Writes `BOARD.md` and `LEARNINGS.md` | **only PC1** | never (reads them) |
 | Triages Codex issues, runs PM audits | yes | no |
-| Max builders | 8, fewer when CPU is above ~80% | 4, fewer when CPU is above ~80% |
+| Max builders (owner 2026-12-09) | 7, fewer when CPU is above ~80% | 10 (24-core M4 Pro Mac), fewer when CPU is above ~80% |
 
 Each computer counts its own agents against its own `max_agents` and `max_builders`. CPU is per
 machine, so check the load locally before starting a builder.
