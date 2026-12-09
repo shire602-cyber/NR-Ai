@@ -1481,6 +1481,14 @@ interface ValuationReport {
 interface AgeingReport {
   totals: Array<{ label: string; qty: number; value: string }>;
 }
+interface ReorderRow {
+  productId: string;
+  name: string;
+  nameAr: string | null;
+  currentStock: number;
+  reorderPoint: number;
+  suggestedOrderQty: number;
+}
 interface WarehouseRow {
   id: string;
   code: string;
@@ -1514,10 +1522,12 @@ function InventoryAccountingTabs({
   const [warehouseOpen, setWarehouseOpen] = useState(false);
   const [countOpen, setCountOpen] = useState(false);
   const [ageingOpen, setAgeingOpen] = useState(false);
+  const [reorderOpen, setReorderOpen] = useState(false);
   const { toast } = useToast();
   const base = `/api/companies/${companyId}`;
   const valuation = useQuery<ValuationReport>({ queryKey: [`${base}/inventory/valuation`] });
   const ageing = useQuery<AgeingReport>({ queryKey: [`${base}/inventory/ageing`] });
+  const reorder = useQuery<ReorderRow[]>({ queryKey: [`${base}/inventory/reorder`] });
   const warehousesQ = useQuery<WarehouseRow[]>({ queryKey: [`${base}/warehouses`] });
   const stocktakesQ = useQuery<StocktakeRow[]>({ queryKey: [`${base}/stocktakes`] });
   const settingsQ = useQuery<{ costingMethod: string; allowNegativeStock: boolean }>({
@@ -1709,44 +1719,103 @@ function InventoryAccountingTabs({
             </Table>
           </CardContent>
         </Card>
-        <Card>
-          <CardHeader className="p-0">
-            <CardTitle>
-              <button
-                type="button"
-                aria-expanded={ageingOpen}
-                aria-controls={ageingOpen ? "inventory-stock-ageing-panel" : undefined}
-                data-testid="toggle-stock-ageing"
-                onClick={() => setAgeingOpen((open) => !open)}
-                className="flex min-h-11 w-full items-center justify-between gap-3 rounded-xl p-card text-start transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
-              >
-                <span>{c.ageing}</span>
-                <ChevronDown
-                  className={cn(
-                    "h-4 w-4 shrink-0 text-muted-foreground transition-transform duration-200 motion-reduce:transition-none",
-                    ageingOpen && "rotate-180"
-                  )}
-                  aria-hidden
-                />
-              </button>
-            </CardTitle>
-          </CardHeader>
-          {ageingOpen && (
-            <CardContent id="inventory-stock-ageing-panel">
-              <Table>
-                <TableBody>
-                  {(ageing.data?.totals ?? []).map((b) => (
-                    <TableRow key={b.label}>
-                      <TableCell>{b.label}</TableCell>
-                      <TableCell data-numeric="">{b.qty}</TableCell>
-                      <MoneyCell amount={Number(b.value)} />
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </CardContent>
-          )}
-        </Card>
+        <div className="grid items-start gap-4 md:grid-cols-2">
+          <Card>
+            <CardHeader className="p-0">
+              <CardTitle>
+                <button
+                  type="button"
+                  aria-expanded={ageingOpen}
+                  aria-controls={ageingOpen ? "inventory-stock-ageing-panel" : undefined}
+                  data-testid="toggle-stock-ageing"
+                  onClick={() => setAgeingOpen((open) => !open)}
+                  className="flex min-h-11 w-full items-center justify-between gap-3 rounded-xl p-card text-start transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+                >
+                  <span>{c.ageing}</span>
+                  <ChevronDown
+                    className={cn(
+                      "h-4 w-4 shrink-0 text-muted-foreground transition-transform duration-200 motion-reduce:transition-none",
+                      ageingOpen && "rotate-180"
+                    )}
+                    aria-hidden
+                  />
+                </button>
+              </CardTitle>
+            </CardHeader>
+            {ageingOpen && (
+              <CardContent id="inventory-stock-ageing-panel">
+                <Table>
+                  <TableBody>
+                    {(ageing.data?.totals ?? []).map((b) => (
+                      <TableRow key={b.label}>
+                        <TableCell>{b.label}</TableCell>
+                        <TableCell data-numeric="">{b.qty}</TableCell>
+                        <MoneyCell amount={Number(b.value)} />
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </CardContent>
+            )}
+          </Card>
+          <Card>
+            <CardHeader className="p-0">
+              <CardTitle>
+                <button
+                  type="button"
+                  aria-expanded={reorderOpen}
+                  aria-controls={reorderOpen ? "inventory-reorder-panel" : undefined}
+                  data-testid="toggle-reorder"
+                  onClick={() => setReorderOpen((open) => !open)}
+                  className="flex min-h-11 w-full items-center justify-between gap-3 rounded-xl p-card text-start transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+                >
+                  <span className="flex items-center gap-2">
+                    <AlertTriangle className="w-4 h-4" aria-hidden />
+                    {c.reorder}
+                    <span className="tabular-nums" data-testid="reorder-count">
+                      ({(reorder.data ?? []).length})
+                    </span>
+                  </span>
+                  <ChevronDown
+                    className={cn(
+                      "h-4 w-4 shrink-0 text-muted-foreground transition-transform duration-200 motion-reduce:transition-none",
+                      reorderOpen && "rotate-180"
+                    )}
+                    aria-hidden
+                  />
+                </button>
+              </CardTitle>
+            </CardHeader>
+            {reorderOpen && (
+              <CardContent id="inventory-reorder-panel">
+                {(reorder.data ?? []).length === 0 ? (
+                  <p className="text-muted-foreground text-sm">{c.none}</p>
+                ) : (
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>{c.product}</TableHead>
+                        <TableHead data-numeric="">{c.quantity}</TableHead>
+                        <TableHead data-numeric="">{c.reorderPoint}</TableHead>
+                        <TableHead data-numeric="">{c.suggested}</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {(reorder.data ?? []).map((r) => (
+                        <TableRow key={r.productId}>
+                          <TableCell>{nameOf(r)}</TableCell>
+                          <TableCell data-numeric="">{r.currentStock}</TableCell>
+                          <TableCell data-numeric="">{r.reorderPoint}</TableCell>
+                          <TableCell data-numeric="">{r.suggestedOrderQty}</TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                )}
+              </CardContent>
+            )}
+          </Card>
+        </div>
       </TabsContent>
 
       <TabsContent value="warehouses" className="space-y-4">
