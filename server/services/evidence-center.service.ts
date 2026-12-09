@@ -1280,16 +1280,24 @@ export async function buildEvidenceCenter(companyId: string): Promise<EvidenceCe
     // "N control account(s) tie" details sentence alone would hide them.
     const notes = item.notes ?? [];
     const detailKey = describeMonthEndText(item.details)?.key;
-    const detailsOnly =
-      detailKey !== "monthEnd.controls.tied" && detailKey !== "monthEnd.controls.none";
-    const texts = [
-      ...(notes.length === 0 || detailsOnly ? [item.details || item.description] : []),
-      ...notes.map((n) => n.text),
+    const keepDetails =
+      notes.length === 0 ||
+      (detailKey !== "monthEnd.controls.tied" && detailKey !== "monthEnd.controls.none");
+    // Stable ids (waivers match on the issue id): the details sentence keeps `month-end:<id>`, each
+    // note is keyed by its copy key (vatDriftMore shares the vatDrift id), never by position.
+    const entries = [
+      ...(keepDetails
+        ? [{ id: `month-end:${item.id}`, text: item.details || item.description }]
+        : []),
+      ...notes.map((n, i) => ({
+        id: `month-end:${item.id}:${(n.copy?.key ?? `note-${i}`).replace(/^monthEnd\.controls\./, "").replace(/DriftMore$/, "Drift")}`,
+        text: n.text,
+      })),
     ];
-    texts.forEach((text, i) => {
+    entries.forEach(({ id, text }) => {
       filingRiskScan.push(
         makeIssue({
-          id: i === 0 ? `month-end:${item.id}` : `month-end:${item.id}:note-${i}`,
+          id,
           severity: "warning",
           workflowId: "month_end_cockpit",
           title: adopt(item.title),

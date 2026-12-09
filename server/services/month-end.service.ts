@@ -472,10 +472,19 @@ export async function getCloseChecklist(
   //     counted from the exposure engine (the FX page's own figure), so settled foreign documents
   //     no longer keep the step open just because their accounts once carried a foreign tag.
   const fx = await q.query(
+    // T-2008: count active (not undone) runs; an undone run's posted journal entries stay in the
+    // ledger, so they must not read as done. Journal entries with no fx_revaluations row (older
+    // revaluations) still count, except the undo entries and entries of any run row.
     `SELECT
-       (SELECT COUNT(*) FROM journal_entries je
+       (SELECT COUNT(*) FROM fx_revaluations r
+         WHERE r.company_id = $1 AND r.status = 'posted'
+           AND r.as_of BETWEEN $2::date AND $3::date)
+       + (SELECT COUNT(*) FROM journal_entries je
          WHERE je.company_id = $1 AND je.status = 'posted'
            AND (je.entry_kind = 'revaluation' OR je.source IN ('fx_revaluation', 'revaluation'))
+           AND je.source IS DISTINCT FROM 'fx_revaluation_undo'
+           AND NOT EXISTS (SELECT 1 FROM fx_revaluations r2
+                            WHERE r2.company_id = je.company_id AND r2.id::text = je.source_id::text)
            AND ((je.date + interval '4 hours')::date) BETWEEN $2::date AND $3::date) AS revaluations`,
     [companyId, periodStart, periodEnd]
   );

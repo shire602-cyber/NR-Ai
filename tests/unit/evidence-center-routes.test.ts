@@ -452,8 +452,8 @@ describe("evidence center seeded route flow", () => {
     };
     walk(res.body);
     const byId = new Map(found.map((i) => [i.id, i]));
-    expect(byId.get("month-end:11")?.detail).toBe(STALE);
-    expect(byId.get("month-end:11:note-1")?.detail).toBe(
+    expect(byId.get("month-end:11:fxStale")?.detail).toBe(STALE);
+    expect(byId.get("month-end:11:vatDrift")?.detail).toBe(
       "VAT engine vs GL differ on debit note(s): DN-1"
     );
     // The "tie to their sub-ledgers" sentence is not repeated as its own issue.

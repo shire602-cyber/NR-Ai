@@ -369,7 +369,15 @@ describe("T-2008 month-end step 11 stale FX revaluation", () => {
   it("undoing a stale revaluation clears the flag, step 10 asks for a re-run, and the re-run passes", async () => {
     const t = await tenant("UndoRerun");
     const cid = t.company.id;
-    await staleOctober(t);
+    const invoiceId = await revaluedUsdInvoice(t);
+    const bank = await accountByCode(t, "1020");
+    // A part payment (400 of 1000 USD) back-dated before the revaluation: stale, 600 USD still open.
+    const part = await t.as.post(`/api/companies/${cid}/invoices/${invoiceId}/payments`, {
+      amount: 400,
+      date: "2026-10-15",
+      paymentAccountId: bank.id,
+    });
+    expect(part.status, part.text).toBe(201);
     expectStaleNote(await step11(t));
 
     const undo = await t.as.post(
@@ -390,6 +398,11 @@ describe("T-2008 month-end step 11 stale FX revaluation", () => {
       asOf: "2026-10-31",
     });
     expect(rerun.status, rerun.text).toBe(201);
+    const again = await t.as.get(`/api/companies/${cid}/month-end/checklist?period=2026-10`);
+    const step10Again = (again.body.checklist as Array<Record<string, any>>).find(
+      (c) => c.key === "fx_revaluation"
+    )!;
+    expect(step10Again.status, step10Again.details).toBe("complete");
     const done = await step11(t);
     expect(done.status, done.details).toBe("complete");
     expect(done.notes).toBeUndefined();
