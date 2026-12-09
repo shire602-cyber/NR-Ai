@@ -94,10 +94,19 @@ async function amendFiledReturn() {
     );
   });
   await waitForUi(() =>
-    expect(container.querySelector('[data-testid="button-ct-amend-ret-1"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="button-ct-more-ret-1"]')).not.toBeNull()
+  );
+  // A filed return keeps Mark paid as the primary action; Amend lives in the row menu.
+  await act(async () => {
+    container
+      .querySelector<HTMLElement>('[data-testid="button-ct-more-ret-1"]')!
+      .dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, ctrlKey: false }));
+  });
+  await waitForUi(() =>
+    expect(document.querySelector('[data-testid="button-ct-amend-ret-1"]')).not.toBeNull()
   );
   await act(async () =>
-    container.querySelector<HTMLButtonElement>('[data-testid="button-ct-amend-ret-1"]')!.click()
+    document.querySelector<HTMLElement>('[data-testid="button-ct-amend-ret-1"]')!.click()
   );
   await waitForUi(() => expect(toast).toHaveBeenCalled());
 }

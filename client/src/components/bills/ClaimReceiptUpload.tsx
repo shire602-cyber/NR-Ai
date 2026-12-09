@@ -63,7 +63,7 @@ export function ClaimReceiptUpload({
   };
 
   return (
-    <div className="col-span-2 space-y-1.5 sm:col-span-3" data-testid={`claim-receipt-${index}`}>
+    <div className="col-span-full space-y-1.5" data-testid={`claim-receipt-${index}`}>
       <span className="text-caption font-medium text-muted-foreground">
         {t["purchases.claimReceipt.label"]}
       </span>

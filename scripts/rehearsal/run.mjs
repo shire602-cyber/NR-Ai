@@ -567,6 +567,8 @@ async function stageReleaseSchema(database) {
     "0175_stripe_events_status",
     "0176_payroll_settlement_reversed_at",
     "0177_bank_accounts_provider_key",
+    "0178_payment_gateway_events_needs_review_idx",
+    "0179_employees_status_changed_at",
   ]) {
     psql(database, readFileSync(path.join(migrationsFolder, tag + ".sql"), "utf8"));
   }

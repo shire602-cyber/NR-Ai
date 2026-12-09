@@ -42,7 +42,7 @@ import { isVatReconciliationDifference } from "@/lib/vat-reconciliation-error";
 import { Money } from "@/components/ui/money";
 import { ReasonDialog } from "@/components/ReasonDialog";
 import { useCompanyPermission } from "@/hooks/useCompanyPermission";
-import { AlertTriangle, CheckCircle2, Clock, FileText, Send, Loader2, XCircle } from "lucide-react";
+import { AlertTriangle, CheckCircle2, FileText, Send, Loader2, XCircle } from "lucide-react";
 
 // ─── Types matching the server's VAT autopilot service ───────────────────────
 
@@ -70,6 +70,8 @@ interface VatPeriodSummary {
   lifecycle?: ReturnLifecycle | null;
   /** The filed return that contains this period (it has no return of its own). */
   coveredByReturnId?: string | null;
+  /** T-1001: marked "filed elsewhere" on the compliance calendar. */
+  dismissedAsFiledElsewhere?: boolean;
 }
 
 /** E3 (J3-r3): the period's return on the Returns tab (server: vat-autopilot ReturnLifecycle). */
@@ -82,14 +84,17 @@ interface ReturnLifecycle {
 
 interface DueDateView {
   companyId: string;
-  companyName: string;
-  trnVatNumber: string | null;
   periodEnd: string;
   dueDate: string;
-  status: VatPeriodStatus;
   daysUntilDue: number;
-  level: "ok" | "warning" | "critical" | "overdue";
   lifecycle?: ReturnLifecycle | null;
+}
+
+/** "5d" / "12d late", the same words the period list badge uses. */
+function daysText(t: Record<string, string>, daysUntilDue: number): string {
+  return daysUntilDue >= 0
+    ? formatMessage(t["compliance.autopilotDaysLeft"], { n: daysUntilDue })
+    : formatMessage(t["compliance.autopilotDaysLate"], { n: Math.abs(daysUntilDue) });
 }
 
 /** Status label: a filed return reads Filed / Paid (the Returns tab's words), else the stage. */
@@ -291,6 +296,16 @@ export function VatPeriodsPanel() {
   });
 
   const periods = useMemo(() => periodsQuery.data || [], [periodsQuery.data]);
+  // The next return that the period list (ended periods only) does not already show.
+  const nextDue = useMemo(() => {
+    const listed = new Set(periods.map((p) => p.periodEnd.slice(0, 10)));
+    return (
+      (dueDatesQuery.data || []).find(
+        (d) =>
+          d.companyId === companyId && !d.lifecycle?.filed && !listed.has(d.periodEnd.slice(0, 10))
+      ) ?? null
+    );
+  }, [dueDatesQuery.data, periods, companyId]);
   // A pick that is no longer among the loaded periods reads as "no selection".
   const selectedPeriodKey =
     pickedPeriodKey &&
@@ -378,6 +393,7 @@ export function VatPeriodsPanel() {
       setAdjustmentAmount("0");
       setAdjustmentBox("");
       queryClient.invalidateQueries({ queryKey: ["/api/vat/autopilot/periods", companyId] });
+      queryClient.invalidateQueries({ queryKey: ["/api/vat/autopilot/due-dates", companyId] });
     },
     onError: (err: any) => {
       toast({
@@ -426,10 +442,6 @@ export function VatPeriodsPanel() {
       });
     },
   });
-
-  const upcoming = useMemo(() => {
-    return (dueDatesQuery.data || []).filter((d) => d.companyId === companyId).slice(0, 5);
-  }, [dueDatesQuery.data, companyId]);
 
   if (companyLoading) {
     return <Skeleton className="h-96 w-full" />;
@@ -525,20 +537,26 @@ export function VatPeriodsPanel() {
                       <TableCell>
                         <div className="flex items-center gap-2">
                           {formatDate(p.dueDate, locale)}
-                          {p.lifecycle?.filed || p.coveredByReturnId ? null : (
+                          {p.lifecycle?.filed ||
+                          p.coveredByReturnId ||
+                          p.dismissedAsFiledElsewhere ? null : (
                             <Badge className={LEVEL_BADGE[p.deadline.level].className}>
                               {t[LEVEL_BADGE[p.deadline.level].labelKey]}
+                              {" · "}
+                              {daysText(t, p.deadline.daysUntilDue)}
                             </Badge>
                           )}
                         </div>
                       </TableCell>
                       <TableCell>
-                        <Badge
-                          variant={STATUS_VARIANT[p.status]}
-                          data-testid={`status-vat-period-${p.periodStart.slice(0, 10)}`}
-                        >
-                          {t[statusKeyFor(p.status, p.lifecycle)]}
-                        </Badge>
+                        {p.coveredByReturnId || p.dismissedAsFiledElsewhere ? null : (
+                          <Badge
+                            variant={STATUS_VARIANT[p.status]}
+                            data-testid={`status-vat-period-${p.periodStart.slice(0, 10)}`}
+                          >
+                            {t[statusKeyFor(p.status, p.lifecycle)]}
+                          </Badge>
+                        )}
                       </TableCell>
                       <TableCell data-numeric>
                         <Money amount={p.outputVat} />
@@ -557,6 +575,15 @@ export function VatPeriodsPanel() {
                           >
                             {t["compliance.periodsCovered"]}
                           </span>
+                        ) : p.dismissedAsFiledElsewhere ? (
+                          <Link
+                            href="/compliance-calendar"
+                            className="text-xs text-muted-foreground underline-offset-2 hover:underline"
+                            title={t["compliance.periodsFiledElsewhereUndo"]}
+                            data-testid={`text-vat-period-filed-elsewhere-${p.periodStart.slice(0, 10)}`}
+                          >
+                            {t["compliance.periodsFiledElsewhere"]}
+                          </Link>
                         ) : (
                           <Button
                             type="button"
@@ -585,6 +612,15 @@ export function VatPeriodsPanel() {
               </TableBody>
             </Table>
           )}
+          {nextDue ? (
+            <p className="mt-3 text-sm text-muted-foreground" data-testid="vat-next-return-due">
+              {formatMessage(t["compliance.autopilotNextReturnDue"], {
+                end: formatDate(nextDue.periodEnd, locale),
+                due: formatDate(nextDue.dueDate, locale),
+                days: daysText(t, nextDue.daysUntilDue),
+              })}
+            </p>
+          ) : null}
         </CardContent>
       </Card>
 
@@ -770,81 +806,6 @@ export function VatPeriodsPanel() {
           </CardContent>
         </Card>
       )}
-
-      {/* Active-company deadlines */}
-      <Card>
-        <CardHeader>
-          <CardTitle>{t["compliance.autopilotDeadlinesTitle"]}</CardTitle>
-          <CardDescription>{t["compliance.autopilotDeadlinesHint"]}</CardDescription>
-        </CardHeader>
-        <CardContent>
-          {dueDatesQuery.isLoading ? (
-            <Skeleton className="h-32" data-testid="due-dates-loading" />
-          ) : dueDatesQuery.isError ? (
-            <div
-              className="flex items-start gap-2 rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive"
-              data-testid="due-dates-error"
-            >
-              <XCircle className="h-4 w-4 mt-0.5" />
-              <div>
-                <p className="font-medium">
-                  <T k="pageLabels.couldNotLoadUpcomingDeadlines" />
-                </p>
-                <p className="text-xs">
-                  {(dueDatesQuery.error as Error)?.message || t["compliance.autopilotTryAgain"]}
-                </p>
-              </div>
-            </div>
-          ) : upcoming.length === 0 ? (
-            <p className="text-sm text-muted-foreground" data-testid="due-dates-empty">
-              <T k="pageLabels.noUpcomingVatDeadlines" />
-            </p>
-          ) : (
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>
-                    <T k="banking.statement.periodEnd" />
-                  </TableHead>
-                  <TableHead>{t["compliance.autopilotColDue"]}</TableHead>
-                  <TableHead>
-                    <T k="banking.common.status" />
-                  </TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {upcoming.map((d) => (
-                  <TableRow key={`${d.companyId}-${d.periodEnd}`} data-testid="row-due-date">
-                    <TableCell>{formatDate(d.periodEnd, locale)}</TableCell>
-                    <TableCell>
-                      <div className="flex items-center gap-2">
-                        {formatDate(d.dueDate, locale)}
-                        {d.lifecycle?.filed ? null : (
-                          <Badge className={LEVEL_BADGE[d.level].className}>
-                            <Clock className="h-3 w-3 me-1" />
-                            {d.daysUntilDue >= 0
-                              ? formatMessage(t["compliance.autopilotDaysLeft"], {
-                                  n: d.daysUntilDue,
-                                })
-                              : formatMessage(t["compliance.autopilotDaysLate"], {
-                                  n: Math.abs(d.daysUntilDue),
-                                })}
-                          </Badge>
-                        )}
-                      </div>
-                    </TableCell>
-                    <TableCell>
-                      <Badge variant={STATUS_VARIANT[d.status]}>
-                        {t[statusKeyFor(d.status, d.lifecycle)]}
-                      </Badge>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          )}
-        </CardContent>
-      </Card>
 
       {/* Adjustment dialog */}
       <Dialog open={adjustmentOpen} onOpenChange={setAdjustmentOpen}>

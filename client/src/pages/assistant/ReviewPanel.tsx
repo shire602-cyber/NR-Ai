@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useLocation, useSearch } from "wouter";
 import { AnomalyChecks } from "@/pages/AnomalyDetection";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { CheckCircle2, Loader2, Pencil, RefreshCw, X } from "lucide-react";
@@ -58,7 +59,21 @@ interface AccountOption {
   type: string;
 }
 
-type Filter = "all" | "bank" | "checks";
+interface AnomalyCountResult {
+  anomalies?: unknown[];
+  summary?: { total?: number };
+}
+
+type Filter = "bank" | "checks";
+
+function filterFromSearch(search: string): Filter | null {
+  const params = new URLSearchParams(search);
+  const requested = params.get("filter") ?? params.get("view");
+  if (requested === "checks") return "checks";
+  if (requested === "bank") return "bank";
+  if (params.get("tab") === "anomalies") return "checks";
+  return null;
+}
 
 // The classifier's reason is shown only when it explains a suggestion; server notes about
 // configuration (e.g. a provider not being set up) are operator copy and never shown. Known
@@ -90,12 +105,39 @@ export default function ReviewPanel() {
   const { t, locale } = useTranslation();
   const { toast } = useToast();
   const { companyId } = useDefaultCompany();
-  const [filter, setFilter] = useState<Filter>("all");
+  const [location, navigate] = useLocation();
+  const search = useSearch();
+  const requestedFilter = filterFromSearch(search);
+  const [filter, setFilter] = useState<Filter>(requestedFilter ?? "bank");
+  const [lastSearch, setLastSearch] = useState(search);
+  if (search !== lastSearch) {
+    setLastSearch(search);
+    setFilter(requestedFilter ?? "bank");
+  }
   const [editing, setEditing] = useState<QueueItem | null>(null);
   const [accountId, setAccountId] = useState("");
 
+  const selectFilter = (next: Filter) => {
+    setFilter(next);
+    const params = new URLSearchParams(search);
+    if (params.get("tab") === "anomalies") params.set("tab", "review");
+    if (next === "checks") {
+      params.set("filter", "checks");
+    } else {
+      params.delete("filter");
+      if (params.get("view") === "checks") params.delete("view");
+    }
+    const query = params.toString();
+    const base = location.split("?")[0];
+    navigate(query ? `${base}?${query}` : base, { replace: true });
+  };
+
   const queueKey = ["/api/companies", companyId, "ai-gl", "queue?status=pending_review"];
   const pending = useQuery<QueueItem[]>({ queryKey: queueKey, enabled: !!companyId });
+  const checks = useQuery<AnomalyCountResult>({
+    queryKey: [`/api/companies/${companyId}/anomalies`],
+    enabled: !!companyId,
+  });
   const accounts = useQuery<AccountOption[]>({
     queryKey: ["/api/companies", companyId, "accounts"],
     enabled: !!companyId && !!editing,
@@ -156,15 +198,15 @@ export default function ReviewPanel() {
   });
 
   const bankItems = pending.data ?? [];
-  const showBank = filter !== "checks";
+  const checksCount = checks.data?.summary?.total ?? checks.data?.anomalies?.length ?? 0;
+  const showBank = filter === "bank";
   // Checks have their own run action and summary (WP-D), so they get their own filter.
   const showChecks = filter === "checks";
   const loading = pending.isLoading;
 
   const filters: Array<{ id: Filter; label: string; count: number }> = [
-    { id: "all", label: t["assistant.filterAll"], count: 0 },
     { id: "bank", label: t["assistant.filterBank"], count: bankItems.length },
-    { id: "checks", label: t["assistant.filterChecks"], count: 0 },
+    { id: "checks", label: t["assistant.filterChecks"], count: checksCount },
   ];
 
   return (
@@ -180,7 +222,7 @@ export default function ReviewPanel() {
               key={f.id}
               type="button"
               aria-pressed={filter === f.id}
-              onClick={() => setFilter(f.id)}
+              onClick={() => selectFilter(f.id)}
               className={cn(
                 "inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-small font-medium transition-colors duration-fast focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                 filter === f.id
@@ -190,7 +232,19 @@ export default function ReviewPanel() {
               data-testid={`review-filter-${f.id}`}
             >
               {f.label}
-              {f.count > 0 && <span className="tabular-nums">{f.count}</span>}
+              {f.count > 0 && (
+                <span
+                  className={cn(
+                    "inline-flex min-w-5 items-center justify-center rounded-full px-1.5 py-0.5 text-xs font-medium leading-none tabular-nums",
+                    filter === f.id
+                      ? "bg-card text-foreground"
+                      : "bg-secondary text-secondary-foreground"
+                  )}
+                  data-testid={`review-filter-${f.id}-count`}
+                >
+                  {f.count}
+                </span>
+              )}
             </button>
           ))}
         </div>

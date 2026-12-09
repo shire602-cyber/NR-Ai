@@ -42,6 +42,8 @@ const COPY: Record<AuthVariant, { lead: string; accent: string; sub: string; seo
 interface AuthLayoutProps {
   children: ReactNode;
   variant: AuthVariant;
+  /** Omit the split pitch panel: a single centred column in the same public chrome. */
+  hidePitch?: boolean;
 }
 
 /**
@@ -50,7 +52,7 @@ interface AuthLayoutProps {
  * ledger-ruling motif (desktop only) and the form straight on the page canvas, 400 px wide, no
  * card (spec 3.2).
  */
-export function AuthLayout({ children, variant }: AuthLayoutProps) {
+export function AuthLayout({ children, variant, hidePitch = false }: AuthLayoutProps) {
   const { t } = useTranslation();
   const copy = COPY[variant];
   useMarketingPage(`marketing.seo${copy.seo}Title`, `marketing.seo${copy.seo}Description`);
@@ -58,31 +60,33 @@ export function AuthLayout({ children, variant }: AuthLayoutProps) {
 
   return (
     <PublicChrome>
-      <div className="mk-auth">
-        <aside className="mk-auth__panel">
-          <span
-            className="mk-ruling mk-ruling--fill bg-ledger-ruling on-inverse"
-            aria-hidden="true"
-          />
-          <div className="[margin-block:auto]">
-            <p className="mk-auth__headline">
-              {t[copy.lead]} <em>{t[copy.accent]}</em>
-            </p>
-            <p className="mk-auth__sub">{t[copy.sub]}</p>
-            <ul className="mk-auth__points">
-              {TRUST_POINTS.map(({ icon: Icon, title, body }) => (
-                <li key={title}>
-                  <span className="mk-auth__icon">
-                    <Icon aria-hidden="true" />
-                  </span>
-                  <strong>{t[title]}</strong>
-                  <p>{t[body]}</p>
-                </li>
-              ))}
-            </ul>
-          </div>
-          <p className="mk-auth__panel-foot">{t["components.legalPoweredBy"]}</p>
-        </aside>
+      <div className={hidePitch ? "mk-auth mk-auth--single" : "mk-auth"}>
+        {hidePitch ? null : (
+          <aside className="mk-auth__panel">
+            <span
+              className="mk-ruling mk-ruling--fill bg-ledger-ruling on-inverse"
+              aria-hidden="true"
+            />
+            <div className="[margin-block:auto]">
+              <p className="mk-auth__headline">
+                {t[copy.lead]} <em>{t[copy.accent]}</em>
+              </p>
+              <p className="mk-auth__sub">{t[copy.sub]}</p>
+              <ul className="mk-auth__points">
+                {TRUST_POINTS.map(({ icon: Icon, title, body }) => (
+                  <li key={title}>
+                    <span className="mk-auth__icon">
+                      <Icon aria-hidden="true" />
+                    </span>
+                    <strong>{t[title]}</strong>
+                    <p>{t[body]}</p>
+                  </li>
+                ))}
+              </ul>
+            </div>
+            <p className="mk-auth__panel-foot">{t["components.legalPoweredBy"]}</p>
+          </aside>
+        )}
 
         <div className="mk-auth__form min-w-0">
           <main id="main-content" className="mk-auth__body" tabIndex={-1}>

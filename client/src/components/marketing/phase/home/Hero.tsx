@@ -57,16 +57,6 @@ export function Hero({ base, locale }: SectionProps) {
           </div>
           <div className="mz-hero-followup">
             <small>{copy("hxHeroCtaMicro")}</small>
-            <a className="phase-textlink" href="#tour">
-              {copy("hxHeroCtaTour")}
-            </a>
-            <Link
-              className="phase-textlink"
-              href={`${base}/book-demo`}
-              data-testid="button-hero-demo"
-            >
-              {copy("hxHeroCtaDemo")}
-            </Link>
           </div>
         </div>
         <div className="mz-hero-visual">

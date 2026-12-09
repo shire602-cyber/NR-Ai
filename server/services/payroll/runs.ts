@@ -1154,6 +1154,31 @@ export async function approveRun(
         "An employee in this run was terminated after it was calculated; recalculate it before approving"
       );
     }
+    // T-761: an employee set inactive or archived after this run was calculated still has a
+    // full-month item. A NULL status_changed_at means unknown (legacy row) and never blocks;
+    // terminated employees are handled by the termination guard above. If the deactivated
+    // employee was the only one in the run, recalculating raises NO_ACTIVE_EMPLOYEES instead of
+    // producing an empty run; that is intended (the run cannot be approved with no items).
+    const deactivated = await q1<{ id: string }>(
+      `SELECT e.id FROM payroll_items pi
+         JOIN employees e ON e.id = pi.employee_id
+         JOIN payroll_runs cur ON cur.id = pi.payroll_run_id
+        WHERE pi.payroll_run_id = $1 AND e.status <> 'terminated'
+          AND (e.status <> 'active' OR e.archived_at IS NOT NULL)
+          AND e.status_changed_at IS NOT NULL AND cur.calculated_at IS NOT NULL
+          AND e.status_changed_at >= cur.calculated_at
+        LIMIT 1`,
+      [runId],
+      tx
+    );
+    if (deactivated) {
+      throw new DomainError(
+        "PAYROLL_RECALCULATE_REQUIRED",
+        409,
+        { employeeId: deactivated.id },
+        "An employee in this run was deactivated after it was calculated; recalculate it before approving"
+      );
+    }
     if (items.length === 0) {
       throw new DomainError(
         "PAYROLL_RUN_EMPTY",

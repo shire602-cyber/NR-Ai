@@ -50,6 +50,9 @@ describe.each(["en", "ar"] as const)("active pricing page (%s)", (locale) => {
       );
     });
 
+    await act(async () =>
+      container.querySelector<HTMLButtonElement>('[data-testid="toggle-plan-matrix"]')!.click()
+    );
     const matrix = container.querySelector<HTMLTableElement>('[data-testid="plan-matrix"]')!;
     const amounts = (prices: readonly string[], period: string) => {
       for (const [index, plan] of ["starter", "professional", "enterprise"].entries()) {
@@ -97,6 +100,9 @@ describe.each(["en", "ar"] as const)("active pricing page (%s)", (locale) => {
   it("defaults a standalone matrix to monthly pricing", async () => {
     await loadLocale(locale);
     await act(async () => root.render(createElement(FeatureMatrix, { locale })));
+    await act(async () =>
+      container.querySelector<HTMLButtonElement>('[data-testid="toggle-plan-matrix"]')!.click()
+    );
     const starter = container.querySelector('[data-plan="starter"] small')?.textContent;
     expect(starter).toContain(expected("monthly")[0]);
     expect(starter).toContain(locale === "ar" ? "شهريًا" : "a month");

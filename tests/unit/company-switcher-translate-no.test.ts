@@ -45,11 +45,7 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-async function renderSwitcher(
-  variant: "sidebar" | "compact",
-  companies: typeof one,
-  allowCreate: boolean
-) {
+async function renderSwitcher(variant: "sidebar" | "compact", companies: typeof one) {
   list = companies;
   const qc = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
@@ -62,11 +58,7 @@ async function renderSwitcher(
       createElement(
         QueryClientProvider,
         { client: qc },
-        createElement(
-          TooltipProvider,
-          null,
-          createElement(CompanySwitcher, { variant, allowCreate })
-        )
+        createElement(TooltipProvider, null, createElement(CompanySwitcher, { variant }))
       )
     );
   });
@@ -80,14 +72,14 @@ function nameElements(scope: ParentNode, name: string): HTMLElement[] {
 
 describe("company switcher marks the company name translate=no", () => {
   it.each(["sidebar", "compact"] as const)("single company, %s variant", async (variant) => {
-    await renderSwitcher(variant, one, false);
+    await renderSwitcher(variant, one);
     const els = nameElements(container, "Demo Trading LLC");
     expect(els.length).toBeGreaterThan(0);
     for (const el of els) expect(el.closest('[translate="no"]')).not.toBeNull();
   });
 
   it("switcher trigger and list items", async () => {
-    await renderSwitcher("sidebar", many, false);
+    await renderSwitcher("sidebar", many);
     const triggerNames = nameElements(container, "Demo Trading LLC");
     expect(triggerNames.length).toBeGreaterThan(0);
     for (const el of triggerNames) expect(el.closest('[translate="no"]')).not.toBeNull();

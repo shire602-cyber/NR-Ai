@@ -53,23 +53,38 @@ export interface TileItem {
   title: ReactNode;
   body: ReactNode;
   testId?: string;
+  /** Internal route: the whole tile becomes a link. */
+  href?: string;
 }
 
 /** Hairline tiles: icon, title, one paragraph. 2 or 3 columns from tablet up. */
 export function Tiles({ items, columns = 3 }: { items: TileItem[]; columns?: 2 | 3 }) {
   return (
     <ul className="mk-tiles" data-columns={columns}>
-      {items.map(({ key, icon: Icon, title, body, testId }) => (
-        <li key={key} className="mk-tile" data-testid={testId}>
-          {Icon ? (
-            <span className="mk-feature__icon">
-              <Icon aria-hidden="true" />
-            </span>
-          ) : null}
-          <h3 className="mk-h3">{title}</h3>
-          <p className="mk-body">{body}</p>
-        </li>
-      ))}
+      {items.map(({ key, icon: Icon, title, body, testId, href }) => {
+        const content = (
+          <>
+            {Icon ? (
+              <span className="mk-feature__icon">
+                <Icon aria-hidden="true" />
+              </span>
+            ) : null}
+            <h3 className="mk-h3">{title}</h3>
+            <p className="mk-body">{body}</p>
+          </>
+        );
+        return (
+          <li key={key} className="mk-tile" data-testid={testId}>
+            {href ? (
+              <Link href={href} className="block text-inherit no-underline">
+                {content}
+              </Link>
+            ) : (
+              content
+            )}
+          </li>
+        );
+      })}
     </ul>
   );
 }

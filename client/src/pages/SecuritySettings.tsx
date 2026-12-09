@@ -19,6 +19,7 @@ import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { LoadErrorState } from "@/components/ui/load-error-state";
 import { StaleDataNotice } from "@/components/ui/stale-data-notice";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   Dialog,
@@ -161,6 +162,29 @@ function useStepUp() {
   return { withStepUp, open: !!pending, code, setCode, error, submit, cancel };
 }
 
+/** Company 2FA policy; null for members without settings permission. Shared by the tab bar and the tab. */
+function useCompanyPolicy(companyId: string | null | undefined) {
+  return useQuery<PolicyResponse | null>({
+    queryKey: ["/api/companies", companyId, "security/policy"],
+    enabled: !!companyId,
+    queryFn: async () => {
+      try {
+        return await securityFetch<PolicyResponse>(
+          "GET",
+          `/api/companies/${companyId}/security/policy`
+        );
+      } catch (err) {
+        // Members without settings permission simply do not see this section.
+        if (err instanceof SecurityApiError && err.status === 403) return null;
+        throw err;
+      }
+    },
+  });
+}
+
+/** Sign-in history rows shown before "Show more". */
+const VISIBLE_HISTORY_ROWS = 5;
+
 /** A failed load is not an empty card: say so, keep any earlier data, and offer a retry. */
 function QueryFailure({
   query,
@@ -195,6 +219,13 @@ export default function SecuritySettings() {
   const qc = useQueryClient();
   const { companyId } = useDefaultCompany();
   const stepUp = useStepUp();
+  const companyPolicy = useCompanyPolicy(companyId);
+  const [tab, setTab] = useState("account");
+  // Without a policy there is no tab bar (non-admin, or the company is still loading): show the account panel.
+  const activeTab = companyPolicy.data ? tab : "account";
+  const [showAllHistory, setShowAllHistory] = useState(false);
+  const [regenOpen, setRegenOpen] = useState(false);
+  const [disableOpen, setDisableOpen] = useState(false);
 
   const overview = useQuery<Overview>({
     queryKey: ["/api/auth/security/overview"],
@@ -263,13 +294,21 @@ export default function SecuritySettings() {
         password: disablePassword,
         code: disableCode.trim(),
       });
-      setDisablePassword("");
-      setDisableCode("");
+      closeDisable();
       setRecoveryCodes(null);
       refresh();
     } catch (err) {
       fail(err);
     }
+  };
+  const closeDisable = () => {
+    setDisableOpen(false);
+    setDisablePassword("");
+    setDisableCode("");
+  };
+  const closeRegen = () => {
+    setRegenOpen(false);
+    setRegenCode("");
   };
   const regenerate = async () => {
     try {
@@ -279,7 +318,7 @@ export default function SecuritySettings() {
         { code: regenCode.trim() }
       );
       setRecoveryCodes(r.recoveryCodes);
-      setRegenCode("");
+      closeRegen();
       refresh();
     } catch (err) {
       fail(err);
@@ -336,294 +375,390 @@ export default function SecuritySettings() {
           </p>
         )}
 
-        <ChangePasswordCard />
+        <Tabs value={activeTab} onValueChange={setTab} className="space-y-6">
+          {companyPolicy.data && (
+            <TabsList data-testid="tabs-security">
+              <TabsTrigger value="account" data-testid="tab-security-account">
+                {t["security.tabAccount"]}
+              </TabsTrigger>
+              <TabsTrigger value="company" data-testid="tab-security-company">
+                {t["security.tabCompany"]}
+              </TabsTrigger>
+            </TabsList>
+          )}
+          {/* forceMount keeps both panels mounted, so a half-typed password or code survives a tab switch. */}
+          <TabsContent
+            value="account"
+            forceMount
+            className="mt-0 space-y-6 data-[state=inactive]:hidden"
+          >
+            <ChangePasswordCard />
 
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              {t["security.mfaTitle"]}
-              {mfa && (
-                <Badge variant={mfa.enabled ? "default" : "secondary"} data-testid="badge-mfa">
-                  {mfa.enabled ? t["security.mfaOn"] : t["security.mfaOff"]}
-                </Badge>
-              )}
-            </CardTitle>
-            <CardDescription>{t["security.mfaDescription"]}</CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <QueryFailure query={overview} testId="security-overview-error" />
-            {recoveryCodes && (
-              <div className="rounded-md border p-3" data-testid="recovery-codes">
-                <p className="font-medium">{t["security.mfaRecoveryTitle"]}</p>
-                <p className="mb-2 text-sm text-muted-foreground">
-                  {t["security.mfaRecoveryHelp"]}
-                </p>
-                <ul className="grid grid-cols-2 gap-1 font-mono text-sm" dir="ltr">
-                  {recoveryCodes.map((c) => (
-                    <li key={c}>{c}</li>
-                  ))}
-                </ul>
-              </div>
-            )}
-
-            {mfa && !mfa.enabled && !enrol && (
-              <Button onClick={startEnrol} data-testid="button-mfa-start">
-                {t["security.mfaStart"]}
-              </Button>
-            )}
-
-            {enrol && (
-              <div className="space-y-3">
-                <p className="text-sm">{t["security.mfaScan"]}</p>
-                <img src={enrol.qrDataUrl} alt="" width={220} height={220} />
-                <p className="text-sm">
-                  {t["security.mfaManualKey"]}:{" "}
-                  <code className="font-mono" dir="ltr">
-                    {enrol.secret}
-                  </code>
-                </p>
-                <Label htmlFor="enrol-code">{t["security.mfaCode"]}</Label>
-                <div className="flex gap-2">
-                  <Input
-                    id="enrol-code"
-                    autoComplete="one-time-code"
-                    inputMode="numeric"
-                    value={enrolCode}
-                    onChange={(e) => setEnrolCode(e.target.value)}
-                  />
-                  <Button onClick={confirmEnrol} disabled={enrolCode.trim().length < 6}>
-                    {t["security.mfaConfirm"]}
-                  </Button>
-                </div>
-              </div>
-            )}
-
-            {mfa?.enabled && (
-              <div className="space-y-4">
-                <p className="text-sm">
-                  {formatMessage(t["security.mfaRecoveryRemaining"], {
-                    count: mfa.recoveryCodesRemaining,
-                  })}
-                </p>
-                <div className="flex flex-wrap items-end gap-2">
-                  <div>
-                    <Label htmlFor="regen-code">{t["security.mfaCode"]}</Label>
-                    <Input
-                      id="regen-code"
-                      value={regenCode}
-                      onChange={(e) => setRegenCode(e.target.value)}
-                    />
+            <Card>
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2">
+                  {t["security.mfaTitle"]}
+                  {mfa && (
+                    <Badge variant={mfa.enabled ? "default" : "secondary"} data-testid="badge-mfa">
+                      {mfa.enabled ? t["security.mfaOn"] : t["security.mfaOff"]}
+                    </Badge>
+                  )}
+                </CardTitle>
+                <CardDescription>{t["security.mfaDescription"]}</CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <QueryFailure query={overview} testId="security-overview-error" />
+                {recoveryCodes && (
+                  <div className="rounded-md border p-3" data-testid="recovery-codes">
+                    <p className="font-medium">{t["security.mfaRecoveryTitle"]}</p>
+                    <p className="mb-2 text-sm text-muted-foreground">
+                      {t["security.mfaRecoveryHelp"]}
+                    </p>
+                    <ul className="grid grid-cols-2 gap-1 font-mono text-sm" dir="ltr">
+                      {recoveryCodes.map((c) => (
+                        <li key={c}>{c}</li>
+                      ))}
+                    </ul>
                   </div>
-                  <Button
-                    variant="outline"
-                    onClick={regenerate}
-                    disabled={regenCode.trim().length < 6}
-                  >
-                    {t["security.mfaRegenerate"]}
-                  </Button>
-                </div>
-                <div className="space-y-2 rounded-md border p-3">
-                  <p className="text-sm text-muted-foreground">{t["security.mfaDisableHelp"]}</p>
-                  <div className="flex flex-wrap items-end gap-2">
-                    <div>
-                      <Label htmlFor="disable-password">{t["security.password"]}</Label>
-                      <Input
-                        id="disable-password"
-                        type="password"
-                        autoComplete="current-password"
-                        value={disablePassword}
-                        onChange={(e) => setDisablePassword(e.target.value)}
-                      />
-                    </div>
-                    <div>
-                      <Label htmlFor="disable-code">{t["security.mfaCode"]}</Label>
-                      <Input
-                        id="disable-code"
-                        value={disableCode}
-                        onChange={(e) => setDisableCode(e.target.value)}
-                      />
-                    </div>
-                    <Button
-                      variant="destructive"
-                      onClick={disable}
-                      disabled={!disablePassword || disableCode.trim().length < 6}
-                    >
-                      {t["security.mfaDisable"]}
-                    </Button>
-                  </div>
-                </div>
-              </div>
-            )}
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              {t["security.emailTitle"]}
-              {ov && (
-                <Badge variant={ov.emailVerification.verified ? "default" : "secondary"}>
-                  {ov.emailVerification.verified
-                    ? t["security.emailVerified"]
-                    : t["security.emailUnverified"]}
-                </Badge>
-              )}
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-3 text-sm">
-            <QueryFailure query={overview} testId="security-email-error" />
-            {ov && !ov.emailVerification.verified && (
-              <>
-                {/* WP-E: when verification is not enforced there is nothing to tell the customer
-                    (the old sentence described server configuration); only the action remains. */}
-                {ov.emailVerification.enforced && (
-                  <p>
-                    {ov.emailVerification.restricted
-                      ? t["security.emailRestricted"]
-                      : formatMessage(t["security.emailGrace"], {
-                          date: fmt(ov.emailVerification.graceEndsAt, locale),
-                        })}
-                  </p>
                 )}
-                <Button variant="outline" onClick={resend}>
-                  {t["security.emailResend"]}
-                </Button>
-              </>
-            )}
-          </CardContent>
-        </Card>
 
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between gap-2">
-            <CardTitle>{t["security.sessionsTitle"]}</CardTitle>
-            <Button
-              variant="outline"
-              onClick={() => setConfirmLogoutAll(true)}
-              data-testid="button-logout-all"
+                {mfa && !mfa.enabled && !enrol && (
+                  <Button onClick={startEnrol} data-testid="button-mfa-start">
+                    {t["security.mfaStart"]}
+                  </Button>
+                )}
+
+                {enrol && (
+                  <div className="space-y-3">
+                    <p className="text-sm">{t["security.mfaScan"]}</p>
+                    <img src={enrol.qrDataUrl} alt="" width={220} height={220} />
+                    <p className="text-sm">
+                      {t["security.mfaManualKey"]}:{" "}
+                      <code className="font-mono" dir="ltr">
+                        {enrol.secret}
+                      </code>
+                    </p>
+                    <Label htmlFor="enrol-code">{t["security.mfaCode"]}</Label>
+                    <div className="flex gap-2">
+                      <Input
+                        id="enrol-code"
+                        autoComplete="one-time-code"
+                        inputMode="numeric"
+                        value={enrolCode}
+                        onChange={(e) => setEnrolCode(e.target.value)}
+                      />
+                      <Button onClick={confirmEnrol} disabled={enrolCode.trim().length < 6}>
+                        {t["security.mfaConfirm"]}
+                      </Button>
+                    </div>
+                  </div>
+                )}
+
+                {mfa?.enabled && (
+                  <div className="space-y-4">
+                    <p className="text-sm">
+                      {formatMessage(t["security.mfaRecoveryRemaining"], {
+                        count: mfa.recoveryCodesRemaining,
+                      })}
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      <Button
+                        variant="outline"
+                        onClick={() => setRegenOpen(true)}
+                        data-testid="button-mfa-regenerate-open"
+                      >
+                        {t["security.mfaRegenerate"]}
+                      </Button>
+                      <Button
+                        variant="outline"
+                        onClick={() => setDisableOpen(true)}
+                        data-testid="button-mfa-disable-open"
+                      >
+                        {t["security.mfaDisable"]}
+                      </Button>
+                    </div>
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+
+            <div
+              className="space-y-3 rounded-lg border bg-card p-4 text-sm"
+              data-testid="security-email"
             >
-              {t["security.logoutAll"]}
-            </Button>
-            <Dialog open={confirmLogoutAll} onOpenChange={setConfirmLogoutAll}>
-              <DialogContent data-testid="dialog-logout-all">
-                <DialogHeader>
-                  <DialogTitle>{t["security.logoutAllConfirmTitle"]}</DialogTitle>
-                  <DialogDescription>{t["security.logoutAllConfirmBody"]}</DialogDescription>
-                </DialogHeader>
-                <DialogFooter>
-                  <Button variant="outline" onClick={() => setConfirmLogoutAll(false)}>
-                    {t["security.logoutAllCancel"]}
-                  </Button>
-                  <Button
-                    variant="destructive"
-                    onClick={() => void logoutAll()}
-                    data-testid="button-logout-all-confirm"
-                  >
-                    {t["security.logoutAllConfirmAction"]}
-                  </Button>
-                </DialogFooter>
-              </DialogContent>
-            </Dialog>
-          </CardHeader>
-          <CardContent>
-            <QueryFailure query={sessions} testId="security-sessions-error" />
-            {sessions.isLoadingError ? null : (
-              <ul className="divide-y text-sm" data-testid="security-devices">
-                {(showAllDevices ? deviceGroups : deviceGroups.slice(0, VISIBLE_DEVICE_ROWS)).map(
-                  (g) => (
-                    <li key={g.key} className="flex items-center justify-between gap-2 py-2">
-                      <div className="min-w-0">
-                        {describeUserAgent(g.lead.userAgent) ? (
-                          <p
-                            className="truncate font-medium"
-                            dir="ltr"
-                            translate="no"
-                            title={g.lead.userAgent ?? undefined}
-                          >
-                            {describeUserAgent(g.lead.userAgent)}
-                          </p>
-                        ) : (
-                          <p
-                            className="truncate font-medium"
-                            title={g.lead.userAgent ?? undefined}
-                            data-testid="device-unknown"
-                          >
-                            {t["security.unknownDevice"]}
-                          </p>
-                        )}
-                        <p className="text-caption text-muted-foreground">
-                          <bdi dir="ltr">{g.lead.ipAddress ?? "—"}</bdi> ·{" "}
-                          {formatMessage(t["security.sessionLastUsed"], {
-                            date: fmt(g.lead.lastUsedAt ?? g.lead.createdAt, locale),
-                          })}
-                          {g.count > 1 && (
-                            <>
-                              {" · "}
-                              {formatMessage(t["settingsPages.sessionCount"], { count: g.count })}
-                            </>
-                          )}
-                        </p>
-                      </div>
-                      {g.current ? (
-                        <Badge variant="success" dot>
-                          {t["security.sessionCurrent"]}
-                        </Badge>
-                      ) : (
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          onClick={() => void Promise.all(g.ids.map((id) => revoke(id)))}
-                        >
-                          {t["security.sessionRevoke"]}
-                        </Button>
-                      )}
-                    </li>
-                  )
+              <div className="flex items-center gap-2 font-medium">
+                {t["security.emailTitle"]}
+                {ov && (
+                  <Badge variant={ov.emailVerification.verified ? "default" : "secondary"}>
+                    {ov.emailVerification.verified
+                      ? t["security.emailVerified"]
+                      : t["security.emailUnverified"]}
+                  </Badge>
                 )}
-              </ul>
-            )}
-            {deviceGroups.length > VISIBLE_DEVICE_ROWS && (
-              <Button
-                variant="link"
-                className="mt-1 h-auto px-0"
-                onClick={() => setShowAllDevices((v) => !v)}
-                data-testid="button-devices-show-all"
-              >
-                {showAllDevices
-                  ? t["settingsPages.showFewer"]
-                  : formatMessage(t["settingsPages.showAllDevices"], {
-                      count: deviceGroups.length,
-                    })}
+              </div>
+              <QueryFailure query={overview} testId="security-email-error" />
+              {ov && !ov.emailVerification.verified && (
+                <>
+                  {/* WP-E: when verification is not enforced there is nothing to tell the customer
+                  (the old sentence described server configuration); only the action remains. */}
+                  {ov.emailVerification.enforced && (
+                    <p>
+                      {ov.emailVerification.restricted
+                        ? t["security.emailRestricted"]
+                        : formatMessage(t["security.emailGrace"], {
+                            date: fmt(ov.emailVerification.graceEndsAt, locale),
+                          })}
+                    </p>
+                  )}
+                  <Button variant="outline" onClick={resend}>
+                    {t["security.emailResend"]}
+                  </Button>
+                </>
+              )}
+            </div>
+
+            <Card>
+              <CardHeader className="flex flex-row items-center justify-between gap-2">
+                <CardTitle>{t["security.sessionsTitle"]}</CardTitle>
+                <Button
+                  variant="outline"
+                  onClick={() => setConfirmLogoutAll(true)}
+                  data-testid="button-logout-all"
+                >
+                  {t["security.logoutAll"]}
+                </Button>
+                <Dialog open={confirmLogoutAll} onOpenChange={setConfirmLogoutAll}>
+                  <DialogContent data-testid="dialog-logout-all">
+                    <DialogHeader>
+                      <DialogTitle>{t["security.logoutAllConfirmTitle"]}</DialogTitle>
+                      <DialogDescription>{t["security.logoutAllConfirmBody"]}</DialogDescription>
+                    </DialogHeader>
+                    <DialogFooter>
+                      <Button variant="outline" onClick={() => setConfirmLogoutAll(false)}>
+                        {t["security.logoutAllCancel"]}
+                      </Button>
+                      <Button
+                        variant="destructive"
+                        onClick={() => void logoutAll()}
+                        data-testid="button-logout-all-confirm"
+                      >
+                        {t["security.logoutAllConfirmAction"]}
+                      </Button>
+                    </DialogFooter>
+                  </DialogContent>
+                </Dialog>
+              </CardHeader>
+              <CardContent>
+                <QueryFailure query={sessions} testId="security-sessions-error" />
+                {sessions.isLoadingError ? null : (
+                  <ul className="divide-y text-sm" data-testid="security-devices">
+                    {(showAllDevices
+                      ? deviceGroups
+                      : deviceGroups.slice(0, VISIBLE_DEVICE_ROWS)
+                    ).map((g) => (
+                      <li key={g.key} className="flex items-center justify-between gap-2 py-2">
+                        <div className="min-w-0">
+                          {describeUserAgent(g.lead.userAgent) ? (
+                            <p
+                              className="truncate font-medium"
+                              dir="ltr"
+                              translate="no"
+                              title={g.lead.userAgent ?? undefined}
+                            >
+                              {describeUserAgent(g.lead.userAgent)}
+                            </p>
+                          ) : (
+                            <p
+                              className="truncate font-medium"
+                              title={g.lead.userAgent ?? undefined}
+                              data-testid="device-unknown"
+                            >
+                              {t["security.unknownDevice"]}
+                            </p>
+                          )}
+                          <p className="text-caption text-muted-foreground">
+                            <bdi dir="ltr">{g.lead.ipAddress ?? "—"}</bdi> ·{" "}
+                            {formatMessage(t["security.sessionLastUsed"], {
+                              date: fmt(g.lead.lastUsedAt ?? g.lead.createdAt, locale),
+                            })}
+                            {g.count > 1 && (
+                              <>
+                                {" · "}
+                                {formatMessage(t["settingsPages.sessionCount"], { count: g.count })}
+                              </>
+                            )}
+                          </p>
+                        </div>
+                        {g.current ? (
+                          <Badge variant="success" dot>
+                            {t["security.sessionCurrent"]}
+                          </Badge>
+                        ) : (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => void Promise.all(g.ids.map((id) => revoke(id)))}
+                          >
+                            {t["security.sessionRevoke"]}
+                          </Button>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {deviceGroups.length > VISIBLE_DEVICE_ROWS && (
+                  <Button
+                    variant="link"
+                    className="mt-1 h-auto px-0"
+                    onClick={() => setShowAllDevices((v) => !v)}
+                    data-testid="button-devices-show-all"
+                  >
+                    {showAllDevices
+                      ? t["settingsPages.showFewer"]
+                      : formatMessage(t["settingsPages.showAllDevices"], {
+                          count: deviceGroups.length,
+                        })}
+                  </Button>
+                )}
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardHeader>
+                <CardTitle>{t["security.historyTitle"]}</CardTitle>
+              </CardHeader>
+              <CardContent>
+                <QueryFailure query={history} testId="security-history-error" />
+                {history.isLoadingError ? null : history.data?.events.length ? (
+                  <ul className="divide-y text-sm">
+                    {(showAllHistory
+                      ? history.data.events
+                      : history.data.events.slice(0, VISIBLE_HISTORY_ROWS)
+                    ).map((e) => (
+                      <li key={e.id} className="flex flex-wrap justify-between gap-2 py-2">
+                        <span className="tabular-nums">{activityActionLabel(t, e.action)}</span>
+                        <span className="text-muted-foreground" dir="ltr">
+                          {fmt(e.at, locale)} · <bdi dir="ltr">{e.ipAddress ?? "—"}</bdi>
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="text-sm text-muted-foreground">{t["security.historyEmpty"]}</p>
+                )}
+                {history.data && history.data.events.length > VISIBLE_HISTORY_ROWS && (
+                  <Button
+                    variant="link"
+                    className="mt-1 h-auto px-0"
+                    onClick={() => setShowAllHistory((v) => !v)}
+                    data-testid="button-history-show-more"
+                  >
+                    {showAllHistory ? t["settingsPages.showFewer"] : t["security.historyShowMore"]}
+                  </Button>
+                )}
+              </CardContent>
+            </Card>
+          </TabsContent>
+
+          {companyId && (
+            <TabsContent
+              value="company"
+              forceMount
+              className="mt-0 space-y-6 data-[state=inactive]:hidden"
+            >
+              <CompanySecurity
+                companyId={companyId}
+                withStepUp={stepUp.withStepUp}
+                onError={fail}
+              />
+            </TabsContent>
+          )}
+        </Tabs>
+
+        <Dialog
+          open={regenOpen}
+          onOpenChange={(open) => {
+            if (open) setRegenOpen(true);
+            else closeRegen();
+          }}
+        >
+          <DialogContent data-testid="dialog-mfa-regenerate">
+            <DialogHeader>
+              <DialogTitle>{t["security.mfaRegenerate"]}</DialogTitle>
+              <DialogDescription>{t["security.mfaRegenerateHelp"]}</DialogDescription>
+            </DialogHeader>
+            <div>
+              <Label htmlFor="regen-code">{t["security.mfaCode"]}</Label>
+              <Input
+                id="regen-code"
+                autoComplete="one-time-code"
+                value={regenCode}
+                onChange={(e) => setRegenCode(e.target.value)}
+              />
+            </div>
+            <DialogFooter>
+              <Button variant="ghost" onClick={closeRegen}>
+                {t["security.cancel"]}
               </Button>
-            )}
-          </CardContent>
-        </Card>
+              <Button
+                variant="outline"
+                onClick={regenerate}
+                disabled={regenCode.trim().length < 6}
+                data-testid="button-mfa-regenerate"
+              >
+                {t["security.mfaRegenerate"]}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
 
-        <Card>
-          <CardHeader>
-            <CardTitle>{t["security.historyTitle"]}</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <QueryFailure query={history} testId="security-history-error" />
-            {history.isLoadingError ? null : history.data?.events.length ? (
-              <ul className="divide-y text-sm">
-                {history.data.events.map((e) => (
-                  <li key={e.id} className="flex flex-wrap justify-between gap-2 py-2">
-                    <span className="tabular-nums">{activityActionLabel(t, e.action)}</span>
-                    <span className="text-muted-foreground" dir="ltr">
-                      {fmt(e.at, locale)} · <bdi dir="ltr">{e.ipAddress ?? "—"}</bdi>
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="text-sm text-muted-foreground">{t["security.historyEmpty"]}</p>
-            )}
-          </CardContent>
-        </Card>
-
-        {companyId && (
-          <CompanySecurity companyId={companyId} withStepUp={stepUp.withStepUp} onError={fail} />
-        )}
+        <Dialog
+          open={disableOpen}
+          onOpenChange={(open) => {
+            if (open) setDisableOpen(true);
+            else closeDisable();
+          }}
+        >
+          <DialogContent data-testid="dialog-mfa-disable">
+            <DialogHeader>
+              <DialogTitle>{t["security.mfaDisableTitle"]}</DialogTitle>
+              <DialogDescription>{t["security.mfaDisableHelp"]}</DialogDescription>
+            </DialogHeader>
+            <div className="space-y-3">
+              <div>
+                <Label htmlFor="disable-password">{t["security.password"]}</Label>
+                <Input
+                  id="disable-password"
+                  type="password"
+                  autoComplete="current-password"
+                  value={disablePassword}
+                  onChange={(e) => setDisablePassword(e.target.value)}
+                />
+              </div>
+              <div>
+                <Label htmlFor="disable-code">{t["security.mfaCode"]}</Label>
+                <Input
+                  id="disable-code"
+                  value={disableCode}
+                  onChange={(e) => setDisableCode(e.target.value)}
+                />
+              </div>
+            </div>
+            <DialogFooter>
+              <Button variant="ghost" onClick={closeDisable}>
+                {t["security.cancel"]}
+              </Button>
+              <Button
+                variant="destructive"
+                onClick={disable}
+                disabled={!disablePassword || disableCode.trim().length < 6}
+                data-testid="button-mfa-disable"
+              >
+                {t["security.mfaDisable"]}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
 
         <Dialog open={stepUp.open} onOpenChange={(open) => !open && stepUp.cancel()}>
           <DialogContent>
@@ -671,21 +806,7 @@ function CompanySecurity({
   const [category, setCategory] = useState("all");
   const [verification, setVerification] = useState<Verification | null>(null);
 
-  const policy = useQuery<PolicyResponse | null>({
-    queryKey: ["/api/companies", companyId, "security/policy"],
-    queryFn: async () => {
-      try {
-        return await securityFetch<PolicyResponse>(
-          "GET",
-          `/api/companies/${companyId}/security/policy`
-        );
-      } catch (err) {
-        // Members without settings permission simply do not see this section.
-        if (err instanceof SecurityApiError && err.status === 403) return null;
-        throw err;
-      }
-    },
-  });
+  const policy = useCompanyPolicy(companyId);
   const audit = useQuery<{ events: AuditRow[] } | null>({
     queryKey: ["/api/companies", companyId, "audit-log", category],
     enabled: !!policy.data,
@@ -758,7 +879,8 @@ function CompanySecurity({
       <Card>
         <CardHeader>
           <CardTitle>{t["security.auditTitle"]}</CardTitle>
-          <CardDescription>{t["security.auditHelp"]}</CardDescription>
+          <CardDescription>{t["security.auditLead"]}</CardDescription>
+          <p className="text-caption text-muted-foreground">{t["security.auditHelp"]}</p>
         </CardHeader>
         <CardContent className="space-y-3">
           <div className="flex flex-wrap items-center gap-2">

@@ -13,7 +13,7 @@
  */
 import { useMemo, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
-import { Lock } from "lucide-react";
+import { ChevronDown, Lock } from "lucide-react";
 import {
   Sheet,
   SheetContent,
@@ -34,6 +34,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { ApiError, apiRequest, refreshAfterWrite } from "@/lib/queryClient";
+import { cn } from "@/lib/utils";
 import { formatMessage, useTranslation } from "@/lib/i18n";
 import { useToast } from "@/hooks/use-toast";
 import { accountDisplayName } from "@/lib/account-name";
@@ -106,6 +107,7 @@ export function AccountDrawer({
   const [draft, setDraft] = useState<DraftState>(() => initialState(account, defaultType));
   const [errors, setErrors] = useState<Partial<Record<keyof DraftState, string>>>({});
   const [codeTouched, setCodeTouched] = useState(editing);
+  const [moreOpen, setMoreOpen] = useState(locale === "ar");
 
   const locked = account ? roleLocked(account, accounts) : false;
   const keepsParent = account ? parentLocked(account, accounts) : false;
@@ -165,6 +167,7 @@ export function AccountDrawer({
         return;
       }
       if (code === "CONTROL_ACCOUNT_NOT_ALLOWED" || code?.toString().startsWith("ACCOUNT_PARENT")) {
+        setMoreOpen(true);
         setErrors({ parentId: (e as Error).message });
         return;
       }
@@ -202,6 +205,10 @@ export function AccountDrawer({
     if (Object.keys(next).length === 0) save.mutate();
   };
 
+  // Arabic name and description stay collapsed until used, but never hide a value or an error.
+  const hasError = !!errors.nameAr || !!errors.description;
+  const moreSectionOpen = moreOpen || !!draft.nameAr || !!draft.description || hasError;
+
   const subTypes = ACCOUNT_SUB_TYPES_BY_TYPE[draft.type] as readonly string[];
 
   return (
@@ -236,86 +243,40 @@ export function AccountDrawer({
             </p>
           )}
 
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <Field id="account-type" label={t["journal.accountDrawer.type"]} required>
-              <Select
-                value={draft.type}
-                disabled={locked}
-                onValueChange={(v) => {
-                  setDraft((d) => ({
-                    ...d,
-                    type: v as AccountTypeName,
-                    subType: NONE,
-                    parentId: NONE,
-                  }));
-                }}
-              >
-                <SelectTrigger data-testid="select-account-type">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {ACCOUNT_TYPES.map((type) => (
-                    <SelectItem key={type} value={type}>
-                      {tr[`journal.accountType.${type}`]}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </Field>
-            <Field id="account-sub-type" label={t["journal.accountDrawer.subType"]}>
-              <Select
-                value={draft.subType}
-                disabled={locked}
-                onValueChange={(v) => set("subType", v)}
-              >
-                <SelectTrigger data-testid="select-account-sub-type">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value={NONE}>{t["journal.accountDrawer.noSubType"]}</SelectItem>
-                  {subTypes.map((s) => (
-                    <SelectItem key={s} value={s}>
-                      {tr[subTypeKey(s)] ?? s}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </Field>
-          </div>
-
           <Field
-            id="account-parent"
-            label={t["journal.accountDrawer.parent"]}
-            help={
-              keepsParent
-                ? t["journal.accountDrawer.parentLockedNote"]
-                : t["journal.accountDrawer.parentHelp"]
-            }
-            error={errors.parentId}
+            id="account-name-en"
+            label={t["journal.accountDrawer.nameEn"]}
+            required
+            error={errors.nameEn}
           >
+            <Input
+              value={draft.nameEn}
+              dir="ltr"
+              onChange={(e) => set("nameEn", e.target.value)}
+              data-testid="input-account-name-en"
+            />
+          </Field>
+
+          <Field id="account-type" label={t["journal.accountDrawer.type"]} required>
             <Select
-              value={draft.parentId}
-              disabled={keepsParent}
-              onValueChange={(v) => set("parentId", v)}
+              value={draft.type}
+              disabled={locked}
+              onValueChange={(v) => {
+                setDraft((d) => ({
+                  ...d,
+                  type: v as AccountTypeName,
+                  subType: NONE,
+                  parentId: NONE,
+                }));
+              }}
             >
-              <SelectTrigger data-testid="select-account-parent">
+              <SelectTrigger data-testid="select-account-type">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value={NONE}>{t["journal.coaNoParent"]}</SelectItem>
-                {keepsParent && account?.parentId && !parents.some((p) => p.id === account.parentId)
-                  ? (() => {
-                      const p = accounts.find((a) => a.id === account.parentId);
-                      return p ? (
-                        <SelectItem value={p.id}>
-                          {p.code} · {accountDisplayName(p, locale)}
-                        </SelectItem>
-                      ) : null;
-                    })()
-                  : null}
-                {parents.map((a) => (
-                  <SelectItem key={a.id} value={a.id}>
-                    {a.code} · {accountDisplayName(a, locale)}
+                {ACCOUNT_TYPES.map((type) => (
+                  <SelectItem key={type} value={type}>
+                    {tr[`journal.accountType.${type}`]}
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -359,37 +320,110 @@ export function AccountDrawer({
             </Button>
           )}
 
+          <Field id="account-sub-type" label={t["journal.accountDrawer.subType"]}>
+            <Select
+              value={draft.subType}
+              disabled={locked}
+              onValueChange={(v) => set("subType", v)}
+            >
+              <SelectTrigger data-testid="select-account-sub-type">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={NONE}>{t["journal.accountDrawer.noSubType"]}</SelectItem>
+                {subTypes.map((s) => (
+                  <SelectItem key={s} value={s}>
+                    {tr[subTypeKey(s)] ?? s}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </Field>
+
           <Field
-            id="account-name-en"
-            label={t["journal.accountDrawer.nameEn"]}
-            required
-            error={errors.nameEn}
+            id="account-parent"
+            label={t["journal.accountDrawer.parent"]}
+            help={
+              keepsParent
+                ? t["journal.accountDrawer.parentLockedNote"]
+                : t["journal.accountDrawer.parentHelp"]
+            }
+            error={errors.parentId}
           >
-            <Input
-              value={draft.nameEn}
-              dir="ltr"
-              onChange={(e) => set("nameEn", e.target.value)}
-              data-testid="input-account-name-en"
-            />
+            <Select
+              value={draft.parentId}
+              disabled={keepsParent}
+              onValueChange={(v) => set("parentId", v)}
+            >
+              <SelectTrigger data-testid="select-account-parent">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={NONE}>{t["journal.coaNoParent"]}</SelectItem>
+                {account?.parentId &&
+                draft.parentId === account.parentId &&
+                !parents.some((p) => p.id === account.parentId)
+                  ? (() => {
+                      const p = accounts.find((a) => a.id === account.parentId);
+                      return p ? (
+                        <SelectItem value={p.id}>
+                          {p.code} · {accountDisplayName(p, locale)}
+                        </SelectItem>
+                      ) : null;
+                    })()
+                  : null}
+                {parents.map((a) => (
+                  <SelectItem key={a.id} value={a.id}>
+                    {a.code} · {accountDisplayName(a, locale)}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </Field>
-          <Field id="account-name-ar" label={t["journal.accountDrawer.nameAr"]}>
-            <Input
-              value={draft.nameAr}
-              dir="rtl"
-              lang="ar"
-              onChange={(e) => set("nameAr", e.target.value)}
-              data-testid="input-account-name-ar"
-            />
-          </Field>
-          <Field id="account-description" label={t["journal.accountDrawer.description"]}>
-            <Textarea
-              value={draft.description}
-              dir="auto"
-              rows={3}
-              onChange={(e) => set("description", e.target.value)}
-              data-testid="input-account-description"
-            />
-          </Field>
+
+          <div className="border-t border-border pt-2">
+            <button
+              type="button"
+              onClick={() => setMoreOpen((v) => !v)}
+              aria-expanded={moreSectionOpen}
+              aria-controls={moreSectionOpen ? "account-drawer-more-details" : undefined}
+              data-testid="button-account-more-details"
+              className="flex min-h-11 w-full items-center justify-between gap-2 rounded-md py-2 text-start text-small font-medium text-muted-foreground transition-colors duration-fast hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <span>{t["journal.accountDrawer.moreDetails"]}</span>
+              <ChevronDown
+                className={cn(
+                  "h-4 w-4 shrink-0 transition-transform duration-fast",
+                  moreSectionOpen && "rotate-180"
+                )}
+                aria-hidden
+              />
+            </button>
+
+            {moreSectionOpen && (
+              <div id="account-drawer-more-details" className="mt-3 flex flex-col gap-4">
+                <Field id="account-name-ar" label={t["journal.accountDrawer.nameAr"]}>
+                  <Input
+                    value={draft.nameAr}
+                    dir="rtl"
+                    lang="ar"
+                    onChange={(e) => set("nameAr", e.target.value)}
+                    data-testid="input-account-name-ar"
+                  />
+                </Field>
+
+                <Field id="account-description" label={t["journal.accountDrawer.description"]}>
+                  <Textarea
+                    value={draft.description}
+                    dir="auto"
+                    rows={3}
+                    onChange={(e) => set("description", e.target.value)}
+                    data-testid="input-account-description"
+                  />
+                </Field>
+              </div>
+            )}
+          </div>
         </form>
 
         <SheetFooter className="mt-6 border-t border-border pt-4">

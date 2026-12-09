@@ -407,6 +407,8 @@ describe("[D5b] contact form payload unchanged", () => {
     await type(byTestId("input-contact-trn"), "100123456700003");
     // Place of supply is the shared Select (Radix): open it and choose Ajman.
     await pickOption(byTestId("select-contact-emirate"), /ajman/i);
+    // Payment terms sit under the collapsed "Accounting defaults" disclosure (T-820).
+    await click(byTestId("contact-accounting-defaults-toggle"));
     await type(byTestId("input-contact-payment-terms"), "45");
     await type(byTestId("input-contact-address"), "Unit 4, Al Jurf");
     await type(byTestId("input-contact-city"), "Ajman");

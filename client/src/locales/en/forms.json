@@ -172,6 +172,8 @@
   "forms.journal.selectAccount": "Select account",
   "forms.bank.ibanHelp": "23 characters, starting with AE.",
   "forms.employee.documents": "ID, visa and labour card",
+  "forms.employee.moreDetails": "More details",
+  "forms.employee.openingBalances": "Opening balances",
   "forms.budget.newTitle": "Create budget plan",
   "forms.budget.editTitle": "Edit budget plan",
   "forms.budget.newDesc": "A plan covers up to 12 months. Add lines after you create it.",
@@ -422,6 +424,9 @@
   "forms.contact.building": "Building and unit",
   "forms.contact.district": "District or area",
   "forms.contact.postalCode": "PO box or postal code",
+  "forms.contact.moreDetails": "More details",
+  "forms.contact.additionalRegistrations": "Additional tax registrations",
+  "forms.contact.accountingDefaults": "Accounting defaults",
   "forms.contact.defaultsTitle": "Defaults",
   "forms.contact.defaultsDesc": "New documents for this contact start with these.",
   "forms.contact.vatTreatment": "VAT treatment",
@@ -504,5 +509,7 @@
   "forms.serverErrors.CHECKOUT_AVAILABLE": "Online checkout is available: activate your plan there.",
   "forms.serverErrors.INVOICE_LIMIT_REACHED": "You have used all the invoices your plan allows this month. Upgrade your plan or wait for next month to create more.",
   "forms.serverErrors.EINVOICE_ON_HOLD": "Your e-invoicing needs attention. Our team will contact you.",
-  "forms.serverErrors.NOT_EINVOICE_PACKAGE": "This company is not on the E-invoicing package."
+  "forms.serverErrors.NOT_EINVOICE_PACKAGE": "This company is not on the E-invoicing package.",
+  "forms.asset.paidFrom": "Paid from",
+  "forms.section.moreDetails": "More details"
 }

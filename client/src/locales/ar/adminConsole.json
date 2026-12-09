@@ -24,6 +24,7 @@
   "admin.adminDashboard": "لوحة تحكم المشرف",
   "admin.managePlatformSettingsUsersAnd": "إدارة إعدادات المنصة والمستخدمين والاشتراكات",
   "admin.searchUsers": "ابحث عن المستخدمين...",
+  "admin.searchCompanies": "ابحث عن الشركات...",
   "admin.searchAuditLogs": "ابحث في سجلات التدقيق...",
   "admin.filterByAction": "تصفية حسب الإجراء",
   "adminDashboard.manageYourAccountingFirmS": "أدر عملاء مكتب المحاسبة الخاص بك والنظام",
@@ -903,5 +904,9 @@
   "activityLog.action.firm_time_entry_rate": "تغيير سعر الفوترة لسجل الوقت",
   "activityLog.action.firm_time_entry_write_off": "شطب سجل الوقت",
   "activityLog.entity.firm_time_entry": "سجل الوقت",
-  "activityLog.action.payment_link.review_resolved": "تمت مراجعة دفعة من بوابة الدفع"
+  "activityLog.action.payment_link.review_resolved": "تمت مراجعة دفعة من بوابة الدفع",
+  "admin.auditMovedDescription": "أصبح سجل تدقيق المنصة الآن ضمن سجلات النشاط.",
+  "admin.openAuditLog": "فتح سجل التدقيق",
+  "activityLogs.exportAuditLog": "تصدير سجل التدقيق",
+  "activityLogs.auditLoadFailedTitle": "تعذّر تحميل سجلات التدقيق"
 }

@@ -104,7 +104,9 @@ import { useEInvoiceListEvidence } from "@/components/einvoice/use-einvoice";
 import { InvoiceCurrencyFields } from "@/components/invoices/InvoiceCurrencyFields";
 import { LineItemPicker } from "@/components/invoices/LineItemPicker";
 import { LineIncomeAccountPicker } from "@/components/invoices/LineIncomeAccountPicker";
+import { lineIncomeAccounts } from "@/components/invoices/lineIncomeAccounts";
 import { LineCostCentrePicker } from "@/components/invoices/LineCostCentrePicker";
+import { Disclosure } from "@/components/ui/disclosure";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useCostCentres } from "@/hooks/useCostCentres";
 import { useUnsavedChangesGuard } from "@/hooks/useUnsavedChangesGuard";
@@ -121,6 +123,7 @@ import {
 } from "@/lib/payment-accounts";
 import { EInvoiceHeaderStrip } from "@/components/einvoice/EInvoiceHeaderStrip";
 import { DateRangeFilter, type DateRange } from "@/components/DateRangeFilter";
+import { DocumentSearchInput } from "@/components/documents/DocumentSearchInput";
 import { EmptyState } from "@/components/ui/empty-state";
 import { PageHeader } from "@/components/ui/page-header";
 import { TableSkeleton } from "@/components/ui/loading-skeletons";
@@ -180,6 +183,7 @@ import {
   parseInvoiceStatusFilter,
   type InvoiceStatusFilter,
 } from "@/lib/invoice-filters";
+import { matchesDocumentSearch } from "@/lib/document-search";
 import { accountDisplayName } from "@/lib/account-name";
 import { parseCalendarDate } from "@/lib/format-date";
 
@@ -446,6 +450,7 @@ export default function Invoices() {
   const [similarInvoices, setSimilarInvoices] = useState<any[]>([]);
   const [pendingInvoiceData, setPendingInvoiceData] = useState<any>(null);
   const [dateRange, setDateRange] = useState<DateRange>({ from: undefined, to: undefined });
+  const [search, setSearch] = useState("");
   const [isExporting, setIsExporting] = useState(false);
   const [invoiceToShare, setInvoiceToShare] = useState<{ id: string; number: string } | null>(null);
   const [invoiceToWriteOff, setInvoiceToWriteOff] = useState<{ id: string; number: string } | null>(
@@ -1321,6 +1326,14 @@ export default function Invoices() {
       : undefined,
   });
   const validateId = editorOpen && einvoiceEnabled ? editingInvoice?.id : undefined;
+  const { data: savedAttachments = [] } = useQuery<Array<{ id: string }>>({
+    queryKey: [`/api/invoices/${editingInvoice?.id}/attachments`],
+    queryFn: () => apiRequest("GET", `/api/invoices/${editingInvoice?.id}/attachments`),
+    enabled: editorOpen && !!editingInvoice?.id,
+  });
+  const attachmentCount = savedAttachments.length + pendingAttachments.length;
+  const hasAttachments = attachmentCount > 0;
+  const hasIncomeAccountOptions = lineIncomeAccounts(accounts).length > 0;
   const einvoiceValidation = useQuery<EInvoiceValidation>({
     queryKey: ["einvoice-validate", validateId],
     queryFn: ({ signal }) =>
@@ -1396,10 +1409,17 @@ export default function Invoices() {
     finalise();
   };
 
-  const filteredInvoices = useMemo(
-    () => filterInvoiceDates(invoices, dateRange),
-    [invoices, dateRange]
-  );
+  const hasSearch = search.trim().length > 0;
+  // While more pages remain, a search may still match rows not loaded yet.
+  const searchStillLoading = hasSearch && Boolean(invoicePages.hasNextPage);
+  const hasDateFilter = Boolean(dateRange.from || dateRange.to);
+  const filteredInvoices = useMemo(() => {
+    const byDate = filterInvoiceDates(invoices, dateRange);
+    if (!search.trim()) return byDate;
+    return byDate.filter((invoice) =>
+      matchesDocumentSearch(search, invoice.number, invoice.customerName)
+    );
+  }, [invoices, dateRange, search]);
 
   const evidenceBatches = useMemo(() => {
     const displayed = new Set(filteredInvoices.map(({ id }) => id));
@@ -2016,6 +2036,7 @@ export default function Invoices() {
             >
               <Suspense fallback={<Skeleton className="h-40 w-full rounded-lg" />}>
                 <InvoiceTermsFields
+                  key={editingInvoice?.id ?? "new"}
                   // The lazy component loses its generic; the invoice form has the terms fields.
                   form={form as unknown as UseFormReturn<TermsFormShape>}
                   issued={isIssued}
@@ -2042,309 +2063,400 @@ export default function Invoices() {
                 }
               >
                 <ol className="divide-y divide-border rounded-xl bg-surface-sunken/60 px-4">
-                  {fields.map((field, index) => (
-                    <li key={field.id} className="space-y-4 py-5">
-                      {/* Phones: the description takes the full row; picker and remove wrap under it. */}
-                      <div className="flex flex-wrap items-start gap-2 sm:flex-nowrap">
-                        <span
-                          aria-hidden
-                          className="mt-2 w-5 shrink-0 text-caption tabular-nums text-muted-foreground"
-                        >
-                          {index + 1}
-                        </span>
-                        <FormField
-                          control={form.control}
-                          name={`lines.${index}.description`}
-                          render={({ field }) => (
-                            <FormItem className="min-w-0 flex-1 basis-[calc(100%-1.75rem)] sm:basis-0">
-                              <FormControl>
-                                <Input
-                                  {...field}
-                                  dir="auto"
-                                  placeholder={t.description}
-                                  aria-label={formatMessage(t["forms.lineDescription"], {
-                                    n: index + 1,
-                                  })}
-                                  data-testid={`input-line-description-${index}`}
-                                />
-                              </FormControl>
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <LineItemPicker
-                          companyId={selectedCompanyId}
-                          index={index}
-                          value={watchLines[index]?.productId}
-                          onPick={(p) => {
-                            const opts = { shouldDirty: true, shouldValidate: true };
-                            if (!p) {
-                              form.setValue(`lines.${index}.productId`, undefined, opts);
-                              return;
-                            }
-                            form.setValue(`lines.${index}.productId`, p.id, opts);
-                            // E3: a picked item decides the income account (service items post to Service Revenue).
-                            form.setValue(`lines.${index}.revenueAccountId`, undefined, opts);
-                            form.setValue(
-                              `lines.${index}.description`,
-                              (locale === "ar" && p.nameAr) || p.name,
-                              opts
-                            );
-                            if (Number(p.unitPrice) > 0) {
-                              form.setValue(`lines.${index}.unitPrice`, Number(p.unitPrice), opts);
-                            }
-                            if (p.vatRate !== undefined && p.vatRate !== null) {
-                              form.setValue(
-                                `lines.${index}.vatSupplyType`,
-                                Number(p.vatRate) > 0 ? "standard_rated" : "zero_rated",
-                                opts
-                              );
-                            }
-                          }}
-                        />
-                        <LineIncomeAccountPicker
-                          accounts={accounts}
-                          index={index}
-                          value={watchLines[index]?.revenueAccountId}
-                          disabled={watchLines[index]?.vatSupplyType !== "standard_rated"}
-                          onChange={(id) =>
-                            form.setValue(`lines.${index}.revenueAccountId`, id, {
-                              shouldDirty: true,
-                            })
-                          }
-                        />
-                        <LineCostCentrePicker
-                          options={costCentres}
-                          index={index}
-                          value={watchLines[index]?.costCenterId}
-                          onChange={(id) =>
-                            form.setValue(`lines.${index}.costCenterId`, id, { shouldDirty: true })
-                          }
-                        />
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon"
-                          className="shrink-0 text-muted-foreground hover:text-danger"
-                          disabled={fields.length <= 1}
-                          aria-label={formatMessage(t["forms.removeLine"], {
-                            n: index + 1,
-                          })}
-                          onClick={() => remove(index)}
-                          data-testid={
-                            fields.length > 1 ? `button-remove-line-${index}` : undefined
-                          }
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </Button>
-                      </div>
-                      <div className="mobile-keep-cols grid grid-cols-2 gap-x-4 gap-y-4 ps-7 sm:grid-cols-[5.5rem_7.5rem_minmax(0,1fr)_5.5rem_minmax(6.5rem,auto)]">
-                        <FormField
-                          control={form.control}
-                          name={`lines.${index}.quantity`}
-                          render={({ field }) => (
-                            <FormItem>
-                              <FormLabel className="text-caption text-muted-foreground">
-                                {t["forms.col.qty"]}
-                              </FormLabel>
-                              <FormControl>
-                                <Input
-                                  type="number"
-                                  step="0.01"
-                                  name={field.name}
-                                  ref={field.ref}
-                                  onBlur={field.onBlur}
-                                  value={field.value ?? ""}
-                                  onChange={(e) =>
-                                    field.onChange(e.target.value ? parseFloat(e.target.value) : "")
-                                  }
-                                  data-testid={`input-line-quantity-${index}`}
-                                />
-                              </FormControl>
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={form.control}
-                          name={`lines.${index}.unitPrice`}
-                          render={({ field }) => (
-                            <FormItem>
-                              <FormLabel className="text-caption text-muted-foreground">
-                                {t["forms.col.unitPrice"]}
-                              </FormLabel>
-                              <FormControl>
-                                <Input
-                                  type="number"
-                                  step="0.01"
-                                  name={field.name}
-                                  ref={field.ref}
-                                  onBlur={field.onBlur}
-                                  value={field.value ?? ""}
-                                  onChange={(e) =>
-                                    field.onChange(e.target.value ? parseFloat(e.target.value) : "")
-                                  }
-                                  data-testid={`input-line-price-${index}`}
-                                />
-                              </FormControl>
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={form.control}
-                          name={`lines.${index}.vatSupplyType`}
-                          render={({ field }) => (
-                            <FormItem className="col-span-2 sm:col-span-1">
-                              <FormLabel className="text-caption text-muted-foreground">
-                                {t["invoices.supplyType"]}
-                              </FormLabel>
-                              <Select
-                                value={field.value}
-                                onValueChange={(val) => {
-                                  field.onChange(val);
-                                  form.setValue(
-                                    `lines.${index}.vatRate`,
-                                    lineVatRate(val as SupplyTypeOption, standardRate)
-                                  );
-                                  if (val !== "standard_rated") {
-                                    form.setValue(`lines.${index}.marginScheme`, false);
-                                  }
-                                }}
-                              >
-                                <FormControl>
-                                  <SelectTrigger data-testid={`select-line-vat-${index}`}>
-                                    <SelectValue />
-                                  </SelectTrigger>
-                                </FormControl>
-                                <SelectContent>
-                                  {SUPPLY_TYPE_OPTIONS.map((st) => (
-                                    <SelectItem key={st} value={st}>
-                                      {t[`invoices.supply.${st}`]}
-                                    </SelectItem>
-                                  ))}
-                                </SelectContent>
-                              </Select>
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={form.control}
-                          name={`lines.${index}.discountPercent`}
-                          render={({ field }) => (
-                            <FormItem>
-                              <FormLabel className="text-caption text-muted-foreground">
-                                {t["forms.col.discount"]}
-                              </FormLabel>
-                              <FormControl>
-                                <Input
-                                  type="number"
-                                  step="0.01"
-                                  min={0}
-                                  max={100}
-                                  name={field.name}
-                                  ref={field.ref}
-                                  onBlur={field.onBlur}
-                                  value={field.value ?? ""}
-                                  onChange={(e) =>
-                                    field.onChange(e.target.value ? parseFloat(e.target.value) : 0)
-                                  }
-                                  data-testid={`input-line-discount-${index}`}
-                                />
-                              </FormControl>
-                            </FormItem>
-                          )}
-                        />
-                        <div className="flex flex-col items-end justify-end gap-1.5">
-                          <span className="text-caption text-muted-foreground">
-                            {t["forms.col.amount"]}
+                  {fields.map((field, index) => {
+                    const line = watchLines[index];
+                    const isStandardRated =
+                      (line?.vatSupplyType ?? "standard_rated") === "standard_rated";
+                    const hasCostCentreOptions = costCentres.length > 0;
+                    const hasCustomIncomeAccount =
+                      isStandardRated &&
+                      Boolean(line?.revenueAccountId) &&
+                      line?.revenueAccountId !== defaultIncomeAccountId;
+                    const hasCostCentre = Boolean(line?.costCenterId);
+                    const hasMarginScheme =
+                      isStandardRated &&
+                      (Boolean(line?.marginScheme) || Number(line?.marginPurchaseCost ?? 0) > 0);
+                    const hasLineMoreOverrides =
+                      hasCustomIncomeAccount || hasCostCentre || hasMarginScheme;
+                    const lineErrors = form.formState.errors.lines?.[index];
+                    const hasLineMoreError = Boolean(
+                      lineErrors?.marginPurchaseCost ||
+                      lineErrors?.revenueAccountId ||
+                      lineErrors?.costCenterId ||
+                      lineErrors?.marginScheme
+                    );
+                    const showLineMore =
+                      hasIncomeAccountOptions ||
+                      hasCostCentreOptions ||
+                      isStandardRated ||
+                      hasLineMoreOverrides;
+
+                    return (
+                      <li key={field.id} className="space-y-4 py-5">
+                        {/* Phones: the description takes the full row; picker and remove wrap under it. */}
+                        <div className="flex flex-wrap items-start gap-2 sm:flex-nowrap">
+                          <span
+                            aria-hidden
+                            className="mt-2 w-5 shrink-0 text-caption tabular-nums text-muted-foreground"
+                          >
+                            {index + 1}
                           </span>
-                          <span className="flex h-9 items-center text-sm font-medium">
-                            <Money
-                              amount={
-                                computeInvoiceFormLine(
-                                  watchLines[index] ?? blankLine(),
-                                  standardRate
-                                ).lineTotal
-                              }
-                              currency={watchCurrency}
-                            />
-                          </span>
-                        </div>
-                      </div>
-                      {(watchLines[index]?.vatSupplyType ?? "standard_rated") ===
-                        "standard_rated" && (
-                        <div className="flex flex-wrap items-center gap-3 ps-7">
                           <FormField
                             control={form.control}
-                            name={`lines.${index}.marginScheme`}
+                            name={`lines.${index}.description`}
                             render={({ field }) => (
-                              <FormItem className="flex items-center gap-2 space-y-0">
+                              <FormItem className="min-w-0 flex-1 basis-[calc(100%-1.75rem)] sm:basis-0">
                                 <FormControl>
-                                  <Switch
-                                    checked={!!field.value}
-                                    onCheckedChange={field.onChange}
-                                    aria-label={t["invoices.marginScheme"]}
-                                    data-testid={`switch-line-margin-${index}`}
+                                  <Input
+                                    {...field}
+                                    dir="auto"
+                                    placeholder={t.description}
+                                    aria-label={formatMessage(t["forms.lineDescription"], {
+                                      n: index + 1,
+                                    })}
+                                    data-testid={`input-line-description-${index}`}
                                   />
                                 </FormControl>
-                                <span className="text-small text-muted-foreground">
-                                  {t["invoices.marginScheme"]}
-                                </span>
+                                <FormMessage />
                               </FormItem>
                             )}
                           />
-                          {watchLines[index]?.marginScheme && (
-                            <>
-                              <FormField
-                                control={form.control}
-                                name={`lines.${index}.marginPurchaseCost`}
-                                render={({ field }) => (
-                                  <FormItem className="w-40">
-                                    <FormControl>
-                                      <Input
-                                        type="number"
-                                        step="0.01"
-                                        min={0}
-                                        placeholder={t["invoices.marginPurchaseCost"]}
-                                        aria-label={t["invoices.marginPurchaseCost"]}
-                                        value={field.value ?? ""}
-                                        onChange={(e) =>
-                                          field.onChange(
-                                            e.target.value ? parseFloat(e.target.value) : 0
-                                          )
-                                        }
-                                        data-testid={`input-line-margin-cost-${index}`}
-                                      />
-                                    </FormControl>
-                                  </FormItem>
-                                )}
-                              />
-                              <span className="text-caption text-muted-foreground">
-                                {t["invoices.marginSchemeHint"]}
-                              </span>
-                            </>
-                          )}
+                          <LineItemPicker
+                            companyId={selectedCompanyId}
+                            index={index}
+                            value={line?.productId}
+                            onPick={(p) => {
+                              const opts = { shouldDirty: true, shouldValidate: true };
+                              if (!p) {
+                                form.setValue(`lines.${index}.productId`, undefined, opts);
+                                return;
+                              }
+                              form.setValue(`lines.${index}.productId`, p.id, opts);
+                              // E3: a picked item decides the income account (service items post to Service Revenue).
+                              form.setValue(`lines.${index}.revenueAccountId`, undefined, opts);
+                              form.setValue(
+                                `lines.${index}.description`,
+                                (locale === "ar" && p.nameAr) || p.name,
+                                opts
+                              );
+                              if (Number(p.unitPrice) > 0) {
+                                form.setValue(
+                                  `lines.${index}.unitPrice`,
+                                  Number(p.unitPrice),
+                                  opts
+                                );
+                              }
+                              if (p.vatRate !== undefined && p.vatRate !== null) {
+                                form.setValue(
+                                  `lines.${index}.vatSupplyType`,
+                                  Number(p.vatRate) > 0 ? "standard_rated" : "zero_rated",
+                                  opts
+                                );
+                              }
+                            }}
+                          />
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            className="shrink-0 text-muted-foreground hover:text-danger"
+                            disabled={fields.length <= 1}
+                            aria-label={formatMessage(t["forms.removeLine"], {
+                              n: index + 1,
+                            })}
+                            onClick={() => remove(index)}
+                            data-testid={
+                              fields.length > 1 ? `button-remove-line-${index}` : undefined
+                            }
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </Button>
                         </div>
-                      )}
-                    </li>
-                  ))}
+                        <div className="mobile-keep-cols grid grid-cols-2 gap-x-4 gap-y-4 ps-7 sm:grid-cols-[5.5rem_7.5rem_minmax(0,1fr)_5.5rem_minmax(6.5rem,auto)]">
+                          <FormField
+                            control={form.control}
+                            name={`lines.${index}.quantity`}
+                            render={({ field }) => (
+                              <FormItem>
+                                <FormLabel className="text-caption text-muted-foreground">
+                                  {t["forms.col.qty"]}
+                                </FormLabel>
+                                <FormControl>
+                                  <Input
+                                    type="number"
+                                    step="0.01"
+                                    name={field.name}
+                                    ref={field.ref}
+                                    onBlur={field.onBlur}
+                                    value={field.value ?? ""}
+                                    onChange={(e) =>
+                                      field.onChange(
+                                        e.target.value ? parseFloat(e.target.value) : ""
+                                      )
+                                    }
+                                    data-testid={`input-line-quantity-${index}`}
+                                  />
+                                </FormControl>
+                              </FormItem>
+                            )}
+                          />
+                          <FormField
+                            control={form.control}
+                            name={`lines.${index}.unitPrice`}
+                            render={({ field }) => (
+                              <FormItem>
+                                <FormLabel className="text-caption text-muted-foreground">
+                                  {t["forms.col.unitPrice"]}
+                                </FormLabel>
+                                <FormControl>
+                                  <Input
+                                    type="number"
+                                    step="0.01"
+                                    name={field.name}
+                                    ref={field.ref}
+                                    onBlur={field.onBlur}
+                                    value={field.value ?? ""}
+                                    onChange={(e) =>
+                                      field.onChange(
+                                        e.target.value ? parseFloat(e.target.value) : ""
+                                      )
+                                    }
+                                    data-testid={`input-line-price-${index}`}
+                                  />
+                                </FormControl>
+                                <FormMessage />
+                              </FormItem>
+                            )}
+                          />
+                          <FormField
+                            control={form.control}
+                            name={`lines.${index}.vatSupplyType`}
+                            render={({ field }) => (
+                              <FormItem className="col-span-2 sm:col-span-1">
+                                <FormLabel className="text-caption text-muted-foreground">
+                                  {t["invoices.supplyType"]}
+                                </FormLabel>
+                                <Select
+                                  value={field.value}
+                                  onValueChange={(val) => {
+                                    field.onChange(val);
+                                    form.setValue(
+                                      `lines.${index}.vatRate`,
+                                      lineVatRate(val as SupplyTypeOption, standardRate)
+                                    );
+                                    if (val !== "standard_rated") {
+                                      form.setValue(`lines.${index}.marginScheme`, false);
+                                    }
+                                  }}
+                                >
+                                  <FormControl>
+                                    <SelectTrigger data-testid={`select-line-vat-${index}`}>
+                                      <SelectValue />
+                                    </SelectTrigger>
+                                  </FormControl>
+                                  <SelectContent>
+                                    {SUPPLY_TYPE_OPTIONS.map((st) => (
+                                      <SelectItem key={st} value={st}>
+                                        {t[`invoices.supply.${st}`]}
+                                      </SelectItem>
+                                    ))}
+                                  </SelectContent>
+                                </Select>
+                              </FormItem>
+                            )}
+                          />
+                          <FormField
+                            control={form.control}
+                            name={`lines.${index}.discountPercent`}
+                            render={({ field }) => (
+                              <FormItem>
+                                <FormLabel className="text-caption text-muted-foreground">
+                                  {t["forms.col.discount"]}
+                                </FormLabel>
+                                <FormControl>
+                                  <Input
+                                    type="number"
+                                    step="0.01"
+                                    min={0}
+                                    max={100}
+                                    name={field.name}
+                                    ref={field.ref}
+                                    onBlur={field.onBlur}
+                                    value={field.value ?? ""}
+                                    onChange={(e) =>
+                                      field.onChange(
+                                        e.target.value ? parseFloat(e.target.value) : 0
+                                      )
+                                    }
+                                    data-testid={`input-line-discount-${index}`}
+                                  />
+                                </FormControl>
+                              </FormItem>
+                            )}
+                          />
+                          <div className="flex flex-col items-end justify-end gap-1.5">
+                            <span className="text-caption text-muted-foreground">
+                              {t["forms.col.amount"]}
+                            </span>
+                            <span className="flex h-9 items-center text-sm font-medium">
+                              <Money
+                                amount={
+                                  computeInvoiceFormLine(line ?? blankLine(), standardRate)
+                                    .lineTotal
+                                }
+                                currency={watchCurrency}
+                              />
+                            </span>
+                          </div>
+                        </div>
+                        {showLineMore && (
+                          <div className="ps-7">
+                            <Disclosure
+                              className="border-border/70 bg-card/70"
+                              triggerClassName="py-2 text-small"
+                              contentClassName="space-y-4 py-3"
+                              defaultOpen={hasLineMoreOverrides}
+                              latchOpen={hasLineMoreOverrides}
+                              forceOpen={hasLineMoreError}
+                              data-testid={`line-more-disclosure-${index}`}
+                              title={
+                                <span className="inline-flex flex-wrap items-center gap-2">
+                                  <span>{t["invoices.line.more"]}</span>
+                                  {hasLineMoreOverrides && (
+                                    <span
+                                      className={cn(badgeVariants({ variant: "info" }))}
+                                      data-testid={`line-more-marker-${index}`}
+                                    >
+                                      <span aria-hidden className={statusDotClass("info")} />
+                                      {t["invoices.line.moreCustom"]}
+                                    </span>
+                                  )}
+                                </span>
+                              }
+                            >
+                              {(hasIncomeAccountOptions || hasCostCentreOptions) && (
+                                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                                  <LineIncomeAccountPicker
+                                    accounts={accounts}
+                                    index={index}
+                                    value={line?.revenueAccountId}
+                                    disabled={!isStandardRated}
+                                    onChange={(id) =>
+                                      form.setValue(`lines.${index}.revenueAccountId`, id, {
+                                        shouldDirty: true,
+                                      })
+                                    }
+                                  />
+                                  <LineCostCentrePicker
+                                    options={costCentres}
+                                    index={index}
+                                    value={line?.costCenterId}
+                                    onChange={(id) =>
+                                      form.setValue(`lines.${index}.costCenterId`, id, {
+                                        shouldDirty: true,
+                                      })
+                                    }
+                                  />
+                                </div>
+                              )}
+                              {isStandardRated && (
+                                <div className="flex flex-wrap items-center gap-3">
+                                  <FormField
+                                    control={form.control}
+                                    name={`lines.${index}.marginScheme`}
+                                    render={({ field }) => (
+                                      <FormItem className="flex items-center gap-2 space-y-0">
+                                        <FormControl>
+                                          <Switch
+                                            checked={!!field.value}
+                                            onCheckedChange={field.onChange}
+                                            aria-label={t["invoices.marginScheme"]}
+                                            data-testid={`switch-line-margin-${index}`}
+                                          />
+                                        </FormControl>
+                                        <span className="text-small text-muted-foreground">
+                                          {t["invoices.marginScheme"]}
+                                        </span>
+                                      </FormItem>
+                                    )}
+                                  />
+                                  {line?.marginScheme && (
+                                    <>
+                                      <FormField
+                                        control={form.control}
+                                        name={`lines.${index}.marginPurchaseCost`}
+                                        render={({ field }) => (
+                                          <FormItem className="w-40">
+                                            <FormControl>
+                                              <Input
+                                                type="number"
+                                                step="0.01"
+                                                min={0}
+                                                placeholder={t["invoices.marginPurchaseCost"]}
+                                                aria-label={t["invoices.marginPurchaseCost"]}
+                                                value={field.value ?? ""}
+                                                onChange={(e) =>
+                                                  field.onChange(
+                                                    e.target.value ? parseFloat(e.target.value) : 0
+                                                  )
+                                                }
+                                                data-testid={`input-line-margin-cost-${index}`}
+                                              />
+                                            </FormControl>
+                                            <FormMessage />
+                                          </FormItem>
+                                        )}
+                                      />
+                                      <span className="text-caption text-muted-foreground">
+                                        {t["invoices.marginSchemeHint"]}
+                                      </span>
+                                    </>
+                                  )}
+                                </div>
+                              )}
+                            </Disclosure>
+                          </div>
+                        )}
+                      </li>
+                    );
+                  })}
                 </ol>
               </FormSection>
             )}
 
-            <FormSection
-              title={t["invoices.attachments.title"]}
-              description={t["invoices.attachments.desc"]}
-            >
-              <Suspense fallback={<Skeleton className="h-16 w-full rounded-lg" />}>
-                <InvoiceAttachments
-                  invoiceId={editingInvoice?.id}
-                  pending={pendingAttachments}
-                  onPendingChange={setPendingAttachments}
-                  disabled={!canDo("documents.write")}
-                />
-              </Suspense>
-            </FormSection>
+            <div className="border-t border-border pt-5">
+              <Disclosure
+                key={editingInvoice?.id ?? "new"}
+                defaultOpen={hasAttachments}
+                forceOpen={hasAttachments}
+                data-testid="disclosure-invoice-attachments"
+                title={
+                  <span className="inline-flex flex-wrap items-center gap-2">
+                    <span>{t["invoices.attachments.title"]}</span>
+                    {hasAttachments && (
+                      <span
+                        className={cn(badgeVariants({ variant: "secondary" }), "tabular-nums")}
+                        data-testid="attachments-count-badge"
+                      >
+                        {attachmentCount}
+                      </span>
+                    )}
+                  </span>
+                }
+              >
+                <p className="mb-3 text-small text-muted-foreground">
+                  {t["invoices.attachments.desc"]}
+                </p>
+                <Suspense fallback={<Skeleton className="h-16 w-full rounded-lg" />}>
+                  <InvoiceAttachments
+                    invoiceId={editingInvoice?.id}
+                    pending={pendingAttachments}
+                    onPendingChange={setPendingAttachments}
+                    disabled={!canDo("documents.write")}
+                  />
+                </Suspense>
+              </Disclosure>
+            </div>
 
             {isIssued && editingInvoice && (
               <FormSection
@@ -2660,6 +2772,12 @@ export default function Invoices() {
             className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between"
             data-testid="invoices-filter-toolbar"
           >
+            <DocumentSearchInput
+              value={search}
+              onChange={setSearch}
+              placeholder={t["invoices.reminders.searchPlaceholder"]}
+              testId="input-search-invoices"
+            />
             <div className="flex w-full flex-col gap-3 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center sm:gap-4">
               <span className="sr-only">{(t as any).filterByDate ?? "Filter by date:"}</span>
               <DateRangeFilter dateRange={dateRange} onDateRangeChange={setDateRange} />
@@ -3171,18 +3289,26 @@ export default function Invoices() {
                               <EmptyState
                                 icon={FileText}
                                 title={
-                                  dateRange.from || dateRange.to
-                                    ? t["invoices.noInvoicesInThisDate"]
-                                    : ((t as any).noInvoicesYet ?? "No invoices yet")
+                                  searchStillLoading
+                                    ? t["invoices.loading"]
+                                    : hasSearch
+                                      ? t["invoices.reminders.noMatchTitle"]
+                                      : hasDateFilter
+                                        ? t["invoices.noInvoicesInThisDate"]
+                                        : ((t as any).noInvoicesYet ?? "No invoices yet")
                                 }
                                 description={
-                                  dateRange.from || dateRange.to
-                                    ? t["invoices.emptyWidenDateFilter"]
-                                    : ((t as any).createFirstInvoice ??
-                                      "Create your first invoice — VAT, sequential numbering, and PDFs are handled automatically.")
+                                  searchStillLoading
+                                    ? undefined
+                                    : hasSearch
+                                      ? t["invoices.reminders.noMatchBody"]
+                                      : hasDateFilter
+                                        ? t["invoices.emptyWidenDateFilter"]
+                                        : ((t as any).createFirstInvoice ??
+                                          "Create your first invoice — VAT, sequential numbering, and PDFs are handled automatically.")
                                 }
                                 action={
-                                  !dateRange.from && !dateRange.to
+                                  !hasSearch && !hasDateFilter
                                     ? {
                                         label: (t as any).newInvoiceCta ?? "New invoice",
                                         icon: Plus,
@@ -3192,11 +3318,17 @@ export default function Invoices() {
                                     : undefined
                                 }
                                 secondaryAction={
-                                  dateRange.from || dateRange.to
+                                  hasSearch || hasDateFilter
                                     ? {
-                                        label: t["invoices.emptyClearFilter"],
-                                        onClick: () =>
-                                          setDateRange({ from: undefined, to: undefined }),
+                                        label: hasDateFilter
+                                          ? t["invoices.emptyClearFilter"]
+                                          : t["invoices.reminders.clearSearch"],
+                                        onClick: () => {
+                                          if (hasSearch) setSearch("");
+                                          if (hasDateFilter) {
+                                            setDateRange({ from: undefined, to: undefined });
+                                          }
+                                        },
                                       }
                                     : undefined
                                 }

@@ -358,7 +358,7 @@ it.each(["en", "ar"] as const)(
     expect(document.body.textContent).not.toContain(copy["monthEnd.checklistLoadFailed"]);
     expect(document.body.textContent).not.toContain(copy["pages.allClear"]);
     expect(buttonNamed(document, copy["monthEnd.retry"])).toBeUndefined();
-    expect(buttonNamed(document, copy["pages.refresh"])?.disabled).toBe(true);
+    expect(buttonNamed(document, copy["monthEnd.rerunChecks"])?.disabled).toBe(true);
     expect(checklistQuery).not.toHaveBeenCalled();
 
     await act(async () => buttonNamed(document, copy["pages.lockPeriod"])!.click());

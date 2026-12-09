@@ -5,6 +5,7 @@
  * whatsapp-boundary and i18n-route-consolidation): every group is expanded and the
  * rendered links/labels are inspected.
  */
+import { readFileSync } from "node:fs";
 import { createElement, act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -127,6 +128,26 @@ describe("AppSidebar navigation (rendered)", () => {
     expect(links.has("/company-profile")).toBe(false);
     expect(links.has("/admin/users")).toBe(false);
     expect(links.has("/referrals")).toBe(false);
+  });
+
+  it("T-831: settings nav groups every link once under Business / Accounting & tax / System", async () => {
+    const { SETTINGS_NAV, SETTINGS_NAV_GROUPS } =
+      await import("../../client/src/components/layout/settings-nav");
+    expect(SETTINGS_NAV_GROUPS.map((g) => g.id)).toEqual(["business", "accountingTax", "system"]);
+    const keys = SETTINGS_NAV.map((i) => i.key);
+    expect(new Set(keys).size).toBe(keys.length);
+    expect(SETTINGS_NAV.every((i) => i.group)).toBe(true);
+    const einv = SETTINGS_NAV.find((i) => i.href === "/settings/einvoicing");
+    expect(einv?.group).toBe("accountingTax");
+    // Customer-facing settings never carry WhatsApp or document chasing.
+    expect(keys.join(" ")).not.toMatch(/whatsapp|chasing/i);
+    for (const locale of ["en", "ar"]) {
+      const cat = JSON.parse(
+        readFileSync(`client/src/locales/${locale}/components.json`, "utf8")
+      ) as Record<string, string>;
+      for (const g of SETTINGS_NAV_GROUPS) expect(cat[g.labelKey]).toBeTruthy();
+      expect(cat["components.ui.settingsNav.einvoicing"]).toBeTruthy();
+    }
   });
 
   it("STEP2: Saudi ZATCA is removed: no /settings/zatca link or ZATCA label for any company country, in en and ar", async () => {

@@ -28,10 +28,16 @@ import { formatMessage, useTranslation, translateNow } from "@/lib/i18n";
 import { useDefaultCompany } from "@/hooks/useDefaultCompany";
 import { fiscalYearToDate } from "@/lib/fiscal-year";
 import { useToast } from "@/hooks/use-toast";
-import { exportToExcel, type ExportData } from "@/lib/export";
+import {
+  exportToExcel,
+  prepareBalanceSheetForExport,
+  prepareProfitLossForExport,
+  type ExportData,
+} from "@/lib/export";
 import { currentExportLocale } from "@/lib/export-localize";
 import { formatCurrency, formatDate } from "@/lib/format";
 import { Money } from "@/components/ui/money";
+import { moneyCurrencyOf } from "@/components/ui/money-currency";
 import { CashBalance } from "@/components/ui/cash-balance";
 import {
   BarChart3,
@@ -147,24 +153,40 @@ interface CashFlowData {
 }
 
 /** Prior-year comparative under a summary figure. */
-function PriorYear({ value }: { value: number | undefined; locale?: string }) {
+function PriorYear({
+  value,
+  currency,
+}: {
+  value: number | undefined;
+  currency: string;
+  locale?: string;
+}) {
   if (value === undefined) return null;
   return (
     <p className="text-xs text-muted-foreground tabular-nums mt-1">
-      <T k="statements.priorYear" />: <Money amount={value} currency="AED" />
+      <T k="statements.priorYear" />: <Money amount={value} currency={currency} />
     </p>
   );
 }
 
 /** Section subtotal band inside a statement card: a full-width tinted row, aligned with the table cells. */
-function SubtotalRow({ label, amount }: { label: string; amount: number; locale?: string }) {
+function SubtotalRow({
+  label,
+  amount,
+  currency,
+}: {
+  label: string;
+  amount: number;
+  currency: string;
+  locale?: string;
+}) {
   return (
     <div className="my-3 flex items-center justify-between gap-4 rounded-md bg-muted/60 px-4 py-2 text-sm font-semibold text-foreground">
       <span>
         <T k={label} />
       </span>
       <span className="tabular-nums">
-        <Money amount={amount} currency={"AED"} />
+        <Money amount={amount} currency={currency} />
       </span>
     </div>
   );
@@ -183,7 +205,7 @@ function getDefaultDateRange(fyStartMonth?: number | null) {
   return fiscalYearToDate(fyStartMonth, uaeTodayAsLocalDate());
 }
 
-function prepareCashFlowExport(data: CashFlowData): ExportData[] {
+function prepareCashFlowExport(data: CashFlowData, currency: string): ExportData[] {
   const detailRows = [
     ...data.operating.breakdown.map((item) => ({ activity: "Operating", ...item })),
     ...data.investing.breakdown.map((item) => ({ activity: "Investing", ...item })),
@@ -195,7 +217,7 @@ function prepareCashFlowExport(data: CashFlowData): ExportData[] {
       sheetName: "Cash Flow Statement",
       columns: [
         { header: "Metric", key: "metric", width: 34 },
-        { header: "Amount (AED)", key: "amount", width: 18 },
+        { header: `Amount (${currency})`, key: "amount", width: 18 },
       ],
       rows: [
         { metric: "Period start", amount: data.startDate },
@@ -218,7 +240,7 @@ function prepareCashFlowExport(data: CashFlowData): ExportData[] {
         { header: "Activity", key: "activity", width: 16 },
         { header: "Code", key: "accountCode", width: 12 },
         { header: "Account", key: "accountName", width: 34 },
-        { header: "Amount (AED)", key: "amount", width: 18 },
+        { header: `Amount (${currency})`, key: "amount", width: 18 },
       ],
       rows: detailRows.map((row) => ({
         activity: row.activity,
@@ -230,7 +252,15 @@ function prepareCashFlowExport(data: CashFlowData): ExportData[] {
   ];
 }
 
-function BreakdownTable({ items, locale }: { items: AccountBreakdown[]; locale?: string }) {
+function BreakdownTable({
+  items,
+  locale,
+  currency,
+}: {
+  items: AccountBreakdown[];
+  locale?: string;
+  currency: string;
+}) {
   if (items.length === 0) {
     return (
       <p className="text-sm text-muted-foreground py-2">
@@ -263,7 +293,7 @@ function BreakdownTable({ items, locale }: { items: AccountBreakdown[]; locale?:
               </span>
             </TableCell>
             <TableCell data-numeric>
-              <Money amount={item.amount} currency={"AED"} />
+              <Money amount={item.amount} currency={currency} />
             </TableCell>
           </TableRow>
         ))}
@@ -299,12 +329,15 @@ function useStickyQueryError(
 function ProfitLossTab({
   companyId,
   locale,
+  currency,
   fyStartMonth,
 }: {
   companyId: string;
   locale: string;
+  currency: string;
   fyStartMonth?: number | null;
 }) {
+  const { toast } = useToast();
   const defaults = getDefaultDateRange(fyStartMonth);
   const [startDate, setStartDate] = useState(defaults.startDate);
   const [endDate, setEndDate] = useState(defaults.endDate);
@@ -324,6 +357,31 @@ function ProfitLossTab({
     if (startDate === queryDates.startDate && endDate === queryDates.endDate) void refetch();
     else setQueryDates({ startDate, endDate });
   };
+  const handleExport = async () => {
+    if (!data) return;
+    try {
+      await exportToExcel(
+        [
+          prepareProfitLossForExport({
+            revenue: data.breakdown.revenue,
+            expenses: data.breakdown.expenses,
+            totalRevenue: data.revenue,
+            totalExpenses: data.expenses,
+            netProfit: data.netIncome,
+            reportCurrency: currency,
+          }),
+        ],
+        `profit-and-loss-${data.startDate.slice(0, 10)}-to-${data.endDate.slice(0, 10)}`
+      );
+      toast({ title: translateNow("toasts.reportExported") });
+    } catch (exportError: any) {
+      toast({
+        variant: "destructive",
+        title: translateNow("toasts.exportFailed"),
+        description: exportError?.message,
+      });
+    }
+  };
   const totals = plDisplayTotals(
     data?.statement,
     data?.revenue ?? 0,
@@ -338,7 +396,7 @@ function ProfitLossTab({
     <div className="space-y-4">
       <Card>
         <CardContent className="pt-6">
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-[1fr_1fr_auto] items-end">
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-[1fr_1fr_auto_auto] items-end">
             <div className="space-y-2">
               <Label>
                 <T k="pages.startDate" />
@@ -363,6 +421,10 @@ function ProfitLossTab({
                 <Search className="h-4 w-4 me-2" />
               )}
               <T k="pages.generate" />
+            </Button>
+            <Button variant="outline" onClick={() => void handleExport()} disabled={!data}>
+              <Download className="h-4 w-4 me-2" />
+              <T k="pages.export" />
             </Button>
           </div>
         </CardContent>
@@ -394,9 +456,13 @@ function ProfitLossTab({
                   <T k="pages.totalRevenue" />
                 </CardDescription>
                 <CardTitle className="text-h1 font-semibold">
-                  <Money amount={data.revenue} currency={"AED"} />
+                  <Money amount={data.revenue} currency={currency} />
                 </CardTitle>
-                <PriorYear value={data.statement?.comparison?.totals.totalIncome} locale={locale} />
+                <PriorYear
+                  value={data.statement?.comparison?.totals.totalIncome}
+                  currency={currency}
+                  locale={locale}
+                />
               </CardHeader>
             </Card>
             <Card>
@@ -405,10 +471,11 @@ function ProfitLossTab({
                   <T k="pages.totalExpenses" />
                 </CardDescription>
                 <CardTitle className="text-h1 font-semibold">
-                  <Money amount={data.expenses} currency={"AED"} />
+                  <Money amount={data.expenses} currency={currency} />
                 </CardTitle>
                 <PriorYear
                   value={data.statement?.comparison?.totals.totalExpenses}
+                  currency={currency}
                   locale={locale}
                 />
               </CardHeader>
@@ -421,9 +488,13 @@ function ProfitLossTab({
                 <CardTitle
                   className={`text-h1 font-semibold ${data.netIncome >= 0 ? "text-foreground" : "text-negative"}`}
                 >
-                  <Money amount={data.netIncome} currency={"AED"} />
+                  <Money amount={data.netIncome} currency={currency} />
                 </CardTitle>
-                <PriorYear value={data.statement?.comparison?.totals.netProfit} locale={locale} />
+                <PriorYear
+                  value={data.statement?.comparison?.totals.netProfit}
+                  currency={currency}
+                  locale={locale}
+                />
               </CardHeader>
             </Card>
           </div>
@@ -444,6 +515,7 @@ function ProfitLossTab({
               <BreakdownTable
                 items={data.statement?.sections.revenue.lines ?? data.breakdown.revenue}
                 locale={locale}
+                currency={currency}
               />
               <Separator className="my-2" />
               <div
@@ -454,7 +526,7 @@ function ProfitLossTab({
                   <T k="pages.totalRevenue" />
                 </span>
                 <span className="tabular-nums">
-                  <Money amount={totals.revenue} currency={"AED"} />
+                  <Money amount={totals.revenue} currency={currency} />
                 </span>
               </div>
               {data.statement && data.statement.costOfSales !== 0 && (
@@ -462,11 +534,13 @@ function ProfitLossTab({
                   <SubtotalRow
                     label="statements.costOfSales"
                     amount={data.statement.costOfSales}
+                    currency={currency}
                     locale={locale}
                   />
                   <BreakdownTable
                     items={data.statement.sections.costOfSales.lines}
                     locale={locale}
+                    currency={currency}
                   />
                 </>
               )}
@@ -475,6 +549,7 @@ function ProfitLossTab({
                   <SubtotalRow
                     label="statements.grossProfit"
                     amount={totals.grossProfit}
+                    currency={currency}
                     locale={locale}
                   />
                 </div>
@@ -484,11 +559,13 @@ function ProfitLossTab({
                   <SubtotalRow
                     label="statements.otherIncome"
                     amount={data.statement.otherIncome}
+                    currency={currency}
                     locale={locale}
                   />
                   <BreakdownTable
                     items={data.statement.sections.otherIncome.lines}
                     locale={locale}
+                    currency={currency}
                   />
                 </div>
               )}
@@ -503,7 +580,7 @@ function ProfitLossTab({
               </CardTitle>
             </CardHeader>
             <CardContent>
-              <BreakdownTable items={operatingExpenseLines} locale={locale} />
+              <BreakdownTable items={operatingExpenseLines} locale={locale} currency={currency} />
               <Separator className="my-2" />
               <div
                 className="flex justify-between items-center font-bold py-2"
@@ -513,7 +590,7 @@ function ProfitLossTab({
                   <T k={data.statement ? "statements.operatingExpenses" : "pages.totalExpenses"} />
                 </span>
                 <span className="tabular-nums">
-                  <Money amount={totals.operatingExpenses} currency={"AED"} />
+                  <Money amount={totals.operatingExpenses} currency={currency} />
                 </span>
               </div>
               {data.statement && (
@@ -521,6 +598,7 @@ function ProfitLossTab({
                   <SubtotalRow
                     label="statements.netProfit"
                     amount={totals.netProfit}
+                    currency={currency}
                     locale={locale}
                   />
                 </div>
@@ -537,8 +615,17 @@ function ProfitLossTab({
 // Balance Sheet Tab
 // ================================
 
-function BalanceSheetTab({ companyId, locale }: { companyId: string; locale: string }) {
+function BalanceSheetTab({
+  companyId,
+  locale,
+  currency,
+}: {
+  companyId: string;
+  locale: string;
+  currency: string;
+}) {
   const { t } = useTranslation();
+  const { toast } = useToast();
   const today = uaeToday();
   const [asOfDate, setAsOfDate] = useState(today);
   const [queryDate, setQueryDate] = useState(today);
@@ -552,6 +639,36 @@ function BalanceSheetTab({ companyId, locale }: { companyId: string; locale: str
   });
   const loadError = useStickyQueryError(error, data != null, queryKey);
 
+  const handleExport = async () => {
+    if (!data) return;
+    try {
+      await exportToExcel(
+        [
+          prepareBalanceSheetForExport(
+            {
+              assets: data.assets.breakdown,
+              totalAssets: data.assets.total,
+              liabilities: data.liabilities.breakdown,
+              totalLiabilities: data.liabilities.total,
+              equity: data.equity.breakdown,
+              totalEquity: data.equity.total,
+              reportCurrency: currency,
+            },
+            { asOf: data.asOfDate }
+          ),
+        ],
+        `balance-sheet-${data.asOfDate.slice(0, 10)}`
+      );
+      toast({ title: translateNow("toasts.reportExported") });
+    } catch (exportError: any) {
+      toast({
+        variant: "destructive",
+        title: translateNow("toasts.exportFailed"),
+        description: exportError?.message,
+      });
+    }
+  };
+
   const handleGenerate = () => {
     if (asOfDate === queryDate) void refetch();
     else setQueryDate(asOfDate);
@@ -561,7 +678,7 @@ function BalanceSheetTab({ companyId, locale }: { companyId: string; locale: str
     <div className="space-y-4">
       <Card>
         <CardContent className="pt-6">
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-[1fr_auto] items-end">
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-[1fr_auto_auto] items-end">
             <div className="space-y-2">
               <Label>
                 <T k="statements.asOfDate" />
@@ -580,6 +697,10 @@ function BalanceSheetTab({ companyId, locale }: { companyId: string; locale: str
                 <Search className="h-4 w-4 me-2" />
               )}
               <T k="pages.generate" />
+            </Button>
+            <Button variant="outline" onClick={() => void handleExport()} disabled={!data}>
+              <Download className="h-4 w-4 me-2" />
+              <T k="pages.export" />
             </Button>
           </div>
         </CardContent>
@@ -618,8 +739,10 @@ function BalanceSheetTab({ companyId, locale }: { companyId: string; locale: str
                 <T k="statements.balanced" />
               </Badge>
             ) : (
-              <Badge variant="danger" dot>
-                <T k="statements.notBalanced" />
+              <Badge variant="danger" dot data-testid="badge-out-of-balance">
+                {formatMessage(t["statements.outOfBalanceBy"], {
+                  amount: formatCurrency(data.difference ?? 0, currency, locale),
+                })}
               </Badge>
             )}
             <span className="text-sm text-muted-foreground">
@@ -633,7 +756,7 @@ function BalanceSheetTab({ companyId, locale }: { companyId: string; locale: str
               data-testid="banner-out-of-balance"
             >
               {formatMessage(t["statements.outOfBalance"], {
-                amount: formatCurrency(data.difference ?? 0, "AED", locale),
+                amount: formatCurrency(data.difference ?? 0, currency, locale),
               })}
             </div>
           )}
@@ -646,9 +769,13 @@ function BalanceSheetTab({ companyId, locale }: { companyId: string; locale: str
                   <T k="pages.totalAssets" />
                 </CardDescription>
                 <CardTitle className="text-2xl">
-                  <Money amount={data.assets.total} currency={"AED"} />
+                  <Money amount={data.assets.total} currency={currency} />
                 </CardTitle>
-                <PriorYear value={data.statement?.comparison?.totalAssets} locale={locale} />
+                <PriorYear
+                  value={data.statement?.comparison?.totalAssets}
+                  currency={currency}
+                  locale={locale}
+                />
               </CardHeader>
             </Card>
             <Card>
@@ -657,9 +784,13 @@ function BalanceSheetTab({ companyId, locale }: { companyId: string; locale: str
                   <T k="pages.totalLiabilities" />
                 </CardDescription>
                 <CardTitle className="text-2xl">
-                  <Money amount={data.liabilities.total} currency={"AED"} />
+                  <Money amount={data.liabilities.total} currency={currency} />
                 </CardTitle>
-                <PriorYear value={data.statement?.comparison?.totalLiabilities} locale={locale} />
+                <PriorYear
+                  value={data.statement?.comparison?.totalLiabilities}
+                  currency={currency}
+                  locale={locale}
+                />
               </CardHeader>
             </Card>
             <Card>
@@ -668,9 +799,13 @@ function BalanceSheetTab({ companyId, locale }: { companyId: string; locale: str
                   <T k="pages.totalEquity" />
                 </CardDescription>
                 <CardTitle className="text-2xl">
-                  <Money amount={data.equity.total} currency={"AED"} />
+                  <Money amount={data.equity.total} currency={currency} />
                 </CardTitle>
-                <PriorYear value={data.statement?.comparison?.totalEquity} locale={locale} />
+                <PriorYear
+                  value={data.statement?.comparison?.totalEquity}
+                  currency={currency}
+                  locale={locale}
+                />
               </CardHeader>
             </Card>
           </div>
@@ -683,17 +818,19 @@ function BalanceSheetTab({ companyId, locale }: { companyId: string; locale: str
               </CardTitle>
             </CardHeader>
             <CardContent>
-              <BreakdownTable items={data.assets.breakdown} locale={locale} />
+              <BreakdownTable items={data.assets.breakdown} locale={locale} currency={currency} />
               {data.assets.current && data.assets.nonCurrent && (
                 <>
                   <SubtotalRow
                     label="statements.currentAssets"
                     amount={data.assets.current.total}
+                    currency={currency}
                     locale={locale}
                   />
                   <SubtotalRow
                     label="statements.nonCurrentAssets"
                     amount={data.assets.nonCurrent.total}
+                    currency={currency}
                     locale={locale}
                   />
                 </>
@@ -704,7 +841,7 @@ function BalanceSheetTab({ companyId, locale }: { companyId: string; locale: str
                   <T k="pages.totalAssets" />
                 </span>
                 <span className="tabular-nums">
-                  <Money amount={data.assets.total} currency={"AED"} />
+                  <Money amount={data.assets.total} currency={currency} />
                 </span>
               </div>
             </CardContent>
@@ -718,17 +855,23 @@ function BalanceSheetTab({ companyId, locale }: { companyId: string; locale: str
               </CardTitle>
             </CardHeader>
             <CardContent>
-              <BreakdownTable items={data.liabilities.breakdown} locale={locale} />
+              <BreakdownTable
+                items={data.liabilities.breakdown}
+                locale={locale}
+                currency={currency}
+              />
               {data.liabilities.current && data.liabilities.nonCurrent && (
                 <>
                   <SubtotalRow
                     label="statements.currentLiabilities"
                     amount={data.liabilities.current.total}
+                    currency={currency}
                     locale={locale}
                   />
                   <SubtotalRow
                     label="statements.nonCurrentLiabilities"
                     amount={data.liabilities.nonCurrent.total}
+                    currency={currency}
                     locale={locale}
                   />
                 </>
@@ -739,7 +882,7 @@ function BalanceSheetTab({ companyId, locale }: { companyId: string; locale: str
                   <T k="pages.totalLiabilities" />
                 </span>
                 <span className="tabular-nums">
-                  <Money amount={data.liabilities.total} currency={"AED"} />
+                  <Money amount={data.liabilities.total} currency={currency} />
                 </span>
               </div>
             </CardContent>
@@ -758,11 +901,13 @@ function BalanceSheetTab({ companyId, locale }: { companyId: string; locale: str
               <BreakdownTable
                 items={data.equity.capital?.lines ?? data.equity.breakdown}
                 locale={locale}
+                currency={currency}
               />
               {data.equity.retainedEarningsBroughtForward !== undefined && (
                 <SubtotalRow
                   label="statements.retainedEarningsBf"
                   amount={data.equity.retainedEarningsBroughtForward}
+                  currency={currency}
                   locale={locale}
                 />
               )}
@@ -770,6 +915,7 @@ function BalanceSheetTab({ companyId, locale }: { companyId: string; locale: str
                 <SubtotalRow
                   label="statements.retainedEarningsMovements"
                   amount={data.equity.retainedEarningsMovements}
+                  currency={currency}
                   locale={locale}
                 />
               )}
@@ -777,6 +923,7 @@ function BalanceSheetTab({ companyId, locale }: { companyId: string; locale: str
                 <SubtotalRow
                   label="statements.currentYearEarnings"
                   amount={data.equity.currentYearEarnings}
+                  currency={currency}
                   locale={locale}
                 />
               )}
@@ -786,33 +933,8 @@ function BalanceSheetTab({ companyId, locale }: { companyId: string; locale: str
                   <T k="pages.totalEquity" />
                 </span>
                 <span className="tabular-nums">
-                  <Money amount={data.equity.total} currency={"AED"} />
+                  <Money amount={data.equity.total} currency={currency} />
                 </span>
-              </div>
-            </CardContent>
-          </Card>
-
-          {/* Accounting Equation */}
-          <Card className="border-border-strong">
-            <CardContent className="pt-6">
-              <div className="flex items-center justify-between text-lg">
-                <div className="text-center">
-                  <p className="text-sm text-muted-foreground">
-                    <T k="pages.assets" />
-                  </p>
-                  <p className="font-bold">
-                    <Money amount={data.assets.total} currency={"AED"} />
-                  </p>
-                </div>
-                <Scale className="h-6 w-6 text-muted-foreground" />
-                <div className="text-center">
-                  <p className="text-sm text-muted-foreground">
-                    <T k="statements.liabilitiesAndEquity" />
-                  </p>
-                  <p className="font-bold">
-                    <Money amount={data.totalLiabilitiesAndEquity} currency={"AED"} />
-                  </p>
-                </div>
               </div>
             </CardContent>
           </Card>
@@ -829,10 +951,12 @@ function BalanceSheetTab({ companyId, locale }: { companyId: string; locale: str
 function CashFlowTab({
   companyId,
   locale,
+  currency,
   fyStartMonth,
 }: {
   companyId: string;
   locale: string;
+  currency: string;
   fyStartMonth?: number | null;
 }) {
   const { toast } = useToast();
@@ -862,8 +986,8 @@ function CashFlowTab({
 
     try {
       await exportToExcel(
-        prepareCashFlowExport(data),
-        `cash-flow-statement-${data.startDate}-to-${data.endDate}`
+        prepareCashFlowExport(data, currency),
+        `cash-flow-statement-${data.startDate.slice(0, 10)}-to-${data.endDate.slice(0, 10)}`
       );
       toast({
         title: translateNow("toasts.cashFlowExported"),
@@ -935,31 +1059,43 @@ function CashFlowTab({
 
       {data && (
         <>
-          {/* R11-08: opening and closing cash with a proof against the cash/bank accounts */}
-          {data.openingCash !== undefined && data.closingCash !== undefined && (
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              <Card>
-                <CardHeader className="pb-2">
-                  <CardDescription>
-                    <T k="statements.openingCash" />
-                  </CardDescription>
-                  <CardTitle className="text-xl">
-                    <CashBalance amount={data.openingCash} currency={"AED"} />
-                  </CardTitle>
-                </CardHeader>
-              </Card>
-              <Card>
-                <CardHeader className="pb-2">
-                  <CardDescription>
-                    <T k="statements.closingCash" />
-                  </CardDescription>
-                  <CardTitle className="text-xl">
-                    <CashBalance amount={data.closingCash} currency={"AED"} />
-                  </CardTitle>
-                </CardHeader>
-              </Card>
-              <Card>
-                <CardContent className="pt-6 text-sm">
+          {/* One summary strip: opening, net change, closing and the proof against the cash/bank accounts. The three activity totals sit under their breakdown tables below. */}
+          <Card className="border-border-strong" data-testid="cash-flow-summary">
+            <CardContent className="pt-6">
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+                {data.openingCash !== undefined && (
+                  <div>
+                    <p className="text-sm text-muted-foreground">
+                      <T k="statements.openingCash" />
+                    </p>
+                    <p className="text-xl font-semibold">
+                      <CashBalance amount={data.openingCash} currency={currency} />
+                    </p>
+                  </div>
+                )}
+                <div>
+                  <p className="text-sm text-muted-foreground">
+                    <T k="pageLabels.netCashChange" />
+                  </p>
+                  <p
+                    className={`text-xl font-semibold ${data.netCashChange >= 0 ? "text-foreground" : "text-negative"}`}
+                  >
+                    <Money amount={data.netCashChange} currency={currency} />
+                  </p>
+                </div>
+                {data.closingCash !== undefined && (
+                  <div>
+                    <p className="text-sm text-muted-foreground">
+                      <T k="statements.closingCash" />
+                    </p>
+                    <p className="text-xl font-semibold">
+                      <CashBalance amount={data.closingCash} currency={currency} />
+                    </p>
+                  </div>
+                )}
+              </div>
+              {data.openingCash !== undefined && data.closingCash !== undefined && (
+                <div className="mt-4 text-sm">
                   {data.cashProof?.isBalanced !== false ? (
                     <span className="text-success flex items-center gap-2">
                       <CheckCircle2 className="h-4 w-4" />
@@ -969,65 +1105,14 @@ function CashFlowTab({
                     <span className="text-destructive flex items-center gap-2" role="alert">
                       <XCircle className="h-4 w-4" />
                       {formatMessage(t["statements.cashProofFail"], {
-                        amount: formatCurrency(data.cashProof.difference, "AED", locale),
+                        amount: formatCurrency(data.cashProof.difference, currency, locale),
                       })}
                     </span>
                   )}
-                </CardContent>
-              </Card>
-            </div>
-          )}
-          {/* Summary */}
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-            <Card>
-              <CardHeader className="pb-2">
-                <CardDescription>
-                  <T k="pageLabels.operating" />
-                </CardDescription>
-                <CardTitle
-                  className={`text-h2 font-semibold ${data.operating.total >= 0 ? "text-foreground" : "text-negative"}`}
-                >
-                  <Money amount={data.operating.total} currency={"AED"} />
-                </CardTitle>
-              </CardHeader>
-            </Card>
-            <Card>
-              <CardHeader className="pb-2">
-                <CardDescription>
-                  <T k="pageLabels.investing" />
-                </CardDescription>
-                <CardTitle
-                  className={`text-h2 font-semibold ${data.investing.total >= 0 ? "text-foreground" : "text-negative"}`}
-                >
-                  <Money amount={data.investing.total} currency={"AED"} />
-                </CardTitle>
-              </CardHeader>
-            </Card>
-            <Card>
-              <CardHeader className="pb-2">
-                <CardDescription>
-                  <T k="pageLabels.financing" />
-                </CardDescription>
-                <CardTitle
-                  className={`text-h2 font-semibold ${data.financing.total >= 0 ? "text-foreground" : "text-negative"}`}
-                >
-                  <Money amount={data.financing.total} currency={"AED"} />
-                </CardTitle>
-              </CardHeader>
-            </Card>
-            <Card className="border-border-strong">
-              <CardHeader className="pb-2">
-                <CardDescription>
-                  <T k="pageLabels.netCashChange" />
-                </CardDescription>
-                <CardTitle
-                  className={`text-h2 font-semibold ${data.netCashChange >= 0 ? "text-foreground" : "text-negative"}`}
-                >
-                  <Money amount={data.netCashChange} currency={"AED"} />
-                </CardTitle>
-              </CardHeader>
-            </Card>
-          </div>
+                </div>
+              )}
+            </CardContent>
+          </Card>
 
           {/* Operating Activities */}
           <Card>
@@ -1040,14 +1125,18 @@ function CashFlowTab({
               </CardDescription>
             </CardHeader>
             <CardContent>
-              <BreakdownTable items={data.operating.breakdown} locale={locale} />
+              <BreakdownTable
+                items={data.operating.breakdown}
+                locale={locale}
+                currency={currency}
+              />
               <Separator className="my-2" />
               <div className="flex justify-between items-center font-bold py-2">
                 <span>
                   <T k="pageLabels.netOperatingCashFlow" />
                 </span>
                 <span className="tabular-nums">
-                  <Money amount={data.operating.total} currency={"AED"} />
+                  <Money amount={data.operating.total} currency={currency} />
                 </span>
               </div>
             </CardContent>
@@ -1069,7 +1158,11 @@ function CashFlowTab({
                   <T k="pageLabels.noInvestingActivitiesInThisPeriod" />
                 </p>
               ) : (
-                <BreakdownTable items={data.investing.breakdown} locale={locale} />
+                <BreakdownTable
+                  items={data.investing.breakdown}
+                  locale={locale}
+                  currency={currency}
+                />
               )}
               <Separator className="my-2" />
               <div className="flex justify-between items-center font-bold py-2">
@@ -1077,7 +1170,7 @@ function CashFlowTab({
                   <T k="pageLabels.netInvestingCashFlow" />
                 </span>
                 <span className="tabular-nums">
-                  <Money amount={data.investing.total} currency={"AED"} />
+                  <Money amount={data.investing.total} currency={currency} />
                 </span>
               </div>
             </CardContent>
@@ -1099,7 +1192,11 @@ function CashFlowTab({
                   <T k="pageLabels.noFinancingActivitiesInThisPeriod" />
                 </p>
               ) : (
-                <BreakdownTable items={data.financing.breakdown} locale={locale} />
+                <BreakdownTable
+                  items={data.financing.breakdown}
+                  locale={locale}
+                  currency={currency}
+                />
               )}
               <Separator className="my-2" />
               <div className="flex justify-between items-center font-bold py-2">
@@ -1107,7 +1204,7 @@ function CashFlowTab({
                   <T k="pageLabels.netFinancingCashFlow" />
                 </span>
                 <span className="tabular-nums">
-                  <Money amount={data.financing.total} currency={"AED"} />
+                  <Money amount={data.financing.total} currency={currency} />
                 </span>
               </div>
             </CardContent>
@@ -1122,7 +1219,7 @@ function CashFlowTab({
                     <T k="pageLabels.fxEffectOnCash" />
                   </span>
                   <span className="tabular-nums">
-                    <Money amount={data.fxEffect.total} currency={"AED"} />
+                    <Money amount={data.fxEffect.total} currency={currency} />
                   </span>
                 </div>
               </CardContent>
@@ -1150,7 +1247,7 @@ function CashFlowTab({
                         ) : null}
                       </span>
                       <span className="tabular-nums">
-                        <Money amount={n.amount} currency={"AED"} />
+                        <Money amount={n.amount} currency={currency} />
                       </span>
                     </li>
                   ))}
@@ -1171,6 +1268,7 @@ function CashFlowTab({
 export default function FinancialStatements() {
   const { t, locale } = useTranslation();
   const { companyId, company, isLoading: isLoadingCompany } = useDefaultCompany();
+  const currency = moneyCurrencyOf(company?.baseCurrency);
   const fyStartMonth = (company as { fiscalYearStartMonth?: number | null } | null | undefined)
     ?.fiscalYearStartMonth;
   const search = useSearch();
@@ -1240,15 +1338,25 @@ export default function FinancialStatements() {
         </TabsList>
 
         <TabsContent value="profit-loss">
-          <ProfitLossTab companyId={companyId} locale={locale} fyStartMonth={fyStartMonth} />
+          <ProfitLossTab
+            companyId={companyId}
+            locale={locale}
+            currency={currency}
+            fyStartMonth={fyStartMonth}
+          />
         </TabsContent>
 
         <TabsContent value="balance-sheet">
-          <BalanceSheetTab companyId={companyId} locale={locale} />
+          <BalanceSheetTab companyId={companyId} locale={locale} currency={currency} />
         </TabsContent>
 
         <TabsContent value="cash-flow">
-          <CashFlowTab companyId={companyId} locale={locale} fyStartMonth={fyStartMonth} />
+          <CashFlowTab
+            companyId={companyId}
+            locale={locale}
+            currency={currency}
+            fyStartMonth={fyStartMonth}
+          />
         </TabsContent>
       </Tabs>
     </div>

@@ -173,6 +173,8 @@
   "purchases.tabs.to_approve": "To approve",
   "purchases.tabs.to_pay": "To pay",
   "purchases.tabs.overdue": "Overdue",
+  "purchases.tabs.overdueOnly": "Overdue only",
+  "purchases.tabs.agingLink": "View payables aging in Reports",
   "purchases.tabs.paid": "Paid",
   "purchases.tabs.all": "All bills",
   "purchases.tabs.awaitingMe": "{n} waiting for your approval under your company's approval rules.",
@@ -230,5 +232,13 @@
   "purchases.debitNote.voidDesc": "The posting is reversed: A/P goes back up, the input VAT it reversed is restored and returned stock comes back. This cannot be undone.",
   "purchases.debitNote.voidReason": "Reason for voiding",
   "purchases.debitNote.voidConfirm": "Void debit note",
-  "purchases.debitNote.voided": "Debit note voided"
+  "purchases.debitNote.voided": "Debit note voided",
+  "purchases.tax.change": "Change",
+  "purchases.tax.hide": "Hide",
+  "purchases.tax.localSupply": "Local supply",
+  "purchases.tax.standardVat": "standard VAT",
+  "purchases.tax.mixedVat": "mixed VAT",
+  "purchases.tax.reverseChargeSummary": "Reverse charge",
+  "purchases.tax.importSummary": "Import of goods",
+  "purchases.bill.categoryOptional": "Category (optional)"
 }

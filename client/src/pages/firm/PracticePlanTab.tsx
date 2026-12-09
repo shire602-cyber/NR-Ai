@@ -1,11 +1,12 @@
 import { useMemo, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useLocation } from "wouter";
-import { BookOpen, LayoutGrid } from "lucide-react";
+import { BookOpen } from "lucide-react";
 import { T } from "@/components/layout/T";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Disclosure } from "@/components/ui/disclosure";
+import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import {
   Table,
   TableBody,
@@ -89,170 +90,173 @@ export function PracticePlanTab() {
       />
 
       {bookkeeperDashboard && clients.length > 0 && (
-        <Card>
-          <CardHeader className="pb-3">
-            <div className="flex items-center justify-between gap-3">
-              <CardTitle className="text-base flex items-center gap-2">
-                <LayoutGrid className="w-4 h-4 text-primary" />
-                <T k="pages.portfolioProductionMatrix" />
-              </CardTitle>
-              <Badge variant="outline">
-                {Math.min(clients.length, 12)} / {clients.length}
-              </Badge>
-            </div>
-          </CardHeader>
-          <CardContent className="overflow-x-auto">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>
-                    <T k="pages.client" />
-                  </TableHead>
-                  <TableHead>
-                    <T k="pages.owner" />
-                  </TableHead>
-                  <TableHead>
-                    <T k="pages.services" />
-                  </TableHead>
-                  <TableHead>
-                    <T k="pages.priority" />
-                  </TableHead>
-                  <TableHead>VAT</TableHead>
-                  <TableHead>
-                    <T k="pages.corporateTax" />
-                  </TableHead>
-                  <TableHead>
-                    <T k="pages.close" />
-                  </TableHead>
-                  <TableHead>
-                    <T k="pages.nextAction2" />
-                  </TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {clients.slice(0, 12).map((client) => {
-                  const ops = bookkeeperByClientId.get(client.id);
-                  return (
-                    <TableRow key={`matrix-${client.id}`} className="hover:bg-muted/50">
-                      <TableCell>
-                        <button
-                          type="button"
-                          onClick={() => handleViewProfile(client.id)}
-                          className="font-medium text-start hover:underline"
-                        >
-                          {client.name}
-                        </button>
-                        <p className="text-xs text-muted-foreground">
-                          {client.trnVatNumber || b("No TRN", "بلا رقم تسجيل ضريبي")}
-                        </p>
-                      </TableCell>
-                      <TableCell className="text-sm text-muted-foreground">
-                        {ops
-                          ? fx(ownerPreview(ops.assignedStaff.map((staff) => staff.name)))
-                          : fx(ownerPreview(client.assignedStaff.map((staff) => staff.name)))}
-                      </TableCell>
-                      <TableCell>
-                        <ServiceScopeBadges
-                          services={ops?.serviceScope ?? client.serviceScope}
-                          compact
-                        />
-                      </TableCell>
-                      <TableCell>
-                        {ops ? (
-                          <PriorityBadge priority={ops.priority} />
-                        ) : (
-                          <StatusBadge
-                            active={client.invoiceCount > 0 || !!client.lastReceiptDate}
-                          />
-                        )}
-                      </TableCell>
-                      <TableCell className="text-sm">
-                        {ops && hasClientService(ops, "vat") ? (
-                          <div>
-                            <span>
-                              {fdShort(ops.vat.dueDate)} · {fx(formatDays(ops.vat.daysTilDue))}
-                            </span>
-                            <p className="text-xs text-muted-foreground">
-                              {fx(ops.vat.cohortLabel)}
-                            </p>
-                          </div>
-                        ) : (
-                          <Badge variant="outline">
-                            <T k="pages.notScoped" />
-                          </Badge>
-                        )}
-                      </TableCell>
-                      <TableCell className="text-sm text-muted-foreground">
-                        {ops && hasClientService(ops, "corporate_tax")
-                          ? `${fdShort(ops.corporateTax.dueDate)} · ${fx(formatDays(ops.corporateTax.daysTilDue))}`
-                          : b("Not scoped", "خارج النطاق")}
-                      </TableCell>
-                      <TableCell>
-                        {ops && hasClientService(ops, "bookkeeping") ? (
-                          <div className="min-w-28">
-                            <div className="flex items-center justify-between text-xs">
-                              <span>{ops.bookkeeping.closeProgress}%</span>
-                              <span className="text-muted-foreground">
-                                {fx(priorityLabel(ops.bookkeeping.status))}
-                              </span>
-                            </div>
-                            <div className="mt-1 h-1.5 rounded-full bg-muted overflow-hidden">
-                              <div
-                                className="h-full bg-primary"
-                                style={{ width: `${ops.bookkeeping.closeProgress}%` }}
-                              />
-                            </div>
-                          </div>
-                        ) : (
-                          b("Not scoped", "خارج النطاق")
-                        )}
-                      </TableCell>
-                      <TableCell>
-                        <div className="flex items-center justify-between gap-2 min-w-64">
-                          <p className="text-sm text-muted-foreground truncate">
-                            {fx(ops?.nextBestAction) || b("Open client profile", "فتح ملف العميل")}
+        <Disclosure
+          title={<T k="pages.portfolioProductionMatrix" />}
+          className="overflow-hidden"
+          contentClassName="border-t-0 p-0"
+        >
+          <Card className="rounded-none border-0 shadow-none">
+            <CardHeader className="pb-3">
+              <div className="flex items-center justify-between gap-3">
+                <Badge variant="outline">
+                  {Math.min(clients.length, 12)} / {clients.length}
+                </Badge>
+              </div>
+            </CardHeader>
+            <CardContent className="overflow-x-auto">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>
+                      <T k="pages.client" />
+                    </TableHead>
+                    <TableHead>
+                      <T k="pages.owner" />
+                    </TableHead>
+                    <TableHead>
+                      <T k="pages.services" />
+                    </TableHead>
+                    <TableHead>
+                      <T k="pages.priority" />
+                    </TableHead>
+                    <TableHead>VAT</TableHead>
+                    <TableHead>
+                      <T k="pages.corporateTax" />
+                    </TableHead>
+                    <TableHead>
+                      <T k="pages.close" />
+                    </TableHead>
+                    <TableHead>
+                      <T k="pages.nextAction2" />
+                    </TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {clients.slice(0, 12).map((client) => {
+                    const ops = bookkeeperByClientId.get(client.id);
+                    return (
+                      <TableRow key={`matrix-${client.id}`} className="hover:bg-muted/50">
+                        <TableCell>
+                          <button
+                            type="button"
+                            onClick={() => handleViewProfile(client.id)}
+                            className="font-medium text-start hover:underline"
+                          >
+                            {client.name}
+                          </button>
+                          <p className="text-xs text-muted-foreground">
+                            {client.trnVatNumber || b("No TRN", "بلا رقم تسجيل ضريبي")}
                           </p>
-                          <div className="flex gap-1">
-                            {ops && (
+                        </TableCell>
+                        <TableCell className="text-sm text-muted-foreground">
+                          {ops
+                            ? fx(ownerPreview(ops.assignedStaff.map((staff) => staff.name)))
+                            : fx(ownerPreview(client.assignedStaff.map((staff) => staff.name)))}
+                        </TableCell>
+                        <TableCell>
+                          <ServiceScopeBadges
+                            services={ops?.serviceScope ?? client.serviceScope}
+                            compact
+                          />
+                        </TableCell>
+                        <TableCell>
+                          {ops ? (
+                            <PriorityBadge priority={ops.priority} />
+                          ) : (
+                            <StatusBadge
+                              active={client.invoiceCount > 0 || !!client.lastReceiptDate}
+                            />
+                          )}
+                        </TableCell>
+                        <TableCell className="text-sm">
+                          {ops && hasClientService(ops, "vat") ? (
+                            <div>
+                              <span>
+                                {fdShort(ops.vat.dueDate)} · {fx(formatDays(ops.vat.daysTilDue))}
+                              </span>
+                              <p className="text-xs text-muted-foreground">
+                                {fx(ops.vat.cohortLabel)}
+                              </p>
+                            </div>
+                          ) : (
+                            <Badge variant="outline">
+                              <T k="pages.notScoped" />
+                            </Badge>
+                          )}
+                        </TableCell>
+                        <TableCell className="text-sm text-muted-foreground">
+                          {ops && hasClientService(ops, "corporate_tax")
+                            ? `${fdShort(ops.corporateTax.dueDate)} · ${fx(formatDays(ops.corporateTax.daysTilDue))}`
+                            : b("Not scoped", "خارج النطاق")}
+                        </TableCell>
+                        <TableCell>
+                          {ops && hasClientService(ops, "bookkeeping") ? (
+                            <div className="min-w-28">
+                              <div className="flex items-center justify-between text-xs">
+                                <span>{ops.bookkeeping.closeProgress}%</span>
+                                <span className="text-muted-foreground">
+                                  {fx(priorityLabel(ops.bookkeeping.status))}
+                                </span>
+                              </div>
+                              <div className="mt-1 h-1.5 rounded-full bg-muted overflow-hidden">
+                                <div
+                                  className="h-full bg-primary"
+                                  style={{ width: `${ops.bookkeeping.closeProgress}%` }}
+                                />
+                              </div>
+                            </div>
+                          ) : (
+                            b("Not scoped", "خارج النطاق")
+                          )}
+                        </TableCell>
+                        <TableCell>
+                          <div className="flex items-center justify-between gap-2 min-w-64">
+                            <p className="text-sm text-muted-foreground truncate">
+                              {fx(ops?.nextBestAction) ||
+                                b("Open client profile", "فتح ملف العميل")}
+                            </p>
+                            <div className="flex gap-1">
+                              {ops && (
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={() => setBriefClientId(client.id)}
+                                >
+                                  <T k="pages.brief" />
+                                </Button>
+                              )}
+                              {(!ops || hasClientService(ops, "vat")) && (
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={() => setVatWorkspaceClientId(client.id)}
+                                >
+                                  {b("VAT", "ضريبة القيمة المضافة")}
+                                </Button>
+                              )}
                               <Button
                                 size="sm"
                                 variant="outline"
-                                onClick={() => setBriefClientId(client.id)}
+                                onClick={() => handleOpenBooks(client.id)}
+                                disabled={switchMutation.isPending}
                               >
-                                <T k="pages.brief" />
+                                <BookOpen className="w-3.5 h-3.5 me-1" />
+                                {b("Open", "فتح")}
                               </Button>
-                            )}
-                            {(!ops || hasClientService(ops, "vat")) && (
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                onClick={() => setVatWorkspaceClientId(client.id)}
-                              >
-                                {b("VAT", "ضريبة القيمة المضافة")}
-                              </Button>
-                            )}
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              onClick={() => handleOpenBooks(client.id)}
-                              disabled={switchMutation.isPending}
-                            >
-                              <BookOpen className="w-3.5 h-3.5 me-1" />
-                              {b("Open", "فتح")}
-                            </Button>
+                            </div>
                           </div>
-                        </div>
-                      </TableCell>
-                    </TableRow>
-                  );
-                })}
-              </TableBody>
-            </Table>
-            {clients.length > 12 && (
-              <p className="text-xs text-muted-foreground mt-3">{t["firmOps.planMatrixMore"]}</p>
-            )}
-          </CardContent>
-        </Card>
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
+                </TableBody>
+              </Table>
+              {clients.length > 12 && (
+                <p className="text-xs text-muted-foreground mt-3">{t["firmOps.planMatrixMore"]}</p>
+              )}
+            </CardContent>
+          </Card>
+        </Disclosure>
       )}
 
       <RevenueGrowthPanel onOpenClient={handleViewProfile} />

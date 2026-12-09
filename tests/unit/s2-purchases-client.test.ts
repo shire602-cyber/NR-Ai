@@ -39,7 +39,7 @@ describe("[W3-E] Bill Pay reads ?status= / ?tab= from dashboard links", () => {
     expect(billStatusFilterFromSearch("tab=bills&status=overdue")).toBe("overdue");
     expect(billStatusFilterFromSearch("?status=drop%20table")).toBe("all");
     expect(billStatusFilterFromSearch("")).toBe("all");
-    expect(billPayTabFromSearch("?tab=summary")).toBe("summary");
+    expect(billPayTabFromSearch("?tab=summary")).toBe("bills");
     expect(billPayTabFromSearch("?tab=nope")).toBe("bills");
   });
 

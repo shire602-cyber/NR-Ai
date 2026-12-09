@@ -5,9 +5,9 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { Alert } from "@/components/ui/alert";
 import { RowActions, RowActionButton } from "@/components/ui/row-actions";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
-import { useRef, useState, useSyncExternalStore } from "react";
+import { useId, useRef, useState, useSyncExternalStore } from "react";
 import { onlineManager, useQuery, useMutation } from "@tanstack/react-query";
-import { useForm } from "react-hook-form";
+import { useForm, type FieldErrors } from "react-hook-form";
 import { zodResolver } from "@/lib/zod-resolver";
 import { z } from "zod";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -54,7 +54,17 @@ import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { useSubscription } from "@/hooks/useSubscription";
 import { UpgradePrompt } from "@/components/UpgradePrompt";
 import { apiRequest, queryClient } from "@/lib/queryClient";
-import { Plus, Trash2, Edit, Zap, Loader2, Search, WifiOff, Clock } from "lucide-react";
+import {
+  Plus,
+  Trash2,
+  Edit,
+  Zap,
+  Loader2,
+  Search,
+  WifiOff,
+  Clock,
+  ChevronDown,
+} from "lucide-react";
 import { LoadErrorState } from "@/components/ui/load-error-state";
 import { matchesRuleSearch } from "@/lib/reconciliation-rule-search";
 
@@ -125,6 +135,24 @@ const ruleFormSchema = z.object({
 
 type RuleFormData = z.infer<typeof ruleFormSchema>;
 
+function hasNonDefaultAdvancedOptions(values: {
+  priority?: number | null;
+  matchField?: string | null;
+  matchType?: string | null;
+  direction?: string | null;
+  category?: string | null;
+  memo?: string | null;
+}): boolean {
+  return (
+    (values.priority ?? 0) !== 0 ||
+    (values.matchField ?? "description") !== "description" ||
+    (values.matchType ?? "contains") !== "contains" ||
+    (values.direction ?? "any") !== "any" ||
+    (values.category ?? "") !== "" ||
+    (values.memo ?? "") !== ""
+  );
+}
+
 // Module-level so useSyncExternalStore sees stable functions; the wrappers keep `this` bound.
 const subscribeOnline = (onChange: () => void) => onlineManager.subscribe(onChange);
 const isOnlineNow = () => onlineManager.isOnline();
@@ -143,6 +171,8 @@ export function ReconciliationRulesPanel() {
 
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingRule, setEditingRule] = useState<ReconciliationRule | null>(null);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const advancedPanelId = useId();
 
   const [searchTerm, setSearchTerm] = useState("");
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -174,6 +204,7 @@ export function ReconciliationRulesPanel() {
 
   const form = useForm<RuleFormData>({
     resolver: zodResolver(ruleFormSchema),
+    shouldUnregister: false,
     defaultValues: {
       name: "",
       priority: 0,
@@ -334,12 +365,13 @@ export function ReconciliationRulesPanel() {
       memo: "",
       isActive: true,
     });
+    setAdvancedOpen(false);
     setDialogOpen(true);
   }
 
   function openFromSuggestion(sg: RuleSuggestion) {
     setEditingRule(null);
-    form.reset({
+    const values: RuleFormData = {
       name: sg.matchValue.toUpperCase(),
       priority: 0,
       matchField: "description",
@@ -352,13 +384,15 @@ export function ReconciliationRulesPanel() {
       category: "",
       memo: "",
       isActive: true,
-    });
+    };
+    form.reset(values);
+    setAdvancedOpen(hasNonDefaultAdvancedOptions(values));
     setDialogOpen(true);
   }
 
   function openEditDialog(rule: ReconciliationRule) {
     setEditingRule(rule);
-    form.reset({
+    const values: RuleFormData = {
       name: rule.name,
       priority: rule.priority ?? 0,
       matchField: rule.matchField as "description" | "reference" | "amount",
@@ -371,13 +405,16 @@ export function ReconciliationRulesPanel() {
       category: rule.category ?? "",
       memo: rule.memo ?? "",
       isActive: rule.isActive ?? true,
-    });
+    };
+    form.reset(values);
+    setAdvancedOpen(hasNonDefaultAdvancedOptions(values));
     setDialogOpen(true);
   }
 
   function closeDialog() {
     setDialogOpen(false);
     setEditingRule(null);
+    setAdvancedOpen(false);
     form.reset();
   }
 
@@ -388,6 +425,23 @@ export function ReconciliationRulesPanel() {
       createMutation.mutate(data);
     }
   }
+
+  function onInvalid(errors: FieldErrors<RuleFormData>) {
+    if (
+      errors.priority ||
+      errors.matchField ||
+      errors.matchType ||
+      errors.direction ||
+      errors.category ||
+      errors.memo
+    ) {
+      setAdvancedOpen(true);
+    }
+  }
+
+  const watchedMatchField = form.watch("matchField");
+  const watchedMatchType = form.watch("matchType");
+  const isDefaultMatch = watchedMatchField === "description" && watchedMatchType === "contains";
 
   const allRules = rules ?? [];
   const visibleRules = allRules.filter((rule) =>
@@ -691,12 +745,15 @@ export function ReconciliationRulesPanel() {
             </DialogDescription>
           </DialogHeader>
           <Form {...form}>
-            <form onSubmit={form.handleSubmit(onSubmit)} className="grid gap-4 sm:grid-cols-2">
+            <form
+              onSubmit={form.handleSubmit(onSubmit, onInvalid)}
+              className="grid gap-4 sm:grid-cols-2"
+            >
               <FormField
                 control={form.control}
                 name="name"
                 render={({ field }) => (
-                  <FormItem>
+                  <FormItem className="sm:col-span-2">
                     <FormLabel>
                       <T k="pageLabels.ruleName" />
                     </FormLabel>
@@ -710,99 +767,24 @@ export function ReconciliationRulesPanel() {
 
               <FormField
                 control={form.control}
-                name="priority"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>
-                      <T k="pages.priority" />
-                    </FormLabel>
-                    <FormControl>
-                      <Input type="number" min={0} placeholder="0" {...field} />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-
-              <div className="contents">
-                <FormField
-                  control={form.control}
-                  name="matchField"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>
-                        <T k="pages.matchField" />
-                      </FormLabel>
-                      <Select onValueChange={field.onChange} value={field.value}>
-                        <FormControl>
-                          <SelectTrigger>
-                            <SelectValue placeholder={t["banking.rulesSelectField"]} />
-                          </SelectTrigger>
-                        </FormControl>
-                        <SelectContent>
-                          <SelectItem value="description">
-                            <T k="pages.description" />
-                          </SelectItem>
-                          <SelectItem value="reference">
-                            <T k="pages.reference" />
-                          </SelectItem>
-                          <SelectItem value="amount">
-                            <T k="pages.amount" />
-                          </SelectItem>
-                        </SelectContent>
-                      </Select>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-
-                <FormField
-                  control={form.control}
-                  name="matchType"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>
-                        <T k="pages.matchType" />
-                      </FormLabel>
-                      <Select onValueChange={field.onChange} value={field.value}>
-                        <FormControl>
-                          <SelectTrigger>
-                            <SelectValue placeholder={t["screens.inv2SelectType"]} />
-                          </SelectTrigger>
-                        </FormControl>
-                        <SelectContent>
-                          <SelectItem value="contains">
-                            <T k="pageLabels.contains" />
-                          </SelectItem>
-                          <SelectItem value="exact">
-                            <T k="pageLabels.exactMatch" />
-                          </SelectItem>
-                          <SelectItem value="starts_with">
-                            <T k="pageLabels.startsWith" />
-                          </SelectItem>
-                          <SelectItem value="regex">
-                            <T k="pageLabels.regex" />
-                          </SelectItem>
-                        </SelectContent>
-                      </Select>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-              </div>
-
-              <FormField
-                control={form.control}
                 name="matchValue"
                 render={({ field }) => (
                   <FormItem className="sm:col-span-2">
                     <FormLabel>
-                      <T k="pages.matchValue" />
+                      {isDefaultMatch ? (
+                        t["banking.rules.whenDescriptionContains"]
+                      ) : (
+                        <T k="pages.matchValue" />
+                      )}
                     </FormLabel>
                     <FormControl>
                       <Input
                         dir="ltr"
-                        placeholder={t["banking.rules.matchValuePlaceholder"]}
+                        placeholder={
+                          isDefaultMatch
+                            ? t["banking.rules.matchValuePlaceholderContains"]
+                            : t["banking.rules.matchValuePlaceholder"]
+                        }
                         {...field}
                       />
                     </FormControl>
@@ -837,55 +819,30 @@ export function ReconciliationRulesPanel() {
                 )}
               />
 
-              <div className="contents">
-                <FormField
-                  control={form.control}
-                  name="vatTreatment"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>{t["banking.line.vatTreatment"]}</FormLabel>
-                      <Select onValueChange={field.onChange} value={field.value}>
-                        <FormControl>
-                          <SelectTrigger>
-                            <SelectValue />
-                          </SelectTrigger>
-                        </FormControl>
-                        <SelectContent>
-                          {(["none", "standard", "zero_rated", "exempt"] as const).map((v) => (
-                            <SelectItem key={v} value={v}>
-                              {t[`banking.line.vat.${v}`]}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-                <FormField
-                  control={form.control}
-                  name="direction"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>{t["banking.rules.direction"]}</FormLabel>
-                      <Select onValueChange={field.onChange} value={field.value}>
-                        <FormControl>
-                          <SelectTrigger>
-                            <SelectValue />
-                          </SelectTrigger>
-                        </FormControl>
-                        <SelectContent>
-                          {(["any", "inflow", "outflow"] as const).map((v) => (
-                            <SelectItem key={v} value={v}>
-                              {t[`banking.rules.direction.${v}`]}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    </FormItem>
-                  )}
-                />
-              </div>
+              <FormField
+                control={form.control}
+                name="vatTreatment"
+                render={({ field }) => (
+                  <FormItem className="sm:col-span-2">
+                    <FormLabel>{t["banking.line.vatTreatment"]}</FormLabel>
+                    <Select onValueChange={field.onChange} value={field.value}>
+                      <FormControl>
+                        <SelectTrigger>
+                          <SelectValue />
+                        </SelectTrigger>
+                      </FormControl>
+                      <SelectContent>
+                        {(["none", "standard", "zero_rated", "exempt"] as const).map((v) => (
+                          <SelectItem key={v} value={v}>
+                            {t[`banking.line.vat.${v}`]}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
 
               <FormField
                 control={form.control}
@@ -909,34 +866,6 @@ export function ReconciliationRulesPanel() {
 
               <FormField
                 control={form.control}
-                name="category"
-                render={({ field }) => (
-                  <FormItem className="sm:col-span-2">
-                    <FormLabel>{t["banking.rules.category"]}</FormLabel>
-                    <FormControl>
-                      <Input placeholder={t["banking.rules.categoryPlaceholder"]} {...field} />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-
-              <FormField
-                control={form.control}
-                name="memo"
-                render={({ field }) => (
-                  <FormItem className="sm:col-span-2">
-                    <FormLabel>{t["banking.rules.memo"]}</FormLabel>
-                    <FormControl>
-                      <Input placeholder={t["banking.rulesNotePlaceholder"]} {...field} />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-
-              <FormField
-                control={form.control}
                 name="isActive"
                 render={({ field }) => (
                   <FormItem className="sm:col-span-2 flex items-center justify-between rounded-lg border p-3">
@@ -954,6 +883,171 @@ export function ReconciliationRulesPanel() {
                   </FormItem>
                 )}
               />
+
+              <div className="sm:col-span-2 border-t border-border pt-2">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  className="min-h-11 w-full justify-between px-2 font-medium sm:min-h-9"
+                  aria-expanded={advancedOpen}
+                  aria-controls={advancedPanelId}
+                  data-testid="button-toggle-advanced-options"
+                  onClick={() => setAdvancedOpen((open) => !open)}
+                >
+                  <span>{t["banking.rules.advancedOptions"]}</span>
+                  <ChevronDown
+                    className={`h-4 w-4 shrink-0 transition-transform motion-reduce:transition-none ${
+                      advancedOpen ? "rotate-180" : ""
+                    }`}
+                    aria-hidden="true"
+                  />
+                </Button>
+                <div
+                  id={advancedPanelId}
+                  hidden={!advancedOpen}
+                  className={advancedOpen ? "grid gap-4 pt-3 sm:grid-cols-2" : undefined}
+                >
+                  {advancedOpen && (
+                    <>
+                      <FormField
+                        control={form.control}
+                        name="priority"
+                        render={({ field }) => (
+                          <FormItem>
+                            <FormLabel>
+                              <T k="pages.priority" />
+                            </FormLabel>
+                            <FormControl>
+                              <Input type="number" min={0} placeholder="0" {...field} />
+                            </FormControl>
+                            <FormMessage />
+                          </FormItem>
+                        )}
+                      />
+
+                      <FormField
+                        control={form.control}
+                        name="direction"
+                        render={({ field }) => (
+                          <FormItem>
+                            <FormLabel>{t["banking.rules.direction"]}</FormLabel>
+                            <Select onValueChange={field.onChange} value={field.value}>
+                              <FormControl>
+                                <SelectTrigger>
+                                  <SelectValue />
+                                </SelectTrigger>
+                              </FormControl>
+                              <SelectContent>
+                                {(["any", "inflow", "outflow"] as const).map((v) => (
+                                  <SelectItem key={v} value={v}>
+                                    {t[`banking.rules.direction.${v}`]}
+                                  </SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
+                          </FormItem>
+                        )}
+                      />
+
+                      <FormField
+                        control={form.control}
+                        name="matchField"
+                        render={({ field }) => (
+                          <FormItem>
+                            <FormLabel>
+                              <T k="pages.matchField" />
+                            </FormLabel>
+                            <Select onValueChange={field.onChange} value={field.value}>
+                              <FormControl>
+                                <SelectTrigger>
+                                  <SelectValue placeholder={t["banking.rulesSelectField"]} />
+                                </SelectTrigger>
+                              </FormControl>
+                              <SelectContent>
+                                <SelectItem value="description">
+                                  <T k="pages.description" />
+                                </SelectItem>
+                                <SelectItem value="reference">
+                                  <T k="pages.reference" />
+                                </SelectItem>
+                                <SelectItem value="amount">
+                                  <T k="pages.amount" />
+                                </SelectItem>
+                              </SelectContent>
+                            </Select>
+                            <FormMessage />
+                          </FormItem>
+                        )}
+                      />
+
+                      <FormField
+                        control={form.control}
+                        name="matchType"
+                        render={({ field }) => (
+                          <FormItem>
+                            <FormLabel>
+                              <T k="pages.matchType" />
+                            </FormLabel>
+                            <Select onValueChange={field.onChange} value={field.value}>
+                              <FormControl>
+                                <SelectTrigger>
+                                  <SelectValue placeholder={t["screens.inv2SelectType"]} />
+                                </SelectTrigger>
+                              </FormControl>
+                              <SelectContent>
+                                <SelectItem value="contains">
+                                  <T k="pageLabels.contains" />
+                                </SelectItem>
+                                <SelectItem value="exact">
+                                  <T k="pageLabels.exactMatch" />
+                                </SelectItem>
+                                <SelectItem value="starts_with">
+                                  <T k="pageLabels.startsWith" />
+                                </SelectItem>
+                                <SelectItem value="regex">
+                                  <T k="pageLabels.regex" />
+                                </SelectItem>
+                              </SelectContent>
+                            </Select>
+                            <FormMessage />
+                          </FormItem>
+                        )}
+                      />
+
+                      <FormField
+                        control={form.control}
+                        name="category"
+                        render={({ field }) => (
+                          <FormItem className="sm:col-span-2">
+                            <FormLabel>{t["banking.rules.category"]}</FormLabel>
+                            <FormControl>
+                              <Input
+                                placeholder={t["banking.rules.categoryPlaceholder"]}
+                                {...field}
+                              />
+                            </FormControl>
+                            <FormMessage />
+                          </FormItem>
+                        )}
+                      />
+
+                      <FormField
+                        control={form.control}
+                        name="memo"
+                        render={({ field }) => (
+                          <FormItem className="sm:col-span-2">
+                            <FormLabel>{t["banking.rules.memo"]}</FormLabel>
+                            <FormControl>
+                              <Input placeholder={t["banking.rulesNotePlaceholder"]} {...field} />
+                            </FormControl>
+                            <FormMessage />
+                          </FormItem>
+                        )}
+                      />
+                    </>
+                  )}
+                </div>
+              </div>
 
               <div className="flex justify-end gap-2 pt-2 sm:col-span-2">
                 <Button type="button" variant="outline" onClick={closeDialog}>

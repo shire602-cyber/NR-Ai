@@ -1,6 +1,6 @@
 // Reports > bs tab.
 // Split out of Reports.tsx (W5-A, R20-09); state comes from useReportsPage via context.
-import { BalanceCheck, StatementDownloads } from "../StatementParts";
+import { BalanceCheck } from "../StatementParts";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { T } from "@/components/layout/T";
 import {
@@ -11,7 +11,6 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { format } from "date-fns";
 import { formatMessage, useTranslation } from "@/lib/i18n";
 import { formatDate } from "@/lib/format-date";
 import { Money } from "@/components/ui/money";
@@ -21,30 +20,14 @@ import { reportQueryState } from "../model/reportQueryState";
 import { ReportBody } from "../ReportQueryNotice";
 
 export default function BalanceSheetTab() {
-  const {
-    balanceSheet,
-    balanceSheetAsOf,
-    bsFetchStatus,
-    dateRange,
-    reportLoadErrors,
-    selectedCompanyId,
-    t,
-  } = useReportsPageContext();
+  const { balanceSheet, balanceSheetAsOf, bsFetchStatus, dateRange, reportLoadErrors, t } =
+    useReportsPageContext();
   const { locale } = useTranslation();
   const currency = balanceSheet?.reportCurrency ?? "AED";
   const state = reportQueryState(balanceSheet, bsFetchStatus, reportLoadErrors.bs?.error);
   // SWEEP: Arabic statements showed English account names and dates.
   const accountLabel = (item: { accountName?: string | null; accountNameAr?: string | null }) =>
     (locale === "ar" && item.accountNameAr) || item.accountName || t["screens.unknownAccount"];
-  // As-of mode: PDF/XLSX use the same date as the screen; the equity movement runs from the
-  // fiscal year start the server reported (else 1 Jan) to that date.
-  const statementTo =
-    balanceSheetAsOf ?? (dateRange.to ? format(dateRange.to, "yyyy-MM-dd") : undefined);
-  const statementFrom = balanceSheetAsOf
-    ? (balanceSheet?.statement?.fiscalYearStart ?? `${balanceSheetAsOf.slice(0, 4)}-01-01`)
-    : dateRange.from
-      ? format(dateRange.from, "yyyy-MM-dd")
-      : undefined;
   const prior = balanceSheetAsOf ? balanceSheet?.statement?.comparison : undefined;
   const currentColumnLabel = balanceSheetAsOf ? formatDate(balanceSheetAsOf, locale) : "";
   const priorColumnLabel = prior
@@ -109,25 +92,12 @@ export default function BalanceSheetTab() {
               </CardDescription>
             )}
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <BalanceCheck
-              isBalanced={balanceSheet?.isBalanced}
-              difference={balanceSheet?.difference}
-              currency={balanceSheet?.reportCurrency}
-              testId="balance-sheet-balance-check"
-            />
-            <StatementDownloads
-              companyId={selectedCompanyId}
-              kind="balance-sheet"
-              to={statementTo}
-            />
-            <StatementDownloads
-              companyId={selectedCompanyId}
-              kind="changes-in-equity"
-              from={statementFrom}
-              to={statementTo}
-            />
-          </div>
+          <BalanceCheck
+            isBalanced={balanceSheet?.isBalanced}
+            difference={balanceSheet?.difference}
+            currency={balanceSheet?.reportCurrency}
+            testId="balance-sheet-balance-check"
+          />
         </CardHeader>
         <CardContent>
           <ReportBody

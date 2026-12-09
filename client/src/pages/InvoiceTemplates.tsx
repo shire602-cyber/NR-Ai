@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
@@ -7,6 +7,7 @@ import { SettingsLayout } from "@/components/layout/SettingsLayout";
 import { PageHeader } from "@/components/ui/page-header";
 import { SectionCard } from "@/components/ui/section-card";
 import { SetupNotice } from "@/components/ui/setup-notice";
+import { Disclosure } from "@/components/ui/disclosure";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -176,6 +177,7 @@ function DocumentsSettings({
     termsText: "",
     bankDetails: "",
   });
+  const [customAccentSelected, setCustomAccentSelected] = useState(false);
   useEffect(() => {
     if (!defaultTemplate) return;
     setDraft({
@@ -186,6 +188,18 @@ function DocumentsSettings({
       bankDetails: defaultTemplate.bankDetails ?? "",
     });
   }, [defaultTemplate]);
+
+  const isPresetAccent = DOCUMENT_ACCENT_PRESETS.some(
+    (preset) => preset.hex.toLowerCase() === draft.primaryColor.toLowerCase()
+  );
+  const showCustomAccent = customAccentSelected || !isPresetAccent;
+  const hasMoreText = Boolean(
+    defaultTemplate?.headerText?.trim() ||
+    defaultTemplate?.footerText?.trim() ||
+    draft.headerText.trim() ||
+    draft.footerText.trim()
+  );
+  const canSaveTemplate = templatesAllowed && templatesLoaded;
 
   // (a) Company fields on documents — the former Invoices → Branding tab, same PATCH body.
   const form = useForm<BrandingFormData>({
@@ -200,54 +214,64 @@ function DocumentsSettings({
       invoiceFooterNote: company.invoiceFooterNote || "",
     },
   });
-  const saveBranding = useMutation({
-    mutationFn: (data: BrandingFormData) =>
-      apiRequest("PATCH", `/api/companies/${companyId}`, data),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/companies", companyId] });
-      queryClient.invalidateQueries({ queryKey: ["/api/companies"] });
-      toast({
-        title: t["invoices.toastBrandingUpdated"],
-        description: t["invoices.toastBrandingBody"],
-      });
-    },
-    onError: (error: Error) =>
-      toast({
-        variant: "destructive",
-        title: t["invoices.toastBrandingFailed"],
-        description: error?.message || t["invoices.toastTryAgain"],
-      }),
-  });
 
-  // (b) + (c) Accent, terms and bank details live on the default template.
-  const saveTemplate = useMutation({
-    mutationFn: async (data: TemplateDraft) => {
+  // One Save action persists company document branding and (when available) the default template.
+  const saveStep = useRef<"branding" | "template">("branding");
+  const saveSettings = useMutation({
+    mutationFn: async ({
+      branding,
+      template,
+      includeTemplate,
+    }: {
+      branding: BrandingFormData;
+      template: TemplateDraft;
+      includeTemplate: boolean;
+    }) => {
+      saveStep.current = "branding";
+      await apiRequest("PATCH", `/api/companies/${companyId}`, branding);
+      if (!includeTemplate) return;
+      saveStep.current = "template";
       if (!templatesLoaded) throw new Error(tt["invoiceDesign.documents.notLoaded"]);
       if (defaultTemplate) {
-        return apiRequest("PUT", `/api/invoice-templates/${defaultTemplate.id}`, data);
+        await apiRequest("PUT", `/api/invoice-templates/${defaultTemplate.id}`, template);
+        return;
       }
       const created = await apiRequest("POST", `/api/companies/${companyId}/invoice-templates`, {
         name: tt["invoiceDesign.documents.standardName"],
         layout: "standard",
         showLogo: true,
         showStamp: false,
-        ...data,
+        ...template,
       });
-      return apiRequest("POST", `/api/invoice-templates/${created.id}/set-default`);
+      await apiRequest("POST", `/api/invoice-templates/${created.id}/set-default`);
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: templatesKey });
+    onSuccess: (_result, variables) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/companies", companyId] });
+      queryClient.invalidateQueries({ queryKey: ["/api/companies"] });
+      if (variables.includeTemplate) {
+        queryClient.invalidateQueries({ queryKey: templatesKey });
+      }
       toast({
-        title: translateNow("toasts.templateUpdated"),
-        description: translateNow("toasts.yourInvoiceTemplateHasBeenUpdatedSuccessfully"),
+        title: t["invoices.toastSettingsSaved"],
+        description: t["invoices.toastBrandingBody"],
       });
     },
-    onError: (error: Error) =>
+    onError: (error: Error) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/companies", companyId] });
+      queryClient.invalidateQueries({ queryKey: ["/api/companies"] });
+      const templateStepFailed = saveStep.current === "template";
+      if (templateStepFailed) {
+        // A created template may exist already; refresh so a retry does not duplicate it.
+        queryClient.invalidateQueries({ queryKey: templatesKey });
+      }
       toast({
         variant: "destructive",
-        title: translateNow("toasts.failedToCreateTemplate"),
-        description: error?.message || translateNow("toasts.pleaseTryAgain"),
-      }),
+        title: templateStepFailed
+          ? t["invoices.toastTemplateNotSaved"]
+          : t["invoices.toastBrandingFailed"],
+        description: error?.message || t["invoices.toastTryAgain"],
+      });
+    },
   });
 
   const watch = form.watch();
@@ -327,7 +351,15 @@ function DocumentsSettings({
     <div className="space-y-8">
       <div className="space-y-8">
         <Form {...form}>
-          <form onSubmit={form.handleSubmit((data) => saveBranding.mutate(data))}>
+          <form
+            onSubmit={form.handleSubmit((data) =>
+              saveSettings.mutate({
+                branding: data,
+                template: draft,
+                includeTemplate: canSaveTemplate,
+              })
+            )}
+          >
             <SectionCard
               title={tt["invoiceDesign.documents.appearsTitle"]}
               description={tt["invoiceDesign.documents.appearsBody"]}
@@ -336,238 +368,318 @@ function DocumentsSettings({
                   <Button
                     type="submit"
                     {...companyGate}
-                    disabled={companyDenied || saveBranding.isPending}
-                    data-testid="button-save-branding"
-                  >
-                    {saveBranding.isPending ? t["forms.saving"] : t["pageLabels.saveSettings"]}
-                  </Button>
-                </div>
-              }
-            >
-              <div className="space-y-5">
-                {anyMissing && (
-                  <SetupNotice
-                    action={{
-                      label: tt["invoiceDesign.documents.openCompany"],
-                      href: "/settings/company",
-                    }}
-                  >
-                    {tt["invoiceDesign.documents.missingDetails"]}
-                  </SetupNotice>
-                )}
-                <div className="divide-hairline rounded-lg border border-border">
-                  {toggles.map((toggle) => (
-                    <FormField
-                      key={toggle.name}
-                      control={form.control}
-                      name={toggle.name}
-                      render={({ field }) => (
-                        <FormItem className="flex min-h-11 items-center justify-between gap-4 space-y-0 px-4 py-2.5">
-                          <FormLabel className="font-normal">{toggle.label}</FormLabel>
-                          <FormControl>
-                            <Switch
-                              checked={Boolean(field.value)}
-                              onCheckedChange={field.onChange}
-                              disabled={toggle.missing || companyDenied}
-                              data-testid={toggle.testId}
-                            />
-                          </FormControl>
-                        </FormItem>
-                      )}
-                    />
-                  ))}
-                </div>
-                <FormField
-                  control={form.control}
-                  name="invoiceCustomTitle"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>{tt["invoiceDesign.documents.titleLabel"]}</FormLabel>
-                      <FormControl>
-                        <Input
-                          placeholder={
-                            vatRegistered
-                              ? tt["invoiceDesign.documents.titlePlaceholderTax"]
-                              : tt["invoiceDesign.documents.titlePlaceholder"]
-                          }
-                          {...field}
-                          value={field.value ?? ""}
-                          disabled={companyDenied}
-                          data-testid="input-invoice-title"
-                        />
-                      </FormControl>
-                      <p className="text-small text-muted-foreground">
-                        {vatRegistered
-                          ? tt["invoiceDesign.documents.titleHelpTax"]
-                          : tt["invoiceDesign.documents.titleHelp"]}
-                      </p>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-                <FormField
-                  control={form.control}
-                  name="invoiceFooterNote"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>{tt["invoiceDesign.documents.footerLabel"]}</FormLabel>
-                      <FormControl>
-                        <Textarea
-                          placeholder={t["pageLabels.thankYouForYourBusiness"]}
-                          className="resize-none"
-                          rows={3}
-                          {...field}
-                          value={field.value ?? ""}
-                          disabled={companyDenied}
-                          data-testid="textarea-footer-note"
-                        />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-              </div>
-            </SectionCard>
-          </form>
-        </Form>
-
-        {templatesAllowed ? (
-          templatesLoading ? (
-            <Skeleton className="h-64" />
-          ) : templatesFailed ? (
-            <LoadErrorState
-              error={templatesQuery.error}
-              onRetry={() => void templatesQuery.refetch()}
-              retrying={templatesQuery.isFetching}
-              testId="invoice-templates-load-error"
-            />
-          ) : (
-            <SectionCard
-              title={tt["invoiceDesign.documents.styleTitle"]}
-              description={tt["invoiceDesign.documents.styleBody"]}
-              footer={
-                <div className="flex justify-end">
-                  <Button
-                    onClick={() => saveTemplate.mutate(draft)}
-                    {...companyGate}
                     disabled={
                       companyDenied ||
-                      saveTemplate.isPending ||
-                      !templatesLoaded ||
-                      !HEX_COLOR.test(draft.primaryColor)
+                      saveSettings.isPending ||
+                      (templatesAllowed && templatesLoading) ||
+                      (canSaveTemplate && !HEX_COLOR.test(draft.primaryColor))
                     }
-                    data-testid="button-save-template"
+                    data-testid="button-save-branding"
                   >
-                    {saveTemplate.isPending ? t["forms.saving"] : t["pageLabels.saveSettings"]}
+                    {saveSettings.isPending ? t["forms.saving"] : t["pageLabels.saveSettings"]}
                   </Button>
                 </div>
               }
             >
               <div className="space-y-6">
-                <fieldset className="space-y-2">
-                  <legend className="text-small font-medium">
-                    {tt["invoiceDesign.documents.accentLabel"]}
-                  </legend>
-                  <div className="flex flex-wrap items-center gap-2" role="radiogroup">
-                    {DOCUMENT_ACCENT_PRESETS.map((preset) => {
-                      const selected =
-                        draft.primaryColor.toLowerCase() === preset.hex.toLowerCase();
-                      return (
-                        <button
-                          key={preset.id}
-                          type="button"
-                          role="radio"
-                          aria-checked={selected}
-                          onClick={() => setDraft({ ...draft, primaryColor: preset.hex })}
-                          disabled={companyDenied}
-                          className={cn(
-                            "flex min-h-11 items-center gap-2 rounded-md border px-3 text-small transition-colors duration-fast focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                            selected
-                              ? "border-primary bg-secondary text-foreground"
-                              : "border-border text-muted-foreground hover:text-foreground"
-                          )}
-                          data-testid={`accent-${preset.id}`}
-                        >
-                          <span
-                            className="flex h-5 w-5 items-center justify-center rounded-full"
-                            style={{ backgroundColor: preset.hex }}
-                            aria-hidden
-                          >
-                            {selected && <Check className="h-3 w-3 text-white" strokeWidth={3} />}
-                          </span>
-                          {tt[`invoiceDesign.documents.accent.${preset.id}`]}
-                        </button>
-                      );
-                    })}
-                    <label className="flex min-h-11 items-center gap-2 rounded-md border border-border px-3 text-small text-muted-foreground">
-                      <span>{tt["invoiceDesign.documents.accentCustom"]}</span>
-                      <Input
-                        value={draft.primaryColor}
-                        onChange={(e) => setDraft({ ...draft, primaryColor: e.target.value })}
-                        className="h-8 w-28 font-mono"
-                        dir="ltr"
-                        aria-invalid={!HEX_COLOR.test(draft.primaryColor)}
-                        disabled={companyDenied}
-                        data-testid="input-accent-hex"
+                <div className="space-y-4">
+                  {anyMissing && (
+                    <SetupNotice
+                      action={{
+                        label: tt["invoiceDesign.documents.openCompany"],
+                        href: "/settings/company",
+                      }}
+                    >
+                      {tt["invoiceDesign.documents.missingDetails"]}
+                    </SetupNotice>
+                  )}
+                  <div className="divide-hairline rounded-lg border border-border">
+                    {toggles.map((toggle) => (
+                      <FormField
+                        key={toggle.name}
+                        control={form.control}
+                        name={toggle.name}
+                        render={({ field }) => (
+                          <FormItem className="flex min-h-11 items-center justify-between gap-4 space-y-0 px-4 py-2.5">
+                            <FormLabel className="font-normal">{toggle.label}</FormLabel>
+                            <FormControl>
+                              <Switch
+                                checked={Boolean(field.value)}
+                                onCheckedChange={field.onChange}
+                                disabled={toggle.missing || companyDenied}
+                                data-testid={toggle.testId}
+                              />
+                            </FormControl>
+                          </FormItem>
+                        )}
                       />
-                    </label>
+                    ))}
                   </div>
-                  <p className="text-small text-muted-foreground">
-                    {tt["invoiceDesign.documents.accentHelp"]}
-                  </p>
-                </fieldset>
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <div className="space-y-1.5">
-                    <Label htmlFor="doc-header">{tt["invoiceDesign.documents.headerText"]}</Label>
-                    <Textarea
-                      id="doc-header"
-                      rows={2}
-                      value={draft.headerText}
-                      onChange={(e) => setDraft({ ...draft, headerText: e.target.value })}
-                      disabled={companyDenied}
-                    />
+                </div>
+
+                {templatesAllowed && (
+                  <div className="border-t border-border pt-6">
+                    {templatesLoading ? (
+                      <Skeleton className="h-32" />
+                    ) : templatesFailed ? (
+                      <LoadErrorState
+                        error={templatesQuery.error}
+                        onRetry={() => void templatesQuery.refetch()}
+                        retrying={templatesQuery.isFetching}
+                        testId="invoice-templates-load-error"
+                      />
+                    ) : (
+                      <fieldset className="space-y-2">
+                        <legend className="text-small font-medium">
+                          {tt["invoiceDesign.documents.accentLabel"]}
+                        </legend>
+                        <div className="flex flex-wrap items-center gap-2" role="radiogroup">
+                          {DOCUMENT_ACCENT_PRESETS.map((preset) => {
+                            const selected =
+                              !showCustomAccent &&
+                              draft.primaryColor.toLowerCase() === preset.hex.toLowerCase();
+                            return (
+                              <button
+                                key={preset.id}
+                                type="button"
+                                role="radio"
+                                aria-checked={selected}
+                                onClick={() => {
+                                  setCustomAccentSelected(false);
+                                  setDraft((prev) => ({ ...prev, primaryColor: preset.hex }));
+                                }}
+                                disabled={companyDenied}
+                                className={cn(
+                                  "flex min-h-11 items-center gap-2 rounded-md border px-3 text-small transition-colors duration-fast focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                                  selected
+                                    ? "border-primary bg-secondary text-foreground"
+                                    : "border-border text-muted-foreground hover:text-foreground"
+                                )}
+                                data-testid={`accent-${preset.id}`}
+                              >
+                                <span
+                                  className="flex h-5 w-5 items-center justify-center rounded-full"
+                                  style={{ backgroundColor: preset.hex }}
+                                  aria-hidden
+                                >
+                                  {selected && (
+                                    <Check className="h-3 w-3 text-white" strokeWidth={3} />
+                                  )}
+                                </span>
+                                {tt[`invoiceDesign.documents.accent.${preset.id}`]}
+                              </button>
+                            );
+                          })}
+                          <button
+                            type="button"
+                            role="radio"
+                            aria-checked={showCustomAccent}
+                            onClick={() => setCustomAccentSelected(true)}
+                            disabled={companyDenied}
+                            className={cn(
+                              "flex min-h-11 items-center gap-2 rounded-md border px-3 text-small transition-colors duration-fast focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                              showCustomAccent
+                                ? "border-primary bg-secondary text-foreground"
+                                : "border-border text-muted-foreground hover:text-foreground"
+                            )}
+                            data-testid="accent-other"
+                          >
+                            <span
+                              className={cn(
+                                "flex h-5 w-5 items-center justify-center rounded-full",
+                                !(showCustomAccent && HEX_COLOR.test(draft.primaryColor)) &&
+                                  "border border-dashed border-muted-foreground/60"
+                              )}
+                              style={
+                                showCustomAccent && HEX_COLOR.test(draft.primaryColor)
+                                  ? { backgroundColor: draft.primaryColor }
+                                  : undefined
+                              }
+                              aria-hidden
+                            >
+                              {showCustomAccent && HEX_COLOR.test(draft.primaryColor) && (
+                                <Check className="h-3 w-3 text-white" strokeWidth={3} />
+                              )}
+                            </span>
+                            {tt["invoiceDesign.documents.accentOther"]}
+                          </button>
+                        </div>
+                        {showCustomAccent && (
+                          <div className="flex flex-wrap items-center gap-2 pt-1">
+                            <Label
+                              htmlFor="doc-accent-hex"
+                              className="text-small text-muted-foreground"
+                            >
+                              {tt["invoiceDesign.documents.accentCustom"]}
+                            </Label>
+                            <Input
+                              id="doc-accent-hex"
+                              value={draft.primaryColor}
+                              onChange={(e) =>
+                                setDraft((prev) => ({ ...prev, primaryColor: e.target.value }))
+                              }
+                              className="h-9 w-32 font-mono"
+                              dir="ltr"
+                              aria-invalid={!HEX_COLOR.test(draft.primaryColor)}
+                              disabled={companyDenied}
+                              data-testid="input-accent-hex"
+                            />
+                          </div>
+                        )}
+                        <p className="text-small text-muted-foreground">
+                          {tt["invoiceDesign.documents.accentHelp"]}
+                        </p>
+                      </fieldset>
+                    )}
                   </div>
-                  <div className="space-y-1.5">
-                    <Label htmlFor="doc-footer">{tt["invoiceDesign.documents.footerText"]}</Label>
-                    <Textarea
-                      id="doc-footer"
-                      rows={2}
-                      value={draft.footerText}
-                      onChange={(e) => setDraft({ ...draft, footerText: e.target.value })}
-                      disabled={companyDenied}
-                    />
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label htmlFor="doc-terms">{tt["invoiceDesign.documents.terms"]}</Label>
-                    <Textarea
-                      id="doc-terms"
-                      rows={4}
-                      maxLength={2000}
-                      value={draft.termsText}
-                      onChange={(e) => setDraft({ ...draft, termsText: e.target.value })}
-                      disabled={companyDenied}
-                      data-testid="textarea-terms"
-                    />
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label htmlFor="doc-bank">{tt["invoiceDesign.documents.bankDetails"]}</Label>
-                    <Textarea
-                      id="doc-bank"
-                      rows={4}
-                      maxLength={1000}
-                      value={draft.bankDetails}
-                      onChange={(e) => setDraft({ ...draft, bankDetails: e.target.value })}
-                      disabled={companyDenied}
-                      data-testid="textarea-bank-details"
-                    />
-                  </div>
+                )}
+
+                <div className="space-y-5 border-t border-border pt-6">
+                  <h3 className="text-small font-semibold text-foreground">
+                    {tt["invoiceDesign.documents.textSectionTitle"]}
+                  </h3>
+                  <FormField
+                    control={form.control}
+                    name="invoiceCustomTitle"
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>{tt["invoiceDesign.documents.titleLabel"]}</FormLabel>
+                        <FormControl>
+                          <Input
+                            placeholder={
+                              vatRegistered
+                                ? tt["invoiceDesign.documents.titlePlaceholderTax"]
+                                : tt["invoiceDesign.documents.titlePlaceholder"]
+                            }
+                            {...field}
+                            value={field.value ?? ""}
+                            disabled={companyDenied}
+                            data-testid="input-invoice-title"
+                          />
+                        </FormControl>
+                        <p className="text-small text-muted-foreground">
+                          {vatRegistered
+                            ? tt["invoiceDesign.documents.titleHelpTax"]
+                            : tt["invoiceDesign.documents.titleHelp"]}
+                        </p>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                  <FormField
+                    control={form.control}
+                    name="invoiceFooterNote"
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>{tt["invoiceDesign.documents.footerLabel"]}</FormLabel>
+                        <FormControl>
+                          <Textarea
+                            placeholder={t["pageLabels.thankYouForYourBusiness"]}
+                            className="resize-none"
+                            rows={3}
+                            {...field}
+                            value={field.value ?? ""}
+                            disabled={companyDenied}
+                            data-testid="textarea-footer-note"
+                          />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+
+                  {canSaveTemplate && (
+                    <>
+                      <div className="grid gap-4 sm:grid-cols-2">
+                        <div className="space-y-1.5">
+                          <Label htmlFor="doc-terms">{tt["invoiceDesign.documents.terms"]}</Label>
+                          <Textarea
+                            id="doc-terms"
+                            rows={4}
+                            maxLength={2000}
+                            value={draft.termsText}
+                            onChange={(e) =>
+                              setDraft((prev) => ({ ...prev, termsText: e.target.value }))
+                            }
+                            disabled={companyDenied}
+                            data-testid="textarea-terms"
+                          />
+                          <p className="text-small text-muted-foreground">
+                            {tt["invoiceDesign.documents.termsHint"]}
+                          </p>
+                        </div>
+                        <div className="space-y-1.5">
+                          <Label htmlFor="doc-bank">
+                            {tt["invoiceDesign.documents.bankDetails"]}
+                          </Label>
+                          <Textarea
+                            id="doc-bank"
+                            rows={4}
+                            maxLength={1000}
+                            value={draft.bankDetails}
+                            onChange={(e) =>
+                              setDraft((prev) => ({ ...prev, bankDetails: e.target.value }))
+                            }
+                            disabled={companyDenied}
+                            data-testid="textarea-bank-details"
+                          />
+                          <p className="text-small text-muted-foreground">
+                            {tt["invoiceDesign.documents.bankDetailsHint"]}
+                          </p>
+                        </div>
+                      </div>
+
+                      <Disclosure
+                        title={tt["invoiceDesign.documents.moreTextOptions"]}
+                        forceOpen={hasMoreText}
+                        data-testid="disclosure-more-text-options"
+                      >
+                        <div className="grid gap-4 sm:grid-cols-2">
+                          <div className="space-y-1.5">
+                            <Label htmlFor="doc-header">
+                              {tt["invoiceDesign.documents.headerText"]}
+                            </Label>
+                            <Textarea
+                              id="doc-header"
+                              rows={2}
+                              value={draft.headerText}
+                              onChange={(e) =>
+                                setDraft((prev) => ({ ...prev, headerText: e.target.value }))
+                              }
+                              disabled={companyDenied}
+                            />
+                            <p className="text-small text-muted-foreground">
+                              {tt["invoiceDesign.documents.headerTextHint"]}
+                            </p>
+                          </div>
+                          <div className="space-y-1.5">
+                            <Label htmlFor="doc-footer">
+                              {tt["invoiceDesign.documents.footerText"]}
+                            </Label>
+                            <Textarea
+                              id="doc-footer"
+                              rows={2}
+                              value={draft.footerText}
+                              onChange={(e) =>
+                                setDraft((prev) => ({ ...prev, footerText: e.target.value }))
+                              }
+                              disabled={companyDenied}
+                            />
+                            <p className="text-small text-muted-foreground">
+                              {tt["invoiceDesign.documents.footerTextHint"]}
+                            </p>
+                          </div>
+                        </div>
+                      </Disclosure>
+                    </>
+                  )}
                 </div>
               </div>
             </SectionCard>
-          )
-        ) : (
-          upgrade
-        )}
+          </form>
+        </Form>
+
+        {!templatesAllowed && upgrade}
 
         {templatesAllowed && (templates?.length ?? 0) > 1 && (
           <TemplateCards templates={templates!} companyId={companyId} />

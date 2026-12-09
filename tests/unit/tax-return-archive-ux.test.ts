@@ -3,7 +3,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { onlineManager } from "@tanstack/react-query";
 import { act } from "react";
 import ar from "../../client/src/locales/ar/compliance.json";
-import corporateTaxAr from "../../client/src/locales/ar/corporateTax.json";
 import en from "../../client/src/locales/en/compliance.json";
 import firmAr from "../../client/src/locales/ar/firm.json";
 import {
@@ -229,9 +228,9 @@ describe("tax return archive page (Arabic)", () => {
     await renderPage(TaxReturnArchive);
     expect(addFirstButton()).toBeDefined();
     expect(document.querySelector("table")).toBeNull();
-    // A label shared with another namespace: empty here if its key goes missing.
+    // The primary action label: empty here if its key goes missing.
     expect(byTestId("button-add-return")?.textContent?.trim()).toBe(
-      corporateTaxAr["corporateTax.externalAdd"]
+      ar["compliance.taxArchiveAddHistoricalReturn"]
     );
   });
 
@@ -325,7 +324,8 @@ describe("tax return archive page (Arabic)", () => {
     const text = document.body.textContent ?? "";
     const label = ar["compliance.taxArchiveTotalTaxPaid"];
     const after = text.slice(text.indexOf(label) + label.length);
-    expect(after.startsWith("100.00")).toBe(true);
+    // The summary renders "label: value"; strip the separator before the amount.
+    expect(after.replace(/^:\s*/, "").startsWith("100.00")).toBe(true);
   });
 
   it("shows a load error with retry instead of the empty state", async () => {

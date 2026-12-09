@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { act } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   COMPANY_ID,
@@ -101,6 +102,18 @@ async function pageText(locale: "en" | "ar") {
     [`/api/companies/${COMPANY_ID}/evidence-center/ct-pack`]: null,
   });
   await renderPage(EvidenceCenter);
+  // The proof drilldown lives in the "Proof & packs" tab (Radix mounts only the active tab).
+  // Open it the way a user does: wait for the trigger, then press it.
+  const proofTab = await vi.waitFor(() => {
+    const el = document.querySelector<HTMLElement>('[data-testid="tab-evidence-proof"]');
+    if (!el) throw new Error("proof tab not rendered yet");
+    return el;
+  });
+  await act(async () => {
+    proofTab.dispatchEvent(
+      new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 })
+    );
+  });
   await vi.waitFor(() => expect(document.body.textContent).toContain("INV-PREV"));
   return document.body.textContent ?? "";
 }

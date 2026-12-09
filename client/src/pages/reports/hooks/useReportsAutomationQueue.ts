@@ -119,7 +119,7 @@ export function useReportsAutomationQueue({
         personas: ["owner", "freelancer", "accountant"],
         icon: Wallet,
         actionLabel: "Open bills",
-        href: "/bill-pay?tab=summary",
+        href: "/bill-pay?status=overdue",
       },
       {
         id: "inventory-risk",

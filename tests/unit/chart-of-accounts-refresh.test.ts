@@ -162,7 +162,7 @@ describe("chart of accounts refresh after a write", { timeout: 30000 }, () => {
     expect(client.getQueryData(balancesKey)).toEqual([row("new", "5010", "Petty cash")]);
   });
 
-  it("drops both in-flight account GETs when a parent is saved", async () => {
+  it("drops both in-flight account GETs when an account is saved from the drawer", async () => {
     const client = await renderPage();
     await resolveRead(readsOf(balancesKey)[0], [row("cash", "1000", "Cash on hand")]);
     await until(() => !!rowText("cash"));
@@ -176,8 +176,8 @@ describe("chart of accounts refresh after a write", { timeout: 30000 }, () => {
     const stalePlain = readsOf(accountsKey)[0];
     const staleBalances = readsOf(balancesKey)[1];
 
-    click("button-set-parent-cash");
-    click("button-save-parent");
+    click("button-edit-account-cash");
+    click("button-save-account");
 
     await until(() => readsOf(accountsKey).length === 2 && readsOf(balancesKey).length === 3);
     expect(stalePlain.signal.aborted).toBe(true);

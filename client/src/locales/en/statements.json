@@ -35,5 +35,6 @@
   "statements.retry": "Try again",
   "statements.retryWaitingForConnection": "Waiting for your connection to come back. The statement will reload automatically.",
   "statements.tabShortBs": "Balance",
-  "statements.tabShortCf": "Cash flow"
+  "statements.tabShortCf": "Cash flow",
+  "statements.outOfBalanceBy": "Out of balance by {amount}"
 }

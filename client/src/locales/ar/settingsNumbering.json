@@ -25,5 +25,11 @@
   "settingsNumbering.numberingSaveFailed": "تعذّر حفظ الترقيم. حاول مرة أخرى بعد قليل.",
   "settingsNumbering.numberingWaiting": "في انتظار تحميل إعدادات الترقيم.",
   "settingsNumbering.numberingRefreshFailed": "تعذّر تحديث إعدادات الترقيم.",
-  "settingsNumbering.numberingSaveWaiting": "في انتظار الاتصال. أبقِ هذه الصفحة مفتوحة ليتم الحفظ عند عودة الاتصال."
+  "settingsNumbering.numberingSaveWaiting": "في انتظار الاتصال. أبقِ هذه الصفحة مفتوحة ليتم الحفظ عند عودة الاتصال.",
+  "settingsNumbering.numberingColDocument": "المستند",
+  "settingsNumbering.numberingColPreview": "المعاينة",
+  "settingsNumbering.numberingColYearlyReset": "إعادة ضبط سنوية",
+  "settingsNumbering.numberingLastIssuedShort": "آخر صادر: {last}",
+  "settingsNumbering.numberingPartialSaved": "تم حفظ بعض تغييرات الترقيم. راجع الأخطاء أدناه.",
+  "settingsNumbering.numberingUnsavedCount": "{count, plural, zero {لا توجد تغييرات غير محفوظة} one {تغيير واحد غير محفوظ} two {تغييران غير محفوظين} few {# تغييرات غير محفوظة} many {# تغييرًا غير محفوظ} other {# تغيير غير محفوظ}}"
 }

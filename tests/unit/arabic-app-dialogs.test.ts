@@ -123,7 +123,17 @@ describe("Arabic app dialogs", () => {
       ]
     );
     await render(CorporateTax);
-    act(() => button("عرض التفاصيل").click());
+    // T-904: row actions live in a menu; Radix menu items mount only once it is opened.
+    const more = document.querySelector<HTMLElement>('[data-testid^="button-ct-more-"]');
+    if (!more) throw new Error("Expected the row actions menu trigger");
+    await act(async () => {
+      more.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    const details = Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]')).find(
+      (el) => el.textContent?.trim() === "عرض التفاصيل"
+    );
+    if (!details) throw new Error("Expected menu item: عرض التفاصيل");
+    await act(async () => details.click());
 
     const text = openDialog().textContent;
     for (const expected of [

@@ -191,6 +191,7 @@ async function previewSettlement() {
     deductions: "0",
     net: "1000",
   });
+  await click(byTestId("button-new-settlement"));
   await pickOption(document.querySelector('[role="combobox"]'), "Sara Ali");
   await type(inputByLabel(/^Reason/), "Resigned");
   await click(buttonByText(/^Preview$/));

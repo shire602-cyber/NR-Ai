@@ -21,6 +21,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { LoadErrorState } from "@/components/ui/load-error-state";
+import { Disclosure } from "@/components/ui/disclosure";
 import { Skeleton } from "@/components/ui/skeleton";
 import { StaleDataNotice } from "@/components/ui/stale-data-notice";
 import { StatusBadge } from "@/components/ui/status-badge";
@@ -31,7 +32,7 @@ import { apiRequest, queryClient } from "@/lib/queryClient";
 import { formatMessage, translateNow, useTranslation } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { AutomaticEmailRules } from "../Reminders";
-import { MessageWithChips, TokenEditor, type TokenField } from "./TokenEditor";
+import { TokenEditor, type TokenField } from "./TokenEditor";
 import { splitMessage } from "./tokens";
 import {
   CHASE_FIELDS,
@@ -296,8 +297,6 @@ export function ScheduleTab({ companyId }: { companyId?: string }) {
                 active={level <= maxLevel}
                 defaultLang={defaultLang}
                 templateFor={templateFor}
-                companyId={companyId}
-                fields={fields}
                 onEdit={setEditing}
               />
             ))}
@@ -305,7 +304,12 @@ export function ScheduleTab({ companyId }: { companyId?: string }) {
         )}
       </section>
 
-      <AutomaticEmailRules companyId={companyId} />
+      <Disclosure
+        title={tt["invoices.reminders.otherAutomaticEmails"]}
+        data-testid="disclosure-other-automatic-emails"
+      >
+        <AutomaticEmailRules companyId={companyId} />
+      </Disclosure>
 
       <TemplateEditorDialog
         template={editing}
@@ -325,8 +329,6 @@ function ReminderStep({
   active,
   defaultLang,
   templateFor,
-  companyId,
-  fields,
   onEdit,
 }: {
   level: ReminderLevel;
@@ -334,8 +336,6 @@ function ReminderStep({
   active: boolean;
   defaultLang: Lang;
   templateFor: (level: number, lang: Lang) => ReminderTemplate | null;
-  companyId?: string;
-  fields: TokenField[];
   onEdit: (tpl: ReminderTemplate) => void;
 }) {
   const { t } = useTranslation();
@@ -343,7 +343,6 @@ function ReminderStep({
   const { gate } = useCompanyPermission();
   const [lang, setLang] = useState<Lang>(defaultLang);
   const tpl = templateFor(level, lang);
-  const custom = tpl?.companyId === companyId;
   return (
     <li className="relative ps-10" data-testid={`template-row-${level}-${lang}`}>
       {/* Timeline rail and step marker. */}
@@ -365,10 +364,22 @@ function ReminderStep({
         {level}
       </span>
       <Card className={cn(!active && "opacity-70")}>
-        <CardContent className="space-y-3 p-5">
-          <div className="flex flex-wrap items-start justify-between gap-3">
+        <CardContent className="p-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="min-w-0">
-              <h3 className="text-h3 text-foreground">{tt[`invoices.reminders.level.${level}`]}</h3>
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="text-h3 text-foreground">
+                  {tt[`invoices.reminders.level.${level}`]}
+                </h3>
+                <StatusBadge
+                  tone={active ? "success" : "neutral"}
+                  data-testid={`step-status-${level}`}
+                >
+                  {active
+                    ? tt["invoices.reminders.stepOnBadge"]
+                    : tt["invoices.reminders.stepOffBadge"]}
+                </StatusBadge>
+              </div>
               <p className="text-small text-muted-foreground">
                 {active
                   ? tt[`invoices.reminders.stepTiming.${level}`]
@@ -377,7 +388,7 @@ function ReminderStep({
             </div>
             <div className="flex items-center gap-2">
               <LanguageSwitch value={lang} onChange={setLang} />
-              {tpl && (
+              {tpl ? (
                 <Button
                   variant="outline"
                   size="sm"
@@ -388,40 +399,13 @@ function ReminderStep({
                   <Pencil aria-hidden />
                   {tt["invoices.reminders.editMessage"]}
                 </Button>
+              ) : (
+                <span className="text-small text-muted-foreground">
+                  {tt["invoices.reminders.noMessage"]}
+                </span>
               )}
             </div>
           </div>
-          {tpl ? (
-            <div className="rounded-lg border border-border bg-surface-sunken p-4">
-              <div className="mb-2 flex flex-wrap items-center gap-2">
-                <StatusBadge tone={custom ? "accent" : "neutral"}>
-                  {custom
-                    ? tt["invoices.reminders.customMessage"]
-                    : tt["invoices.reminders.defaultMessage"]}
-                </StatusBadge>
-                {tpl.subject && (
-                  <MessageWithChips
-                    value={tpl.subject}
-                    syntax="single"
-                    fields={fields}
-                    className="font-medium text-foreground"
-                    dir={lang === "ar" ? "rtl" : "ltr"}
-                    lang={lang}
-                  />
-                )}
-              </div>
-              <MessageWithChips
-                value={tpl.body}
-                syntax="single"
-                fields={fields}
-                className="line-clamp-4 text-muted-foreground"
-                dir={lang === "ar" ? "rtl" : "ltr"}
-                lang={lang}
-              />
-            </div>
-          ) : (
-            <p className="text-small text-muted-foreground">{tt["invoices.reminders.noMessage"]}</p>
-          )}
         </CardContent>
       </Card>
     </li>

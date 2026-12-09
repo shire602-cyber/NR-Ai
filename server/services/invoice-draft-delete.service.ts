@@ -68,8 +68,9 @@ export async function removeDraftInvoice(args: {
           );
           deleted = true;
         } catch (err) {
-          // Another record still refers to the draft (23503): keep it and cancel it instead.
-          if ((err as { code?: string }).code !== "23503") throw err;
+          // Another record still refers to the draft (23503, or 23001 on PostgreSQL 18): keep it and cancel it instead.
+          const code = (err as { code?: string }).code;
+          if (code !== "23503" && code !== "23001") throw err;
           await client.query("ROLLBACK TO SAVEPOINT draft_delete");
         }
       }

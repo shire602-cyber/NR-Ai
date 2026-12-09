@@ -90,11 +90,12 @@ import {
   ClipboardCheck,
   Send,
   FilePen,
+  RefreshCw,
 } from "lucide-react";
 import { apiUrl } from "@/lib/api";
 import { failedDownloadMessage } from "@/lib/validation-messages";
 import { CtYearEndPanel } from "./corporateTax/CtYearEndPanel";
-import { CtAdjustmentsEditor } from "./corporateTax/CtAdjustmentsEditor";
+import { CtAdjustmentsEditor, type CtServerFigures } from "./corporateTax/CtAdjustmentsEditor";
 import { CtSbrElection } from "./corporateTax/CtSbrElection";
 
 const ctTr = (locale: string, en: string, ar: string) => (locale === "ar" ? ar : en);
@@ -433,6 +434,8 @@ export default function CorporateTax() {
 
   // Detail dialog
   const [viewReturn, setViewReturn] = useState<CorporateTaxReturn | null>(null);
+  // The server's latest computation for the open return (from the adjustments editor).
+  const [serverFigures, setServerFigures] = useState<CtServerFigures | undefined>(undefined);
   const [viewDialogOpen, setViewDialogOpen] = useState(false);
 
   // Fetch existing returns
@@ -938,48 +941,9 @@ export default function CorporateTax() {
                             </TableCell>
                             <TableCell data-numeric>
                               <div className="flex items-center justify-end gap-1">
-                                <Button
-                                  variant="ghost"
-                                  size="sm"
-                                  aria-label={t["screens.viewDetails"]}
-                                  onClick={() => {
-                                    setViewReturn(taxReturn);
-                                    setViewDialogOpen(true);
-                                  }}
-                                >
-                                  <Eye className="w-4 h-4" />
-                                </Button>
-                                <Button
-                                  variant="ghost"
-                                  size="sm"
-                                  onClick={() =>
-                                    void downloadBlob(
-                                      `/api/corporate-tax/returns/${taxReturn.id}/export`,
-                                      "ct-workpaper.xlsx"
-                                    )
-                                  }
-                                  title={t["corporateTax.downloadExcelWorkpaper"]}
-                                  data-testid={`button-ct-export-${taxReturn.id}`}
-                                >
-                                  <Download className="w-4 h-4" />
-                                </Button>
-                                {(taxReturn.status === "draft" ||
-                                  taxReturn.status === "computed") && (
-                                  <Button
-                                    variant="ghost"
-                                    size="sm"
-                                    onClick={() => pullFromBooksMutation.mutate(taxReturn.id)}
-                                    disabled={nonAedBase || pullFromBooksMutation.isPending}
-                                    title={t["corporateTax.pullFromBooks"]}
-                                    {...gate("documents.write")}
-                                    data-testid={`button-ct-pull-${taxReturn.id}`}
-                                  >
-                                    <BookOpen className="w-4 h-4" />
-                                  </Button>
-                                )}
                                 {taxReturn.status === "draft" && (
                                   <Button
-                                    variant="ghost"
+                                    variant="outline"
                                     size="sm"
                                     onClick={() =>
                                       transitionMutation.mutate({
@@ -988,34 +952,16 @@ export default function CorporateTax() {
                                       })
                                     }
                                     disabled={nonAedBase || transitionMutation.isPending}
-                                    title={t["corporateTax.markComputed"]}
                                     {...gate("documents.write")}
                                     data-testid={`button-ct-compute-${taxReturn.id}`}
                                   >
-                                    <Calculator className="w-4 h-4" />
-                                  </Button>
-                                )}
-                                {(taxReturn.status === "computed" ||
-                                  taxReturn.status === "reviewed") && (
-                                  <Button
-                                    variant="ghost"
-                                    size="sm"
-                                    onClick={() => accrueMutation.mutate(taxReturn.id)}
-                                    disabled={nonAedBase || accrueMutation.isPending}
-                                    title={t["corporateTax.accrue"]}
-                                    {...gate("ledger.post")}
-                                    aria-label={t["corporateTax.accrue"]}
-                                    data-testid={`button-ct-accrue-${taxReturn.id}`}
-                                  >
-                                    <BookOpen
-                                      className="w-4 h-4 text-muted-foreground"
-                                      aria-hidden
-                                    />
+                                    <Calculator className="w-4 h-4 me-2" aria-hidden />
+                                    {t["corporateTax.markComputed"]}
                                   </Button>
                                 )}
                                 {taxReturn.status === "computed" && (
                                   <Button
-                                    variant="ghost"
+                                    variant="outline"
                                     size="sm"
                                     onClick={() =>
                                       transitionMutation.mutate({
@@ -1024,103 +970,53 @@ export default function CorporateTax() {
                                       })
                                     }
                                     disabled={nonAedBase || transitionMutation.isPending}
-                                    title={t["corporateTax.markReviewed"]}
                                     data-testid={`button-ct-review-${taxReturn.id}`}
                                     {...gateApproval("tax.submit", taxReturn.preparedBy)}
                                   >
-                                    <ClipboardCheck className="w-4 h-4 text-muted-foreground" />
+                                    <ClipboardCheck className="w-4 h-4 me-2" aria-hidden />
+                                    {t["corporateTax.markReviewed"]}
                                   </Button>
                                 )}
                                 {taxReturn.status === "reviewed" && (
-                                  <>
-                                    <Button
-                                      variant="ghost"
-                                      size="sm"
-                                      onClick={() => openFileDialog(taxReturn)}
-                                      disabled={
-                                        nonAedBase ||
-                                        transitionMutation.isPending ||
-                                        !ctFilingWindow(taxReturn.taxPeriodEnd, todayIso).canFile
-                                      }
-                                      title={
-                                        ctFilingWindow(taxReturn.taxPeriodEnd, todayIso).canFile
-                                          ? t["corporateTax.markFiled"]
-                                          : t["corporateTax.fileNotYet"]
-                                      }
-                                      {...gate("tax.submit")}
-                                      data-testid={`button-ct-file-${taxReturn.id}`}
-                                    >
-                                      <Send className="w-4 h-4 text-muted-foreground" />
-                                    </Button>
-                                    <Button
-                                      variant="ghost"
-                                      size="sm"
-                                      onClick={() =>
-                                        transitionMutation.mutate({
-                                          id: taxReturn.id,
-                                          to: "computed",
-                                        })
-                                      }
-                                      disabled={transitionMutation.isPending}
-                                      title={t["corporateTax.sendBack"]}
-                                      {...gate("documents.write")}
-                                    >
-                                      <RotateCcw className="w-4 h-4" />
-                                    </Button>
-                                  </>
-                                )}
-                                {(taxReturn.status === "draft" ||
-                                  taxReturn.status === "computed") && (
                                   <Button
-                                    variant="ghost"
+                                    variant="outline"
                                     size="sm"
-                                    onClick={() =>
-                                      transitionMutation.mutate({ id: taxReturn.id, to: "void" })
+                                    onClick={() => openFileDialog(taxReturn)}
+                                    disabled={
+                                      nonAedBase ||
+                                      transitionMutation.isPending ||
+                                      !ctFilingWindow(taxReturn.taxPeriodEnd, todayIso).canFile
                                     }
-                                    disabled={transitionMutation.isPending}
-                                    title={t["corporateTax.voidReturn"]}
-                                    {...gate("documents.write")}
+                                    title={
+                                      ctFilingWindow(taxReturn.taxPeriodEnd, todayIso).canFile
+                                        ? t["corporateTax.markFiled"]
+                                        : t["corporateTax.fileNotYet"]
+                                    }
+                                    {...gate("tax.submit")}
+                                    data-testid={`button-ct-file-${taxReturn.id}`}
                                   >
-                                    <Trash2 className="w-4 h-4 text-muted-foreground" aria-hidden />
+                                    <Send className="w-4 h-4 me-2" aria-hidden />
+                                    {t["corporateTax.markFiled"]}
                                   </Button>
                                 )}
                                 {taxReturn.status === "filed" && (
                                   <Button
-                                    variant="ghost"
+                                    variant="outline"
                                     size="sm"
                                     onClick={() =>
                                       transitionMutation.mutate({ id: taxReturn.id, to: "paid" })
                                     }
                                     disabled={transitionMutation.isPending}
-                                    title={t["corporateTax.markPaid"]}
                                     {...gate("tax.submit")}
+                                    data-testid={`button-ct-paid-${taxReturn.id}`}
                                   >
-                                    <Banknote
-                                      className="w-4 h-4 text-muted-foreground"
-                                      aria-hidden
-                                    />
+                                    <Banknote className="w-4 h-4 me-2" aria-hidden />
+                                    {t["corporateTax.markPaid"]}
                                   </Button>
                                 )}
-                                {taxReturn.status === "filed" && (
+                                {taxReturn.status === "paid" && (
                                   <Button
-                                    variant="ghost"
-                                    size="sm"
-                                    onClick={() => {
-                                      setUnfileReason("");
-                                      setUnfileTarget(taxReturn);
-                                    }}
-                                    disabled={unfileMutation.isPending}
-                                    title={t["corporateTax.markNotFiled"]}
-                                    {...gate("tax.submit")}
-                                    aria-label={t["corporateTax.markNotFiled"]}
-                                    data-testid={`button-ct-unfile-${taxReturn.id}`}
-                                  >
-                                    <RotateCcw className="w-4 h-4" aria-hidden />
-                                  </Button>
-                                )}
-                                {(taxReturn.status === "filed" || taxReturn.status === "paid") && (
-                                  <Button
-                                    variant="ghost"
+                                    variant="outline"
                                     size="sm"
                                     onClick={() => amendMutation.mutate(taxReturn.id)}
                                     disabled={nonAedBase || amendMutation.isPending}
@@ -1128,9 +1024,127 @@ export default function CorporateTax() {
                                     {...gate("tax.submit")}
                                     data-testid={`button-ct-amend-${taxReturn.id}`}
                                   >
-                                    <FilePen className="w-4 h-4" />
+                                    <FilePen className="w-4 h-4 me-2" aria-hidden />
+                                    {t["corporateTax.amendShort"]}
                                   </Button>
                                 )}
+                                <DropdownMenu>
+                                  <DropdownMenuTrigger asChild>
+                                    <Button
+                                      variant="ghost"
+                                      size="icon"
+                                      aria-label={t["pages.moreActions"]}
+                                      data-testid={`button-ct-more-${taxReturn.id}`}
+                                    >
+                                      <MoreHorizontal className="w-4 h-4" aria-hidden />
+                                    </Button>
+                                  </DropdownMenuTrigger>
+                                  <DropdownMenuContent align="end">
+                                    <DropdownMenuItem
+                                      onSelect={() => {
+                                        setServerFigures(undefined);
+                                        setViewReturn(taxReturn);
+                                        setViewDialogOpen(true);
+                                      }}
+                                      data-testid={`menu-ct-view-${taxReturn.id}`}
+                                    >
+                                      <Eye className="w-4 h-4" aria-hidden />{" "}
+                                      {t["screens.viewDetails"]}
+                                    </DropdownMenuItem>
+                                    <DropdownMenuItem
+                                      onSelect={() =>
+                                        void downloadBlob(
+                                          `/api/corporate-tax/returns/${taxReturn.id}/export`,
+                                          "ct-workpaper.xlsx"
+                                        )
+                                      }
+                                      data-testid={`button-ct-export-${taxReturn.id}`}
+                                    >
+                                      <Download className="w-4 h-4" aria-hidden />{" "}
+                                      {t["corporateTax.downloadExcelWorkpaper"]}
+                                    </DropdownMenuItem>
+                                    {(taxReturn.status === "draft" ||
+                                      taxReturn.status === "computed") && (
+                                      <DropdownMenuItem
+                                        onSelect={() => pullFromBooksMutation.mutate(taxReturn.id)}
+                                        disabled={nonAedBase || pullFromBooksMutation.isPending}
+                                        {...gate("documents.write")}
+                                        data-testid={`button-ct-pull-${taxReturn.id}`}
+                                      >
+                                        <RefreshCw className="w-4 h-4" aria-hidden />{" "}
+                                        {t["corporateTax.pullFromBooks"]}
+                                      </DropdownMenuItem>
+                                    )}
+                                    {(taxReturn.status === "computed" ||
+                                      taxReturn.status === "reviewed") && (
+                                      <DropdownMenuItem
+                                        onSelect={() => accrueMutation.mutate(taxReturn.id)}
+                                        disabled={nonAedBase || accrueMutation.isPending}
+                                        {...gate("ledger.post")}
+                                        data-testid={`button-ct-accrue-${taxReturn.id}`}
+                                      >
+                                        <BookOpen className="w-4 h-4" aria-hidden />{" "}
+                                        {t["corporateTax.accrue"]}
+                                      </DropdownMenuItem>
+                                    )}
+                                    {taxReturn.status === "reviewed" && (
+                                      <DropdownMenuItem
+                                        onSelect={() =>
+                                          transitionMutation.mutate({
+                                            id: taxReturn.id,
+                                            to: "computed",
+                                          })
+                                        }
+                                        disabled={transitionMutation.isPending}
+                                        {...gate("documents.write")}
+                                      >
+                                        <RotateCcw className="w-4 h-4" aria-hidden />{" "}
+                                        {t["corporateTax.sendBack"]}
+                                      </DropdownMenuItem>
+                                    )}
+                                    {taxReturn.status === "filed" && (
+                                      <DropdownMenuItem
+                                        onSelect={() => amendMutation.mutate(taxReturn.id)}
+                                        disabled={nonAedBase || amendMutation.isPending}
+                                        {...gate("tax.submit")}
+                                        data-testid={`button-ct-amend-${taxReturn.id}`}
+                                      >
+                                        <FilePen className="w-4 h-4" aria-hidden />{" "}
+                                        {t["corporateTax.amend"]}
+                                      </DropdownMenuItem>
+                                    )}
+                                    {taxReturn.status === "filed" && (
+                                      <DropdownMenuItem
+                                        onSelect={() => {
+                                          setUnfileReason("");
+                                          setUnfileTarget(taxReturn);
+                                        }}
+                                        disabled={unfileMutation.isPending}
+                                        {...gate("tax.submit")}
+                                        data-testid={`button-ct-unfile-${taxReturn.id}`}
+                                      >
+                                        <RotateCcw className="w-4 h-4" aria-hidden />{" "}
+                                        {t["corporateTax.markNotFiled"]}
+                                      </DropdownMenuItem>
+                                    )}
+                                    {(taxReturn.status === "draft" ||
+                                      taxReturn.status === "computed") && (
+                                      <DropdownMenuItem
+                                        onSelect={() =>
+                                          transitionMutation.mutate({
+                                            id: taxReturn.id,
+                                            to: "void",
+                                          })
+                                        }
+                                        disabled={transitionMutation.isPending}
+                                        {...gate("documents.write")}
+                                      >
+                                        <Trash2 className="w-4 h-4" aria-hidden />{" "}
+                                        {t["corporateTax.voidReturn"]}
+                                      </DropdownMenuItem>
+                                    )}
+                                  </DropdownMenuContent>
+                                </DropdownMenu>
                               </div>
                             </TableCell>
                           </TableRow>
@@ -1751,18 +1765,35 @@ export default function CorporateTax() {
                   <Money amount={viewReturn.totalExpenses} currency={"AED"} />
                 </span>
 
+                {serverFigures ? (
+                  <>
+                    <span className="text-muted-foreground">
+                      {t["corporateTax.adjResultAddBacks"]}
+                    </span>
+                    <span className="text-end font-medium" data-testid="ct-server-addbacks">
+                      <Money amount={serverFigures.totalAddBacks} currency={"AED"} />
+                    </span>
+                  </>
+                ) : null}
+
                 <span className="text-muted-foreground">
                   <T k="pages.deductions" />
                 </span>
-                <span className="text-end font-medium">
-                  <Money amount={viewReturn.totalDeductions} currency={"AED"} />
+                <span className="text-end font-medium" data-testid="ct-detail-deductions">
+                  <Money
+                    amount={serverFigures?.totalDeductions ?? viewReturn.totalDeductions}
+                    currency={"AED"}
+                  />
                 </span>
 
                 <span className="text-muted-foreground">
                   <T k="pages.taxableIncome" />
                 </span>
                 <span className="text-end font-medium">
-                  <Money amount={viewReturn.taxableIncome} currency={"AED"} />
+                  <Money
+                    amount={serverFigures?.taxableIncome ?? viewReturn.taxableIncome}
+                    currency={"AED"}
+                  />
                 </span>
 
                 <span className="text-muted-foreground">
@@ -1781,7 +1812,10 @@ export default function CorporateTax() {
                   <T k="pages.taxPayable" /> <FigureBadge status={viewReturn.figureStatus} />
                 </span>
                 <span className="text-end font-bold text-primary border-t pt-2">
-                  <Money amount={viewReturn.taxPayable} currency={"AED"} />
+                  <Money
+                    amount={serverFigures?.taxPayable ?? viewReturn.taxPayable}
+                    currency={"AED"}
+                  />
                 </span>
               </div>
 
@@ -1856,6 +1890,7 @@ export default function CorporateTax() {
               <CtAdjustmentsEditor
                 key={viewReturn.id}
                 taxReturn={viewReturn}
+                onComputation={setServerFigures}
                 onUpdated={(saved) => {
                   setViewReturn((current) =>
                     current ? ({ ...current, ...saved } as CorporateTaxReturn) : current

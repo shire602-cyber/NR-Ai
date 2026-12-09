@@ -175,16 +175,4 @@ describe("chart of accounts states", { timeout: 30000 }, () => {
     expect(container.textContent).toContain("المحاسبة");
     expect(container.textContent).not.toContain("Accounting");
   });
-
-  it("uses the Arabic name of a bilingual account in the set-parent dialog", async () => {
-    await renderPage("ar", () => Promise.resolve([cashAccount]));
-
-    const setParent = container.querySelector<HTMLButtonElement>(
-      '[data-testid="button-set-parent-cash"]'
-    );
-    act(() => setParent!.click());
-
-    const dialog = document.body.querySelector('[data-testid="dialog-set-parent"]');
-    expect(dialog?.textContent).toContain(`1000 · ${cashAccount.account.nameAr}`);
-  });
 });

@@ -9,7 +9,17 @@
   "settingsPages.eInvoicePaymentMeans.54": "Credit card",
   "settingsPages.eInvoicePaymentMeans.55": "Debit card",
   "settingsPages.eInvoicePaymentMeans.68": "Online payment service",
+  "settingsPages.eInvoiceTabSetup": "Setup",
+  "settingsPages.eInvoiceTabDocuments": "Documents & archive",
+  "settingsPages.eInvoiceNeedAttention": "{n} e-invoices need attention",
+  "settingsPages.eInvoiceNeedAttentionView": "View them",
+  "settingsPages.eInvoiceTechnicalDetails": "Technical details",
   "settingsPages.notAvailableYet": "Not available yet",
+  "settingsPages.digestTitle": "Digest",
+  "settingsPages.digestOff": "Off",
+  "settingsPages.digestDaily": "Daily",
+  "settingsPages.digestWeekly": "Weekly",
+  "settingsPages.customiseByEvent": "Customise by event",
   "settingsPages.emailNotSentYet": "The email could not be sent yet. Try again later.",
   "settingsPages.sessionCount": "{count, plural, one {# session} other {# sessions}}",
   "settingsPages.showAllDevices": "Show all {count}",
@@ -111,5 +121,7 @@
   "settingsPages.taxRates.empty": "No tax rates to show",
   "settingsPages.taxRates.emptyHint": "The VAT engine returned no treatments for this company. Try again later.",
   "settingsPages.taxRates.noCompany": "Create or join a company to see its tax rates.",
-  "settingsPages.taxRates.otherTreatment": "Other treatment"
+  "settingsPages.taxRates.otherTreatment": "Other treatment",
+  "settingsPages.approvalsCancel": "Cancel",
+  "settingsPages.approvalsSingleMemberNotice": "Self-approval is on: while you are the only member you may approve your own documents. See One-person companies below."
 }

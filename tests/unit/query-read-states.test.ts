@@ -19,6 +19,16 @@ const company = vi.hoisted(() => ({
 vi.mock("@/hooks/useDefaultCompany", () => ({
   useDefaultCompany: () => company.value,
 }));
+// DocumentChasing reads the picker's company list and switch action from the provider.
+vi.mock("@/components/ActiveCompanyProvider", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../client/src/components/ActiveCompanyProvider")>()),
+  useActiveCompany: () => ({
+    companies: [],
+    isSwitchingClient: false,
+    setActiveClientCompany: async () => {},
+    ...company.value,
+  }),
+}));
 
 // Each test lazily imports a whole page (and its tab chunks) through Vite's transform; on a loaded
 // CI runner or shared machine the first import alone can pass the default 5s test timeout, which
@@ -233,7 +243,8 @@ describe("ClientDashboard read states", () => {
     await mount(await load());
     const t = await catalog();
     expect(byTestId("client-documents-count")?.textContent).toBe("0");
-    expect(text()).toContain(t.en["pageLabels.noRecentUpdatesYet"]);
+    // Recent updates is hidden (internal journal memos), so its empty copy never renders.
+    expect(text()).not.toContain(t.en["pageLabels.noRecentUpdatesYet"]);
     expect(text()).toContain(t.en["pages.allClear"]);
     expect(text()).toContain(t.en["pageLabels.noUpcomingDeadlines"]);
   });
@@ -571,6 +582,8 @@ describe("firm list read states", () => {
     const Page = (await import("../../client/src/pages/firm/EmailIntake")).default;
     const { t, useI18n } = await import("../../client/src/lib/i18n");
     const modulePath = "../../client/src/pages/firm/EmailIntakeCompletenessTab";
+    const sources = "/api/firm/email-intake/sources";
+    routes[sources] = { body: { featureEnabled: true, mailboxConfigured: true, sources: [] } };
     vi.doMock(modulePath, () => {
       throw new TypeError("Failed to fetch dynamically imported module");
     });
@@ -580,6 +593,10 @@ describe("firm list read states", () => {
       const error = () => byTestId("email-intake-completeness-error");
       await until(() => error() !== null, "completeness load error");
       expect(error()?.textContent).toContain(t.en["emailIntake.completenessLoadFailed"]);
+      await until(
+        () => document.querySelector('[role="tab"][aria-controls$="-content-tasks"]') !== null,
+        "tasks tab trigger"
+      );
       await openTab("tasks");
       await until(() => byTestId("email-task-boundary") !== null, "tasks tab");
       await openTab("senders");
@@ -604,12 +621,28 @@ describe("firm list read states", () => {
     const Page = (await import("../../client/src/pages/firm/EmailIntake")).default;
     const { t, useI18n } = await import("../../client/src/lib/i18n");
     const modulePath = "../../client/src/pages/firm/EmailIntakeCompletenessTab";
+    const sources = "/api/firm/email-intake/sources";
+    routes[sources] = { body: { featureEnabled: true, mailboxConfigured: true, sources: [] } };
     const rejectImport = vi.fn(() => {
       throw new TypeError("Failed to fetch dynamically imported module");
     });
     const reload = vi.fn();
     // jsdom's Location methods are non-configurable, so substitute window's location for the test.
-    vi.stubGlobal("window", Object.create(window, { location: { value: { reload } } }));
+    vi.stubGlobal(
+      "window",
+      Object.create(window, {
+        location: {
+          value: {
+            href: window.location.href,
+            origin: window.location.origin,
+            protocol: window.location.protocol,
+            host: window.location.host,
+            pathname: window.location.pathname,
+            reload,
+          },
+        },
+      })
+    );
     vi.doMock(modulePath, rejectImport);
     try {
       useI18n.getState().setLocale("ar");
@@ -625,6 +658,10 @@ describe("firm list read states", () => {
       expect(rejectImport).toHaveBeenCalledTimes(2);
       expect(error()?.textContent).toContain(t.ar["emailIntake.completenessLoadFailed"]);
 
+      await until(
+        () => document.querySelector('[role="tab"][aria-controls$="-content-tasks"]') !== null,
+        "tasks tab trigger"
+      );
       await openTab("tasks");
       await until(() => byTestId("email-task-boundary") !== null, "tasks tab");
       await openTab("senders");
@@ -767,49 +804,35 @@ describe("DocumentChasing handles its two lists independently", () => {
     }
   });
 
-  it("calendar and effectiveness: failure with retry, then cached rows marked stale", async () => {
-    const calendar = "/api/companies/c-1/compliance-calendar";
+  it("calendar is a link and effectiveness is a summary line with error and stale states", async () => {
     const t = await catalog();
-    routes[calendar] = failed;
+    const { formatMessage } = await import("../../client/src/lib/i18n");
     routes[effectiveness] = failed;
     await mount(await load());
 
-    await openTab("calendar");
-    expect(byTestId("events-error")?.querySelector("button")).toBeTruthy();
-    expect(byTestId("events-stale")).toBeNull();
-    await openTab("metrics");
+    expect(document.querySelector('[role="tab"][aria-controls$="-content-calendar"]')).toBeNull();
+    expect(document.querySelector('[role="tab"][aria-controls$="-content-metrics"]')).toBeNull();
+    expect(byTestId("link-compliance-calendar")?.getAttribute("href")).toBe("/compliance-calendar");
     expect(byTestId("effectiveness-error")?.querySelector("button")).toBeTruthy();
-    expect(text()).not.toContain(t.en["documentChasing.totalChased"]);
-    expect(text()).not.toContain(t.en["documentChasing.responseRate2"]);
+    expect(byTestId("effectiveness-stale")).toBeNull();
 
-    routes[calendar] = {
-      body: [
-        {
-          id: "e1",
-          eventType: "vat_return",
-          description: "Quarterly VAT return",
-          eventDate: "2030-01-01",
-          reminderDays: "7",
-          status: "pending",
-        },
-      ],
-    };
     routes[effectiveness] = {
       body: { totalChased: 4, totalReceived: 3, responseRate: 0.75, avgDaysToUpload: 2 },
     };
     await refresh();
-    expect(text()).toContain(t.en["documentChasing.totalChased"]);
+    expect(byTestId("effectiveness-error")).toBeNull();
+    expect(byTestId("document-chasing-effectiveness-summary")?.textContent).toBe(
+      formatMessage(t.en["firmOps.chaseEffectivenessSummary"], { chased: 4, received: 3 })
+    );
 
-    routes[calendar] = failed;
     routes[effectiveness] = failed;
     await refresh();
-    // Kept metrics are labelled stale on the tab and next to the response-rate tile.
+    // Kept counts are labelled stale on the summary line and next to the response-rate tile.
     expect(byTestId("effectiveness-stale")).not.toBeNull();
     expect(text()).toContain(t.en["firmOps.chaseResponseRateCached"]);
-    expect(text()).toContain(t.en["documentChasing.totalChased"]);
-    await openTab("calendar");
-    expect(byTestId("events-stale")).not.toBeNull();
-    expect(byTestId("row-event")).not.toBeNull();
+    expect(byTestId("document-chasing-effectiveness-summary")?.textContent).toContain(
+      formatMessage(t.en["firmOps.chaseEffectivenessSummary"], { chased: 4, received: 3 })
+    );
   });
 });
 

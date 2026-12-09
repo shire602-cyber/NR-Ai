@@ -1,6 +1,8 @@
+import { useId, useState } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatDate } from "@/lib/format";
-import { ArrowRight } from "lucide-react";
+import { cn } from "@/lib/utils";
+import { ArrowRight, ChevronDown } from "lucide-react";
 import { formatMessage } from "@/lib/i18n";
 import { Link } from "wouter";
 import {
@@ -13,24 +15,99 @@ import { ScoreRing, FilingStatusBadge } from "./CompliancePulse";
 import { openAuditChecks } from "./auditChecks";
 import type { DashboardModel } from "./useCustomerDashboardModel";
 
-/** Planning (D2b, CTO 4): comparison + budget, then cash + overdue. */
+const MORE_DETAILS_STORAGE_KEY = "muhasib.dashboard.moreFinancialDetails.open";
+
+function readMoreDetailsOpen(): boolean {
+  try {
+    return (
+      typeof window !== "undefined" && window.localStorage.getItem(MORE_DETAILS_STORAGE_KEY) === "1"
+    );
+  } catch {
+    return false;
+  }
+}
+
+function writeMoreDetailsOpen(open: boolean): void {
+  try {
+    if (typeof window !== "undefined") {
+      window.localStorage.setItem(MORE_DETAILS_STORAGE_KEY, open ? "1" : "0");
+    }
+  } catch {
+    // Storage blocked: the disclosure state lasts for this visit only.
+  }
+}
+
+/**
+ * Planning (D2b, CTO 4, audit dashboard-01): comparison + budget and cash + overdue
+ * sit behind one "More financial details" disclosure, collapsed by default so their
+ * layout and queries mount only when opened.
+ */
 export function DashboardPlanning({ m }: { m: DashboardModel }) {
-  const { locale, selectedCompanyId, stats, statsLoading } = m;
+  const { t, locale, selectedCompanyId, stats, statsLoading } = m;
+  const [open, setOpen] = useState(readMoreDetailsOpen);
+  const panelId = useId();
+
+  const toggle = () => {
+    const next = !open;
+    setOpen(next);
+    writeMoreDetailsOpen(next);
+  };
+
   return (
-    <>
-      <section className="grid grid-cols-1 gap-stack xl:grid-cols-5">
-        <div className="xl:col-span-3">
-          <PeriodComparison stats={stats} loading={statsLoading} locale={locale} />
+    <section
+      className="space-y-stack"
+      aria-label={t["dashboard.moreFinancialDetails"]}
+      data-testid="dashboard-more-financial-details"
+    >
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={open ? panelId : undefined}
+        onClick={toggle}
+        data-testid="dashboard-more-financial-details-toggle"
+        className="flex min-h-11 w-full items-center justify-between gap-4 rounded-xl border border-border bg-card px-card py-3.5 text-start shadow-card-soft transition-colors duration-fast ease-standard hover:border-border-strong hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        <span className="min-w-0">
+          <span className="block text-h3 font-semibold text-foreground">
+            {t["dashboard.moreFinancialDetails"]}
+          </span>
+          <span className="mt-0.5 block text-caption text-muted-foreground">
+            {t["dashboard.moreFinancialDetailsHint"]}
+          </span>
+        </span>
+        <ChevronDown
+          className={cn(
+            "h-4 w-4 shrink-0 text-muted-foreground transition-transform duration-base ease-standard",
+            open && "rotate-180"
+          )}
+          aria-hidden
+        />
+      </button>
+      {open && (
+        <div
+          id={panelId}
+          className="space-y-stack"
+          data-testid="dashboard-more-financial-details-panel"
+        >
+          <div className="grid grid-cols-1 gap-stack xl:grid-cols-5">
+            <div className="xl:col-span-3">
+              <PeriodComparison stats={stats} loading={statsLoading} locale={locale} />
+            </div>
+            <div className="xl:col-span-2">
+              <BudgetVsActualWidget
+                companyId={selectedCompanyId}
+                asOf={stats?.asOf}
+                locale={locale}
+              />
+            </div>
+          </div>
+          <div className="grid grid-cols-1 gap-stack lg:grid-cols-2">
+            <CashMovement stats={stats} loading={statsLoading} locale={locale} />
+            <OverdueSummary stats={stats} loading={statsLoading} locale={locale} />
+          </div>
         </div>
-        <div className="xl:col-span-2">
-          <BudgetVsActualWidget companyId={selectedCompanyId} asOf={stats?.asOf} locale={locale} />
-        </div>
-      </section>
-      <section className="grid grid-cols-1 gap-stack lg:grid-cols-2">
-        <CashMovement stats={stats} loading={statsLoading} locale={locale} />
-        <OverdueSummary stats={stats} loading={statsLoading} locale={locale} />
-      </section>
-    </>
+      )}
+    </section>
   );
 }
 

@@ -13,21 +13,19 @@ import { Button } from "@/components/ui/button";
 import { T } from "@/components/layout/T";
 import { useTranslation } from "@/lib/i18n";
 import { MarketingLayout } from "@/components/marketing/MarketingLayout";
-import { Checklist, SectionHeading, Tiles } from "@/components/marketing/Sections";
+import { SectionHeading, Tiles } from "@/components/marketing/Sections";
 
 // R3 (CTO 8): same section system as the home page (line eyebrow, sentence case, hairline
 // tiles); customer-facing hero instead of launch copy. Support mailbox as published since L1.
 const SUPPORT_EMAIL = MARKETING_BRAND.supportEmail;
 
 const GUIDES = [
-  { icon: BookOpen, n: 1 },
-  { icon: Receipt, n: 2 },
-  { icon: FileSpreadsheet, n: 3 },
-  { icon: Banknote, n: 4 },
-  { icon: Repeat, n: 5 },
+  { icon: BookOpen, n: 1, href: "/settings/company" },
+  { icon: Receipt, n: 2, href: "/invoices" },
+  { icon: FileSpreadsheet, n: 3, href: "/receipts" },
+  { icon: Banknote, n: 4, href: "/bank-reconciliation" },
+  { icon: Repeat, n: 5, href: "/migration-guides" },
 ];
-
-const SLA_ITEMS = [1, 2, 3, 4, 5];
 
 export default function HelpCenter() {
   const { t } = useTranslation();
@@ -56,9 +54,10 @@ export default function HelpCenter() {
             title={t["marketing.helpGuidesTitle"]}
           />
           <Tiles
-            items={GUIDES.map(({ icon, n }) => ({
+            items={GUIDES.map(({ icon, n, href }) => ({
               key: `guide-${n}`,
               icon,
+              href,
               title: t[`marketing.helpGuide${n}Title`],
               body: t[`marketing.helpGuide${n}Body`],
             }))}
@@ -66,11 +65,11 @@ export default function HelpCenter() {
         </section>
 
         <section className="mk-section--sunken" aria-labelledby="help-support-title">
-          <div className="mk-container mk-inner-section grid gap-10 lg:grid-cols-[0.9fr_1.1fr]">
+          <div className="mk-container mk-inner-section">
             <div>
               <p className="mk-eyebrow">{t["marketing.helpSupportEyebrow"]}</p>
               <h2 className="mk-h2 mt-4" id="help-support-title">
-                <T k="pageLabels.supportAndSLAPosture" />
+                {t["marketing.helpContactTitle"]}
               </h2>
               <p className="mk-lead mt-5">{t["marketing.helpSlaBody"]}</p>
               <p className="mk-body mt-5" data-testid="help-support-contact">
@@ -80,7 +79,6 @@ export default function HelpCenter() {
                 </a>
               </p>
             </div>
-            <Checklist items={SLA_ITEMS.map((n) => t[`marketing.helpSla${n}`])} />
           </div>
         </section>
 

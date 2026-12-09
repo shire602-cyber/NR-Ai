@@ -1,12 +1,19 @@
-import { useState } from "react";
+import { Fragment, type FormEvent, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
 import { SettingsLayout } from "@/components/layout/SettingsLayout";
 import { PageHeader } from "@/components/ui/page-header";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card } from "@/components/ui/card";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import {
   Select,
@@ -21,6 +28,7 @@ import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { formatMessage, translateNow, useTranslation } from "@/lib/i18n";
 import { isolateLtrText } from "@/lib/format-bidi";
 import { ApiError, apiRequest, queryClient } from "@/lib/queryClient";
+import { cn } from "@/lib/utils";
 
 /*
  * Settings › Numbering (WQ7, 12.8): prefix, zero padding, yearly reset and the next number for
@@ -39,13 +47,7 @@ interface NumberingRow {
   lastIssued: number;
 }
 
-/** Captured at click time: a save paused offline is sent as it was submitted. */
-interface SaveNumberingVariables {
-  companyId: string;
-  docType: NumberingRow["docType"];
-  payload: { prefix: string; padding: number; yearlyReset: boolean; nextNumber?: number };
-  draft: Draft;
-}
+type DocType = NumberingRow["docType"];
 
 /** Only the fields the user edited; every other field follows the server row. */
 interface Draft {
@@ -53,6 +55,25 @@ interface Draft {
   padding?: number;
   yearlyReset?: boolean;
   next?: string;
+}
+
+/** Captured at click time: a save paused offline is sent as it was submitted. */
+interface RowSubmission {
+  docType: DocType;
+  payload: { prefix: string; padding: number; yearlyReset: boolean; nextNumber?: number };
+  draft: Draft;
+}
+
+interface SaveNumberingVariables {
+  companyId: string;
+  rows: RowSubmission[];
+}
+
+interface RowSaveOutcome {
+  docType: DocType;
+  draft: Draft;
+  saved?: NumberingRow;
+  error?: string;
 }
 
 /** Drop the edits the server now holds; anything changed since the save was submitted stays. */
@@ -69,192 +90,385 @@ function preview(prefix: string, padding: number, yearlyReset: boolean, n: numbe
   return yearlyReset ? `${prefix || "—"}-${year}-${digits}` : `${prefix || "—"}-${digits}`;
 }
 
-function NumberingCard({
-  row,
+function resolveRowValues(row: NumberingRow, draft: Draft | undefined) {
+  const prefix = draft?.prefix ?? row.prefix;
+  const padding = draft?.padding ?? row.padding;
+  const yearlyReset = draft?.yearlyReset ?? row.yearlyReset;
+  const next = draft?.next ?? String(row.nextNumber);
+  const nextNum = Number(next);
+  const nextTooLow = Number.isFinite(nextNum) && nextNum <= row.lastIssued;
+  const changed =
+    prefix.trim() !== row.prefix ||
+    padding !== row.padding ||
+    yearlyReset !== row.yearlyReset ||
+    next !== String(row.nextNumber);
+  return { prefix, padding, yearlyReset, next, nextNum, nextTooLow, changed };
+}
+
+function NumberingTable({
+  rows,
   companyId,
   disabled,
 }: {
-  row: NumberingRow;
+  rows: NumberingRow[];
   companyId: string;
   disabled: boolean;
 }) {
   const { locale, t } = useTranslation();
   const { toast } = useToast();
-  const [draft, setDraft] = useState<Draft>({});
-  const [error, setError] = useState<string | null>(null);
+  const [drafts, setDrafts] = useState<Partial<Record<DocType, Draft>>>({});
+  const [rowErrors, setRowErrors] = useState<Partial<Record<DocType, string>>>({});
 
-  const prefix = draft.prefix ?? row.prefix;
-  const padding = draft.padding ?? row.padding;
-  const yearlyReset = draft.yearlyReset ?? row.yearlyReset;
-  const next = draft.next ?? String(row.nextNumber);
-  const edit = (change: Draft) => setDraft((current) => ({ ...current, ...change }));
+  const edit = (docType: DocType, change: Draft) => {
+    setDrafts((current) => ({
+      ...current,
+      [docType]: { ...current[docType], ...change },
+    }));
+    setRowErrors((current) => {
+      if (!(docType in current)) return current;
+      const next = { ...current };
+      delete next[docType];
+      return next;
+    });
+  };
 
-  const nextNum = Number(next);
-  const nextFormatted = preview(prefix.trim().toUpperCase(), padding, yearlyReset, nextNum || 1);
-  const nextTooLow = Number.isFinite(nextNum) && nextNum <= row.lastIssued;
+  const resolvedRows = rows.map((row) => ({
+    row,
+    ...resolveRowValues(row, drafts[row.docType]),
+  }));
+  const changedRows = resolvedRows.filter((item) => item.changed);
+  const hasEmptyPrefix = changedRows.some((item) => !item.prefix.trim());
 
   const save = useMutation({
-    mutationFn: ({ companyId, docType, payload }: SaveNumberingVariables) =>
-      apiRequest("PUT", `/api/companies/${companyId}/numbering/${docType}`, payload),
-    onMutate: () => {
-      setError(null);
+    mutationFn: async ({
+      companyId: targetCompanyId,
+      rows: submissions,
+    }: SaveNumberingVariables): Promise<RowSaveOutcome[]> => {
+      const outcomes: RowSaveOutcome[] = [];
+      for (const item of submissions) {
+        try {
+          const saved = (await apiRequest(
+            "PUT",
+            `/api/companies/${targetCompanyId}/numbering/${item.docType}`,
+            item.payload
+          )) as NumberingRow;
+          outcomes.push({ docType: item.docType, draft: item.draft, saved });
+        } catch (e: unknown) {
+          // Only a server-sent 4xx (validation / conflict) message is shown; raw network, CSRF,
+          // offline and 5xx failures get the generic localized text.
+          outcomes.push({
+            docType: item.docType,
+            draft: item.draft,
+            error:
+              e instanceof ApiError && e.status >= 400 && e.status < 500 && e.message
+                ? e.message
+                : translateNow("settingsNumbering.numberingSaveFailed"),
+          });
+        }
+      }
+      return outcomes;
     },
-    onSuccess: async (saved: NumberingRow, submitted) => {
-      setError(null);
-      toast({ title: translateNow("settingsNumbering.numberingSaved") });
-      const queryKey = ["/api/companies", submitted.companyId, "numbering"];
-      // The PUT returns the full saved row. Put it in the cache now, so a refresh that is paused
-      // or fails can never leave the old row behind to be compared against the next submit.
-      await queryClient.cancelQueries({ queryKey, exact: true });
-      queryClient.setQueryData<{ numbering: NumberingRow[] }>(queryKey, (current) =>
-        current
-          ? {
-              ...current,
-              numbering: current.numbering.map((r) => (r.docType === saved.docType ? saved : r)),
+    onMutate: (submitted) => {
+      setRowErrors((current) => {
+        const next = { ...current };
+        for (const item of submitted.rows) {
+          delete next[item.docType];
+        }
+        return next;
+      });
+    },
+    onSuccess: async (outcomes, submitted) => {
+      const savedOutcomes = outcomes.filter((o) => !o.error);
+      const failedOutcomes = outcomes.filter((o) => Boolean(o.error));
+
+      setRowErrors((current) => {
+        const next = { ...current };
+        for (const outcome of outcomes) {
+          if (outcome.error) {
+            next[outcome.docType] = outcome.error;
+          } else {
+            delete next[outcome.docType];
+          }
+        }
+        return next;
+      });
+
+      if (savedOutcomes.length > 0) {
+        const savedByType = new Map<DocType, NumberingRow>();
+        for (const outcome of savedOutcomes) {
+          if (outcome.saved && outcome.saved.docType === outcome.docType) {
+            savedByType.set(outcome.docType, outcome.saved);
+          }
+        }
+        const queryKey = ["/api/companies", submitted.companyId, "numbering"];
+        // Each PUT returns the full saved row. Put it in the cache now, so a refresh that is
+        // paused or fails can never leave the old row behind to be compared against the next save.
+        await queryClient.cancelQueries({ queryKey, exact: true });
+        if (savedByType.size > 0) {
+          queryClient.setQueryData<{ numbering: NumberingRow[] }>(queryKey, (current) =>
+            current
+              ? {
+                  ...current,
+                  numbering: current.numbering.map((r) => savedByType.get(r.docType) ?? r),
+                }
+              : current
+          );
+        }
+        setDrafts((current) => {
+          const next = { ...current };
+          for (const outcome of savedOutcomes) {
+            const remaining = withoutSaved(next[outcome.docType] ?? {}, outcome.draft);
+            if (Object.keys(remaining).length === 0) {
+              delete next[outcome.docType];
+            } else {
+              next[outcome.docType] = remaining;
             }
-          : current
-      );
-      setDraft((current) => withoutSaved(current, submitted.draft));
-      void queryClient.invalidateQueries({ queryKey, exact: true });
-    },
-    onError: (e: unknown) => {
-      // Only a server-sent 4xx (validation / conflict) message is shown; raw network, CSRF,
-      // offline and 5xx failures get the generic localized text.
-      setError(
-        e instanceof ApiError && e.status >= 400 && e.status < 500 && e.message
-          ? e.message
-          : t["settingsNumbering.numberingSaveFailed"]
-      );
+          }
+          return next;
+        });
+        void queryClient.invalidateQueries({ queryKey, exact: true });
+      }
+
+      if (savedOutcomes.length > 0 && failedOutcomes.length === 0) {
+        toast({ title: translateNow("settingsNumbering.numberingSaved") });
+      } else if (savedOutcomes.length > 0 && failedOutcomes.length > 0) {
+        toast({
+          title: translateNow("settingsNumbering.numberingPartialSaved"),
+          variant: "destructive",
+        });
+      }
     },
   });
 
-  const id = (f: string) => `numbering-${row.docType}-${f}`;
+  const handleSubmit = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (disabled || save.isPending || changedRows.length === 0 || hasEmptyPrefix) return;
+
+    const localErrors: Partial<Record<DocType, string>> = {};
+    for (const item of changedRows) {
+      if (item.nextTooLow) {
+        localErrors[item.row.docType] = formatMessage(t["settingsNumbering.numberingBelowIssued"], {
+          last: item.row.lastIssued,
+        });
+      }
+    }
+    if (Object.keys(localErrors).length > 0) {
+      setRowErrors(localErrors);
+      return;
+    }
+
+    const submissions: RowSubmission[] = changedRows.map((item) => ({
+      docType: item.row.docType,
+      payload: {
+        prefix: item.prefix.trim(),
+        padding: item.padding,
+        yearlyReset: item.yearlyReset,
+        ...(item.nextNum !== item.row.nextNumber ? { nextNumber: item.nextNum } : {}),
+      },
+      draft: drafts[item.row.docType] ?? {},
+    }));
+
+    save.mutate({ companyId, rows: submissions });
+  };
+
   return (
-    <Card data-testid={`numbering-${row.docType}`}>
-      <CardHeader>
-        <CardTitle className="text-h4">
-          {t[`settingsNumbering.numberingDoc_${row.docType}`]}
-        </CardTitle>
-        <CardDescription>
-          {formatMessage(t["settingsNumbering.numberingNextIs"], {
-            number: locale === "ar" ? isolateLtrText(nextFormatted) : nextFormatted,
-          })}
-        </CardDescription>
-      </CardHeader>
-      <CardContent>
-        <form
-          className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (save.isPending) return;
-            if (nextTooLow) {
-              setError(
-                formatMessage(t["settingsNumbering.numberingBelowIssued"], { last: row.lastIssued })
-              );
-              return;
-            }
-            save.mutate({
-              companyId,
-              docType: row.docType,
-              payload: {
-                prefix: prefix.trim(),
-                padding,
-                yearlyReset,
-                ...(nextNum !== row.nextNumber ? { nextNumber: nextNum } : {}),
-              },
-              draft,
-            });
-          }}
-        >
-          <div className="space-y-1.5">
-            <Label htmlFor={id("prefix")}>{t["settingsNumbering.numberingPrefix"]}</Label>
-            <Input
-              id={id("prefix")}
-              dir="ltr"
-              maxLength={12}
-              value={prefix}
-              onChange={(e) => edit({ prefix: e.target.value.replace(/[^A-Za-z0-9\-/]/g, "") })}
-              disabled={disabled}
-              data-testid={`numbering-prefix-${row.docType}`}
-            />
+    <Card className="overflow-hidden">
+      <form onSubmit={handleSubmit}>
+        <Table aria-label={t["settingsNumbering.numberingTitle"]} data-testid="numbering-table">
+          <TableHeader>
+            <TableRow>
+              <TableHead id="numbering-col-document" className="px-3">
+                {t["settingsNumbering.numberingColDocument"]}
+              </TableHead>
+              <TableHead id="numbering-col-preview" className="px-3">
+                {t["settingsNumbering.numberingColPreview"]}
+              </TableHead>
+              <TableHead id="numbering-col-prefix" className="px-3">
+                {t["settingsNumbering.numberingPrefix"]}
+              </TableHead>
+              <TableHead id="numbering-col-padding" className="px-3">
+                {t["settingsNumbering.numberingPadding"]}
+              </TableHead>
+              <TableHead id="numbering-col-next" className="px-3">
+                {t["settingsNumbering.numberingNext"]}
+              </TableHead>
+              <TableHead id="numbering-col-reset" className="px-3">
+                {t["settingsNumbering.numberingColYearlyReset"]}
+              </TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {resolvedRows.map(
+              ({ row, prefix, padding, yearlyReset, next, nextNum, nextTooLow, changed }) => {
+                const id = (f: string) => `numbering-${row.docType}-${f}`;
+                const docLabelId = `numbering-doc-${row.docType}`;
+                const nextFormatted = preview(
+                  prefix.trim().toUpperCase(),
+                  padding,
+                  yearlyReset,
+                  nextNum || 1
+                );
+                const rowError = rowErrors[row.docType];
+                const cellClass = cn("px-3 py-3 align-top", rowError && "border-b-0");
+
+                return (
+                  <Fragment key={row.docType}>
+                    <TableRow data-testid={`numbering-${row.docType}`}>
+                      <TableCell className={cellClass}>
+                        <span
+                          id={docLabelId}
+                          className="inline-flex h-9 items-center whitespace-nowrap font-medium text-foreground"
+                        >
+                          {t[`settingsNumbering.numberingDoc_${row.docType}`]}
+                        </span>
+                      </TableCell>
+                      <TableCell className={cellClass}>
+                        <span
+                          dir="ltr"
+                          className="inline-flex h-9 items-center whitespace-nowrap font-mono text-small tabular-nums text-muted-foreground"
+                        >
+                          {locale === "ar" ? isolateLtrText(nextFormatted) : nextFormatted}
+                        </span>
+                      </TableCell>
+                      <TableCell className={cellClass}>
+                        <Input
+                          id={id("prefix")}
+                          dir="ltr"
+                          maxLength={12}
+                          className="w-20 sm:w-24"
+                          value={prefix}
+                          onChange={(e) =>
+                            edit(row.docType, {
+                              prefix: e.target.value.replace(/[^A-Za-z0-9\-/]/g, ""),
+                            })
+                          }
+                          aria-labelledby={`${docLabelId} numbering-col-prefix`}
+                          aria-invalid={Boolean(rowError) || (changed && !prefix.trim())}
+                          aria-describedby={rowError ? id("error") : undefined}
+                          disabled={disabled}
+                          data-testid={`numbering-prefix-${row.docType}`}
+                        />
+                      </TableCell>
+                      <TableCell className={cellClass}>
+                        <Select
+                          value={String(padding)}
+                          onValueChange={(v) => edit(row.docType, { padding: Number(v) })}
+                          disabled={disabled}
+                        >
+                          <SelectTrigger
+                            id={id("padding")}
+                            className="w-28"
+                            aria-labelledby={`${docLabelId} numbering-col-padding`}
+                            aria-describedby={rowError ? id("error") : undefined}
+                            data-testid={`numbering-padding-${row.docType}`}
+                          >
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {[3, 4, 5, 6, 7, 8].map((p) => (
+                              <SelectItem key={p} value={String(p)}>
+                                {formatMessage(t["settingsNumbering.numberingDigits"], {
+                                  count: p,
+                                })}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </TableCell>
+                      <TableCell className={cellClass}>
+                        <div className="space-y-1">
+                          <Input
+                            id={id("next")}
+                            inputMode="numeric"
+                            dir="ltr"
+                            className="w-24 text-end tabular-nums"
+                            value={next}
+                            onChange={(e) =>
+                              edit(row.docType, {
+                                next: e.target.value.replace(/[^0-9]/g, ""),
+                              })
+                            }
+                            aria-labelledby={`${docLabelId} numbering-col-next`}
+                            aria-invalid={nextTooLow || Boolean(rowError)}
+                            aria-describedby={
+                              rowError ? `${id("next-help")} ${id("error")}` : id("next-help")
+                            }
+                            disabled={disabled}
+                            data-testid={`numbering-next-${row.docType}`}
+                          />
+                          <p
+                            id={id("next-help")}
+                            className="whitespace-nowrap text-caption text-muted-foreground"
+                          >
+                            {row.lastIssued > 0
+                              ? formatMessage(t["settingsNumbering.numberingLastIssuedShort"], {
+                                  last: row.lastIssued,
+                                })
+                              : t["settingsNumbering.numberingNoneIssued"]}
+                          </p>
+                        </div>
+                      </TableCell>
+                      <TableCell className={cellClass}>
+                        <div className="flex h-9 items-center">
+                          <Switch
+                            id={id("reset")}
+                            checked={yearlyReset}
+                            onCheckedChange={(v) => edit(row.docType, { yearlyReset: v })}
+                            aria-labelledby={`${docLabelId} numbering-col-reset`}
+                            aria-describedby={rowError ? id("error") : undefined}
+                            disabled={disabled}
+                            data-testid={`numbering-reset-${row.docType}`}
+                          />
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                    {rowError ? (
+                      <TableRow
+                        className="bg-danger-subtle hover:bg-danger-subtle focus-within:bg-danger-subtle"
+                        data-testid={`numbering-error-row-${row.docType}`}
+                      >
+                        <TableCell colSpan={6} className="px-3 py-2">
+                          <p
+                            id={id("error")}
+                            role="alert"
+                            className="text-small text-danger-subtle-foreground"
+                            data-testid={`numbering-error-${row.docType}`}
+                          >
+                            {rowError}
+                          </p>
+                        </TableCell>
+                      </TableRow>
+                    ) : null}
+                  </Fragment>
+                );
+              }
+            )}
+          </TableBody>
+        </Table>
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border bg-surface-sunken/60 px-4 py-3">
+          <div className="min-w-0 text-small text-muted-foreground">
+            {save.isPaused ? (
+              <p role="status" data-testid="numbering-save-waiting">
+                {t["settingsNumbering.numberingSaveWaiting"]}
+              </p>
+            ) : changedRows.length > 0 ? (
+              <p role="status">
+                {formatMessage(t["settingsNumbering.numberingUnsavedCount"], {
+                  count: changedRows.length,
+                })}
+              </p>
+            ) : null}
           </div>
-          <div className="space-y-1.5">
-            <Label htmlFor={id("padding")}>{t["settingsNumbering.numberingPadding"]}</Label>
-            <Select
-              value={String(padding)}
-              onValueChange={(v) => edit({ padding: Number(v) })}
-              disabled={disabled}
-            >
-              <SelectTrigger id={id("padding")}>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {[3, 4, 5, 6, 7, 8].map((p) => (
-                  <SelectItem key={p} value={String(p)}>
-                    {formatMessage(t["settingsNumbering.numberingDigits"], { count: p })}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor={id("next")}>{t["settingsNumbering.numberingNext"]}</Label>
-            <Input
-              id={id("next")}
-              inputMode="numeric"
-              dir="ltr"
-              className="text-end tabular-nums"
-              value={next}
-              onChange={(e) => edit({ next: e.target.value.replace(/[^0-9]/g, "") })}
-              aria-invalid={nextTooLow}
-              aria-describedby={id("next-help")}
-              disabled={disabled}
-              data-testid={`numbering-next-${row.docType}`}
-            />
-            <p id={id("next-help")} className="text-caption text-muted-foreground">
-              {row.lastIssued > 0
-                ? formatMessage(t["settingsNumbering.numberingLastIssued"], {
-                    last: row.lastIssued,
-                  })
-                : t["settingsNumbering.numberingNoneIssued"]}
-            </p>
-          </div>
-          <div className="flex items-center justify-between gap-3 sm:col-span-2 lg:col-span-1 lg:flex-col lg:items-start">
-            <Label htmlFor={id("reset")}>{t["settingsNumbering.numberingYearlyReset"]}</Label>
-            <Switch
-              id={id("reset")}
-              checked={yearlyReset}
-              onCheckedChange={(v) => edit({ yearlyReset: v })}
-              disabled={disabled}
-              data-testid={`numbering-reset-${row.docType}`}
-            />
-          </div>
-          {error ? (
-            <p role="alert" className="text-small text-danger sm:col-span-2 lg:col-span-4">
-              {error}
-            </p>
-          ) : null}
-          {save.isPaused ? (
-            <p
-              role="status"
-              className="text-small text-muted-foreground sm:col-span-2 lg:col-span-4"
-              data-testid={`numbering-save-waiting-${row.docType}`}
-            >
-              {t["settingsNumbering.numberingSaveWaiting"]}
-            </p>
-          ) : null}
-          <div className="sm:col-span-2 lg:col-span-4">
-            <Button
-              type="submit"
-              disabled={disabled || save.isPending || !prefix.trim()}
-              data-testid={`numbering-save-${row.docType}`}
-            >
-              {save.isPending && <Loader2 className="me-2 h-4 w-4 animate-spin" aria-hidden />}
-              {t["settingsNumbering.numberingSave"]}
-            </Button>
-          </div>
-        </form>
-      </CardContent>
+          <Button
+            type="submit"
+            disabled={disabled || save.isPending || changedRows.length === 0 || hasEmptyPrefix}
+            data-testid="numbering-save"
+          >
+            {save.isPending && <Loader2 className="me-2 h-4 w-4 animate-spin" aria-hidden />}
+            {t["settingsNumbering.numberingSave"]}
+          </Button>
+        </div>
+      </form>
     </Card>
   );
 }
@@ -269,6 +483,7 @@ export default function NumberingSettings() {
     queryKey: numberingQueryKey,
     enabled: !!companyId,
   });
+  const rows = data.data?.numbering ?? [];
 
   return (
     <SettingsLayout>
@@ -318,22 +533,20 @@ export default function NumberingSettings() {
             </Button>
           </div>
         ) : null}
-        {data.isSuccess && data.fetchStatus === "idle" && data.data.numbering.length === 0 ? (
+        {data.isSuccess && data.fetchStatus === "idle" && rows.length === 0 ? (
           <p className="text-small text-muted-foreground" data-testid="numbering-empty">
             {t["settingsNumbering.numberingEmpty"]}
           </p>
         ) : null}
-        {companyId
-          ? (data.data?.numbering ?? []).map((row) => (
-              <NumberingCard
-                // Stable per company and document, so a refresh never remounts away a draft.
-                key={`${companyId}-${row.docType}`}
-                row={row}
-                companyId={companyId}
-                disabled={!canManage}
-              />
-            ))
-          : null}
+        {companyId && rows.length > 0 ? (
+          <NumberingTable
+            // Stable per company, so a refresh never remounts away a draft.
+            key={companyId}
+            rows={rows}
+            companyId={companyId}
+            disabled={!canManage}
+          />
+        ) : null}
         <p className="text-caption text-muted-foreground">
           {t["settingsNumbering.numberingFtaNote"]}
         </p>

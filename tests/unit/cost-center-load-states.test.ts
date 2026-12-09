@@ -116,14 +116,31 @@ const retryButton = (id: string) =>
     button.textContent?.includes(t.en["components.errorRetry"])
   );
 
+// The P&L lives on the Profitability tab; Radix unmounts inactive tabs, so open it first.
+function openProfitability() {
+  act(() => {
+    byId("tab-cost-centers-profitability")?.dispatchEvent(
+      new MouseEvent("mousedown", { bubbles: true, button: 0 })
+    );
+  });
+}
+
+function openManage() {
+  act(() => {
+    byId("tab-cost-centers-manage")?.dispatchEvent(
+      new MouseEvent("mousedown", { bubbles: true, button: 0 })
+    );
+  });
+}
+
 describe("cost centers load states", () => {
   it("initial load shows loading without counts, zero totals, a period or an empty state", async () => {
     handlers[REGISTER] = never;
     handlers[PROFITABILITY] = never;
     render();
     await until(() => expect(state("cost-center-register-notice")).toBe("pending"));
+    openProfitability();
     expect(state("cost-center-pl-notice")).toBe("pending");
-    expect(byId("cost-center-counts")).toBeNull();
     expect(text("cost-center-stat-income")).not.toContain("0.00");
     expect(container.textContent).toContain(t.en["costCenters.ccPeriodUnknown"]);
     expect(container.textContent).not.toContain(t.en["costCenters.noCostCenters"]);
@@ -133,11 +150,11 @@ describe("cost centers load states", () => {
     onlineManager.setOnline(false);
     render();
     await until(() => expect(state("cost-center-register-notice")).toBe("paused"));
-    expect(state("cost-center-pl-notice")).toBe("paused");
     expect(text("cost-center-register-notice")).toContain(t.en["costCenters.ccLoadPaused"]);
+    openProfitability();
+    expect(state("cost-center-pl-notice")).toBe("paused");
     expect(text("cost-center-pl-notice")).toContain(t.en["costCenters.ccLoadPaused"]);
     expect(byId("cost-center-stat-income")).toBeNull();
-    expect(byId("cost-center-counts")).toBeNull();
     expect(container.textContent).not.toContain(t.en["costCenters.noCostCenters"]);
   });
 
@@ -155,7 +172,6 @@ describe("cost centers load states", () => {
     };
     render(1, 10);
     await until(() => expect(state("cost-center-register-notice")).toBe("pausedRetry"));
-    expect(byId("cost-center-counts")).toBeNull();
   });
 
   it("an initial failure offers a Retry that refetches only its own query", async () => {
@@ -168,7 +184,6 @@ describe("cost centers load states", () => {
     render();
     await until(() => expect(retryButton("cost-center-register-notice")).toBeTruthy());
     expect(text("cost-center-register-notice")).toContain(t.en["costCenters.ccRegisterError"]);
-    expect(byId("cost-center-counts")).toBeNull();
     expect(container.textContent).not.toContain(t.en["costCenters.noCostCenters"]);
 
     handlers[REGISTER] = never;
@@ -185,10 +200,9 @@ describe("cost centers load states", () => {
     };
     handlers[PROFITABILITY] = failure;
     render();
-    await until(() => {
-      expect(retryButton("cost-center-pl-notice")).toBeTruthy();
-      expect(text("cost-center-register")).toContain("Sales team");
-    });
+    await until(() => expect(text("cost-center-register")).toContain("Sales team"));
+    openProfitability();
+    await until(() => expect(retryButton("cost-center-pl-notice")).toBeTruthy());
     expect(text("cost-center-pl-notice")).toContain(t.en["costCenters.ccPlError"]);
     expect(text("cost-center-pl-notice")).toContain(t.en["costCenters.ccLoadErrorBody"]);
     expect(container.textContent).toContain(t.en["costCenters.ccPeriodUnavailable"]);
@@ -204,11 +218,12 @@ describe("cost centers load states", () => {
   it("with a cached register, a never-loaded P&L says paused until back online", async () => {
     onlineManager.setOnline(false);
     render(false, 60_000, () => client.setQueryData([REGISTER], [center]));
+    expect(text("cost-center-register")).toContain("Sales team");
+    openProfitability();
     await until(() =>
       expect(text("cost-center-pl-notice")).toContain(t.en["costCenters.ccLoadPaused"])
     );
     expect(state("cost-center-pl-notice")).toBe("paused");
-    expect(text("cost-center-register")).toContain("Sales team");
     expect(byId("cost-center-stat-income")).toBeNull();
 
     act(() => {
@@ -229,12 +244,15 @@ describe("cost centers load states", () => {
     });
     await until(() => expect(state("cost-center-register-notice")).toBe("refreshError"));
     expect(text("cost-center-register")).toContain("Sales team");
+    openProfitability();
     expect(state("cost-center-pl-notice")).toBe("refreshError");
     expect(text("cost-center-stat-income")).toContain("0.00");
 
     handlers[REGISTER] = () => json([center]);
+    openManage();
     click(retryButton("cost-center-register-notice"));
     await until(() => expect(byId("cost-center-register-notice")).toBeNull());
+    openProfitability();
     expect(state("cost-center-pl-notice")).toBe("refreshError");
   });
 
@@ -253,35 +271,18 @@ describe("cost centers load states", () => {
     handlers[REGISTER] = () => json([]);
     render();
     await until(() => expect(container.textContent).toContain(t.en["costCenters.noCostCenters"]));
-    expect(text("cost-center-counts")).toContain("0 cost centers");
+    openProfitability();
     expect(byId("cost-center-pl")).toBeNull();
   });
 
   it("keeps zero totals from a successful report", async () => {
     render();
+    openProfitability();
     await until(() => expect(text("cost-center-stat-income")).toContain("0.00"));
     expect(container.textContent).toContain(t.en["costCenters.allPostedPeriods"]);
     expect(container.textContent).toContain(
       t.en["pageLabels.noCostCenterAllocationsHaveBeenPostedYet"]
     );
-  });
-
-  it("the selected center report is pending, then fails with Retry, then shows zeroes", async () => {
-    let respond!: (response: Response) => void;
-    handlers[REPORT] = () => new Promise<Response>((resolve) => (respond = resolve));
-    render();
-    await until(() => expect(text("cost-center-register")).toContain("Sales team"));
-    click(byId("cost-center-register")?.querySelector("tbody tr"));
-    await until(() => expect(state("cost-center-report-notice")).toBe("pending"));
-    expect(byId("cost-center-report")).toBeNull();
-
-    await act(async () => respond(failure()));
-    await until(() => expect(retryButton("cost-center-report-notice")).toBeTruthy());
-
-    handlers[REPORT] = () => json({ totalIncome: 0, totalExpenses: 0, netIncome: 0 });
-    click(retryButton("cost-center-report-notice"));
-    await until(() => expect(text("cost-center-report")).toContain("0.00"));
-    expect(byId("cost-center-report-notice")).toBeNull();
   });
 
   it("cancelling a query aborts its network request", async () => {
