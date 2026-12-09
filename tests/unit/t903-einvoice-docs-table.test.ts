@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 /**
  * T-903: Invoice e-documents table presentation on the Documents tab — 3 columns (Invoice, Status,
- * Validation), Attempts/Next retry only on failed rows, technical details collapsed in Disclosure,
- * and full UUID fallback when invoiceNumber is absent.
+ * Validation), Attempts/Next retry on rows that have them, technical details collapsed in
+ * Disclosure, and full UUID fallback when invoiceNumber is absent.
  */
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createElement } from "react";
@@ -19,6 +19,7 @@ import {
   unmountPage,
 } from "./helpers/form-harness";
 import { loadLocale } from "../../client/src/lib/i18n";
+import { formatDate } from "../../client/src/lib/format-date";
 import { permissionsForRole, type CompanyRole } from "../../shared/permissions";
 
 vi.mock("../../client/src/lib/queryClient", () => formHarnessQueryClientMock());
@@ -111,7 +112,7 @@ const failedDoc = {
   invoiceNumber: "INV-2026-001",
   status: "failed",
   attempts: 3,
-  nextRetryAt: "2027-01-15T10:01:00.000Z",
+  nextRetryAt: null,
   lastError: "Provider timeout",
   xmlHash: "ab12cd34ef56",
   validation: {
@@ -130,12 +131,24 @@ const failedDoc = {
   },
 };
 
+const queuedDoc = {
+  id: "doc-queued",
+  invoiceId: "7d6e5f4a-3b2c-4d1e-8f0a-9b8c7d6e5f4a",
+  invoiceNumber: "INV-2026-002",
+  status: "queued",
+  attempts: 3,
+  nextRetryAt: "2027-01-15T10:01:00.000Z",
+  lastError: null,
+  xmlHash: "cc33dd44",
+  validation: null,
+};
+
 const acceptedDoc = {
   id: "doc-ok",
   invoiceId: "9a7b6c5d-4e3f-4a2b-8c1d-0e9f8a7b6c5d",
   invoiceNumber: null,
   status: "accepted",
-  attempts: 1,
+  attempts: 0,
   nextRetryAt: null,
   lastError: null,
   xmlHash: "ff00ee11",
@@ -150,7 +163,10 @@ const fixtures = (docs: unknown[], inboundRows: unknown[]) => ({
   [`${C}/einvoicing/inbound`]: { items: inboundRows },
 });
 
-async function renderEinv(docs: unknown[] = [failedDoc, acceptedDoc], inboundRows: unknown[] = []) {
+async function renderEinv(
+  docs: unknown[] = [failedDoc, queuedDoc, acceptedDoc],
+  inboundRows: unknown[] = []
+) {
   setFixtures(fixtures(docs, inboundRows));
   const mod = await import("../../client/src/pages/EInvoicingSettings");
   await renderPage(mod.default);
@@ -180,21 +196,33 @@ describe("T-903 e-invoice documents table", () => {
     expect(headers).not.toContain("PINT AE rule list");
   });
 
-  it("shows Attempts and Next retry only on the failed row", async () => {
+  it("shows Attempts and Next retry on rows that have them", async () => {
     const table = await openDocumentsTable();
     const rows = [...table.querySelectorAll("tbody tr")];
-    expect(rows).toHaveLength(2);
-    const [failedRow, acceptedRow] = rows;
+    expect(rows).toHaveLength(3);
+    const [failedRow, queuedRow, acceptedRow] = rows;
+
     expect(failedRow.textContent).toContain("Attempts");
     expect(failedRow.textContent).toContain("3");
     expect(failedRow.textContent).toContain("Next retry");
+    expect(failedRow.textContent).toContain("Next retry: —");
+
+    const expectedRetryDate = formatDate("2027-01-15T10:01:00.000Z", "en");
+    expect(queuedRow.textContent).toContain("Attempts");
+    expect(queuedRow.textContent).toContain("3");
+    expect(queuedRow.textContent).toContain("Next retry");
+    expect(queuedRow.textContent).toContain(expectedRetryDate);
+    expect(queuedRow.textContent).not.toContain("Next retry: —");
+
     expect(acceptedRow.textContent).not.toContain("Attempts");
     expect(acceptedRow.textContent).not.toContain("Next retry");
   });
 
-  it("keeps technical details collapsed by default and reveals hash and scheme on click", async () => {
+  it("keeps technical details collapsed by default and reveals hash without scheme", async () => {
     const table = await openDocumentsTable();
-    const [failedRow] = [...table.querySelectorAll("tbody tr")];
+    const rows = [...table.querySelectorAll("tbody tr")];
+    expect(rows).toHaveLength(3);
+    const [failedRow] = rows;
     const details = failedRow.querySelector('[data-testid="einvoice-doc-technical-details"]');
     expect(details).not.toBeNull();
     const button = details!.querySelector("button");
@@ -207,16 +235,35 @@ describe("T-903 e-invoice documents table", () => {
     expect(button?.getAttribute("aria-expanded")).toBe("true");
     expect(region?.hidden).toBe(false);
     expect(region?.textContent).toContain("ab12cd34ef56");
-    expect(region?.textContent).toContain("0235");
+    expect(region?.textContent).not.toContain("0235");
+  });
+
+  it("shows validation layers and schematron error count in the Validation cell", async () => {
+    const table = await openDocumentsTable();
+    const rows = [...table.querySelectorAll("tbody tr")];
+    expect(rows).toHaveLength(3);
+    const [failedRow] = rows;
+    const cells = [...failedRow.querySelectorAll("td")];
+    const validationCell = cells[cells.length - 1];
+    expect(validationCell).toBeDefined();
+    expect(validationCell.textContent).toContain("XSD");
+    expect(validationCell.textContent).toContain("PINT AE schematron");
+    expect(validationCell.textContent).toContain("PINT AE rule list");
+    const schematronLine = [...validationCell.querySelectorAll("div")].find((div) =>
+      (div.textContent ?? "").includes("PINT AE schematron")
+    );
+    expect(schematronLine?.textContent).toContain("2 errors");
   });
 
   it("shows invoiceNumber when present and full invoiceId UUID when absent", async () => {
     const table = await openDocumentsTable();
     const rows = [...table.querySelectorAll("tbody tr")];
-    expect(rows).toHaveLength(2);
-    const [failedRow, acceptedRow] = rows;
+    expect(rows).toHaveLength(3);
+    const [failedRow, queuedRow, acceptedRow] = rows;
     expect(failedRow.textContent).toContain("INV-2026-001");
     expect(failedRow.textContent).not.toContain("8f3c2a10-5b7e-4d21-9c3a-1e2f3a4b5c6d");
+    expect(queuedRow.textContent).toContain("INV-2026-002");
+    expect(queuedRow.textContent).not.toContain("7d6e5f4a-3b2c-4d1e-8f0a-9b8c7d6e5f4a");
     expect(acceptedRow.textContent).toContain("9a7b6c5d-4e3f-4a2b-8c1d-0e9f8a7b6c5d");
   });
 });

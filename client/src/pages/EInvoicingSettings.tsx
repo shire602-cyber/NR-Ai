@@ -804,10 +804,6 @@ function CompanyEInvoicingSettings({
                             >
                               <dl className="grid gap-2">
                                 <div>
-                                  <dt className="text-xs text-muted-foreground">{s.scheme}</dt>
-                                  <dd dir="ltr">{view?.identity.peppolScheme ?? "—"}</dd>
-                                </div>
-                                <div>
                                   <dt className="text-xs text-muted-foreground">{s.hash}</dt>
                                   <dd dir="ltr" className="break-all font-mono text-xs">
                                     {d.xmlHash ?? "—"}
@@ -831,16 +827,16 @@ function CompanyEInvoicingSettings({
                                 {s.problemReported}
                               </div>
                             ) : null}
-                            {d.status === "failed" ? (
-                              <>
-                                <div className="text-xs text-muted-foreground">
-                                  {s.attempts}: {d.attempts}
-                                </div>
-                                <div className="text-xs text-muted-foreground">
-                                  {s.nextRetry}:{" "}
-                                  {d.nextRetryAt ? formatDate(d.nextRetryAt, locale) : "—"}
-                                </div>
-                              </>
+                            {d.attempts > 0 ? (
+                              <div className="text-xs text-muted-foreground">
+                                {s.attempts}: {d.attempts}
+                              </div>
+                            ) : null}
+                            {d.nextRetryAt || d.status === "failed" ? (
+                              <div className="text-xs text-muted-foreground">
+                                {s.nextRetry}:{" "}
+                                {d.nextRetryAt ? formatDate(d.nextRetryAt, locale) : "—"}
+                              </div>
                             ) : null}
                           </TableCell>
                           <TableCell>
