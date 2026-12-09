@@ -2176,9 +2176,7 @@ describe("report discoverability", () => {
     expect(reportsSource).toContain("suiteRequiresHandoffAcknowledgement");
     expect(reportsSource).toContain("report-suite-delivery-readiness-${suite.id}");
     expect(reportsSource).toContain("report-suite-queue-delivery-${suite.id}");
-    expect(reportsSource).toContain("subscription.reportSuites[0]?.title");
     expect(reportsSource).toContain("subscription.preview.suiteTitles");
-    expect(reportsSource).toContain("report-delivery-preview-suites-${subscription.id}");
     expect(reportsSource).toContain("Open suite");
     expect(reportsSource).toContain('data-testid="report-suites"');
     expect(reportsSource).toContain("report-suite-${suite.id}");
@@ -2335,7 +2333,7 @@ describe("report discoverability", () => {
     expect(reportsSource).toContain("Open command center");
     expect(reportsSource).toContain("Open delivery");
     expect(reportsSource).toContain("report-delivery-subscription-${subscription.id}");
-    expect(reportsSource).toContain("Open subscription");
+    expect(reportsSource).toContain('data-testid="report-delivery-subscriptions-table"');
     expect(reportsSource).toContain("queueReportDeliverySubscription");
     expect(reportsSource).toContain("/report-delivery/subscriptions/${subscriptionId}/queue");
     expect(reportsSource).toContain("acknowledgeHandoffGaps?: boolean");
@@ -2375,17 +2373,16 @@ describe("report discoverability", () => {
     expect(reportsSource).toContain("report-delivery-scheduler-handoff-skips");
     expect(reportsSource).toContain("report-delivery-scheduler-handoff-${review.subscriptionId}");
     expect(reportsSource).toContain("Scheduled sends held for handoff");
-    expect(reportsSource).toContain("report-delivery-run-timeline");
-    expect(reportsSource).toContain("report-delivery-run-filter-${filter.id}");
-    expect(reportsSource).toContain("report-delivery-run-timeline-${run.id}");
-    expect(reportsSource).toContain("report-delivery-run-timeline-retry-${run.id}");
-    expect(reportsSource).toContain("report-delivery-run-timeline-empty");
+    expect(reportsSource).toContain("Last sent");
+    expect(reportsSource).toContain("Send now");
+    expect(reportsSource).toContain("report-delivery-edit-${subscription.id}");
+    expect(reportsSource).toContain("report-delivery-send-now-${subscription.id}");
+    expect(reportsSource).toContain("report-delivery-toggle-${subscription.id}");
+    expect(reportsSource).toContain("report-delivery-retry-${run.id}");
     expect(reportsSource).toContain("Queue delivery");
     expect(reportsSource).toContain("Retry delivery");
     expect(reportsSource).toContain("/report-delivery/runs/${runId}/retry");
     expect(reportsSource).toContain("report-delivery-settings-editor-${subscription.id}");
-    expect(reportsSource).toContain("report-delivery-preview-${subscription.id}");
-    expect(reportsSource).toContain("report-delivery-preview-handoff-${subscription.id}");
     expect(reportsSource).toContain("report-delivery-handoff-acknowledgement-${subscription.id}");
     expect(reportsSource).toContain("subscriptionHandoffRows");
     expect(reportsSource).toContain("subscriptionRequiresHandoffAcknowledgement");
@@ -3375,7 +3372,6 @@ describe("report discoverability", () => {
       "data-testid={`report-delivery-subscription-${subscription.id}`}"
     );
     expect(reportsSource).toContain("subscription.deliveryGuardrail");
-    expect(reportsSource).toContain("subscription.reportSuites[0]?.title");
     expect(reportsSource).toContain("Open suite");
     expect(reportsSource).toContain("Automation starters");
     expect(reportsSource).toContain("visibleReportAutomationStarters");

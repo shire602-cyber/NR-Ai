@@ -1,35 +1,172 @@
-// Reports > delivery: subscriptions, delivery settings, previews and run history.
+// Reports > delivery: subscriptions table, folded run history and settings dialog.
 // Split out of DeliveryPanel.tsx (R20-09); state comes from useReportsPage via context.
-import { ListFilter, Pencil, RotateCcw, Save, X } from "lucide-react";
+import { Fragment, useState } from "react";
+import {
+  ChevronDown,
+  ChevronUp,
+  Pause,
+  Pencil,
+  Play,
+  RotateCcw,
+  Save,
+  Send,
+  X,
+} from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { DeliveryRunFiles } from "../../DeliveryRunFiles";
+import { Card, CardContent } from "@/components/ui/card";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Link } from "wouter";
 import { Skeleton } from "@/components/ui/skeleton";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 import { T } from "@/components/layout/T";
 import { Textarea } from "@/components/ui/textarea";
+import { DeliveryRunFiles } from "../../DeliveryRunFiles";
 import {
-  deliveryPreviewCheckVariant,
+  type ReportDeliverySettingsDraft,
   deliveryRunStatusVariant,
   formatDeliveryRunTimestamp,
   normalizeDeliverySetting,
-  reportDeliveryRunStatusFilters,
-  triggerSeverityMeta,
 } from "../../shared";
 import { useReportsPageContext } from "../../context";
-import { formatMessage, useTranslation, translateNow } from "@/lib/i18n";
+import { formatMessage, translateNow, useTranslation } from "@/lib/i18n";
 import { useCatalogText } from "@/lib/reportCatalogText";
 import { localizeDeliverySubscriptionTitle } from "@/lib/notification-display";
 
+function DeliverySettingsEditorDialogContent({
+  subscription,
+  title,
+  draft,
+  isSaving,
+  canSave,
+  onFieldChange,
+  onCancel,
+  onSave,
+}: {
+  subscription: { id: string };
+  title: string;
+  draft: ReportDeliverySettingsDraft;
+  isSaving: boolean;
+  canSave: boolean;
+  onFieldChange: (field: keyof ReportDeliverySettingsDraft, value: string) => void;
+  onCancel: () => void;
+  onSave: () => void;
+}) {
+  return (
+    <>
+      <DialogHeader>
+        <DialogTitle>
+          <T k="reportCenter.editSettings" />
+        </DialogTitle>
+        <DialogDescription>{title}</DialogDescription>
+      </DialogHeader>
+      <div
+        className="grid gap-3 sm:grid-cols-2"
+        data-testid={`report-delivery-settings-editor-${subscription.id}`}
+      >
+        <div className="space-y-1.5">
+          <Label htmlFor={`report-delivery-cadence-${subscription.id}`} className="text-xs">
+            <T k="reportCenter.cadence" />
+          </Label>
+          <Input
+            id={`report-delivery-cadence-${subscription.id}`}
+            data-testid={`report-delivery-cadence-${subscription.id}`}
+            maxLength={500}
+            value={draft.cadence}
+            onChange={(event) => onFieldChange("cadence", event.target.value)}
+          />
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor={`report-delivery-channel-${subscription.id}`} className="text-xs">
+            <T k="reportCenter.channel" />
+          </Label>
+          <Input
+            id={`report-delivery-channel-${subscription.id}`}
+            data-testid={`report-delivery-channel-${subscription.id}`}
+            maxLength={500}
+            value={draft.channel}
+            onChange={(event) => onFieldChange("channel", event.target.value)}
+          />
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor={`report-delivery-format-${subscription.id}`} className="text-xs">
+            <T k="reportCenter.format" />
+          </Label>
+          <Input
+            id={`report-delivery-format-${subscription.id}`}
+            data-testid={`report-delivery-format-${subscription.id}`}
+            maxLength={500}
+            value={draft.format}
+            onChange={(event) => onFieldChange("format", event.target.value)}
+          />
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor={`report-delivery-recipients-${subscription.id}`} className="text-xs">
+            <T k="reportCenter.recipients" />
+          </Label>
+          <Input
+            id={`report-delivery-recipients-${subscription.id}`}
+            data-testid={`report-delivery-recipients-${subscription.id}`}
+            maxLength={500}
+            value={draft.recipients}
+            onChange={(event) => onFieldChange("recipients", event.target.value)}
+          />
+        </div>
+        <div className="space-y-1.5 sm:col-span-2">
+          <Label htmlFor={`report-delivery-guardrail-${subscription.id}`} className="text-xs">
+            <T k="reportCenter.guardrail" />
+          </Label>
+          <Textarea
+            id={`report-delivery-guardrail-${subscription.id}`}
+            data-testid={`report-delivery-guardrail-${subscription.id}`}
+            maxLength={500}
+            rows={3}
+            value={draft.deliveryGuardrail}
+            onChange={(event) => onFieldChange("deliveryGuardrail", event.target.value)}
+          />
+        </div>
+      </div>
+      <DialogFooter>
+        <Button type="button" size="sm" variant="outline" disabled={isSaving} onClick={onCancel}>
+          <X className="h-4 w-4" />
+          <T k="pages.cancel" />
+        </Button>
+        <Button type="button" size="sm" disabled={!canSave || isSaving} onClick={onSave}>
+          <Save className="h-4 w-4" />
+          <T k="reportCenter.saveDeliverySettings" />
+        </Button>
+      </DialogFooter>
+    </>
+  );
+}
+
 export function DeliverySubscriptionsSection() {
   const { t } = useTranslation();
-  const { t: tr } = useTranslation();
   const ct = useCatalogText();
+  const [expandedRunHistoryIds, setExpandedRunHistoryIds] = useState<Record<string, boolean>>({});
+  const toggleRunHistory = (subscriptionId: string) => {
+    setExpandedRunHistoryIds((current) => ({
+      ...current,
+      [subscriptionId]: !current[subscriptionId],
+    }));
+  };
   const subscriptionTitle = (title: string) =>
-    ct.cx(localizeDeliverySubscriptionTitle(title, tr as Record<string, string>));
+    ct.cx(localizeDeliverySubscriptionTitle(title, t as Record<string, string>));
   const runStatusLabel = (status: string) =>
     t[`reportCenter.run${status.charAt(0).toUpperCase()}${status.slice(1)}`] ?? status;
   const subscriptionStatusLabel = (status: string) =>
@@ -38,25 +175,31 @@ export function DeliverySubscriptionsSection() {
     automationLoading,
     editingReportDeliverySubscriptionId,
     isReportDeliveryHandoffAcknowledged,
-    personaFilterLabel,
     personaScopeDescription,
     queueReportDeliverySubscription,
     queueReportDeliverySubscriptionWithHandoffGuard,
     reportDeliveryHandoffPreviewByPersona,
-    reportDeliveryRunStatusCounts,
-    reportDeliveryRunStatusFilter,
-    reportDeliveryRunTimelineRows,
     reportDeliverySettingsDraft,
     reportWorkspacePanelClass,
     retryReportDeliveryRun,
     saveReportDeliverySubscriptionSettings,
     selectedCompanyId,
     setEditingReportDeliverySubscriptionId,
-    setReportDeliveryRunStatusFilter,
     startEditingReportDeliverySubscription,
     updateReportDeliverySettingsDraft,
     visibleReportDeliverySubscriptions,
   } = useReportsPageContext();
+
+  const editingSubscription =
+    visibleReportDeliverySubscriptions.find(
+      (item) => item.id === editingReportDeliverySubscriptionId
+    ) ?? null;
+  const isSavingEditingSubscription = Boolean(
+    editingSubscription &&
+    saveReportDeliverySubscriptionSettings.isPending &&
+    saveReportDeliverySubscriptionSettings.variables?.subscriptionId === editingSubscription.id
+  );
+
   return (
     <>
       <section
@@ -88,694 +231,369 @@ export function DeliverySubscriptionsSection() {
           </Badge>
         </div>
 
-        <div
-          className="rounded-md border border-border/70 p-3"
-          data-testid="report-delivery-run-timeline"
-        >
-          <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
-            <div>
-              <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
-                <ListFilter className="h-4 w-4 text-muted-foreground" />
-                <T k="reportCenter.deliveryRunTimeline" />
-              </div>
-              <p className="mt-1 text-xs text-muted-foreground">
-                {formatMessage(t["reportCenter.dsTimelineIntro"], {
-                  persona: personaFilterLabel.toLowerCase(),
-                })}
-              </p>
-            </div>
-            <div
-              className="flex flex-wrap gap-2"
-              role="group"
-              aria-label={t["deliverySubscriptionsSection.deliveryRunStatus"]}
-            >
-              {reportDeliveryRunStatusFilters.map((filter) => (
-                <Button
-                  key={filter.id}
-                  type="button"
-                  size="sm"
-                  variant={reportDeliveryRunStatusFilter === filter.id ? "default" : "outline"}
-                  onClick={() => setReportDeliveryRunStatusFilter(filter.id)}
-                  data-testid={`report-delivery-run-filter-${filter.id}`}
-                >
-                  {filter.label}
-                  <span className="rounded bg-background/70 px-1.5 py-0.5 tabular-nums text-caption">
-                    {reportDeliveryRunStatusCounts[filter.id]}
-                  </span>
-                </Button>
-              ))}
-            </div>
-          </div>
-
-          {reportDeliveryRunTimelineRows.length > 0 ? (
-            <div
-              className="mt-3 grid grid-cols-1 gap-2 lg:grid-cols-2"
-              data-testid="report-delivery-run-timeline-rows"
-            >
-              {reportDeliveryRunTimelineRows.map((run) => (
-                <div
-                  key={run.id}
-                  className="rounded-md bg-secondary/40 p-2 text-xs"
-                  data-testid={`report-delivery-run-timeline-${run.id}`}
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Badge variant={deliveryRunStatusVariant(run.status)} dot>
-                        {runStatusLabel(run.status)}
-                      </Badge>
-                      <span className="font-medium text-foreground">
-                        {formatDeliveryRunTimestamp(run.createdAt)}
-                      </span>
-                    </div>
-                    <Badge variant="outline">{run.workspaceLabel}</Badge>
-                  </div>
-                  <div className="mt-2 font-medium text-foreground">
-                    {subscriptionTitle(run.subscriptionTitle)}
-                  </div>
-                  <div className="mt-1 text-muted-foreground">
-                    {formatMessage(t["reportCenter.dsRunLine"], {
-                      when: formatDeliveryRunTimestamp(run.scheduledFor),
-                      ready: run.readyReportCount,
-                      total: run.reportCount,
-                      channel: run.channel,
-                    })}
-                  </div>
-                  {run.errorMessage ? (
-                    <div className="mt-1 text-destructive">{run.errorMessage}</div>
-                  ) : null}
-                  <div className="mt-2 flex flex-wrap gap-2">
-                    <Button asChild size="sm" variant="outline">
-                      <Link href={run.subscriptionHref}>
-                        <T k="reportCenter.openSubscription" />
-                      </Link>
-                    </Button>
-                    {run.status === "failed" ? (
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        disabled={!selectedCompanyId || retryReportDeliveryRun.isPending}
-                        onClick={() => retryReportDeliveryRun.mutate(run.id)}
-                        data-testid={`report-delivery-run-timeline-retry-${run.id}`}
-                      >
-                        <RotateCcw className="h-3.5 w-3.5" />
-                        <T k="reportCenter.retryDelivery" />
-                      </Button>
-                    ) : null}
-                  </div>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <div
-              className="mt-3 rounded-md bg-secondary/40 p-3 text-xs text-muted-foreground"
-              data-testid="report-delivery-run-timeline-empty"
-            >
-              {reportDeliveryRunStatusFilter === "all"
-                ? formatMessage(t["reportCenter.dsNoRuns"], {
-                    persona: personaFilterLabel.toLowerCase(),
-                  })
-                : formatMessage(t["reportCenter.dsNoRunsStatus"], {
-                    status:
-                      reportDeliveryRunStatusFilters
-                        .find((filter) => filter.id === reportDeliveryRunStatusFilter)
-                        ?.label.toLowerCase() ?? reportDeliveryRunStatusFilter,
-                    persona: personaFilterLabel.toLowerCase(),
-                  })}
-            </div>
-          )}
-        </div>
-
         {automationLoading ? (
           <Skeleton className="h-56 w-full" />
         ) : (
-          <div className="grid grid-cols-1 gap-3 lg:grid-cols-2 xl:grid-cols-3">
-            {visibleReportDeliverySubscriptions.map((subscription) => {
-              const WorkspaceIcon = subscription.workspace.icon;
-              const subscriptionHandoffRows =
-                reportDeliveryHandoffPreviewByPersona[subscription.persona] ??
-                subscription.preview.handoffRows ??
-                [];
-              const subscriptionRequiresHandoffAcknowledgement =
-                subscriptionHandoffRows.some((row) => row.status === "review") &&
-                !isReportDeliveryHandoffAcknowledged(subscription.id);
-              const isEditingDeliverySettings =
-                editingReportDeliverySubscriptionId === subscription.id;
-              const isSavingThisDeliverySubscription =
-                saveReportDeliverySubscriptionSettings.isPending &&
-                saveReportDeliverySubscriptionSettings.variables?.subscriptionId ===
-                  subscription.id;
-
-              return (
-                <Card
-                  key={subscription.id}
-                  id={`report-delivery-subscription-${subscription.id}`}
-                  data-testid={`report-delivery-subscription-${subscription.id}`}
-                >
-                  <CardHeader className="space-y-3 pb-3">
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="flex min-w-0 items-center gap-2">
-                        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-secondary">
-                          <WorkspaceIcon className="h-4 w-4 text-muted-foreground" />
-                        </div>
-                        <div className="min-w-0">
-                          <CardTitle className="text-base font-semibold">
-                            {subscriptionTitle(subscription.title)}
-                          </CardTitle>
-                          <CardDescription>{subscription.audience}</CardDescription>
-                        </div>
-                      </div>
-                      <Badge variant={subscription.statusVariant} dot>
-                        {subscriptionStatusLabel(subscription.status)}
-                      </Badge>
-                    </div>
-                  </CardHeader>
-                  <CardContent className="space-y-4">
-                    <div className="grid grid-cols-2 gap-2 text-xs">
-                      <div className="rounded-md border p-3">
-                        <div className="text-muted-foreground">
-                          <T k="reportCenter.cadence" />
-                        </div>
-                        <div className="mt-1 font-medium text-foreground">
-                          {subscription.cadence}
-                        </div>
-                      </div>
-                      <div className="rounded-md border p-3">
-                        <div className="text-muted-foreground">
-                          <T k="reportCenter.channel" />
-                        </div>
-                        <div className="mt-1 font-medium text-foreground">
-                          {subscription.channel}
-                        </div>
-                      </div>
-                      <div className="rounded-md border p-3">
-                        <div className="text-muted-foreground">
-                          <T k="reportCenter.readyReports" />
-                        </div>
-                        <div className="mt-1 tabular-nums text-base font-semibold">
-                          {subscription.readyCount}/{subscription.reports.length}
-                        </div>
-                      </div>
-                      <div className="rounded-md border p-3">
-                        <div className="text-muted-foreground">
-                          <T k="reportCenter.openWork" />
-                        </div>
-                        <div className="mt-1 tabular-nums text-base font-semibold">
-                          {subscription.openWorkItemCount}
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-1 gap-2 text-xs sm:grid-cols-3">
-                      <div className="rounded-md border p-3">
-                        <div className="text-muted-foreground">
-                          <T k="reportCenter.nextDelivery" />
-                        </div>
-                        <div className="mt-1 font-medium text-foreground">
-                          {subscription.enabled
-                            ? ct.cx(subscription.nextRunLabel || "Calculated on queue")
-                            : ct.cx("Paused")}
-                        </div>
-                      </div>
-                      <div className="rounded-md border p-3">
-                        <div className="text-muted-foreground">
-                          <T k="reportCenter.settings" />
-                        </div>
-                        <div className="mt-1 font-medium capitalize text-foreground">
-                          {t[
-                            `reportCenter.settingsSource${subscription.settingsSource.charAt(0).toUpperCase()}${subscription.settingsSource.slice(1)}`
-                          ] ?? subscription.settingsSource}
-                        </div>
-                      </div>
-                      <div className="rounded-md border p-3">
-                        <div className="text-muted-foreground">
-                          <T k="reportCenter.suite" />
-                        </div>
-                        <div className="mt-1 font-medium text-foreground">
-                          {subscription.reportSuites[0]?.title ??
-                            t["deliverySubscriptionsSection.notLinked"]}
-                        </div>
-                      </div>
-                    </div>
-
-                    {isEditingDeliverySettings ? (
-                      <div
-                        className="rounded-md border p-3"
-                        data-testid={`report-delivery-settings-editor-${subscription.id}`}
+          <Card>
+            <CardContent className="p-0">
+              <Table
+                aria-label={t["reportCenter.deliverySubscriptions"]}
+                data-testid="report-delivery-subscriptions-table"
+              >
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>
+                      <T k="reportCenter.deliveryColName" />
+                    </TableHead>
+                    <TableHead>
+                      <T k="reportCenter.deliveryColFrequency" />
+                    </TableHead>
+                    <TableHead>
+                      <T k="reportCenter.recipients" />
+                    </TableHead>
+                    <TableHead>
+                      <T k="reportCenter.deliveryColLastSent" />
+                    </TableHead>
+                    <TableHead>
+                      <T k="reportCenter.status" />
+                    </TableHead>
+                    <TableHead className="text-end">
+                      <T k="reportCenter.actions" />
+                    </TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {visibleReportDeliverySubscriptions.length === 0 ? (
+                    <TableRow>
+                      <TableCell
+                        colSpan={6}
+                        className="py-8 text-center text-sm text-muted-foreground"
                       >
-                        <div className="grid gap-3 sm:grid-cols-2">
-                          <div className="space-y-1.5">
-                            <Label
-                              htmlFor={`report-delivery-cadence-${subscription.id}`}
-                              className="text-xs"
-                            >
-                              <T k="reportCenter.cadence" />
-                            </Label>
-                            <Input
-                              id={`report-delivery-cadence-${subscription.id}`}
-                              data-testid={`report-delivery-cadence-${subscription.id}`}
-                              maxLength={500}
-                              value={reportDeliverySettingsDraft.cadence}
-                              onChange={(event) =>
-                                updateReportDeliverySettingsDraft("cadence", event.target.value)
-                              }
-                            />
-                          </div>
-                          <div className="space-y-1.5">
-                            <Label
-                              htmlFor={`report-delivery-channel-${subscription.id}`}
-                              className="text-xs"
-                            >
-                              <T k="reportCenter.channel" />
-                            </Label>
-                            <Input
-                              id={`report-delivery-channel-${subscription.id}`}
-                              data-testid={`report-delivery-channel-${subscription.id}`}
-                              maxLength={500}
-                              value={reportDeliverySettingsDraft.channel}
-                              onChange={(event) =>
-                                updateReportDeliverySettingsDraft("channel", event.target.value)
-                              }
-                            />
-                          </div>
-                          <div className="space-y-1.5">
-                            <Label
-                              htmlFor={`report-delivery-format-${subscription.id}`}
-                              className="text-xs"
-                            >
-                              <T k="reportCenter.format" />
-                            </Label>
-                            <Input
-                              id={`report-delivery-format-${subscription.id}`}
-                              data-testid={`report-delivery-format-${subscription.id}`}
-                              maxLength={500}
-                              value={reportDeliverySettingsDraft.format}
-                              onChange={(event) =>
-                                updateReportDeliverySettingsDraft("format", event.target.value)
-                              }
-                            />
-                          </div>
-                          <div className="space-y-1.5">
-                            <Label
-                              htmlFor={`report-delivery-recipients-${subscription.id}`}
-                              className="text-xs"
-                            >
-                              <T k="reportCenter.recipients" />
-                            </Label>
-                            <Input
-                              id={`report-delivery-recipients-${subscription.id}`}
-                              data-testid={`report-delivery-recipients-${subscription.id}`}
-                              maxLength={500}
-                              value={reportDeliverySettingsDraft.recipients}
-                              onChange={(event) =>
-                                updateReportDeliverySettingsDraft("recipients", event.target.value)
-                              }
-                            />
-                          </div>
-                          <div className="space-y-1.5 sm:col-span-2">
-                            <Label
-                              htmlFor={`report-delivery-guardrail-${subscription.id}`}
-                              className="text-xs"
-                            >
-                              <T k="reportCenter.guardrail" />
-                            </Label>
-                            <Textarea
-                              id={`report-delivery-guardrail-${subscription.id}`}
-                              data-testid={`report-delivery-guardrail-${subscription.id}`}
-                              maxLength={500}
-                              rows={3}
-                              value={reportDeliverySettingsDraft.deliveryGuardrail}
-                              onChange={(event) =>
-                                updateReportDeliverySettingsDraft(
-                                  "deliveryGuardrail",
-                                  event.target.value
-                                )
-                              }
-                            />
-                          </div>
-                        </div>
+                        <T k="reportCenter.deliveryNoSubscriptions" />
+                      </TableCell>
+                    </TableRow>
+                  ) : (
+                    visibleReportDeliverySubscriptions.map((subscription) => {
+                      const subscriptionHandoffRows =
+                        reportDeliveryHandoffPreviewByPersona[subscription.persona] ??
+                        subscription.preview.handoffRows ??
+                        [];
+                      const subscriptionRequiresHandoffAcknowledgement =
+                        subscriptionHandoffRows.some((row) => row.status === "review") &&
+                        !isReportDeliveryHandoffAcknowledged(subscription.id);
+                      const run = subscription.latestDeliveryRun;
+                      const isRunHistoryExpanded = Boolean(expandedRunHistoryIds[subscription.id]);
+                      const hasAdditionalRuns = subscription.deliveryRuns.length > 1;
 
-                        <div className="mt-3 flex flex-wrap gap-2">
-                          <Button
-                            type="button"
-                            size="sm"
-                            disabled={!selectedCompanyId || isSavingThisDeliverySubscription}
-                            onClick={() =>
-                              saveReportDeliverySubscriptionSettings.mutate({
-                                subscriptionId: subscription.id,
-                                enabled: subscription.enabled,
-                                cadence: normalizeDeliverySetting(
-                                  reportDeliverySettingsDraft.cadence
-                                ),
-                                channel: normalizeDeliverySetting(
-                                  reportDeliverySettingsDraft.channel
-                                ),
-                                format: normalizeDeliverySetting(
-                                  reportDeliverySettingsDraft.format
-                                ),
-                                recipients: normalizeDeliverySetting(
-                                  reportDeliverySettingsDraft.recipients
-                                ),
-                                deliveryGuardrail: normalizeDeliverySetting(
-                                  reportDeliverySettingsDraft.deliveryGuardrail
-                                ),
-                              })
-                            }
+                      return (
+                        <Fragment key={subscription.id}>
+                          <TableRow
+                            id={`report-delivery-subscription-${subscription.id}`}
+                            data-testid={`report-delivery-subscription-${subscription.id}`}
                           >
-                            <Save className="h-4 w-4" />
-                            <T k="reportCenter.saveDeliverySettings" />
-                          </Button>
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="outline"
-                            disabled={isSavingThisDeliverySubscription}
-                            onClick={() => setEditingReportDeliverySubscriptionId(null)}
-                          >
-                            <X className="h-4 w-4" />
-                            <T k="pages.cancel" />
-                          </Button>
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="rounded-md border p-3 text-xs text-muted-foreground">
-                        <div>
-                          <span className="font-medium text-foreground">
-                            {t["reportCenter.labelFormat"]}
-                          </span>{" "}
-                          {subscription.format}
-                        </div>
-                        <div className="mt-1">
-                          <span className="font-medium text-foreground">
-                            {t["reportCenter.labelRecipients"]}
-                          </span>{" "}
-                          {subscription.recipients}
-                        </div>
-                        <div className="mt-1">
-                          <span className="font-medium text-foreground">
-                            {t["reportCenter.labelGuardrail"]}
-                          </span>{" "}
-                          {subscription.deliveryGuardrail}
-                        </div>
-                      </div>
-                    )}
-
-                    <div
-                      className="rounded-md border p-3 text-xs"
-                      data-testid={`report-delivery-preview-${subscription.id}`}
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <div className="font-medium text-foreground">
-                            <T k="reportCenter.packPreview" />
-                          </div>
-                          <p className="mt-1 text-muted-foreground">
-                            {subscription.preview.summary}
-                          </p>
-                        </div>
-                        <Badge
-                          variant={
-                            subscription.preview.readinessLabel === ct.cx("Ready for queue")
-                              ? "success"
-                              : subscription.preview.readinessLabel === ct.cx("Paused")
-                                ? "neutral"
-                                : "warning"
-                          }
-                        >
-                          {subscription.preview.readinessLabel}
-                        </Badge>
-                      </div>
-                      <div className="mt-3 flex flex-wrap gap-1">
-                        {subscription.preview.reportNames.slice(0, 4).map((reportName) => (
-                          <Badge key={reportName} variant="outline">
-                            {reportName}
-                          </Badge>
-                        ))}
-                        {subscription.preview.reportNames.length > 4 ? (
-                          <Badge variant="neutral">
-                            +{subscription.preview.reportNames.length - 4}
-                          </Badge>
-                        ) : null}
-                      </div>
-                      {subscription.preview.suiteTitles.length > 0 ? (
-                        <div
-                          className="mt-3 flex flex-wrap gap-1"
-                          data-testid={`report-delivery-preview-suites-${subscription.id}`}
-                        >
-                          {subscription.preview.suiteTitles.map((suiteTitle) => (
-                            <Badge key={suiteTitle} variant="info">
-                              {suiteTitle}
-                            </Badge>
-                          ))}
-                        </div>
-                      ) : null}
-                      <div className="mt-3 grid gap-2">
-                        {subscription.preview.checklist.slice(0, 3).map((check) => (
-                          <div
-                            key={check.label}
-                            className="flex items-start justify-between gap-2 rounded-md bg-secondary/40 p-2"
-                          >
-                            <div>
+                            <TableCell className="align-top">
                               <div className="font-medium text-foreground">
-                                {ct.cx(check.label)}
+                                {subscriptionTitle(subscription.title)}
                               </div>
-                              <div className="mt-0.5 text-muted-foreground">
-                                {ct.cx(check.detail)}
+                              <div className="mt-0.5 text-xs text-muted-foreground">
+                                {subscription.audience}
                               </div>
-                            </div>
-                            <Badge variant={deliveryPreviewCheckVariant(check.status)}>
-                              {subscriptionStatusLabel(check.status)}
-                            </Badge>
-                          </div>
-                        ))}
-                      </div>
-                      {subscriptionHandoffRows.length ? (
-                        <div
-                          className="mt-3 grid gap-2"
-                          data-testid={`report-delivery-preview-handoff-${subscription.id}`}
-                        >
-                          {subscriptionHandoffRows.slice(0, 3).map((row) => (
-                            <div
-                              key={row.label}
-                              className="flex items-start justify-between gap-2 rounded-md bg-muted/30 p-2"
+                            </TableCell>
+                            <TableCell className="align-top">
+                              <div className="font-medium text-foreground">
+                                {subscription.cadence}
+                              </div>
+                              {subscription.enabled && subscription.nextRunLabel ? (
+                                <div className="mt-0.5 text-xs text-muted-foreground">
+                                  {ct.cx(subscription.nextRunLabel)}
+                                </div>
+                              ) : null}
+                            </TableCell>
+                            <TableCell className="max-w-[260px] align-top">
+                              <div className="text-foreground">{subscription.recipients}</div>
+                            </TableCell>
+                            <TableCell
+                              className="align-top"
+                              data-testid={`report-delivery-run-history-${subscription.id}`}
                             >
-                              <div>
-                                <div className="font-medium text-foreground">
-                                  {ct.cx(row.label)}
-                                </div>
-                                <div className="mt-0.5 text-muted-foreground">
-                                  {ct.cx(row.value)} - {ct.cx(row.detail)}
-                                </div>
-                              </div>
-                              <Button asChild size="sm" variant="ghost" className="h-7 px-2">
-                                <Link href={row.href}>{t["pages.open"]}</Link>
-                              </Button>
-                            </div>
-                          ))}
-                        </div>
-                      ) : null}
-                      {subscriptionRequiresHandoffAcknowledgement ? (
-                        <Badge
-                          variant="warning"
-                          data-testid={`report-delivery-handoff-acknowledgement-${subscription.id}`}
-                        >
-                          <T k="reportCenter.acknowledgeHandoffGapsBeforeQueueing" />
-                        </Badge>
-                      ) : null}
-                    </div>
-
-                    <div
-                      className="rounded-md border p-3 text-xs"
-                      data-testid={`report-delivery-run-history-${subscription.id}`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="font-medium text-foreground">
-                          <T k="reportCenter.recentDeliveryRuns" />
-                        </div>
-                        <Badge variant="neutral">{subscription.deliveryRuns.length}</Badge>
-                      </div>
-                      {subscription.latestDeliveryRun ? (
-                        <div className="mt-3 space-y-2">
-                          {subscription.deliveryRuns.slice(0, 2).map((run) => (
-                            <div
-                              key={run.id}
-                              className="flex flex-col gap-2 rounded-md bg-secondary/40 p-2 sm:flex-row sm:items-start sm:justify-between"
-                            >
-                              <div className="min-w-0">
-                                <div className="flex flex-wrap items-center gap-1">
-                                  <Badge variant={deliveryRunStatusVariant(run.status)} dot>
-                                    {runStatusLabel(run.status)}
-                                  </Badge>
-                                  <span className="font-medium text-foreground">
-                                    {formatDeliveryRunTimestamp(run.createdAt)}
-                                  </span>
-                                </div>
-                                <div className="mt-1 text-muted-foreground">
-                                  {formatMessage(t["reportCenter.dsRunLine"], {
-                                    when: formatDeliveryRunTimestamp(run.scheduledFor),
-                                    ready: run.readyReportCount,
-                                    total: run.reportCount,
-                                    channel: run.channel,
-                                  })}
-                                </div>
-                                {run.status === "failed" || run.status === "blocked" ? (
-                                  <div className="mt-1 text-destructive">
-                                    {run.errorMessage ??
-                                      ct.cx("Retry after fixing delivery settings or guardrails.")}
+                              {run ? (
+                                <div className="space-y-1 text-xs">
+                                  <div className="whitespace-nowrap font-medium text-foreground">
+                                    {formatDeliveryRunTimestamp(run.sentAt ?? run.createdAt)}
                                   </div>
-                                ) : null}
-                                <DeliveryRunFiles
-                                  companyId={selectedCompanyId}
-                                  runId={run.id}
-                                  artifactCount={run.artifactCount}
-                                />
-                                {run.retriedFromRunId ? (
-                                  <div className="mt-1 text-muted-foreground">
-                                    <T k="reportCenter.requeuedFromAFailedDeliveryRun" />
-                                  </div>
-                                ) : null}
-                              </div>
-                              <div className="flex shrink-0 flex-col items-start gap-2 sm:items-end">
-                                <Badge
-                                  variant={
-                                    run.readinessStatus === "ready"
-                                      ? "success"
-                                      : run.readinessStatus === "paused"
-                                        ? "neutral"
-                                        : "warning"
-                                  }
-                                >
-                                  {subscriptionStatusLabel(run.readinessStatus)}
+                                  {run.status === "failed" || run.status === "blocked" ? (
+                                    <div className="text-destructive">
+                                      {run.errorMessage ??
+                                        ct.cx(
+                                          "Retry after fixing delivery settings or guardrails."
+                                        )}
+                                    </div>
+                                  ) : null}
+                                  <DeliveryRunFiles
+                                    companyId={selectedCompanyId}
+                                    runId={run.id}
+                                    artifactCount={run.artifactCount}
+                                  />
+                                  {hasAdditionalRuns ? (
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      variant="ghost"
+                                      className="h-6 px-1.5 text-xs text-muted-foreground"
+                                      aria-expanded={isRunHistoryExpanded}
+                                      onClick={() => toggleRunHistory(subscription.id)}
+                                      data-testid={`report-delivery-runs-toggle-${subscription.id}`}
+                                    >
+                                      {isRunHistoryExpanded ? (
+                                        <ChevronUp className="h-3.5 w-3.5" />
+                                      ) : (
+                                        <ChevronDown className="h-3.5 w-3.5" />
+                                      )}
+                                      {formatMessage(t["reportCenter.deliveryRunHistoryToggle"], {
+                                        count: subscription.deliveryRuns.length,
+                                      })}
+                                    </Button>
+                                  ) : null}
+                                </div>
+                              ) : (
+                                <span className="text-xs text-muted-foreground">
+                                  <T k="reportCenter.noRunsYet" />
+                                </span>
+                              )}
+                            </TableCell>
+                            <TableCell className="align-top">
+                              <div className="flex flex-col items-start gap-1.5">
+                                <Badge variant={subscription.statusVariant} dot>
+                                  {subscriptionStatusLabel(subscription.status)}
                                 </Badge>
-                                {run.status === "failed" || run.status === "blocked" ? (
-                                  <Button
-                                    type="button"
-                                    size="sm"
-                                    variant="outline"
-                                    disabled={
-                                      !selectedCompanyId || retryReportDeliveryRun.isPending
-                                    }
-                                    onClick={() => retryReportDeliveryRun.mutate(run.id)}
+                                {run ? (
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <Badge variant={deliveryRunStatusVariant(run.status)} dot>
+                                      {runStatusLabel(run.status)}
+                                    </Badge>
+                                    {run.status === "failed" || run.status === "blocked" ? (
+                                      <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="ghost"
+                                        className="h-6 px-1.5 text-xs"
+                                        disabled={
+                                          !selectedCompanyId || retryReportDeliveryRun.isPending
+                                        }
+                                        onClick={() => retryReportDeliveryRun.mutate(run.id)}
+                                        data-testid={`report-delivery-retry-${run.id}`}
+                                      >
+                                        <RotateCcw className="h-3 w-3" />
+                                        <T k="reportCenter.retryDelivery" />
+                                      </Button>
+                                    ) : null}
+                                  </div>
+                                ) : null}
+                                {subscriptionRequiresHandoffAcknowledgement ? (
+                                  <Badge
+                                    variant="warning"
+                                    data-testid={`report-delivery-handoff-acknowledgement-${subscription.id}`}
                                   >
-                                    <RotateCcw className="h-3.5 w-3.5" />
-                                    <T k="reportCenter.retryDelivery" />
-                                  </Button>
+                                    <T k="reportCenter.acknowledgeHandoffGapsBeforeQueueing" />
+                                  </Badge>
                                 ) : null}
                               </div>
-                            </div>
-                          ))}
-                        </div>
-                      ) : (
-                        <div className="mt-3 rounded-md bg-secondary/40 p-2 text-muted-foreground">
-                          <T k="reportCenter.noQueuedDeliveryRunsYet" />
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="space-y-2">
-                      <div className="text-xs font-medium text-muted-foreground">
-                        <T k="reportCenter.triggerRules" />
-                      </div>
-                      <div className="flex flex-wrap gap-1">
-                        {subscription.triggerRules.map((rule) => (
-                          <Badge key={rule.id} variant={triggerSeverityMeta[rule.severity].variant}>
-                            {rule.title}
-                          </Badge>
-                        ))}
-                      </div>
-                    </div>
-
-                    <div className="flex flex-wrap gap-1">
-                      {subscription.reports.slice(0, 5).map((report) => (
-                        <Badge key={report.id} variant="outline">
-                          {report.name}
-                        </Badge>
-                      ))}
-                      {subscription.reports.length > 5 ? (
-                        <Badge variant="neutral">+{subscription.reports.length - 5}</Badge>
-                      ) : null}
-                    </div>
-
-                    <div className="flex flex-wrap gap-2">
-                      <Button asChild size="sm">
-                        <Link href={subscription.href}>
-                          <T k="reportCenter.openSubscription" />
-                        </Link>
-                      </Button>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        disabled={
-                          !selectedCompanyId ||
-                          !subscription.enabled ||
-                          queueReportDeliverySubscription.isPending
-                        }
-                        onClick={() =>
-                          queueReportDeliverySubscriptionWithHandoffGuard(subscription.id)
-                        }
-                      >
-                        {subscriptionRequiresHandoffAcknowledgement
-                          ? t["components.launchAcknowledgeHandoff"]
-                          : t["components.launchQueueDelivery"]}
-                      </Button>
-                      {!isEditingDeliverySettings ? (
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="outline"
-                          disabled={
-                            !selectedCompanyId || saveReportDeliverySubscriptionSettings.isPending
-                          }
-                          onClick={() => startEditingReportDeliverySubscription(subscription)}
-                        >
-                          <Pencil className="h-4 w-4" />
-                          <T k="reportCenter.editSettings" />
-                        </Button>
-                      ) : null}
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        disabled={
-                          !selectedCompanyId || saveReportDeliverySubscriptionSettings.isPending
-                        }
-                        onClick={() =>
-                          saveReportDeliverySubscriptionSettings.mutate({
-                            subscriptionId: subscription.id,
-                            enabled: !subscription.enabled,
-                          })
-                        }
-                      >
-                        {subscription.enabled
-                          ? t["deliverySubscriptionsSection.pauseDelivery"]
-                          : t["deliverySubscriptionsSection.enableDelivery"]}
-                      </Button>
-                      <Button asChild size="sm" variant="outline">
-                        <Link href={subscription.packTemplateHref}>
-                          <T k="reportCenter.openPack" />
-                        </Link>
-                      </Button>
-                      {subscription.reportSuites[0] ? (
-                        <Button asChild size="sm" variant="outline">
-                          <Link href={subscription.reportSuites[0].href}>
-                            <T k="reportCenter.openSuite" />
-                          </Link>
-                        </Button>
-                      ) : null}
-                      <Button asChild size="sm" variant="outline">
-                        <Link href={subscription.automationStarterHref}>
-                          <T k="reportCenter.openAutomation" />
-                        </Link>
-                      </Button>
-                    </div>
-                  </CardContent>
-                </Card>
-              );
-            })}
-          </div>
+                            </TableCell>
+                            <TableCell className="align-top text-end" data-nowrap>
+                              <div className="flex flex-wrap items-center justify-end gap-1.5">
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  disabled={
+                                    !selectedCompanyId ||
+                                    saveReportDeliverySubscriptionSettings.isPending
+                                  }
+                                  onClick={() =>
+                                    startEditingReportDeliverySubscription(subscription)
+                                  }
+                                  data-testid={`report-delivery-edit-${subscription.id}`}
+                                >
+                                  <Pencil className="h-3.5 w-3.5" />
+                                  <T k="reportCenter.deliveryActionEdit" />
+                                </Button>
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  disabled={
+                                    !selectedCompanyId ||
+                                    !subscription.enabled ||
+                                    queueReportDeliverySubscription.isPending
+                                  }
+                                  onClick={() =>
+                                    queueReportDeliverySubscriptionWithHandoffGuard(subscription.id)
+                                  }
+                                  data-testid={`report-delivery-send-now-${subscription.id}`}
+                                >
+                                  <Send className="h-3.5 w-3.5" />
+                                  {subscriptionRequiresHandoffAcknowledgement
+                                    ? t["components.launchAcknowledgeHandoff"]
+                                    : t["reportCenter.deliveryActionSendNow"]}
+                                </Button>
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="ghost"
+                                  disabled={
+                                    !selectedCompanyId ||
+                                    saveReportDeliverySubscriptionSettings.isPending
+                                  }
+                                  onClick={() =>
+                                    saveReportDeliverySubscriptionSettings.mutate({
+                                      subscriptionId: subscription.id,
+                                      enabled: !subscription.enabled,
+                                    })
+                                  }
+                                  data-testid={`report-delivery-toggle-${subscription.id}`}
+                                >
+                                  {subscription.enabled ? (
+                                    <>
+                                      <Pause className="h-3.5 w-3.5" />
+                                      <T k="reportCenter.deliveryActionPause" />
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Play className="h-3.5 w-3.5" />
+                                      <T k="reportCenter.deliveryActionResume" />
+                                    </>
+                                  )}
+                                </Button>
+                              </div>
+                            </TableCell>
+                          </TableRow>
+                          {isRunHistoryExpanded && hasAdditionalRuns ? (
+                            <TableRow className="bg-muted/20 hover:bg-muted/20">
+                              <TableCell colSpan={6} className="py-3">
+                                <div className="space-y-2 text-xs">
+                                  <div className="font-medium text-muted-foreground">
+                                    <T k="reportCenter.recentDeliveryRuns" />
+                                  </div>
+                                  <div className="grid gap-2">
+                                    {subscription.deliveryRuns.slice(0, 5).map((historyRun) => (
+                                      <div
+                                        key={historyRun.id}
+                                        className="flex flex-col gap-2 rounded-md border bg-background/80 p-2 sm:flex-row sm:items-start sm:justify-between"
+                                      >
+                                        <div className="min-w-0 space-y-1">
+                                          <div className="flex flex-wrap items-center gap-1.5">
+                                            <Badge
+                                              variant={deliveryRunStatusVariant(historyRun.status)}
+                                              dot
+                                            >
+                                              {runStatusLabel(historyRun.status)}
+                                            </Badge>
+                                            <span className="font-medium text-foreground">
+                                              {formatDeliveryRunTimestamp(
+                                                historyRun.sentAt ?? historyRun.createdAt
+                                              )}
+                                            </span>
+                                          </div>
+                                          <div className="text-muted-foreground">
+                                            {formatMessage(t["reportCenter.dsRunLine"], {
+                                              when: formatDeliveryRunTimestamp(
+                                                historyRun.scheduledFor
+                                              ),
+                                              ready: historyRun.readyReportCount,
+                                              total: historyRun.reportCount,
+                                              channel: historyRun.channel,
+                                            })}
+                                          </div>
+                                          {historyRun.status === "failed" ||
+                                          historyRun.status === "blocked" ? (
+                                            <div className="text-destructive">
+                                              {historyRun.errorMessage ??
+                                                ct.cx(
+                                                  "Retry after fixing delivery settings or guardrails."
+                                                )}
+                                            </div>
+                                          ) : null}
+                                          <DeliveryRunFiles
+                                            companyId={selectedCompanyId}
+                                            runId={historyRun.id}
+                                            artifactCount={historyRun.artifactCount}
+                                          />
+                                          {historyRun.retriedFromRunId ? (
+                                            <div className="text-muted-foreground">
+                                              <T k="reportCenter.requeuedFromAFailedDeliveryRun" />
+                                            </div>
+                                          ) : null}
+                                        </div>
+                                        {historyRun.status === "failed" ||
+                                        historyRun.status === "blocked" ? (
+                                          <Button
+                                            type="button"
+                                            size="sm"
+                                            variant="outline"
+                                            disabled={
+                                              !selectedCompanyId || retryReportDeliveryRun.isPending
+                                            }
+                                            onClick={() =>
+                                              retryReportDeliveryRun.mutate(historyRun.id)
+                                            }
+                                          >
+                                            <RotateCcw className="h-3.5 w-3.5" />
+                                            <T k="reportCenter.retryDelivery" />
+                                          </Button>
+                                        ) : null}
+                                      </div>
+                                    ))}
+                                  </div>
+                                </div>
+                              </TableCell>
+                            </TableRow>
+                          ) : null}
+                        </Fragment>
+                      );
+                    })
+                  )}
+                </TableBody>
+              </Table>
+            </CardContent>
+          </Card>
         )}
       </section>
+
+      <Dialog
+        open={Boolean(editingSubscription)}
+        onOpenChange={(open) => {
+          if (!open && !isSavingEditingSubscription) {
+            setEditingReportDeliverySubscriptionId(null);
+          }
+        }}
+      >
+        <DialogContent size="md">
+          {editingSubscription ? (
+            <DeliverySettingsEditorDialogContent
+              subscription={editingSubscription}
+              title={subscriptionTitle(editingSubscription.title)}
+              draft={reportDeliverySettingsDraft}
+              isSaving={isSavingEditingSubscription}
+              canSave={Boolean(selectedCompanyId)}
+              onFieldChange={updateReportDeliverySettingsDraft}
+              onCancel={() => setEditingReportDeliverySubscriptionId(null)}
+              onSave={() =>
+                saveReportDeliverySubscriptionSettings.mutate({
+                  subscriptionId: editingSubscription.id,
+                  enabled: editingSubscription.enabled,
+                  cadence: normalizeDeliverySetting(reportDeliverySettingsDraft.cadence),
+                  channel: normalizeDeliverySetting(reportDeliverySettingsDraft.channel),
+                  format: normalizeDeliverySetting(reportDeliverySettingsDraft.format),
+                  recipients: normalizeDeliverySetting(reportDeliverySettingsDraft.recipients),
+                  deliveryGuardrail: normalizeDeliverySetting(
+                    reportDeliverySettingsDraft.deliveryGuardrail
+                  ),
+                })
+              }
+            />
+          ) : null}
+        </DialogContent>
+      </Dialog>
     </>
   );
 }

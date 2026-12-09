@@ -1032,5 +1032,14 @@
   "reportCenter.bsAsOf.priorYearEndColumn": "نهاية السنة السابقة ({date})",
   "reportCenter.invoiceStatusChasingLinkHint": "المكان الذي تتم فيه متابعة أرصدة العملاء المتأخرة وإرسال التذكيرات.",
   "reportCenter.invoiceStatusInvoicesLinkHint": "الفواتير الفردية وحالتها ومستنداتها الداعمة.",
-  "reportCenter.openInvoicesList": "فتح الفواتير"
+  "reportCenter.openInvoicesList": "فتح الفواتير",
+  "reportCenter.deliveryColName": "الاسم",
+  "reportCenter.deliveryColFrequency": "التكرار",
+  "reportCenter.deliveryColLastSent": "آخر إرسال",
+  "reportCenter.deliveryActionEdit": "تعديل",
+  "reportCenter.deliveryActionSendNow": "إرسال الآن",
+  "reportCenter.deliveryActionPause": "إيقاف مؤقت",
+  "reportCenter.deliveryActionResume": "استئناف",
+  "reportCenter.deliveryRunHistoryToggle": "{count, plural, zero {لا تشغيلات} one {تشغيل واحد} two {تشغيلان} few {# تشغيلات} many {# تشغيلًا} other {# تشغيل}}",
+  "reportCenter.deliveryNoSubscriptions": "لا توجد اشتراكات تسليم تطابق عوامل التصفية الحالية."
 }
