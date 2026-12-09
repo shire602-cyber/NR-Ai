@@ -2206,9 +2206,11 @@ export async function createDebitNote(args: {
         args.actorId,
         vatPlan.treatment,
         fromFils(vatPlan.recoverableFils),
-        // T-770: a stand-alone note snapshots whether input VAT was recoverable at posting (the T-696
-        // audit reads it, not the company's current setting). A linked note mirrors its bill: NULL.
-        input.bill_id ? null : vatRegistered,
+        // T-770: the posting-time registration snapshot (the T-696 audit reads it, not the company's
+        // current setting). A stand-alone note, or a linked note whose bill has no live posting
+        // (postedRegistered null: its VAT decision came from company registration), stores it.
+        // A linked note with a live bill posting mirrors that posting: NULL.
+        input.bill_id && postedRegistered !== null ? null : vatRegistered,
       ]
     );
     const note = rows[0];
