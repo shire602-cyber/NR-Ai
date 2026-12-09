@@ -70,6 +70,19 @@ interface CapabilityDef {
   detect: (env: EnvLike) => Extract<CapabilityStatus, "live" | "sandbox"> | null;
 }
 
+/**
+ * Stripe secret and restricted keys share one prefix rule so callers cannot drift:
+ * `sk_`/`rk_` plus `live_` or `test_`.
+ */
+export function isStripeKey(key: string | null | undefined): boolean {
+  return /^(sk|rk)_(live|test)_/.test(key ?? "");
+}
+
+/** True for a live-mode secret (`sk_live_`) or restricted (`rk_live_`) key. */
+export function isLiveStripeKey(key: string | null | undefined): boolean {
+  return /^(sk|rk)_live_/.test(key ?? "");
+}
+
 const set = (env: EnvLike, name: string): boolean => {
   const v = env[name];
   return typeof v === "string" && v.trim().length > 0;
@@ -147,7 +160,7 @@ const DEFS: readonly CapabilityDef[] = [
     whenUnconfigured: "requires_external",
     detect: (env) => {
       if (!all(env, ["STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET"])) return null;
-      return (env.STRIPE_SECRET_KEY ?? "").startsWith("sk_live_") ? "live" : "sandbox";
+      return isLiveStripeKey(env.STRIPE_SECRET_KEY) ? "live" : "sandbox";
     },
   },
   {
@@ -161,7 +174,7 @@ const DEFS: readonly CapabilityDef[] = [
     whenUnconfigured: "requires_external",
     detect: (env) => {
       if (!set(env, "STRIPE_SECRET_KEY") || !flag(env, "INVOICE_PAYMENTS_ENABLED")) return null;
-      return (env.STRIPE_SECRET_KEY ?? "").startsWith("sk_live_") ? "live" : "sandbox";
+      return isLiveStripeKey(env.STRIPE_SECRET_KEY) ? "live" : "sandbox";
     },
   },
   {
@@ -221,7 +234,7 @@ const DEFS: readonly CapabilityDef[] = [
     whenUnconfigured: "disabled",
     detect: (env) => {
       if (!all(env, ["STRIPE_CONNECT_CLIENT_ID", "STRIPE_SECRET_KEY"])) return null;
-      return (env.STRIPE_SECRET_KEY ?? "").startsWith("sk_live_") ? "live" : "sandbox";
+      return isLiveStripeKey(env.STRIPE_SECRET_KEY) ? "live" : "sandbox";
     },
   },
   {

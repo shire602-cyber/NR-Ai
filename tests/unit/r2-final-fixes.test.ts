@@ -49,7 +49,6 @@ describe("R2 final-round fixes", () => {
     expect(read("client/src/components/marketing/PlanCard.tsx")).toContain(
       "formatMoneyParts(amount"
     );
-    expect(read("client/src/pages/Pricing.tsx")).toContain("<PlanCard");
     expect(read("client/src/components/marketing/phase/home/PricingSection.tsx")).toContain(
       "<PlanCard"
     );

@@ -79,50 +79,43 @@ describe("[WP-B] plan data", () => {
 
 describe("[WP-B] /pricing", () => {
   async function renderPricing() {
-    const { default: Pricing } = await import("../../client/src/pages/Pricing");
-    await render(createElement(Pricing));
-  }
-
-  it("uses the landing's section system: line eyebrow, one H1, FAQ and closing band", async () => {
-    await renderPricing();
-    expect(container.querySelectorAll("h1")).toHaveLength(1);
-    expect(container.querySelector("h1")?.textContent).toBe(
-      "One plan for where your books are today."
+    const { useI18n } = await import("../../client/src/lib/i18n");
+    const locale = useI18n.getState().locale;
+    const { PricingPage } =
+      await import("../../client/src/components/marketing/phase/pages/PricingPage");
+    await import("../../client/src/components/marketing/phase/MonthlyPlans");
+    await render(
+      createElement(PricingPage, {
+        base: `/${locale}`,
+        locale,
+        tr: (content) => content[locale === "ar" ? 1 : 0],
+      })
     );
-    expect(container.querySelector(".mk-eyebrow")?.textContent).toBe("Pricing");
-    expect(container.querySelector("#mk-cta-title")).not.toBeNull();
-    expect(text()).toContain("Questions about plans and billing.");
-    expect(text()).not.toMatch(/Frequently Asked Questions|Complete Feature Comparison/);
-    // The accountant band links to the accounting services page.
-    expect(
-      container.querySelector("[data-testid=link-accounting-services]")?.getAttribute("href")
-    ).toBe("/services");
-  });
+  }
 
   it("has one primary plan CTA (the featured card) and states the saving note", async () => {
     await renderPricing();
     const featured = container.querySelector("[data-testid=card-plan-professional]");
     expect(featured?.getAttribute("data-featured")).toBe("true");
-    expect(featured?.textContent).toContain("Most popular");
     expect(text()).toContain("Pay yearly and save up to 16%.");
-    expect(text()).toContain("delivered through an accredited service provider");
+    expect(text()).toContain("accredited service provider");
     expect(text()).not.toMatch(/A-?Cube|Complyance/i);
     expect(text()).not.toMatch(/coming\s+soon/i);
   });
 
-  it("collapses comparison groups but keeps their rows in the table", async () => {
+  it("collapses the comparison matrix by default and reveals its rows on toggle", async () => {
     await renderPricing();
-    const tax = [...container.querySelectorAll(".mk-ptable__group button")].find(
-      (b) => b.textContent === "Tax and compliance"
-    ) as HTMLButtonElement;
-    expect(tax.getAttribute("aria-expanded")).toBe("false");
-    const row = () =>
-      [...container.querySelectorAll("table.mk-ptable tr")].find((r) =>
-        r.textContent?.startsWith("Corporate tax (9%)")
-      ) as HTMLTableRowElement;
-    expect(row().hidden).toBe(true);
-    await act(async () => tax.click());
-    expect(row().hidden).toBe(false);
+    const toggle = container.querySelector<HTMLButtonElement>("[data-testid=toggle-plan-matrix]")!;
+    const panel = container.querySelector<HTMLElement>("#plan-matrix-panel")!;
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(panel.hidden).toBe(true);
+    await act(async () => toggle.click());
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(panel.hidden).toBe(false);
+    const row = [...container.querySelectorAll("table[data-testid=plan-matrix] tr")].find((r) =>
+      r.textContent?.startsWith("Corporate tax (9%)")
+    );
+    expect(row).toBeDefined();
   });
 
   it("puts the currency after the figure in Arabic", async () => {

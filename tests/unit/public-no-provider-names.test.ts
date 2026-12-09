@@ -152,7 +152,7 @@ function walk(dir: string): string[] {
 const SIGNED_IN_ONLY_CATALOGS = new Set(["einvoicing.json", "adminConsole.json"]);
 
 const PUBLIC_PAGES = [
-  "Pricing", "Services", "DemoWorkspace", "HelpCenter", "TrustSecurity", "MigrationGuides",
+  "Services", "DemoWorkspace", "HelpCenter", "TrustSecurity", "MigrationGuides",
   "PrivacyPolicy", "TermsOfService", "CookiePolicy", "Login", "Register", "ForgotPassword",
   "ResetPassword", "PublicNotFound",
 ];
@@ -181,7 +181,7 @@ describe("public site names no e-invoicing provider", () => {
   it("covers marketing, pricing, help, trust, legal and public assets", () => {
     const r = all.map(rel);
     for (const f of [
-      "client/src/pages/Pricing.tsx",
+      "client/src/components/marketing/phase/pages/PricingPage.tsx",
       "client/src/pages/HelpCenter.tsx",
       "client/src/pages/TrustSecurity.tsx",
       "client/src/pages/legal/legalAr.tsx",
