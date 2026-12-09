@@ -1,11 +1,12 @@
 #!/usr/bin/env -S npx tsx
 // READ ONLY (SELECT only; nothing is written). T-2015: before the recurring scheduler converts
 // templates into the company base currency, lists companies whose base currency is not AED but
-// which still have recurring invoice templates stored as AED (the old default). For each:
+// which still have recurring invoice templates (active or paused) stored as AED (the old default). For each:
 // company id, base currency, active and inactive AED template counts, and whether a rate
 // AED -> base resolves through getRate for that company (the rate the scheduler would use), with
 // its date and stale flag. A row whose rate lookup throws prints "ERROR <code>" and the report
-// carries on. Only companies with at least one ACTIVE AED template are listed.
+// carries on. Companies with ANY AED template are listed, including ones with only paused
+// templates (a paused template re-enabled later would still convert).
 //
 // Usage:
 //   DATABASE_URL=... npx tsx scripts/ops/report-aed-templates-nonaed-base.ts
@@ -34,7 +35,6 @@ try {
        AND btrim(coalesce(c.base_currency, '')) <> ''
        AND upper(btrim(c.base_currency)) <> 'AED'
      GROUP BY c.id, upper(btrim(c.base_currency))
-    HAVING COUNT(*) FILTER (WHERE ri.is_active) > 0
      ORDER BY c.id`);
   const rows =
     (result as unknown as { rows?: Array<Record<string, unknown>> }).rows ??
