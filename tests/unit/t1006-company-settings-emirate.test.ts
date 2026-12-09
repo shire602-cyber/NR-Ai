@@ -117,4 +117,53 @@ describe("T-1006 company settings emirate", () => {
     expect(document.querySelectorAll('[data-testid="tax-id-emirate"]')).toHaveLength(0);
     expect(document.querySelectorAll('[data-testid="select-emirate"]')).toHaveLength(1);
   });
+
+  it("sends the stored emirate unchanged when another address field is saved", async () => {
+    setFixtures({ [`/api/companies/${COMPANY_ID}`]: { ...ROW, emirate: "sharjah" } });
+    await open();
+    await type(byTestId("input-address-street"), "Another Street");
+    await flush(5);
+    await submit(byTestId("button-save-company-settings"));
+    await flush(20);
+    const patches = apiCalls("PATCH");
+    expect(patches).toHaveLength(1);
+    expect(patches[0].body).toMatchObject({ addressStreet: "Another Street", emirate: "sharjah" });
+  });
+
+  it("never sends emirate from the tax identity card's PUT on this page", async () => {
+    setFixtures({
+      [`/api/companies/${COMPANY_ID}`]: { ...ROW, emirate: "sharjah" },
+      [`/api/companies/${COMPANY_ID}/einvoicing/identity`]: {
+        legalName: "Synthetic Trading LLC",
+        legalNameAr: null,
+        displayName: "Synthetic Trading",
+        einvoiceTin: "1001234567",
+        effectiveTin: "1001234567",
+        tinSuggestion: null,
+        tinSource: "stored",
+        sellerIdType: null,
+        sellerIdNumber: null,
+        sellerIdCountry: null,
+        tradeLicenceAuthority: null,
+        sellerLegalId: null,
+        addressStreet: "Old Street",
+        addressDistrict: null,
+        addressCity: "Dubai",
+        addressPoBox: null,
+        addressAr: null,
+        emirate: "sharjah",
+        missing: [],
+      },
+    });
+    await open();
+    await flushUntil(() => !!document.querySelector("#company-tax-id-tin"));
+    await type(document.querySelector("#company-tax-id-tin"), "1009999999");
+    await flush(5);
+    await submit(byTestId("button-save-tax-identity"));
+    await flush(20);
+    const puts = apiCalls("PUT");
+    expect(puts).toHaveLength(1);
+    expect(puts[0].body).toMatchObject({ einvoiceTin: "1009999999" });
+    expect(puts[0].body).not.toHaveProperty("emirate");
+  });
 });
