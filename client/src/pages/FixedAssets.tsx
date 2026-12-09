@@ -100,6 +100,15 @@ import { apiRequest, refreshAfterWrite } from "@/lib/queryClient";
 import { formatCurrency, formatDate } from "@/lib/format";
 import { accountDisplayName } from "@/lib/account-name";
 import { parseCalendarDate } from "@/lib/format-date";
+import { BuyerTrnField, SupplierSection } from "@/components/fixed-assets/CounterpartyFields";
+import {
+  EMPTY_SUPPLIER,
+  buyerTrnPayload,
+  counterpartyTrnError,
+  supplierIsValid,
+  supplierPayload,
+  type SupplierState,
+} from "@/lib/fixed-asset-counterparty";
 
 // ─── Types ───────────────────────────────────────────────
 
@@ -236,6 +245,9 @@ export default function FixedAssets() {
   const [capitalizeTarget, setCapitalizeTarget] = useState<FixedAsset | null>(null);
   const [capPaidFrom, setCapPaidFrom] = useState("");
   const [capInputVat, setCapInputVat] = useState("");
+  const [createSupplier, setCreateSupplier] = useState<SupplierState>(EMPTY_SUPPLIER);
+  const [capSupplier, setCapSupplier] = useState<SupplierState>(EMPTY_SUPPLIER);
+  const [buyerTrn, setBuyerTrn] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
   const [assetToDelete, setAssetToDelete] = useState<string | null>(null);
 
@@ -340,14 +352,17 @@ export default function FixedAssets() {
       id,
       paymentAccountId,
       inputVat,
+      supplier,
     }: {
       id: string;
       paymentAccountId: string;
       inputVat?: number;
+      supplier: SupplierState;
     }) =>
       apiRequest("POST", `/api/fixed-assets/${id}/capitalize`, {
         paymentAccountId,
         ...(inputVat && inputVat > 0 ? { inputVat } : {}),
+        ...supplierPayload(supplier),
       }),
     onSuccess: () => {
       refreshAssetReads();
@@ -372,6 +387,8 @@ export default function FixedAssets() {
         ...(data.paymentAccountId && data.inputVat && data.inputVat > 0
           ? { inputVat: data.inputVat }
           : {}),
+        // T-2013: the supplier only travels with a paid acquisition.
+        ...(data.paymentAccountId ? supplierPayload(createSupplier) : {}),
       }),
     onSuccess: () => {
       refreshAssetReads();
@@ -381,6 +398,7 @@ export default function FixedAssets() {
       });
       setAssetDialogOpen(false);
       assetForm.reset();
+      setCreateSupplier(EMPTY_SUPPLIER);
     },
     onError: (error: Error) => {
       toast({
@@ -464,6 +482,7 @@ export default function FixedAssets() {
         proceedsAccountId: data.onCredit ? null : data.proceedsAccountId || null,
         onCredit: data.onCredit === true,
         buyerName: data.buyerName || null,
+        ...buyerTrnPayload(data.onCredit === true, buyerTrn),
         vatTreatment: data.vatTreatment ?? "standard",
         notes: data.notes || null,
       }),
@@ -520,6 +539,7 @@ export default function FixedAssets() {
 
   const handleOpenCreateDialog = () => {
     setEditingAsset(null);
+    setCreateSupplier(EMPTY_SUPPLIER);
     assetForm.reset({
       assetName: "",
       assetNameAr: "",
@@ -561,6 +581,7 @@ export default function FixedAssets() {
 
   const handleOpenDisposeDialog = (asset: FixedAsset) => {
     setDisposingAsset(asset);
+    setBuyerTrn("");
     disposeForm.reset({
       disposalDate: uaeToday(),
       disposalAmount: 0,
@@ -573,12 +594,14 @@ export default function FixedAssets() {
     if (editingAsset) {
       updateAssetMutation.mutate({ id: editingAsset.id, data });
     } else {
+      if (data.paymentAccountId && !supplierIsValid(createSupplier)) return;
       createAssetMutation.mutate(data);
     }
   };
 
   const handleDisposeSubmit = (data: DisposeFormData) => {
     if (!disposingAsset) return;
+    if (data.onCredit !== true && counterpartyTrnError(buyerTrn)) return;
     disposeMutation.mutate({ id: disposingAsset.id, data });
   };
 
@@ -877,6 +900,7 @@ export default function FixedAssets() {
                               <DropdownMenuItem
                                 onSelect={() => {
                                   setCapPaidFrom(cashAccounts[0]?.id ?? "");
+                                  setCapSupplier(EMPTY_SUPPLIER);
                                   setCapInputVat("");
                                   setCapitalizeTarget(asset);
                                 }}
@@ -1149,6 +1173,16 @@ export default function FixedAssets() {
                         </FormItem>
                       )}
                     />
+                  )}
+                  {!editingAsset && assetForm.watch("paymentAccountId") && (
+                    <div className={formSpanFull}>
+                      <SupplierSection
+                        companyId={companyId}
+                        value={createSupplier}
+                        onChange={setCreateSupplier}
+                        idPrefix="fa-create-supplier"
+                      />
+                    </div>
                   )}
                 </FormGrid>
               </FormSection>
@@ -1461,6 +1495,12 @@ export default function FixedAssets() {
                 )}
               />
 
+              <BuyerTrnField
+                onCredit={disposeOnCredit === true}
+                value={buyerTrn}
+                onChange={setBuyerTrn}
+              />
+
               <FormField
                 control={disposeForm.control}
                 name="vatTreatment"
@@ -1559,6 +1599,12 @@ export default function FixedAssets() {
               />
               <p className="text-xs text-muted-foreground">{t["forms.asset.inputVatHelp"]}</p>
             </div>
+            <SupplierSection
+              companyId={companyId}
+              value={capSupplier}
+              onChange={setCapSupplier}
+              idPrefix="fa-capitalize-supplier"
+            />
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setCapitalizeTarget(null)}>
@@ -1571,9 +1617,12 @@ export default function FixedAssets() {
                   id: capitalizeTarget.id,
                   paymentAccountId: capPaidFrom,
                   inputVat: Number(capInputVat) || 0,
+                  supplier: capSupplier,
                 })
               }
-              disabled={!capPaidFrom || capitalizeMutation.isPending}
+              disabled={
+                !capPaidFrom || !supplierIsValid(capSupplier) || capitalizeMutation.isPending
+              }
               data-testid="button-confirm-capitalize"
               {...gate("ledger.post")}
             >

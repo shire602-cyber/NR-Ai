@@ -511,5 +511,12 @@
   "forms.serverErrors.EINVOICE_ON_HOLD": "Your e-invoicing needs attention. Our team will contact you.",
   "forms.serverErrors.NOT_EINVOICE_PACKAGE": "This company is not on the E-invoicing package.",
   "forms.asset.paidFrom": "Paid from",
-  "forms.section.moreDetails": "More details"
+  "forms.section.moreDetails": "More details",
+  "forms.asset.supplier.title": "Supplier (optional)",
+  "forms.asset.supplier.help": "Who the asset was bought from. Recorded on the FTA Audit File as a snapshot; later edits to the supplier record do not change it.",
+  "forms.asset.supplier.name": "Supplier name",
+  "forms.asset.supplier.trn": "Supplier TRN",
+  "forms.asset.supplier.trnLinked": "Taken from the supplier record",
+  "forms.asset.buyerTrn": "Buyer TRN (optional)",
+  "forms.asset.buyerTrnHelp": "The buyer's 15-digit TRN for this cash sale, kept on the FTA Audit File. Not used for credit sales."
 }
