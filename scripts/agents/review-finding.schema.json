@@ -1,0 +1,36 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Independent PR review",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["verdict", "summary", "findings", "checked"],
+  "properties": {
+    "verdict": { "type": "string", "enum": ["approve", "changes_needed", "reject"] },
+    "summary": { "type": "string", "description": "At most 3 sentences." },
+    "findings": {
+      "type": "array",
+      "maxItems": 20,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["severity", "file", "line", "issue", "failure_scenario", "fix"],
+        "properties": {
+          "severity": { "type": "string", "enum": ["blocking", "minor"] },
+          "file": { "type": "string", "description": "Repo-relative path" },
+          "line": { "type": "integer", "description": "Line in the PR head version; 0 if unknown" },
+          "issue": { "type": "string" },
+          "failure_scenario": {
+            "type": "string",
+            "description": "Concrete input or sequence that goes wrong."
+          },
+          "fix": { "type": "string" }
+        }
+      }
+    },
+    "checked": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "What was examined and found fine, one short line each."
+    }
+  }
+}
