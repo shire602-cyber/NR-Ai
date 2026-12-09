@@ -308,7 +308,8 @@ export async function updateEmployee(
   // write runs under the company payroll lock (as terminateEmployee does, T-594): a calculation
   // holds it from reading employees until it stamps calculated_at, so a status change either
   // commits before the calculation reads it or is stamped after calculated_at.
-  const statusChange = body.status !== undefined && body.status !== current.status;
+  // Decided from the request, not the unlocked read: the CASE below stamps only a real change.
+  const statusChange = body.status !== undefined;
   if (statusChange) {
     params.push(body.status);
     sets.push(
