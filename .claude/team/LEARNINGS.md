@@ -213,3 +213,8 @@ practical, non-obvious things that rules don't say.
 - 2026-12-10: Key-removal greps must include client/src/components (Faq.tsx used 4 keys Gemini removed in #1302 with only page-level grep).
 - 2026-12-10: A PR adding a hook field call to a shared layout (useSubscription().canWrite in SettingsLayout) breaks every partial mock of that hook; grep tests/unit for the hook's mocks and add the field before pushing.
 - 2026-12-10: Run tsc right after assembling a train: deleted locale keys still used elsewhere surface only as type errors.
+- 2026-12-10: For 'remove duplicate control' tickets, the brief must name the component that owns each duplicate (grep testids first); dedup of provider flows can change payloads and is not presentation-only.
+- 2026-12-10: Gemini doesn't re-indent a block it wraps in a new parent; run prettier --write on the changed file (if it was clean on base) and review with diff -w --ignore-cr-at-eol.
+- 2026-12-10: BRIEFING: vitest includes only tests/**/*.test.ts (and .spec.ts); a .test.tsx file is silently skipped. New render tests are .test.ts using React.createElement. Builders must confirm the new test ran with a non-zero count.
+- 2026-12-10: page-header maps the literal eyebrow "Settings" to its Arabic, so Arabic render tests can't catch that hard-coded eyebrow; assert the key's value instead.
+- 2026-12-10: full-crawl.mjs fails any route that redirects; a PR that turns a page into a redirect must update full-crawl.mjs and authenticated-smoke-crawl.mjs in the same PR.
