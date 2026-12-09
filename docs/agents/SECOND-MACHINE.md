@@ -1,7 +1,7 @@
 # Setting up the second computer (PC2)
 
 These steps take about 30–45 minutes, mostly waiting for installs. Lane rules are in
-`.claude/team/PC2-LANE.md`.
+`.claude/team/COMPUTERS.md`.
 
 ## 1. Install the tools
 

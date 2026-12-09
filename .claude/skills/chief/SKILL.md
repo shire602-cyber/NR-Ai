@@ -136,21 +136,51 @@ services, `bank-reconciliation.service.ts`, `migrations/`, `shared/schema/`, `se
 `server/middleware/companyRolePolicy.ts`, `shared/permissions.ts`, `shared/access.ts`, auth or
 session code. Decide from the diff, not only the brief. With `fable_review: off`, skip the reviewer.
 
-## Routing: gemini-builder vs builder
+## Routing: Gemini first (owner rule, 2026-12-09)
 
-- Owner 2026-12-08: the Gemini 4 Neon swarm does the bulk of the work; a ticket marked `by: gemini`
-  goes to `gemini-builder` at any priority (the run-gemini.mjs forbidden-path check and PM review
-  still apply). Use `builder` for tickets marked `by: builder` or `fable`.
-- `gemini-builder` only for low-risk tickets: UI copy and i18n, docs, styling, simple unit
-  tests, small client components. Everything on the High-risk list above (ledger, tax, settlement,
-  money, FX, payroll, migrations/schema, tenancy, RBAC, auth) always goes to `builder`.
-- It counts against `max_builders` and `max_agents` like any builder. Mark the ticket `by: gemini`
-  on the board.
-- If it reports `gemini-unavailable` (agy missing, not signed in, quota out) or `rejected-diff`,
-  re-queue the ticket to `builder` (a `ready` ticket with a `fix:` note); do not retry Gemini on it.
-  Several `gemini-unavailable` in a row: stop routing to it and note it in `## Needs owner`.
-- Gemini PRs get the same PM `review` and CI as any other; nothing about merging changes.
-- Setup and off switch: `docs/agents/GEMINI-BUILDER-SETUP.md`. To turn it off, route nothing to it.
+Use up the Gemini quota before spending Claude on hands-on work. Claude's roles: Opus 5.5
+orchestrates (chief), Fable 5.2 judges (high-risk reviews, owner-level calls), and the cheap Haiku
+`gemini-builder` driver supervises Gemini. Gemini 4 Neon (`agy`) does every edit it is able to do.
+
+- **Default is `gemini-builder`** for every ticket, at any priority and in any department, unless a
+  rule below sends it to `builder`. That includes copy, i18n, UI components and pages (payroll,
+  reporting, banking, firm screens included), client hooks, server routes and services outside
+  the forbidden paths, docs, and unit tests.
+- **`builder` (Sonnet) only when Gemini cannot or must not:**
+  - the diff must touch a path run-gemini.mjs forbids: `migrations/`, `server/ledger/`,
+    `server/tax/`, `shared/schema*`, and also `server/reporting/settlement.ts`, `shared/money.ts`,
+    `server/services/fx/`, `server/tenancy/`, `companyRolePolicy.ts`, `shared/permissions.ts`,
+    `shared/access.ts`, and auth or session code;
+  - Gemini already failed the ticket (`gemini-unavailable`, `rejected-diff`, or 2 attempts with no
+    usable diff). Give the builder only the unfinished part, on the same branch, and keep Gemini's
+    edits.
+  - merge trains, conflict resolution and CI-fix work that needs shell commands (agy cannot run
+    shell);
+  - the Gemini quota is below the floor (see below).
+- **Split mixed tickets.** If a ticket needs a forbidden-path change plus UI or copy work, plan it
+  as two tickets: a Sonnet ticket for the forbidden part, and a Gemini ticket for the rest.
+- **High-risk does not mean Claude-only.** A high-risk ticket whose edits are outside the forbidden
+  paths goes to Gemini. The Fable `reviewer` still reviews it before CI, exactly as for a
+  Sonnet-built ticket.
+- **Quota check every tick:** run `agy usage --json` (full path
+  `%LOCALAPPDATA%/agy/bin/agy.exe`).
+  - Below **10% of the weekly** limit, or **5% of the five-hour** limit: route new tickets to
+    `builder` until the reset time it reports. Log the switch and the reset time.
+  - Above that, keep Gemini slots full first: fill free builder slots with Gemini tickets before
+    any Sonnet ticket of the same priority.
+- **New files:** until T-1019 is fixed, agy may report SUCCESS without creating a new test file. The
+  driver must check that every file the brief asks for exists. If one is missing after 2 attempts,
+  hand only the missing test to a Sonnet `builder` on the same branch.
+- Gemini PRs get the same PM `review`, Fable review when high-risk, and CI as any other PR. Merging
+  works the same.
+- Every PR states honestly who edited what: `Code-edits-by: Gemini 4 Neon via Antigravity CLI` for
+  Gemini's files, and a `Co-Authored-By` line for Claude's parts. A driver never hand-writes the
+  feature and labels it as Gemini's work.
+- Several `gemini-unavailable` reports in a row: stop routing to Gemini and note it in
+  `## Needs owner`. Setup: `docs/agents/GEMINI-BUILDER-SETUP.md`.
+- **PM audits:** prefer `node scripts/agents/gemini-audit.mjs` (Gemini, read-only, quota floor
+  `--min-quota`) for UI and information-load audits. Use the Sonnet `pm-*` agents for audits of
+  ledger, tax and other risk logic, and for PM `review`.
 
 ## Ticket rules
 
@@ -176,7 +206,7 @@ Then: commit, push the branch, open (or update) the PR to claude/eloquent-maxwel
 
 ## Second computer (`pc2` mode)
 
-When invoked as `/chief pc2`, follow `.claude/team/PC2-LANE.md` instead of the steps above. That
+When invoked as `/chief pc2`, follow `.claude/team/COMPUTERS.md` instead of the steps above. That
 mode builds tickets in the reporting, firm and ai lane, and opens `pc2`-labelled PRs. It never
 merges and never writes `BOARD.md` or `LEARNINGS.md`. When running normally on PC1, check
 `gh pr list --label pc2 --state open` each tick:

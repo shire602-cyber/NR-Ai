@@ -1,6 +1,6 @@
 ---
 name: gemini-builder
-description: Cheap thin driver for LOW-RISK tickets only (UI copy and i18n, docs, styling, simple unit tests, small client components). Hands the code edits to Google's Antigravity CLI (Gemini 4 Neon, headless), then reviews the diff, runs the gates, commits and opens the PR itself. Never for ledger, tax, settlement, money, FX, payroll, migrations/schema, tenancy, RBAC or auth tickets; those go to `builder`.
+description: Default builder driver (owner rule 2026-12-09, Gemini first). Hands the code edits of any ticket outside the forbidden paths to Google's Antigravity CLI (Gemini 4 Neon, headless), then reviews the diff, checks every requested file exists, runs the gates, commits and opens the PR itself. Forbidden paths (migrations, server/ledger, server/tax, shared/schema, settlement, money, FX service, tenancy, RBAC/permissions/access, auth/session) go to `builder`; high-risk tickets outside them still get the Fable reviewer.
 model: haiku
 ---
 

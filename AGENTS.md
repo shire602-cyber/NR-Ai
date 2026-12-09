@@ -5,13 +5,17 @@ Scope: this file applies to the whole repository. It is a concise index; detail 
 
 ## Model roles (all agents, owner rule)
 
-Sonnet 5.5 (`claude-sonnet-5-5`) is the builder: it does all the hands-on work. The higher-tier
-models (Opus, Fable: the "council") only plan, audit, review and decide. Owner decision, to keep
-the week's token budget for the work that needs it.
+Owner rule (2026-12-09): use up Gemini before Claude for hands-on work. Opus 5.5 orchestrates
+(the chief), Fable 5.2 judges (high-risk reviews and final calls), Gemini 4 Neon (`agy`, driven by
+the cheap `gemini-builder` agent) does every edit it can. Sonnet 5.5 (`builder`) does only what
+Gemini cannot or must not: forbidden paths (migrations, ledger, tax, schema, settlement, money, FX,
+tenancy, RBAC, auth), shell work (merge trains, conflicts, CI fixes), work Gemini failed twice, and
+everything while the Gemini quota is below its floor. Routing detail: `.claude/skills/chief/SKILL.md`
+("Routing: Gemini first"); running on two computers: `.claude/team/COMPUTERS.md`.
 
 - Council: scope the task, write the plan and a self-contained brief, review the result (diff, test
   output, evidence), make the final call, and talk to the owner. It does not do the work in between.
-- Builder: everything between plan and review. Code edits, tests, migrations, running gates and
+- Builders (Gemini first, then Sonnet): everything between plan and review. Code edits, tests, migrations, running gates and
   fixing CI, merges and conflict resolution, data gathering, rehearsals, drafting docs.
 - Delegate with the `builder` agent (`.claude/agents/builder.md`, pinned to Sonnet) or the Agent
   tool with `model: "sonnet"`. Brief it with the goal, files, rules from this file, and what done
