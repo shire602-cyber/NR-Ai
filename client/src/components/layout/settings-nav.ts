@@ -1,5 +1,16 @@
+export type SettingsNavGroupId = "business" | "accountingTax" | "system";
+
+/** Heading order and i18n keys for the grouped settings nav. */
+export const SETTINGS_NAV_GROUPS: { id: SettingsNavGroupId; labelKey: string }[] = [
+  { id: "business", labelKey: "components.ui.settingsNav.group.business" },
+  { id: "accountingTax", labelKey: "components.ui.settingsNav.group.accountingTax" },
+  { id: "system", labelKey: "components.ui.settingsNav.group.system" },
+];
+
 export interface SettingsNavItem {
   key: string;
+  /** Heading the item sits under; items without a group render ungrouped. */
+  group?: SettingsNavGroupId;
   /** i18n key of the label. */
   labelKey: string;
   href: string;
@@ -16,6 +27,7 @@ export interface SettingsNavItem {
 export const SETTINGS_NAV: SettingsNavItem[] = [
   {
     key: "company",
+    group: "business",
     labelKey: "components.ui.settingsNav.company",
     href: "/settings/company",
     matches: ["/company-profile"],
@@ -23,50 +35,79 @@ export const SETTINGS_NAV: SettingsNavItem[] = [
   // WQ3 (9.13): read-only VAT treatments, rates and their VAT 201 boxes.
   {
     key: "taxRates",
+    group: "accountingTax",
     labelKey: "components.ui.settingsNav.taxRates",
     href: "/settings/tax-rates",
   },
-  { key: "team", labelKey: "components.ui.settingsNav.team", href: "/team" },
-  { key: "security", labelKey: "components.ui.settingsNav.security", href: "/settings/security" },
+  { key: "team", group: "business", labelKey: "components.ui.settingsNav.team", href: "/team" },
+  {
+    key: "security",
+    group: "system",
+    labelKey: "components.ui.settingsNav.security",
+    href: "/settings/security",
+  },
   {
     key: "documents",
+    group: "business",
     labelKey: "components.ui.settingsNav.documents",
     href: "/invoice-templates",
   },
   {
     key: "numbering",
+    group: "accountingTax",
     labelKey: "components.ui.settingsNav.numbering",
     href: "/settings/numbering",
   },
   {
     key: "approvals",
+    group: "accountingTax",
     labelKey: "components.ui.settingsNav.approvals",
     href: "/settings/approvals",
   },
   {
     key: "notifications",
+    group: "business",
     labelKey: "components.ui.settingsNav.notifications",
     href: "/notification-preferences",
   },
   {
     key: "integrations",
+    group: "system",
     labelKey: "components.ui.settingsNav.integrations",
     href: "/integrations-hub",
     matches: ["/integrations"],
   },
-  { key: "billing", labelKey: "components.ui.settingsNav.billing", href: "/subscription" },
+  {
+    key: "billing",
+    group: "business",
+    labelKey: "components.ui.settingsNav.billing",
+    href: "/subscription",
+  },
   {
     key: "data",
+    group: "system",
     labelKey: "components.ui.settingsNav.data",
     href: "/import",
     matches: ["/backup-restore", "/document-vault"],
   },
   {
     key: "developer",
+    group: "system",
     labelKey: "components.ui.settingsNav.developer",
     href: "/developer-settings",
   },
-  { key: "firm", labelKey: "components.ui.settingsNav.firm", href: "/firm-relationship" },
+  {
+    key: "einvoicing",
+    group: "accountingTax",
+    labelKey: "components.ui.settingsNav.einvoicing",
+    href: "/settings/einvoicing",
+  },
+  {
+    key: "firm",
+    group: "business",
+    labelKey: "components.ui.settingsNav.firm",
+    href: "/firm-relationship",
+  },
 ];
 
 /** Every route that renders inside the settings area (the sidebar highlights "Settings"). */

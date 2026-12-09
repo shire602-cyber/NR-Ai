@@ -227,8 +227,21 @@ describe("WP-A primitives", () => {
     render(h(Router, { hook }, h(SettingsLayout, null, h("p", null, "body"))));
     const current = container.querySelector('[aria-current="page"]');
     expect(current?.getAttribute("data-testid")).toBe("settings-nav-data");
-    // WQ7 adds Approvals and Numbering; WQ3 adds Tax rates.
-    expect(container.querySelectorAll("nav a[href]").length).toBe(13);
+    // WQ7 adds Approvals and Numbering; WQ3 adds Tax rates; T-831 adds E-invoicing and 3 headings.
+    expect(container.querySelectorAll("nav a[href]").length).toBe(14);
+    const headings = [...container.querySelectorAll('nav [role="group"]')].map((g) =>
+      g.getAttribute("data-testid")
+    );
+    expect(headings).toEqual([
+      "settings-nav-group-business",
+      "settings-nav-group-accountingTax",
+      "settings-nav-group-system",
+    ]);
+    const einv = container.querySelector('[data-testid="settings-nav-einvoicing"]');
+    expect(einv?.getAttribute("href")).toBe("/settings/einvoicing");
+    expect(einv?.closest('[role="group"]')?.getAttribute("data-testid")).toBe(
+      "settings-nav-group-accountingTax"
+    );
   });
 
   it("EditorShell renders the form, a labelled preview and a sticky footer", async () => {
