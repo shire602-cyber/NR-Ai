@@ -25,6 +25,7 @@
  * modules (dashboard, notifications).
  */
 import { pool } from "../db";
+import type { Queryable } from "./connectors/pq";
 import { describeLegalSource, type CopyDescriptor } from "@shared/server-copy";
 import { isVatRegistered as sharedIsVatRegistered } from "@shared/vat-registration";
 import { createLogger } from "../config/logger";
@@ -626,19 +627,29 @@ function deriveStatus(
  * into Jan-Mar), the dismissal is dropped so it never widens to cover periods the user did not
  * dismiss: the row gets the status a non-dismissed row gets.
  */
-function statusForRegeneration(
-  spec: ObligationSpec,
-  stored: { status: ObligationStatus; periodStart: string | null; periodEnd: string | null } | null
-): ObligationStatus | null {
-  if (!stored) return null;
-  if (
+type StoredPeriodStatus = {
+  status: ObligationStatus;
+  periodStart: string | null;
+  periodEnd: string | null;
+};
+
+/** True when regeneration drops this stored dismissal because the period range changed. */
+function dismissalDropped(spec: ObligationSpec, stored: StoredPeriodStatus | null): boolean {
+  return (
+    stored != null &&
     stored.status === "dismissed" &&
     ((spec.periodStart ?? null) !== stored.periodStart ||
       (spec.periodEnd ?? null) !== stored.periodEnd) &&
     (spec.periodStart != null || spec.periodEnd != null)
-  ) {
-    return null;
-  }
+  );
+}
+
+function statusForRegeneration(
+  spec: ObligationSpec,
+  stored: StoredPeriodStatus | null
+): ObligationStatus | null {
+  if (!stored) return null;
+  if (dismissalDropped(spec, stored)) return null;
   return stored.status;
 }
 
@@ -680,6 +691,30 @@ async function einvoicingMilestoneSpecsAnyYear(companyId: string): Promise<Oblig
   );
 }
 
+const UPSERT_OBLIGATION_SQL = `INSERT INTO compliance_calendar
+         (company_id, event_type, description, event_date, reminder_days, status, completed_at,
+          source, obligation_key, obligation_type, title_ar, period_start, period_end,
+          related_entity_id, legal_source)
+       VALUES ($1, $2, $3, $4::date, $5, $6, CASE WHEN $6 = 'completed' THEN now() END,
+               'generated', $7, $8, $9, $10::date, $11::date, $12, $13)
+       ON CONFLICT (company_id, obligation_key) WHERE obligation_key IS NOT NULL
+       DO UPDATE SET
+         event_type = EXCLUDED.event_type,
+         description = EXCLUDED.description,
+         event_date = EXCLUDED.event_date,
+         status = EXCLUDED.status,
+         completed_at = CASE
+           WHEN EXCLUDED.status = 'completed'
+             THEN COALESCE(compliance_calendar.completed_at, now())
+           ELSE NULL END,
+         obligation_type = EXCLUDED.obligation_type,
+         title_ar = EXCLUDED.title_ar,
+         period_start = EXCLUDED.period_start,
+         period_end = EXCLUDED.period_end,
+         related_entity_id = EXCLUDED.related_entity_id,
+         legal_source = EXCLUDED.legal_source,
+         updated_at = now()`;
+
 /** Generate (upsert) the obligations of `year`; idempotent. */
 export async function generateObligations(
   companyId: string,
@@ -719,36 +754,9 @@ export async function generateObligations(
   );
   const statusOf = new Map<string, ObligationStatus>([...storedOf].map(([k, v]) => [k, v.status]));
   const upsert = async (spec: ObligationSpec) => {
-    const status = deriveStatus(
-      spec,
-      statusForRegeneration(spec, storedOf.get(spec.key) ?? null),
-      today
-    );
-    await pool.query(
-      `INSERT INTO compliance_calendar
-         (company_id, event_type, description, event_date, reminder_days, status, completed_at,
-          source, obligation_key, obligation_type, title_ar, period_start, period_end,
-          related_entity_id, legal_source)
-       VALUES ($1, $2, $3, $4::date, $5, $6, CASE WHEN $6 = 'completed' THEN now() END,
-               'generated', $7, $8, $9, $10::date, $11::date, $12, $13)
-       ON CONFLICT (company_id, obligation_key) WHERE obligation_key IS NOT NULL
-       DO UPDATE SET
-         event_type = EXCLUDED.event_type,
-         description = EXCLUDED.description,
-         event_date = EXCLUDED.event_date,
-         status = EXCLUDED.status,
-         completed_at = CASE
-           WHEN EXCLUDED.status = 'completed'
-             THEN COALESCE(compliance_calendar.completed_at, now())
-           ELSE NULL END,
-         obligation_type = EXCLUDED.obligation_type,
-         title_ar = EXCLUDED.title_ar,
-         period_start = EXCLUDED.period_start,
-         period_end = EXCLUDED.period_end,
-         related_entity_id = EXCLUDED.related_entity_id,
-         legal_source = EXCLUDED.legal_source,
-         updated_at = now()`,
-      [
+    const run = async (q: Queryable, stored: StoredPeriodStatus | null) => {
+      const status = deriveStatus(spec, statusForRegeneration(spec, stored), today);
+      await q.query(UPSERT_OBLIGATION_SQL, [
         companyId,
         EVENT_TYPE[spec.type],
         spec.detail ? `${spec.title} — ${spec.detail}` : spec.title,
@@ -762,8 +770,73 @@ export async function generateObligations(
         spec.periodEnd ?? null,
         spec.relatedEntityId ?? null,
         spec.legalSource,
-      ]
-    );
+      ]);
+      return status;
+    };
+    const prior = storedOf.get(spec.key) ?? null;
+    if (!dismissalDropped(spec, prior)) {
+      await run(pool, prior);
+      return;
+    }
+    // T-2004: the dismissal ("filed elsewhere") is dropped because the period range changed. Lock
+    // the row and re-read it, so two regenerations racing on the same row audit the drop once (the
+    // loser sees the status the winner wrote), and write the audit row in the same transaction.
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      const locked = await client.query(
+        `SELECT id, status, period_start::text AS period_start, period_end::text AS period_end
+           FROM compliance_calendar
+          WHERE company_id = $1 AND obligation_key = $2 AND source = 'generated'
+          FOR UPDATE`,
+        [companyId, spec.key]
+      );
+      const row = locked.rows[0] as
+        | {
+            id: string;
+            status: ObligationStatus;
+            period_start: string | null;
+            period_end: string | null;
+          }
+        | undefined;
+      const fresh: StoredPeriodStatus | null = row
+        ? { status: row.status, periodStart: row.period_start, periodEnd: row.period_end }
+        : null;
+      const status = await run(client, fresh);
+      if (row && dismissalDropped(spec, fresh)) {
+        const { recordAudit } = await import("./audit.service");
+        await recordAudit({
+          userId: null, // system actor: regeneration, not a person
+          companyId,
+          action: "compliance_obligation.dismissal_dropped",
+          entityType: "compliance_calendar",
+          entityId: row.id,
+          before: {
+            status: "dismissed",
+            periodStart: row.period_start,
+            periodEnd: row.period_end,
+          },
+          after: {
+            status,
+            periodStart: spec.periodStart ?? null,
+            periodEnd: spec.periodEnd ?? null,
+          },
+          extra: {
+            obligationKey: spec.key,
+            droppedBy: "system_regeneration",
+            reason: "period_range_changed",
+          },
+          client,
+          required: true,
+        });
+      }
+      await client.query("COMMIT");
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw err;
+    } finally {
+      client.release();
+    }
   };
   // A historic period that is already filed and has no stored row is not stored (it would only
   // add a completed row for every old return); one already stored keeps being refreshed.
