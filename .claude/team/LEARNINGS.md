@@ -218,3 +218,9 @@ practical, non-obvious things that rules don't say.
 - 2026-12-10: BRIEFING: vitest includes only tests/**/*.test.ts (and .spec.ts); a .test.tsx file is silently skipped. New render tests are .test.ts using React.createElement. Builders must confirm the new test ran with a non-zero count.
 - 2026-12-10: page-header maps the literal eyebrow "Settings" to its Arabic, so Arabic render tests can't catch that hard-coded eyebrow; assert the key's value instead.
 - 2026-12-10: full-crawl.mjs fails any route that redirects; a PR that turns a page into a redirect must update full-crawl.mjs and authenticated-smoke-crawl.mjs in the same PR.
+- 2026-12-10: Full-project tsc can take ~25 min under load; run gates in background and give vi.waitFor explicit timeouts in long batches.
+- 2026-12-10: Whole-page unit tests (d5b-form-payloads, receipts-post-gating) fail together in one worker under load; check them alone against base before blaming a change. Radix Select renders blank for a value with no SelectItem.
+- 2026-12-10: Account names are not unique per company (only codes are; bank accounts auto-create 'Bank - <name>' GLs). Any picker that posts money keeps the code as a disambiguator.
+- 2026-12-10: When copy that states a ledger effect is simplified, check whether the action has a confirmation step; if not (payroll approve), the plain copy must still say it records to the books. Radix Tooltip doesn't open on tap; use Popover/Disclosure for information users need.
+- 2026-12-10: Hand-applied fixes must not carry the Code-edits-by Gemini trailer; the gemini-builder must set trailers per commit from who actually edited.
+- 2026-12-10: Before merging option lists compare rendered labels, not just values. Receipt OCR category is compared exactly with the classifier suggestion (gates auto-post and the accuracy failsafe); only the 12 standard values count as accepting.
