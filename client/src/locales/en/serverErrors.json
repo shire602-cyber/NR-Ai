@@ -167,6 +167,7 @@
   "serverErrors.COMPANY_SCHEMA_REPAIR_REQUIRED": "Your company data is being updated. Try again in a moment.",
   "serverErrors.COMPANY_TYPE_ADMIN_ONLY": "Only a platform administrator can set the company type.",
   "serverErrors.COMPANY_VALUE_TAKEN": "That value is already used by another company. Choose a different one.",
+  "serverErrors.COMPLIANCE_STATUS_CHANGED": "This obligation changed while you were editing it. Reload and try again.",
   "serverErrors.COMPLIANCE_TASK_NOT_FOUND": "The compliance task could not be found.",
   "serverErrors.CONFIRMATION_REQUIRED": "Type the confirmation phrase to continue.",
   "serverErrors.CONSOLIDATION_RATE_MISSING": "An exchange rate needed for consolidation is missing. Add it on the Exchange rates page.",
