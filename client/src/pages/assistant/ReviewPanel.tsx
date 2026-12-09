@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useLocation, useSearch } from "wouter";
 import { AnomalyChecks } from "@/pages/AnomalyDetection";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { CheckCircle2, Loader2, Pencil, RefreshCw, X } from "lucide-react";
@@ -65,6 +66,15 @@ interface AnomalyCountResult {
 
 type Filter = "bank" | "checks";
 
+function filterFromSearch(search: string): Filter | null {
+  const params = new URLSearchParams(search);
+  const requested = params.get("filter") ?? params.get("view");
+  if (requested === "checks") return "checks";
+  if (requested === "bank") return "bank";
+  if (params.get("tab") === "anomalies") return "checks";
+  return null;
+}
+
 // The classifier's reason is shown only when it explains a suggestion; server notes about
 // configuration (e.g. a provider not being set up) are operator copy and never shown. Known
 // sentences render from the catalogs; older operator notes are matched by wording.
@@ -95,9 +105,32 @@ export default function ReviewPanel() {
   const { t, locale } = useTranslation();
   const { toast } = useToast();
   const { companyId } = useDefaultCompany();
-  const [filter, setFilter] = useState<Filter>("bank");
+  const [location, navigate] = useLocation();
+  const search = useSearch();
+  const requestedFilter = filterFromSearch(search);
+  const [filter, setFilter] = useState<Filter>(requestedFilter ?? "bank");
+  const [lastSearch, setLastSearch] = useState(search);
+  if (search !== lastSearch) {
+    setLastSearch(search);
+    setFilter(requestedFilter ?? "bank");
+  }
   const [editing, setEditing] = useState<QueueItem | null>(null);
   const [accountId, setAccountId] = useState("");
+
+  const selectFilter = (next: Filter) => {
+    setFilter(next);
+    const params = new URLSearchParams(search);
+    if (params.get("tab") === "anomalies") params.set("tab", "review");
+    if (next === "checks") {
+      params.set("filter", "checks");
+    } else {
+      params.delete("filter");
+      if (params.get("view") === "checks") params.delete("view");
+    }
+    const query = params.toString();
+    const base = location.split("?")[0];
+    navigate(query ? `${base}?${query}` : base, { replace: true });
+  };
 
   const queueKey = ["/api/companies", companyId, "ai-gl", "queue?status=pending_review"];
   const pending = useQuery<QueueItem[]>({ queryKey: queueKey, enabled: !!companyId });
@@ -189,7 +222,7 @@ export default function ReviewPanel() {
               key={f.id}
               type="button"
               aria-pressed={filter === f.id}
-              onClick={() => setFilter(f.id)}
+              onClick={() => selectFilter(f.id)}
               className={cn(
                 "inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-small font-medium transition-colors duration-fast focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                 filter === f.id

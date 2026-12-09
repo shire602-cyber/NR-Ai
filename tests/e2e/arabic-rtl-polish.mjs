@@ -66,6 +66,7 @@ const redirects = {
   "/receipt-autopilot": "/receipts?tab=automation",
   "/reconciliation-rules": "/bank-reconciliation?tab=rules",
   "/auto-reconcile": "/bank-reconciliation?tab=suggestions",
+  "/anomaly-detection": "/assistant?tab=review&filter=checks",
   "/ai": "/assistant",
   "/ai-inbox": "/assistant?tab=review",
   "/ai-cfo": "/assistant?tab=ask",
