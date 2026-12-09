@@ -410,7 +410,7 @@ export async function listPaymentsNeedingReview(
 /**
  * T-782: mark a held event reviewed so it leaves the list. One transaction: the outcome moves
  * from needs_review to reviewed (scoped by the payment link's company; another company's event
- * is a 404) and an activity log row is written.
+ * is a 404), a link still 'processing' is cancelled (T-2005), and an activity log row is written.
  */
 export async function resolvePaymentNeedingReview(
   companyId: string,
@@ -423,6 +423,7 @@ export async function resolvePaymentNeedingReview(
     const [row] = await tx
       .select({
         invoiceId: paymentLinks.invoiceId,
+        linkId: paymentLinks.id,
       })
       .from(paymentGatewayEvents)
       .innerJoin(paymentLinks, eq(paymentLinks.id, paymentGatewayEvents.paymentLinkId))
@@ -447,13 +448,27 @@ export async function resolvePaymentNeedingReview(
       )
       .returning({ eventId: paymentGatewayEvents.eventId });
     if (!done.length) throw new DomainError("PAYMENT_EVENT_NOT_FOUND", 404);
+    // T-2005: the receipt was already reversed through invoices.reversePayment, so the link is
+    // left 'processing'. Close it (only from 'processing') so it is not stale and a new checkout
+    // is not silently refused. No settlement or ledger writes here.
+    const closed = await tx
+      .update(paymentLinks)
+      .set({ status: "cancelled", updatedAt: new Date() })
+      .where(
+        and(
+          eq(paymentLinks.id, row.linkId),
+          eq(paymentLinks.companyId, companyId),
+          eq(paymentLinks.status, "processing")
+        )
+      )
+      .returning({ id: paymentLinks.id });
     await tx.insert(activityLogs).values({
       userId,
       companyId,
       action: "payment_link.review_resolved",
       entityType: "invoice",
       entityId: row.invoiceId,
-      description: `Gateway payment ${eventId} marked reviewed${note ? `: ${note}` : ""}`,
+      description: `Gateway payment ${eventId} marked reviewed${note ? `: ${note}` : ""}${closed.length ? "; payment link cancelled" : ""}`,
     });
   });
 }
