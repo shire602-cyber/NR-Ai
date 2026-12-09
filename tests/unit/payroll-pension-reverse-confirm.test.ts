@@ -15,7 +15,6 @@ import {
   formHarnessCompanyMock,
   formHarnessQueryClientMock,
   buttonByText,
-  pickOption,
   renderPage,
   rerenderPage,
   resetHarness,
@@ -181,9 +180,13 @@ describe("payslips emailed date", () => {
       period_year: 2026,
       period_month: 10,
       status: "approved",
+      wps_status: "not_submitted",
+      total_net: "100.00",
+      employee_count: 1,
     };
     setFixtures({
       [`/api/companies/${COMPANY_ID}/payroll-runs`]: [run],
+      ["/api/payroll-runs/run-1/items"]: [],
       ["/api/payroll-runs/run-1/payslips"]: [
         {
           id: "l1",
@@ -194,10 +197,10 @@ describe("payslips emailed date", () => {
         },
       ],
     });
-    const { PayslipsTab } = await import("../../client/src/pages/payroll/PayslipsTab");
-    await renderPage(PayslipsTab, { companyId: COMPANY_ID });
+    const { RunsTab } = await import("../../client/src/pages/payroll/RunsTab");
+    await renderPage(RunsTab, { companyId: COMPANY_ID });
     await flush();
-    await pickOption(document.querySelector('[role="combobox"]'), /2026/);
+    await click(document.querySelector('button[aria-label="View"]'));
     await flush();
     const text = document.body.textContent ?? "";
     expect(text).toContain(formatDate("2026-11-10T08:30:00.000Z", "en"));
