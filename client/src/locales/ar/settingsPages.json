@@ -11,6 +11,8 @@
   "settingsPages.eInvoicePaymentMeans.68": "خدمة دفع إلكتروني",
   "settingsPages.eInvoiceTabSetup": "الإعداد",
   "settingsPages.eInvoiceTabDocuments": "المستندات والأرشيف",
+  "settingsPages.eInvoiceNeedAttention": "{n} فاتورة إلكترونية تحتاج إلى انتباه",
+  "settingsPages.eInvoiceNeedAttentionView": "عرضها",
   "settingsPages.eInvoiceTechnicalDetails": "التفاصيل التقنية",
   "settingsPages.notAvailableYet": "غير متاح بعد",
   "settingsPages.emailNotSentYet": "تعذّر إرسال البريد الإلكتروني حتى الآن. حاول لاحقًا.",

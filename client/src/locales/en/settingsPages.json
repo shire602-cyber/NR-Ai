@@ -11,6 +11,8 @@
   "settingsPages.eInvoicePaymentMeans.68": "Online payment service",
   "settingsPages.eInvoiceTabSetup": "Setup",
   "settingsPages.eInvoiceTabDocuments": "Documents & archive",
+  "settingsPages.eInvoiceNeedAttention": "{n} e-invoices need attention",
+  "settingsPages.eInvoiceNeedAttentionView": "View them",
   "settingsPages.eInvoiceTechnicalDetails": "Technical details",
   "settingsPages.notAvailableYet": "Not available yet",
   "settingsPages.emailNotSentYet": "The email could not be sent yet. Try again later.",

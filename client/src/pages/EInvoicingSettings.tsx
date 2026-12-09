@@ -4,7 +4,7 @@ import { SettingsLayout } from "@/components/layout/SettingsLayout";
 import { DatePicker } from "@/components/ui/date-picker";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link } from "wouter";
-import { FileCheck2, Download } from "lucide-react";
+import { FileCheck2, Download, AlertTriangle } from "lucide-react";
 import { PageHeader } from "@/components/ui/page-header";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Disclosure } from "@/components/ui/disclosure";
@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import {
   Select,
   SelectContent,
@@ -403,6 +404,13 @@ function CompanyEInvoicingSettings({
     enabled: !!companyId,
   });
 
+  // T-824: failed or rejected e-documents and inbound errors live in the Documents tab; surface
+  // their count on Setup too (from the already-loaded lists, no extra query).
+  const attentionCount =
+    (documents.data?.items ?? []).filter((d) => d.status === "failed" || d.status === "rejected")
+      .length + (inbound.data?.items ?? []).filter((d) => !!d.error).length;
+  const [activeTab, setActiveTab] = useState("setup");
+
   const view = settings.data;
   const settingsReady = !!view;
   useEffect(() => {
@@ -459,7 +467,7 @@ function CompanyEInvoicingSettings({
         {/* After the trial the workspace is read-only (edits answer 402): say so up front. */}
         <TrialBanner endedOnly />
 
-        <Tabs defaultValue="setup">
+        <Tabs value={activeTab} onValueChange={setActiveTab}>
           <TabsList className="h-auto">
             <TabsTrigger
               value="setup"
@@ -474,10 +482,45 @@ function CompanyEInvoicingSettings({
               className="h-auto min-h-11 min-w-11 py-2 sm:h-7 sm:min-h-0 sm:py-0 [@media(pointer:coarse)]:h-auto [@media(pointer:coarse)]:min-h-11"
             >
               {t["settingsPages.eInvoiceTabDocuments"]}
+              {attentionCount > 0 ? (
+                <Badge
+                  variant="destructive"
+                  className="ms-2"
+                  data-testid="einvoicing-documents-attention-badge"
+                >
+                  {attentionCount}
+                </Badge>
+              ) : null}
             </TabsTrigger>
           </TabsList>
 
-          <TabsContent value="setup" className="mt-6 space-y-6">
+          {/* forceMount keeps typed-but-unsaved partner/connect text alive across a tab switch. */}
+          <TabsContent
+            value="setup"
+            forceMount
+            className="mt-6 space-y-6 data-[state=inactive]:hidden"
+          >
+            {attentionCount > 0 ? (
+              <Alert variant="destructive" data-testid="einvoicing-attention-alert">
+                <AlertTriangle className="h-4 w-4" />
+                <AlertDescription className="flex flex-wrap items-center gap-2">
+                  <span>
+                    {t["settingsPages.eInvoiceNeedAttention"].replace(
+                      "{n}",
+                      String(attentionCount)
+                    )}
+                  </span>
+                  <Button
+                    variant="link"
+                    className="min-h-11 p-0"
+                    data-testid="einvoicing-attention-view"
+                    onClick={() => setActiveTab("documents")}
+                  >
+                    {t["settingsPages.eInvoiceNeedAttentionView"]}
+                  </Button>
+                </AlertDescription>
+              </Alert>
+            ) : null}
             {settings.isError ? (
               <div className="flex flex-wrap items-center gap-2" role="alert">
                 <p className="text-muted-foreground">{s.loadFailed}</p>
