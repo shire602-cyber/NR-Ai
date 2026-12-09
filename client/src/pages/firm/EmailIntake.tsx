@@ -29,7 +29,7 @@ import {
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, refreshAfterWrite } from "@/lib/queryClient";
 import { useTranslation, formatMessage, translateNow } from "@/lib/i18n";
-import { Plus, Trash2, Mail, CheckCircle2 } from "lucide-react";
+import { Plus, Trash2, Mail, CheckCircle2, ChevronDown } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { LoadErrorState } from "@/components/ui/load-error-state";
 import { ErrorState } from "@/components/ui/error-state";
@@ -117,6 +117,7 @@ function CompletenessPanel({ clients }: { clients: ClientCompany[] }) {
 export default function EmailIntake() {
   const { t } = useTranslation();
   const { toast } = useToast();
+  const [activeTab, setActiveTab] = useState("senders");
 
   const sourcesQuery = useQuery<SourcesResponse>({
     queryKey: ["/api/firm/email-intake/sources"],
@@ -143,6 +144,10 @@ export default function EmailIntake() {
 
   const featureOff = sourcesData && !sourcesData.featureEnabled;
   const mailboxOff = sourcesData && sourcesData.featureEnabled && !sourcesData.mailboxConfigured;
+  const mailboxConnected = sourcesData?.emailToTask
+    ? sourcesData.emailToTask.mailbox === "connected"
+    : Boolean(sourcesData?.featureEnabled && sourcesData?.mailboxConfigured);
+  const currentTab = !mailboxConnected && activeTab === "tasks" ? "senders" : activeTab;
 
   return (
     <div className="space-y-6">
@@ -181,7 +186,7 @@ export default function EmailIntake() {
         />
       )}
 
-      <Tabs defaultValue="senders">
+      <Tabs value={currentTab} onValueChange={setActiveTab}>
         <TabsList>
           <TabsTrigger value="senders" data-testid="tab-senders">
             <T k="pages.senderMappings" />
@@ -189,9 +194,11 @@ export default function EmailIntake() {
           <TabsTrigger value="completeness" data-testid="tab-completeness">
             <T k="pages.completenessCheck" />
           </TabsTrigger>
-          <TabsTrigger value="tasks" data-testid="tab-email-tasks">
-            <T k="firm.emailTasksTab" />
-          </TabsTrigger>
+          {mailboxConnected && (
+            <TabsTrigger value="tasks" data-testid="tab-email-tasks">
+              <T k="firm.emailTasksTab" />
+            </TabsTrigger>
+          )}
         </TabsList>
 
         <TabsContent value="senders" className="mt-4">
@@ -210,15 +217,17 @@ export default function EmailIntake() {
           <CompletenessPanel clients={clients} />
         </TabsContent>
 
-        <TabsContent value="tasks" className="mt-4">
-          <EmailTasksTab
-            clients={clients}
-            status={sourcesData?.emailToTask}
-            statusState={sourcesState}
-            onRetryStatus={() => void sourcesQuery.refetch()}
-            toast={toast}
-          />
-        </TabsContent>
+        {mailboxConnected && (
+          <TabsContent value="tasks" className="mt-4">
+            <EmailTasksTab
+              clients={clients}
+              status={sourcesData?.emailToTask}
+              statusState={sourcesState}
+              onRetryStatus={() => void sourcesQuery.refetch()}
+              toast={toast}
+            />
+          </TabsContent>
+        )}
       </Tabs>
     </div>
   );
@@ -247,6 +256,7 @@ function SendersTab({
   const [senderEmail, setSenderEmail] = useState("");
   const [label, setLabel] = useState("");
   const [requireDkim, setRequireDkim] = useState(true);
+  const [showAdvanced, setShowAdvanced] = useState(false);
 
   const invalidate = () => refreshAfterWrite(["/api/firm/email-intake/sources"]);
 
@@ -302,7 +312,7 @@ function SendersTab({
           </CardTitle>
         </CardHeader>
         <CardContent>
-          <div className="grid gap-4 md:grid-cols-4">
+          <div className="grid gap-4 md:grid-cols-3">
             <div className="space-y-1.5">
               <Label>
                 <T k="pages.client" />
@@ -340,23 +350,45 @@ function SendersTab({
                 onChange={(e) => setLabel(e.target.value)}
               />
             </div>
-            <div className="flex items-end gap-3">
-              <div className="flex items-center gap-2">
-                <Switch checked={requireDkim} onCheckedChange={setRequireDkim} id="dkim" />
-                <Label htmlFor="dkim" className="cursor-pointer">
-                  <T k="pages.requireDkim" />
-                </Label>
-              </div>
-            </div>
           </div>
-          <div className="mt-4">
-            <Button
-              onClick={() => createMutation.mutate()}
-              disabled={!canAdd || createMutation.isPending}
-              data-testid="button-add-sender"
-            >
-              <Plus className="h-4 w-4 me-1" /> <T k="pages.linkSender" />
-            </Button>
+          <div className="mt-4 space-y-3">
+            <div>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="px-2 text-muted-foreground hover:text-foreground"
+                aria-expanded={showAdvanced}
+                aria-controls="email-intake-advanced"
+                onClick={() => setShowAdvanced((open) => !open)}
+                data-testid="button-sender-advanced"
+              >
+                <ChevronDown
+                  className={`h-4 w-4 transition-transform motion-reduce:transition-none ${showAdvanced ? "rotate-180" : ""}`}
+                />
+                {t["firmOps.intakeAdvanced"]}
+              </Button>
+              {showAdvanced && (
+                <div
+                  id="email-intake-advanced"
+                  className="mt-2 flex items-center gap-2 rounded-md border bg-muted/30 px-3 py-2.5"
+                >
+                  <Switch checked={requireDkim} onCheckedChange={setRequireDkim} id="dkim" />
+                  <Label htmlFor="dkim" className="cursor-pointer">
+                    <T k="pages.requireDkim" />
+                  </Label>
+                </div>
+              )}
+            </div>
+            <div>
+              <Button
+                onClick={() => createMutation.mutate()}
+                disabled={!canAdd || createMutation.isPending}
+                data-testid="button-add-sender"
+              >
+                <Plus className="h-4 w-4 me-1" /> <T k="pages.linkSender" />
+              </Button>
+            </div>
           </div>
         </CardContent>
       </Card>

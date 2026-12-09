@@ -38,7 +38,6 @@ vi.mock("../../client/src/hooks/use-toast", () => {
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const NOTE_WA = "WhatsApp Business API integration pending — message was logged only.";
 const NOTE_MAIL = "SMTP boom";
 
 beforeAll(async () => {
@@ -100,20 +99,22 @@ async function openComposeAndSend(channel: "email" | "whatsapp") {
 }
 
 describe("FirmComms send toasts", () => {
-  it("WhatsApp logged-only is not reported as sent and carries no English server note", async () => {
-    setResponse("/api/firm/comms/send-whatsapp", {
-      success: true,
-      deliveryStatus: "logged",
-      note: NOTE_WA,
+  it("WhatsApp is disabled until a provider is configured and never posts", async () => {
+    const { default: FirmComms } = await import("../../client/src/pages/firm/FirmComms");
+    await renderPage(FirmComms);
+    const tab = [...document.querySelectorAll('[role="tab"]')][1] as HTMLElement;
+    await act(async () => {
+      tab.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }));
     });
-    await openComposeAndSend("whatsapp");
-    await flushUntil(() => toasts.length > 0);
-    expect(apiCalls("POST").some((c) => c.url === "/api/firm/comms/send-whatsapp")).toBe(true);
-    expect(toasts[0].title).toBe("Logged (not sent)");
-    const all = JSON.stringify(toasts);
-    expect(all).not.toContain("Message sent");
-    expect(all).not.toContain(NOTE_WA);
-    expect(toasts[0].description).toContain("WhatsApp Business API integration is pending");
+    await flush();
+    const whatsapp = [...document.querySelectorAll("button")].find((b) =>
+      b.querySelector("svg.lucide-message-circle")
+    );
+    expect(whatsapp?.hasAttribute("disabled")).toBe(true);
+    expect(document.querySelector('[data-testid="whatsapp-not-connected-hint"]')?.textContent).toBe(
+      "Not connected"
+    );
+    expect(apiCalls("POST").some((c) => c.url === "/api/firm/comms/send-whatsapp")).toBe(false);
   });
 
   it.each(["en", "ar"] as const)(
