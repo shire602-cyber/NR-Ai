@@ -304,14 +304,30 @@ export async function updateEmployee(
   for (const k of SALARY_KEYS) merged[k] = body[k] ?? current[EMPLOYEE_COLUMNS[k]];
   params.push(totalSalary(merged));
   sets.push(`"total_salary" = $${params.length}`);
-  // T-761: stamp a real status change so run approval can refuse a stale full-month item.
-  if (body.status !== undefined && body.status !== current.status) {
-    sets.push(`"status_changed_at" = clock_timestamp()`);
+  // T-761: stamp a real status change so run approval can refuse a stale full-month item. The
+  // write runs under the company payroll lock (as terminateEmployee does, T-594): a calculation
+  // holds it from reading employees until it stamps calculated_at, so a status change either
+  // commits before the calculation reads it or is stamped after calculated_at.
+  const statusChange = body.status !== undefined && body.status !== current.status;
+  if (statusChange) {
+    params.push(body.status);
+    sets.push(
+      `"status_changed_at" = CASE WHEN status IS DISTINCT FROM $${params.length} THEN clock_timestamp() ELSE status_changed_at END`
+    );
   }
   params.push(employeeId, companyId);
-  const updated = await q1<Row>(
-    `UPDATE employees SET ${sets.join(", ")} WHERE id = $${params.length - 1} AND company_id = $${params.length} RETURNING *`,
-    params
+  const updateSql = `UPDATE employees SET ${sets.join(", ")} WHERE id = $${params.length - 1} AND company_id = $${params.length} RETURNING *`;
+  const updated = await (
+    statusChange
+      ? withLedgerTx(async (tx) => {
+          await q(
+            `SELECT pg_advisory_xact_lock(hashtext('payroll-run:' || $1::text))`,
+            [companyId],
+            tx
+          );
+          return q1<Row>(updateSql, params, tx);
+        })
+      : q1<Row>(updateSql, params)
   ).catch(rethrowDuplicate);
   if (salaryChanged) {
     await q(
@@ -412,15 +428,21 @@ export async function terminateEmployee(
 
 /** Archive hides the record from active lists; history stays (R09-05). */
 export async function archiveEmployee(companyId: string, employeeId: string): Promise<Row> {
-  const updated = await q1<Row>(
-    `UPDATE employees SET archived_at = COALESCE(archived_at, NOW()),
-            status_changed_at = CASE WHEN status = 'terminated' THEN status_changed_at
-                                     WHEN archived_at IS NULL OR status <> 'inactive'
-                                       THEN clock_timestamp() ELSE status_changed_at END,
-            status = CASE WHEN status = 'terminated' THEN status ELSE 'inactive' END
-      WHERE id = $1 AND company_id = $2 RETURNING *`,
-    [employeeId, companyId]
-  );
+  // T-761: under the company payroll lock like terminateEmployee (T-594), so a calculation in
+  // progress cannot read the old status and still stamp calculated_at after this change.
+  const updated = await withLedgerTx(async (tx) => {
+    await q(`SELECT pg_advisory_xact_lock(hashtext('payroll-run:' || $1::text))`, [companyId], tx);
+    return q1<Row>(
+      `UPDATE employees SET archived_at = COALESCE(archived_at, NOW()),
+              status_changed_at = CASE WHEN status = 'terminated' THEN status_changed_at
+                                       WHEN archived_at IS NULL OR status <> 'inactive'
+                                         THEN clock_timestamp() ELSE status_changed_at END,
+              status = CASE WHEN status = 'terminated' THEN status ELSE 'inactive' END
+        WHERE id = $1 AND company_id = $2 RETURNING *`,
+      [employeeId, companyId],
+      tx
+    );
+  });
   if (!updated) throw new DomainError("EMPLOYEE_NOT_FOUND", 404, undefined, "Employee not found");
   return updated;
 }

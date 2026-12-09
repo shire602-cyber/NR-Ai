@@ -4,4 +4,4 @@
 -- whose status changed after the run was calculated. Existing rows stay NULL, meaning unknown: a NULL
 -- never blocks approval, and only changes made after this deploy are tracked. Additive nullable column.
 
-ALTER TABLE employees ADD COLUMN IF NOT EXISTS status_changed_at timestamptz;
+ALTER TABLE employees ADD COLUMN IF NOT EXISTS status_changed_at timestamp;

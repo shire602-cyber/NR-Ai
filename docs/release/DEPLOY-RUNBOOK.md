@@ -412,7 +412,7 @@ sets `lock_timeout = '5s'`, so it fails fast and can simply be re-run. Post-migr
 
 #### Employee status-change timestamp (0179)
 
-`0179_employees_status_changed_at` adds the nullable `employees.status_changed_at timestamptz` (T-761). Payroll run approval refuses a run when an employee in it is now inactive or archived and the status changed after the run was calculated. Existing rows stay NULL (unknown) and never block approval; only changes made after the deploy are tracked. `ADD COLUMN IF NOT EXISTS` makes a second run a no-op; adding a nullable column with no default is a metadata-only change.
+`0179_employees_status_changed_at` adds the nullable `employees.status_changed_at timestamp` (T-761). Payroll run approval refuses a run when an employee in it is now inactive or archived and the status changed after the run was calculated. Existing rows stay NULL (unknown) and never block approval; only changes made after the deploy are tracked. `ADD COLUMN IF NOT EXISTS` makes a second run a no-op; adding a nullable column with no default is a metadata-only change.
 
 #### Skipped `uq_employees_*` unique indexes (0118)
 
