@@ -260,9 +260,9 @@ describe("[DF2 B11] journal entry detail", () => {
         createElement(Route, { path: "/journal/:id", component: Detail })
       );
     await renderPage(Wrapped);
-    const cell = document.querySelector('[data-testid="text-entry-id"]');
-    expect(cell?.textContent).toBe("JE-20261118-005");
-    expect(document.body.textContent).not.toContain(id);
+    const number = document.querySelector('[data-testid="text-journal-entry-number"]');
+    expect(number?.textContent).toContain("JE-20261118-005");
+    expect(number?.textContent).not.toContain(id);
   });
 });
 

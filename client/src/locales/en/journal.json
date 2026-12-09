@@ -536,5 +536,9 @@
   "journal.ledgerReversalFailed": "Reversal failed",
   "journal.ledgerExportComplete": "Export complete",
   "journal.ledgerCsvDownloaded": "CSV file downloaded",
-  "journal.ledgerPdfDownloaded": "PDF file downloaded"
+  "journal.ledgerPdfDownloaded": "PDF file downloaded",
+  "journal.imbalanceDifference": "Debits and credits differ by",
+  "journal.createdBy": "Created by",
+  "journal.viewSourceDocument": "View source document",
+  "journal.viewAuditTrail": "View audit trail"
 }
