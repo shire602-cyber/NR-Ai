@@ -1,6 +1,6 @@
 /**
  * E2: provider-neutral pieces of the Settings → E-invoicing provider card (five corners,
- * go-live / accreditation / register facts, mandate timeline, scope notes). Shared by the A-Cube
+ * accreditation / register facts, mandate timeline, scope notes). Shared by the A-Cube
  * card and the neutral "Not connected" card, so removing a provider removes only
  * its own card. `prefix` keeps each card's data-testids stable.
  */
@@ -15,7 +15,6 @@ import { cn } from "@/lib/utils";
 export interface GoLiveView {
   goLiveDate: string | null;
   appointAspBy: string | null;
-  band: string | null;
   timeline: Record<string, { appointAspBy: string; goLive: string }>;
   reportWindowDays?: number;
 }
@@ -80,29 +79,21 @@ export function FiveCorners({
   );
 }
 
-/** Go-live date, the provider's MoF accreditation number (when there is one) and the register. */
+/** The provider's MoF accreditation number (when there is one) and the register. */
 export function ProviderFacts({
   prefix,
-  goLiveDate,
   accreditationLabel,
   accreditationNumber,
   registerUrl,
 }: {
   prefix: string;
-  goLiveDate: string | null;
   accreditationLabel?: string;
   accreditationNumber?: string | null;
   registerUrl: string;
 }) {
-  const { t, locale } = useTranslation();
+  const { t } = useTranslation();
   return (
-    <dl className="grid gap-4 border-t border-border pt-5 text-small sm:grid-cols-3">
-      <div>
-        <dt className="text-caption text-muted-foreground">{t["einvoicing.goLive"]}</dt>
-        <dd className="font-medium text-foreground" data-testid={`${prefix}-go-live`}>
-          {goLiveDate ? formatDate(goLiveDate, locale) : t["einvoicing.goLiveUnset"]}
-        </dd>
-      </div>
+    <dl className="grid gap-4 border-t border-border pt-5 text-small sm:grid-cols-2">
       {accreditationNumber ? (
         <div>
           <dt className="text-caption text-muted-foreground">{accreditationLabel}</dt>
@@ -137,7 +128,7 @@ export function ProviderFacts({
   );
 }
 
-/** Mandate timeline per the published Ministerial Decisions, with the company's band marked. */
+/** Mandate timeline per the published Ministerial Decisions. */
 export function MandateTimeline({
   prefix,
   goLive,
@@ -179,7 +170,7 @@ export function MandateTimeline({
               const row = goLive.timeline[band];
               if (!row) return null;
               return (
-                <tr key={band} className={cn(goLive.band === band && "bg-muted/50")}>
+                <tr key={band}>
                   <td className="px-3 py-2.5 text-foreground">{t[`einvoicing.band_${band}`]}</td>
                   <td className="px-3 py-2.5 whitespace-nowrap">
                     {formatDate(row.appointAspBy, locale)}
