@@ -40,9 +40,11 @@ import {
   monthlyPeriodsDueInYear,
   normalizeVatFrequency,
   uaeToday,
+  vatFilingDeadline,
   vatPeriodsDueInYear,
   addDays,
   type IsoDate,
+  type TaxPeriod,
 } from "./corporate-tax/deadlines";
 import { getCtProfile } from "./corporate-tax/repository";
 import { EINVOICE_TIMELINE, einvoicingScope, type TurnoverBand } from "./einvoice/scope";
@@ -361,13 +363,104 @@ export function einvoicingMilestoneSpecs(
   return out;
 }
 
+/** One VAT return obligation (calendar key `vat:<periodEnd>`) for a period and its return state. */
+function vatReturnSpec(p: TaxPeriod, state: ReturnStateRow | undefined): ObligationSpec {
+  return {
+    key: `vat:${p.periodEnd}`,
+    type: "vat_return",
+    title: `VAT return ${p.periodStart} to ${p.periodEnd}`,
+    titleAr: `إقرار ضريبة القيمة المضافة ${p.periodStart} إلى ${p.periodEnd}`,
+    dueDate: p.dueDate,
+    periodStart: p.periodStart,
+    periodEnd: p.periodEnd,
+    legalSource: "FDL 8/2017 Art. 64; Executive Regulation Art. 59 (28 days)",
+    completed: state ? isFiledReturnStatus(state.status, state.fta_reference_number) : false,
+    relatedEntityId: state?.id ?? null,
+    detail: state ? `Return status: ${state.status}` : "No VAT return prepared yet",
+  };
+}
+
+/** Company facts and VAT return state, loaded once and shared by the VAT spec builders. */
+export interface VatFacts {
+  company: CompanyFacts;
+  hasReturnRows: boolean;
+  states: Map<string, ReturnStateRow>;
+}
+
+async function loadVatFacts(companyId: string): Promise<VatFacts | null> {
+  const company = await loadCompanyFacts(companyId);
+  if (!company) return null;
+  return {
+    company,
+    hasReturnRows: await hasVatReturnRows(companyId),
+    states: await vatReturnStates(companyId),
+  };
+}
+
+export interface HistoricVat {
+  specs: ObligationSpec[];
+  /** Due date of the oldest period in the autopilot's lookback that is due before this year. */
+  windowStartDue: IsoDate | null;
+}
+
+/** How many past VAT periods the VAT autopilot lists (`listPeriodsForCompany`, `listDueDates`). */
+const VAT_LOOKBACK_PERIODS = 8;
+
+/**
+ * T-2003: VAT obligations for the periods the VAT autopilot can list (`listRecentPeriods`) whose
+ * due date is before the current year. `buildObligationSpecs(year)` only covers periods due in
+ * `year`, so without these a quarterly filer's older gap periods had no calendar row and could not
+ * be dismissed as "filed elsewhere". The period computation is the autopilot's own, so the key and
+ * the period match its `lifecycleKey`. Same rules as the yearly build: nothing before the books /
+ * VAT registration (`obligationsApplyFrom`) unless a return exists, and nothing for a company that
+ * is not VAT registered unless it already has a return.
+ */
+export async function buildHistoricVatSpecs(
+  companyId: string,
+  now: Date = new Date(),
+  loaded?: VatFacts | null
+): Promise<HistoricVat> {
+  const facts = loaded === undefined ? await loadVatFacts(companyId) : loaded;
+  if (!facts) return { specs: [], windowStartDue: null };
+  const { company } = facts;
+  const vatRegistered = isVatRegistered(company);
+  const { listRecentPeriods } = await import("./vat-autopilot.service");
+  const currentYear = uaeToday(now).slice(0, 4);
+  const frequency = normalizeVatFrequency(company.vatFilingFrequency);
+  const vatFrom = obligationsApplyFrom(company.booksStart, company.taxRegistrationDate);
+  const specs: ObligationSpec[] = [];
+  let windowStartDue: IsoDate | null = null;
+  for (const p of listRecentPeriods(
+    frequency,
+    company.vatPeriodStartMonth,
+    VAT_LOOKBACK_PERIODS,
+    now
+  )) {
+    const periodStart = p.start.toISOString().slice(0, 10);
+    const periodEnd = p.end.toISOString().slice(0, 10);
+    const dueDate = vatFilingDeadline(periodEnd);
+    if (dueDate.slice(0, 4) >= currentYear) continue; // covered by the yearly build
+    // The window is the unfiltered lookback, so rows that fall out of the specs (applyFrom moved
+    // later, registration removed) are still inside it and get cleaned up.
+    if (windowStartDue === null || dueDate < windowStartDue) windowStartDue = dueDate;
+    const state = facts.states.get(periodEnd);
+    if (!vatRegistered && !facts.hasReturnRows) continue;
+    if (periodEnd < vatFrom && !state) continue;
+    if (!vatRegistered && !state) continue;
+    specs.push(vatReturnSpec({ periodStart, periodEnd, dueDate }, state));
+  }
+  return { specs, windowStartDue };
+}
+
 /** Pure-ish: build the obligation specs for one company and year. */
 export async function buildObligationSpecs(
   companyId: string,
-  year: number
+  year: number,
+  loaded?: VatFacts | null
 ): Promise<ObligationSpec[]> {
-  const company = await loadCompanyFacts(companyId);
-  if (!company) return [];
+  const facts = loaded === undefined ? await loadVatFacts(companyId) : loaded;
+  if (!facts) return [];
+  const { company } = facts;
   const profile = await getCtProfile(companyId);
   const specs: ObligationSpec[] = [];
 
@@ -375,28 +468,16 @@ export async function buildObligationSpecs(
   // T-407: a company that is not registered gets no new or overdue VAT obligations, but a
   // return it already has on file (filed or otherwise) stays visible.
   const vatRegistered = isVatRegistered(company);
-  if (vatRegistered || (await hasVatReturnRows(companyId))) {
+  if (vatRegistered || facts.hasReturnRows) {
     const frequency = normalizeVatFrequency(company.vatFilingFrequency);
-    const vat = await vatReturnStates(companyId);
+    const vat = facts.states;
     const vatFrom = obligationsApplyFrom(company.booksStart, company.taxRegistrationDate);
     for (const p of vatPeriodsDueInYear(frequency, company.vatPeriodStartMonth, year)) {
       const state = vat.get(p.periodEnd);
       // X5 (J1 D4): no return for a period before registration / the books (unless one exists).
       if (p.periodEnd < vatFrom && !state) continue;
       if (!vatRegistered && !state) continue;
-      specs.push({
-        key: `vat:${p.periodEnd}`,
-        type: "vat_return",
-        title: `VAT return ${p.periodStart} to ${p.periodEnd}`,
-        titleAr: `إقرار ضريبة القيمة المضافة ${p.periodStart} إلى ${p.periodEnd}`,
-        dueDate: p.dueDate,
-        periodStart: p.periodStart,
-        periodEnd: p.periodEnd,
-        legalSource: "FDL 8/2017 Art. 64; Executive Regulation Art. 59 (28 days)",
-        completed: state ? isFiledReturnStatus(state.status, state.fta_reference_number) : false,
-        relatedEntityId: state?.id ?? null,
-        detail: state ? `Return status: ${state.status}` : "No VAT return prepared yet",
-      });
+      specs.push(vatReturnSpec(p, state));
     }
   }
 
@@ -603,10 +684,16 @@ async function einvoicingMilestoneSpecsAnyYear(companyId: string): Promise<Oblig
 export async function generateObligations(
   companyId: string,
   year: number,
-  now: Date = new Date()
+  now: Date = new Date(),
+  opts: { includeHistoricVat?: boolean } = {}
 ): Promise<GenerateResult> {
   const today = uaeToday(now);
-  const specs = await buildObligationSpecs(companyId, year);
+  const facts = await loadVatFacts(companyId);
+  const historic: HistoricVat = opts.includeHistoricVat
+    ? await buildHistoricVatSpecs(companyId, now, facts)
+    : { specs: [], windowStartDue: null };
+  const historicVat = historic.specs;
+  const specs = [...(await buildObligationSpecs(companyId, year, facts)), ...historicVat];
   const existing = await pool.query(
     `SELECT obligation_key, status, period_start::text AS period_start,
             period_end::text AS period_end
@@ -678,7 +765,13 @@ export async function generateObligations(
       ]
     );
   };
-  for (const spec of specs) await upsert(spec);
+  // A historic period that is already filed and has no stored row is not stored (it would only
+  // add a completed row for every old return); one already stored keeps being refreshed.
+  const historicKeys = new Set(historicVat.map((h) => h.key));
+  for (const spec of specs) {
+    if (historicKeys.has(spec.key) && spec.completed && !storedOf.has(spec.key)) continue;
+    await upsert(spec);
+  }
   // E-invoicing milestones are not tied to one calendar year: a milestone dated 2026 must be
   // refreshed (or removed) by a 2027 run. Refresh open rows whose key is still current.
   const einvoiceSpecs = await einvoicingMilestoneSpecsAnyYear(companyId);
@@ -720,10 +813,27 @@ export async function generateObligations(
         AND linked_requirement_id IS NULL`,
     [companyId, einvoiceSpecs.map((s) => s.key)]
   );
+  // T-2003: historic VAT rows (due before `year`) that this run no longer produces (a stagger or
+  // frequency change) go the same way, but only within the window it covers, so a row an older
+  // run stored for a period further back is left alone.
+  let staleHistoric = 0;
+  if (opts.includeHistoricVat && historic.windowStartDue) {
+    const r = await pool.query(
+      `DELETE FROM compliance_calendar
+        WHERE company_id = $1 AND source = 'generated'
+          AND obligation_type = 'vat_return'
+          AND event_date >= $2::date AND event_date < make_date($3::int, 1, 1)
+          AND NOT (obligation_key = ANY($4::text[]))
+          AND status NOT IN ('dismissed', 'completed')
+          AND linked_requirement_id IS NULL`,
+      [companyId, historic.windowStartDue, year, historicVat.map((s) => s.key)]
+    );
+    staleHistoric = r.rowCount ?? 0;
+  }
   return {
     year,
     generated: specs.length,
-    removed: (removed.rowCount ?? 0) + (staleEinvoice.rowCount ?? 0),
+    removed: (removed.rowCount ?? 0) + (staleEinvoice.rowCount ?? 0) + staleHistoric,
   };
 }
 
@@ -845,15 +955,27 @@ function specDescription(spec: ObligationSpec): string {
 async function mergeLiveSpecs(
   companyId: string,
   stored: CalendarDbRow[],
-  today: IsoDate
+  today: IsoDate,
+  now: Date
 ): Promise<CalendarDbRow[]> {
   const year = Number(today.slice(0, 4));
   const specsByYear = new Map<number, ObligationSpec[]>();
   const specByKey = new Map<string, ObligationSpec>();
+  const facts = await loadVatFacts(companyId);
   for (const y of [year, year + 1]) {
-    const specs = await buildObligationSpecs(companyId, y);
+    const specs = await buildObligationSpecs(companyId, y, facts);
     specsByYear.set(y, specs);
     for (const spec of specs) specByKey.set(spec.key, spec);
+  }
+  // T-2003: older VAT periods the VAT autopilot can list. A stored row keeps showing whatever its
+  // status; a period that is not stored yet is previewed only while it still needs attention
+  // (a filed one would only add a completed row for every old return).
+  const historic = await buildHistoricVatSpecs(companyId, now, facts);
+  const historicKeys = new Set<string>();
+  for (const spec of historic.specs) {
+    if (specByKey.has(spec.key)) continue;
+    historicKeys.add(spec.key);
+    specByKey.set(spec.key, spec);
   }
   const out: CalendarDbRow[] = [];
   const storedKeys = new Set<string>();
@@ -865,7 +987,18 @@ async function mergeLiveSpecs(
     }
     const spec = specByKey.get(row.obligation_key);
     if (!spec) {
-      // Regeneration would delete this row (settings changed); hide it now.
+      // Regeneration would delete this row (settings changed); hide it now. Same for a historic
+      // VAT row inside the autopilot's window that no longer applies (applyFrom moved later).
+      if (
+        row.obligation_type === "vat_return" &&
+        historic.windowStartDue &&
+        row.due >= historic.windowStartDue &&
+        row.due.slice(0, 4) < String(year) &&
+        row.status !== "dismissed" &&
+        row.status !== "completed" &&
+        !row.linked_requirement_id
+      )
+        continue;
       const rowYear = Number(row.due.slice(0, 4));
       const regenerated = specsByYear.get(rowYear);
       if (regenerated && REMOVABLE_TYPES.includes(row.obligation_type ?? "")) continue;
@@ -897,6 +1030,7 @@ async function mergeLiveSpecs(
   }
   for (const spec of specByKey.values()) {
     if (storedKeys.has(spec.key)) continue;
+    if (historicKeys.has(spec.key) && spec.completed) continue;
     out.push({
       id: `${PREVIEW_ID_PREFIX}${spec.key}`,
       company_id: companyId,
@@ -952,7 +1086,8 @@ export async function listCalendar(
   const today = uaeToday(opts.now);
   const r = await pool.query(`${SELECT_ROWS} WHERE company_id = $1`, [companyId]);
   let rows = r.rows as CalendarDbRow[];
-  if (opts.live !== false) rows = await mergeLiveSpecs(companyId, rows, today);
+  if (opts.live !== false)
+    rows = await mergeLiveSpecs(companyId, rows, today, opts.now ?? new Date());
   return rows
     .filter((row) => (!opts.from || row.due >= opts.from) && (!opts.to || row.due <= opts.to))
     .sort(compareRows)
@@ -1042,7 +1177,7 @@ export async function nextOpenObligation(
 /** Store the current and next year (daily job, change observer and explicit generate). */
 export async function ensureGenerated(companyId: string, now: Date = new Date()): Promise<void> {
   const year = Number(uaeToday(now).slice(0, 4));
-  await generateObligations(companyId, year, now);
+  await generateObligations(companyId, year, now, { includeHistoricVat: true });
   await generateObligations(companyId, year + 1, now);
 }
 

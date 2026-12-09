@@ -583,11 +583,12 @@ export async function parseVatWorkbookRows(
   if (!sheet) return [];
 
   const lines: string[] = [];
-  sheet.eachRow((row) => {
+  sheet.eachRow({ includeEmpty: true }, (row) => {
     const cells: string[] = [];
     row.eachCell({ includeEmpty: true }, (cell) => {
       cells.push(workbookCellText(cell.value).replace(/\t/g, " "));
     });
+    // Blank sheet rows stay blank lines so a reported row number is the sheet row.
     lines.push(cells.join("\t"));
   });
 

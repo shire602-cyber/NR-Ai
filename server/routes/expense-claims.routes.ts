@@ -83,7 +83,7 @@ import {
 import { assertClaimNotOnPayroll, setClaimPayrollReimbursement } from "../services/payroll/claims";
 import { zUuid } from "../../shared/validators/primitives";
 import { fromFils, mulRate, sumFils, toFils } from "../../shared/money";
-import { companyIsVatRegistered } from "../tax/vat-registration";
+import { companyIsVatRegisteredOn } from "../tax/vat-registration";
 import {
   signReceiptRef,
   storePurchaseFile,
@@ -757,8 +757,14 @@ export function registerExpenseClaimRoutes(app: Express) {
         vat_recoverable: boolean;
         expense_date: string;
       }>;
-      // E3 (J2-r3): a company that is not VAT registered recovers no input VAT on claims.
-      const vatRegistered = await companyIsVatRegistered(claim.company_id);
+      const latest = items
+        .map((r) => new Date(r.expense_date).toISOString().slice(0, 10))
+        .sort()
+        .pop()!;
+      // E3 (J2-r3) / T-748: input VAT is recoverable only for a VAT registered company and a
+      // claim dated on or after the registration date (the journal is dated `latest`, the date
+      // the VAT engine clamps on); otherwise the VAT stays in the expense line.
+      const vatRegistered = await companyIsVatRegisteredOn(claim.company_id, latest);
       const accounts = await storage.getAccountsByCompanyId(claim.company_id);
       const codeToId = new Map(
         accounts.filter((a) => a.isActive !== false).map((a) => [a.code, a.id])
@@ -773,10 +779,6 @@ export function registerExpenseClaimRoutes(app: Express) {
         resolveByCode: (code) => codeToId.get(code) ?? null,
       });
       if (!built.ok) throw new DomainError(built.code, built.status, undefined, built.message);
-      const latest = items
-        .map((r) => new Date(r.expense_date).toISOString().slice(0, 10))
-        .sort()
-        .pop()!;
       const notes = (req.body as { review_notes?: string | null }).review_notes ?? null;
       const out = await withLedgerTx(async (tx) => {
         const gate = await evaluateApproval(tx, {

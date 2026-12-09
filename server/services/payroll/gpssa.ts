@@ -15,7 +15,7 @@ import { fromFils } from "../../../shared/money";
 import { csvCell } from "../../../shared/csv";
 import { pensionContribution, utcDate, addDays, isoDay } from "./calc";
 import { loadPayrollSettings } from "./context";
-import { pensionCountry, pensionRuleFor } from "./legal-params";
+import { itemPensionFund, pensionCountry } from "./legal-params";
 import { dayOf, fils, q, q1 } from "./sql";
 
 const log = createLogger("payroll-gpssa");
@@ -64,10 +64,12 @@ export async function gpssaContributionCsv(
   const month = `${String(run.period_month).padStart(2, "0")}/${run.period_year}`;
   for (const it of items) {
     if (!pensionCountry(it.nationality as string | null)) continue;
-    const itemFund =
-      (it.pension_fund as string | null) ??
-      pensionRuleFor(it.nationality as string | null, it.pension_scheme as string | null)?.fund;
-    if ((itemFund ?? "gpssa") !== fund) continue;
+    const itemFund = itemPensionFund({
+      pension_fund: it.pension_fund as string | null,
+      nationality: it.nationality as string | null,
+      pension_scheme: it.pension_scheme as string | null,
+    });
+    if (itemFund !== fund) continue;
     const p = pensionContribution(
       {
         basicFils: fils(it.basic_salary),

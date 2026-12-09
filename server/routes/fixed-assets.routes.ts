@@ -70,7 +70,7 @@ import {
 } from "../services/fixed-assets";
 import { assertAccount, q } from "../services/inventory/store";
 import { registerFixedAssetJobs } from "../services/fixed-assets/monthly-job";
-import { companyIsVatRegistered } from "../tax/vat-registration";
+import { companyIsVatRegisteredOn } from "../tax/vat-registration";
 import {
   mergeSupplierSnapshot,
   resolveSupplierSnapshot,
@@ -179,9 +179,11 @@ async function createAssetRecord(
       { tx }
     );
     // E3 (J3-r3 / J2-r3): input VAT paid with the asset is recoverable (Dr 1050) only for a VAT
-    // registered company; otherwise it is part of the asset's cost.
+    // registered company and the asset is not dated before the registration date (T-748);
+    // otherwise it is part of the asset's cost.
     const paidVatFils = body.paymentAccountId && body.inputVat ? body.inputVat : 0;
-    const vatRegistered = paidVatFils > 0 ? await companyIsVatRegistered(companyId, tx) : true;
+    const vatRegistered =
+      paidVatFils > 0 ? await companyIsVatRegisteredOn(companyId, body.purchaseDate, tx) : true;
     if (!vatRegistered) body = { ...body, purchaseCost: body.purchaseCost + paidVatFils };
     const acquisitionVatFils = vatRegistered ? paidVatFils : 0;
     const cost = fromFils(body.purchaseCost);
@@ -923,7 +925,20 @@ export function registerFixedAssetRoutes(app: Express) {
                    AND capitalization_entry_id IS NULL`
           );
         }
-        const vatRegistered = paidVatFils > 0 ? await companyIsVatRegistered(companyId, tx) : true;
+        // T-748: dated by the capitalisation entry date (body.date, else the purchase date).
+        let vatRegistered = true;
+        if (paidVatFils > 0) {
+          const [dated] = await q<{ purchase_iso: string }>(
+            tx,
+            sql`SELECT to_char(purchase_date, 'YYYY-MM-DD') AS purchase_iso FROM fixed_assets
+                 WHERE id = ${req.params.id} AND company_id = ${companyId}`
+          );
+          vatRegistered = await companyIsVatRegisteredOn(
+            companyId,
+            body.date ?? dated?.purchase_iso,
+            tx
+          );
+        }
         if (paidVatFils > 0) {
           const vat = fromFils(paidVatFils);
           await tx.execute(

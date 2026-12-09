@@ -176,6 +176,16 @@ async function approvalThresholdFils(companyId: string): Promise<number | null> 
   return toFils(row.threshold, { rounding: "halfUp" });
 }
 
+/**
+ * T-764: the approval threshold applies to manual journals only. A system-generated draft
+ * (autopilot, bank reconciliation, documents) is never made pending approval by this route, so
+ * the opts-less postDraft calls that post those drafts never meet a pending state.
+ */
+async function entryApprovalThresholdFils(entry: JournalEntry): Promise<number | null> {
+  if (!MANUAL_SOURCES.has(String(entry.source))) return null;
+  return approvalThresholdFils(entry.companyId);
+}
+
 /** T-570: true when the actor may act as checker (approver role; firm staff without a row pass). */
 async function actorMayApprove(req: Request, companyId: string): Promise<boolean> {
   const role = await companyRole(userIdOf(req), companyId);
@@ -195,7 +205,7 @@ async function assertCheckerRole(
 ): Promise<void> {
   if (entry.createdBy === userIdOf(req)) return;
   if (entry.approvalStatus === "approved") return;
-  const threshold = await approvalThresholdFils(entry.companyId);
+  const threshold = await entryApprovalThresholdFils(entry);
   let needs = entry.approvalStatus === "pending";
   if (!needs && threshold != null) {
     const total =
@@ -533,6 +543,7 @@ export function registerJournalRoutes(app: Express) {
                   nameEn: r.account.nameEn,
                   nameAr: r.account.nameAr,
                   type: r.account.type,
+                  isSystemAccount: r.account.isSystemAccount,
                 }
               : undefined,
           })
@@ -558,6 +569,16 @@ export function registerJournalRoutes(app: Express) {
           409,
           { status: entry.status },
           "Posted journal entries cannot be edited. Reverse them instead."
+        );
+      }
+      // T-764: the approval threshold does not apply to system drafts, so their lines must not be
+      // user-editable: an edit would move an arbitrary amount past the maker-checker gate.
+      if (!MANUAL_SOURCES.has(String(entry.source))) {
+        throw new DomainError(
+          "SYSTEM_DRAFT_NOT_EDITABLE",
+          409,
+          { source: entry.source },
+          "A system-generated draft cannot be edited. Post it as it is, or discard it."
         );
       }
       const prior = await manualEntryControlState(entry.id);
@@ -609,7 +630,7 @@ export function registerJournalRoutes(app: Express) {
       );
       if (body.status === "posted") {
         result = await postDraft(entry.id, ctx, {
-          approvalThresholdFils: await approvalThresholdFils(entry.companyId),
+          approvalThresholdFils: await entryApprovalThresholdFils(entry),
           actorMayApprove: await actorMayApprove(req, entry.companyId),
         });
         await reverseIfAutoReverseDue(result.entry.id, userId);
@@ -632,7 +653,7 @@ export function registerJournalRoutes(app: Express) {
     await assertCheckerRole(req, entry);
     try {
       const result = await postDraft(entry.id, ctx, {
-        approvalThresholdFils: await approvalThresholdFils(entry.companyId),
+        approvalThresholdFils: await entryApprovalThresholdFils(entry),
         actorMayApprove: await actorMayApprove(req, entry.companyId),
       });
       await reverseIfAutoReverseDue(result.entry.id, userId);
@@ -642,7 +663,12 @@ export function registerJournalRoutes(app: Express) {
         message: "Entry posted successfully",
       });
     } catch (err) {
-      if (err instanceof DomainError && err.code === "APPROVAL_REQUIRED") {
+      // T-764: only a manual journal is ever put into the approval queue.
+      if (
+        err instanceof DomainError &&
+        err.code === "APPROVAL_REQUIRED" &&
+        MANUAL_SOURCES.has(String(entry.source))
+      ) {
         const pending = await submitForApproval(entry.id, ctx);
         return res.status(202).json({
           id: pending.id,

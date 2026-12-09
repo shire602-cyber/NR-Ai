@@ -325,20 +325,77 @@ export interface JournalMemoSource {
   memoParams?: Record<string, string> | null;
 }
 
-export function localizeJournalMemo(
+/** A piece of rendered memo text: `user` is true for text a person typed (party name, free text). */
+export interface JournalTextPart {
+  text: string;
+  user: boolean;
+}
+
+// Placeholders that carry text a person typed (party / vendor / customer name, reason, free text).
+// Document numbers, methods and counts are generated and stay checkable in the Arabic gate.
+const USER_PARAMS = new Set(["party", "text", "reason"]);
+const MARK_START = "\uE000";
+const MARK_END = "\uE001";
+
+/** Wraps the user-typed values of a template fill in private-use markers (split by `toParts`). */
+function markUserValues(values: Record<string, string>): Record<string, string> {
+  const out = { ...values };
+  for (const name of USER_PARAMS) {
+    if (out[name]) out[name] = `${MARK_START}${out[name]}${MARK_END}`;
+  }
+  return out;
+}
+
+function toParts(marked: string): JournalTextPart[] {
+  const parts: JournalTextPart[] = [];
+  let user = false;
+  for (const piece of marked.split(/([\uE000\uE001])/)) {
+    if (piece === MARK_START) user = true;
+    else if (piece === MARK_END) user = false;
+    else if (piece) parts.push({ text: piece, user });
+  }
+  return parts;
+}
+
+const joinParts = (parts: JournalTextPart[]) => parts.map((p) => p.text).join("");
+
+function memoParts(
   t: Translations,
   memo: string | null | undefined,
   locale: string,
   source?: JournalMemoSource | null
-): string {
+): JournalTextPart[] {
+  const parts = renderMemoParts(t, memo, locale, source);
+  // A text-only template ("{ref}") hands the person's own text back unchanged: all of it is theirs.
+  return joinParts(parts) === (memo ?? "") ? ownText(memo) : parts;
+}
+
+const ownText = (memo: string | null | undefined): JournalTextPart[] =>
+  memo ? [{ text: memo, user: true }] : [];
+
+function renderMemoParts(
+  t: Translations,
+  memo: string | null | undefined,
+  locale: string,
+  source?: JournalMemoSource | null
+): JournalTextPart[] {
   const text = memo ?? "";
-  if (locale !== "ar" || !text) return text;
+  if (!text) return [];
+  // Text that is not a generated shape (or any English text) is the person's own.
+  const own: JournalTextPart[] = [{ text, user: true }];
+  if (locale !== "ar") return own;
   // Render from the stored key when the shown text is the entry's own memo (a line description
   // that differs from the memo goes through the pattern matcher below).
   if (source?.memoKey && isJournalMemoKey(source.memoKey) && (source.memo ?? text) === text) {
     const template = catalogText(t, journalMemoCatalogKey(source.memoKey));
     if (template) {
-      return formatMessage(template, localizeValues(t, { ...(source.memoParams ?? {}) }), t);
+      return toParts(
+        formatMessage(
+          template,
+          markUserValues(localizeValues(t, { ...(source.memoParams ?? {}) })),
+          t
+        )
+      );
     }
   }
   for (const shape of ALL_SHAPES) {
@@ -349,9 +406,33 @@ export function localizeJournalMemo(
     shape.params.forEach((name, i) => {
       values[name] = (match[i + 1] ?? "").trim();
     });
-    return formatMessage(template, localizeValues(t, values), t);
+    return toParts(formatMessage(template, markUserValues(localizeValues(t, values)), t));
   }
-  return text;
+  return own;
+}
+
+export function localizeJournalMemo(
+  t: Translations,
+  memo: string | null | undefined,
+  locale: string,
+  source?: JournalMemoSource | null
+): string {
+  const text = memo ?? "";
+  if (locale !== "ar" || !text) return text;
+  return joinParts(memoParts(t, memo, locale, source));
+}
+
+/**
+ * The memo as parts, so a screen can mark only the person-typed parts `translate="no"`: a
+ * generated Arabic prefix stays checkable by the Arabic runtime gate, a typed name does not.
+ */
+export function localizeJournalMemoParts(
+  t: Translations,
+  memo: string | null | undefined,
+  locale: string,
+  source?: JournalMemoSource | null
+): JournalTextPart[] {
+  return memoParts(t, memo, locale, source);
 }
 
 /** A journal line as the API returns it: its text plus the stored key + params (migration 0132). */
@@ -374,11 +455,29 @@ export function localizeJournalLine(
 ): string {
   const text = line.description ?? "";
   if (locale !== "ar") return text;
+  return joinParts(localizeJournalLineParts(t, locale, line, entry));
+}
+
+/** `localizeJournalLine` as parts (see `localizeJournalMemoParts`). */
+export function localizeJournalLineParts(
+  t: Translations,
+  locale: string,
+  line: JournalLineSource,
+  entry?: JournalMemoSource | null
+): JournalTextPart[] {
+  const text = line.description ?? "";
+  if (locale !== "ar") return text ? [{ text, user: true }] : [];
   if (line.lineKey && isJournalLineKey(line.lineKey)) {
     const template = catalogText(t, journalLineCatalogKey(line.lineKey));
     if (template) {
-      return formatMessage(template, localizeValues(t, { ...(line.lineParams ?? {}) }), t);
+      return toParts(
+        formatMessage(
+          template,
+          markUserValues(localizeValues(t, { ...(line.lineParams ?? {}) })),
+          t
+        )
+      );
     }
   }
-  return localizeJournalMemo(t, text, locale, entry ?? null);
+  return memoParts(t, text, locale, entry ?? null);
 }

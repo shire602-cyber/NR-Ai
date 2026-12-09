@@ -301,7 +301,11 @@ export function calculateVatWorkpaperTotals(
       | "vatAmount"
       | "adjustmentAmount"
       | "status"
-    > & { sourceMethod?: string | null; sourceDocumentId?: string | null }
+    > & {
+      sourceMethod?: string | null;
+      sourceDocumentId?: string | null;
+      vatOverrideReason?: string | null;
+    }
   >
 ): Vat201Totals {
   // All arithmetic is in integer fils; AED numbers are produced only at the output (T-086).
@@ -315,24 +319,33 @@ export function calculateVatWorkpaperTotals(
   // Pair on the recovery row existing, whatever its status: a draft, excluded or nil row means
   // "recovery is the row's amount (zero while it is not approved)", never the full mirror.
   const recoveryDocs = new Set<string>();
-  const approvedImportDocs = new Set<string>();
   for (const row of rows) {
     const key = generatedKey(row);
     if (!key) continue;
     if (row.rowCategory === "reverse_charge_input") recoveryDocs.add(key);
-    if (row.status === "approved" && row.rowCategory === "import") approvedImportDocs.add(key);
   }
   let pairedImportVatFils = 0;
-  let pairedBox10Fils = 0;
+  let explicitBox10Rows = 0;
+  let manualBox10Fils = 0;
+  let manualBox3Fils = 0;
   for (const row of rows) {
     if (row.status !== "approved") continue;
     const category = row.rowCategory as VatWorkpaperCategory;
     const key = generatedKey(row);
     if (category === "import" && key && recoveryDocs.has(key))
       pairedImportVatFils += toWorkpaperFils(row.vatAmount);
-    if (category === "reverse_charge_input" && key && recoveryDocs.has(key)) {
-      // Only counts when the document also has an approved import row (not a pulled RC bill).
-      if (approvedImportDocs.has(key)) pairedBox10Fils += toWorkpaperFils(row.vatAmount);
+    if (
+      category === "reverse_charge_input" &&
+      !key &&
+      row.sourceMethod !== "generated" &&
+      row.vatOverrideReason?.trim() === IMPORT_RECOVERY_REASON
+    )
+      explicitBox10Rows += 1;
+    // T-749: the fallback offset uses only rows the preparer entered; generated reverse-charge
+    // rows (a pulled RC bill, partly recovered) must not absorb the preparer's Box 10 row.
+    if (row.sourceMethod !== "generated") {
+      if (category === "reverse_charge_input") manualBox10Fils += toWorkpaperFils(row.vatAmount);
+      if (category === "reverse_charge_output") manualBox3Fils += toWorkpaperFils(row.vatAmount);
     }
     const taxableFils = toWorkpaperFils(row.taxableAmount);
     const vatFils = toWorkpaperFils(row.vatAmount);
@@ -395,14 +408,19 @@ export function calculateVatWorkpaperTotals(
   // preparer who also enters a Box 10 row is not counted twice.
   const importVatFils =
     (fils.box6ImportsVat ?? 0) + (fils.box7ImportsAdjVat ?? 0) - pairedImportVatFils;
-  const box10Fils = (fils.box10ReverseChargeVat ?? 0) - pairedBox10Fils;
-  const importVatRecoverableFils = Math.max(
-    0,
-    Math.min(
-      importVatFils,
-      importVatFils - Math.max(0, box10Fils - (fils.box3ReverseChargeVat ?? 0))
-    )
-  );
+  // T-749: a non-generated reverse_charge_input row tagged vatOverrideReason =
+  // IMPORT_RECOVERY_REASON IS the import recovery, so the import is not mirrored on top (the row
+  // is already in Box 11 above). Untagged manual Box 10 rows (e.g. a services reverse charge)
+  // leave the mirror alone. The Box 3 offset heuristic is the fallback when no tagged row
+  // exists: it let a partially recovered reverse charge (generated Box 3 and
+  // Box 10 rows) absorb the preparer's Box 10 and overstate Box 13.
+  const hasExplicitBox10 = explicitBox10Rows > 0;
+  const importVatRecoverableFils = hasExplicitBox10
+    ? 0
+    : Math.max(
+        0,
+        Math.min(importVatFils, importVatFils - Math.max(0, manualBox10Fils - manualBox3Fils))
+      );
   fils.box13RecoverableTax = fils.box11TotalVat + fils.box11TotalAdj + importVatRecoverableFils;
   // T-086: this is the workpaper's own reconciliation sum (approved workpaper rows only),
   // NOT the VAT 201 return figure. The return's Box 14 comes from computeVat201; the workpaper
@@ -908,6 +926,21 @@ export async function updateVatWorkpaperRow(
           ? (input as { vatOverrideReason?: string | null }).vatOverrideReason
           : existing.vatOverrideReason,
     });
+    // T-750: generated rows pair by (category, source document); changing those fields through
+    // PATCH would bypass the delete guard, so they are frozen on generated rows.
+    if (existing.sourceMethod === "generated") {
+      for (const key of [
+        "rowCategory",
+        "sourceMethod",
+        "sourceDocumentId",
+        "sourceDocumentType",
+      ] as const) {
+        if (key in input && (input[key] ?? null) !== (existing[key] ?? null))
+          throw new ConflictError(
+            `A row pulled from the books cannot change its ${key}. Exclude it instead.`
+          );
+      }
+    }
     const status = input.status ?? (existing.status as VatWorkpaperRowStatus);
     const vat201Box = mapVatWorkpaperRowToBox({
       rowCategory: merged.rowCategory,
@@ -1002,6 +1035,38 @@ export async function deleteVatWorkpaperRow(
           throw new ConflictError(
             `This row was posted as ${existing.sourceDocumentType} ${String(live.rows[0].ref)}. ` +
               `Void or reject that ${existing.sourceDocumentType} first, then delete the row.`
+          );
+        }
+      }
+
+      // T-750: a pulled import and its generated Box 10 recovery row are paired by source
+      // document. Deleting either leaves the other to fall back to the 100% Box 13 mirror (or
+      // orphans the recovery), and a re-pull skips the document (already pulled) so nothing is
+      // recreated. Refuse while the partner exists; the preparer excludes the row instead.
+      if (
+        existing.sourceMethod === "generated" &&
+        existing.sourceDocumentId &&
+        (existing.rowCategory === "reverse_charge_input" || existing.rowCategory === "import")
+      ) {
+        const [partner] = await tx
+          .select({ id: vatWorkpaperRows.id })
+          .from(vatWorkpaperRows)
+          .where(
+            and(
+              eq(vatWorkpaperRows.workpaperId, workpaperId),
+              eq(
+                vatWorkpaperRows.rowCategory,
+                existing.rowCategory === "import" ? "reverse_charge_input" : "import"
+              ),
+              eq(vatWorkpaperRows.sourceMethod, "generated"),
+              eq(vatWorkpaperRows.sourceDocumentId, existing.sourceDocumentId)
+            )
+          )
+          .limit(1);
+        if (partner) {
+          throw new ConflictError(
+            "This row is paired with its generated import / Box 10 recovery row from the books. " +
+              "Deleting it would change the Box 13 recovery. Exclude the row instead."
           );
         }
       }

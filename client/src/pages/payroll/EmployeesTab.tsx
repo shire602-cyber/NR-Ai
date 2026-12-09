@@ -802,6 +802,7 @@ export function EmployeesTab({ companyId }: { companyId: string }) {
             <AlertDialogAction
               data-testid="button-employee-confirm"
               disabled={readOnly || archive.isPending || remove.isPending}
+              {...gate("payroll.manage")}
               onClick={() => {
                 const c = confirming;
                 setConfirming(null);

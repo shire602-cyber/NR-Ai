@@ -1,4 +1,5 @@
-import { localizeJournalMemo } from "@/lib/journal-memo";
+import { localizeJournalMemoParts } from "@/lib/journal-memo";
+import { JournalText } from "@/components/JournalText";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -118,12 +119,14 @@ export function DashboardRecent({ m }: { m: DashboardModel }) {
                   {journalEntries.slice(0, 4).map((entry: any) => (
                     <li key={entry.id} className="group flex items-center gap-4 py-3.5">
                       <div className="flex-1 min-w-0">
-                        <div
-                          translate="no"
-                          className="truncate text-sm font-medium text-foreground"
-                        >
-                          {localizeJournalMemo(t, entry.memo, locale, entry) ||
-                            t["dashboard.journalEntryFallback"]}
+                        <div className="truncate text-sm font-medium text-foreground">
+                          {entry.memo ? (
+                            <JournalText
+                              parts={localizeJournalMemoParts(t, entry.memo, locale, entry)}
+                            />
+                          ) : (
+                            t["dashboard.journalEntryFallback"]
+                          )}
                         </div>
                         <div className="text-caption text-muted-foreground">
                           {formatDate(entry.date, locale)}

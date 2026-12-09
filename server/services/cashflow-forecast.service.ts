@@ -38,7 +38,8 @@ import {
   type IsoDate,
   type Queryable,
 } from "../reporting";
-import { baseCurrencyOf } from "../ledger/currency";
+import { baseCurrencyOf, documentCurrency } from "../ledger/currency";
+import { convert as fxConvert } from "./fx/rates";
 import { ctLedgerPreview } from "./corporate-tax/ledger-preview";
 import { isCtFunctionalCurrencyAed } from "./corporate-tax/repository";
 import type { CashFlowForecast } from "../../shared/schema";
@@ -177,7 +178,7 @@ async function loadScheduledItems(companyId: string, from: IsoDate, to: IsoDate)
 }
 
 /**
- * T-669: one run's gross (VAT inclusive, in the template currency, not converted) of a
+ * T-669: one run's gross (VAT inclusive, in the template currency; the caller converts to AED) of a
  * recurring-invoice template. Stored lines carry
  * unit prices in major units; the line discount is applied before VAT, through the same
  * prepareSalesLines / computeSalesDocument path that prices the invoice itself. A template that
@@ -207,14 +208,22 @@ export function recurringInvoiceGross(lines: unknown, templateId?: string): numb
   }
 }
 
+/**
+ * T-751: the forecast is in the company's base currency, so a recurring template in another
+ * currency is converted at the tenant rate for today (fx.convert). A template with no rate is
+ * left out and its currency is returned so the forecast can say so; it is never treated as the
+ * base currency or as zero silently.
+ */
 async function loadRecurringInvoices(companyId: string, today: IsoDate, to: IsoDate) {
   const { rows } = await db.query(
-    `SELECT id, customer_name, frequency, ${localDate("next_run_date")} AS next_run,
+    `SELECT id, customer_name, currency, frequency, ${localDate("next_run_date")} AS next_run,
             ${localDate("end_date")} AS ends, lines_json
        FROM recurring_invoices WHERE company_id = $1 AND is_active = true`,
     [companyId]
   );
+  const base = baseCurrencyOf(await loadCompany(companyId));
   const out: ForecastItem[] = [];
+  const unconverted = new Set<string>();
   for (const r of rows) {
     let lines: unknown;
     try {
@@ -222,8 +231,23 @@ async function loadRecurringInvoices(companyId: string, today: IsoDate, to: IsoD
     } catch {
       continue;
     }
-    const gross = recurringInvoiceGross(lines, String(r.id));
+    let gross = recurringInvoiceGross(lines, String(r.id));
     if (gross <= 0) continue;
+    const currency = documentCurrency(r.currency, base);
+    if (currency !== base) {
+      try {
+        const c = await fxConvert(companyId, fils(gross), currency, base, today);
+        gross = aed(c.convertedFils);
+      } catch (err) {
+        log.warn(
+          { templateId: String(r.id), currency, error: (err as Error)?.message },
+          "recurring invoice template has no FX rate; left out of the forecast"
+        );
+        unconverted.add(currency);
+        continue;
+      }
+      if (gross <= 0) continue;
+    }
     let run: IsoDate | null = String(r.next_run);
     let guard = 0;
     while (run && run <= to && guard++ < 60) {
@@ -243,7 +267,7 @@ async function loadRecurringInvoices(companyId: string, today: IsoDate, to: IsoD
       run = stepDate(run, String(r.frequency));
     }
   }
-  return out;
+  return { items: out, unconverted: [...unconverted].sort(), base };
 }
 
 async function loadPayroll(companyId: string, today: IsoDate, to: IsoDate) {
@@ -508,7 +532,7 @@ export async function generateCashFlowForecast(
   ];
   if (delay > 0) assumptionCopy.push(cashForecastCopy("cashForecast.assumeDelay", { days: delay }));
 
-  const [accts, ar, ap, scheduled, recurring, payroll, taxDues, payrollLiabilities] =
+  const [accts, ar, ap, scheduled, recurringLoaded, payroll, taxDues, payrollLiabilities] =
     await Promise.all([
       resolveCashAccounts(companyId, today, opts.accountIds ?? []),
       agedReceivables({ companyId, asOf: today }),
@@ -558,6 +582,7 @@ export async function generateCashFlowForecast(
         d.dueDate < today ? `Overdue by ${d.daysPastDue} day(s); assumed paid today` : undefined,
     });
   }
+  const recurring = recurringLoaded.items;
   for (const r of recurring) {
     const date = delay > 0 ? addDays(r.date, delay) : r.date;
     if (date <= horizonEnd) items.push({ ...r, date });
@@ -566,6 +591,14 @@ export async function generateCashFlowForecast(
   if (taxDues.ctWithheldBase) {
     assumptionCopy.push(
       cashForecastCopy("cashForecast.assumeCtNeedsAed", { currency: taxDues.ctWithheldBase })
+    );
+  }
+  if (recurringLoaded.unconverted.length > 0) {
+    assumptionCopy.push(
+      cashForecastCopy("cashForecast.assumeRecurringNoRate", {
+        currencies: recurringLoaded.unconverted.join(", "),
+        base: recurringLoaded.base,
+      })
     );
   }
   if (taxDues.ctUnavailable) {
