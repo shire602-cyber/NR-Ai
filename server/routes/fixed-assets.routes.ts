@@ -892,9 +892,12 @@ export function registerFixedAssetRoutes(app: Express) {
         // T-471b: snapshot the supplier (404 for another tenant's vendor) before capitalising.
         if (body.vendorId || body.supplierName || body.supplierTrn) {
           const supplier = await resolveSupplierSnapshot(tx, companyId, body);
+          // Per column: typed value, else the vendor sent now, else what create captured.
           await tx.execute(
-            sql`UPDATE fixed_assets SET supplier_vendor_id = ${supplier.supplierVendorId},
-                       supplier_name = ${supplier.supplierName}, supplier_trn = ${supplier.supplierTrn}
+            sql`UPDATE fixed_assets SET
+                       supplier_vendor_id = COALESCE(${supplier.supplierVendorId}, supplier_vendor_id),
+                       supplier_name = COALESCE(${supplier.supplierName}, supplier_name),
+                       supplier_trn = COALESCE(${supplier.supplierTrn}, supplier_trn)
                  WHERE id = ${req.params.id} AND company_id = ${companyId}
                    AND capitalization_entry_id IS NULL`
           );

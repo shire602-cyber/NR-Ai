@@ -1402,6 +1402,15 @@ async function disposeOnCredit(assetId: string, companyId: string, input: Dispos
 
 export async function disposeAsset(assetId: string, companyId: string, input: DisposeInput) {
   if (input.onCredit && input.proceedsFils > 0) {
+    // T-471b: a credit sale is reported from its invoice, so a typed buyer TRN would be dropped.
+    if ((input.buyerTrn ?? "").trim() !== "") {
+      throw new DomainError(
+        "BUYER_TRN_NOT_ALLOWED_ON_CREDIT",
+        400,
+        undefined,
+        "A credit sale is reported from its invoice; remove buyerTrn or sell for cash"
+      );
+    }
     return disposeOnCredit(assetId, companyId, input);
   }
   return withLedgerTx((tx) => disposeInTx(tx, assetId, companyId, input, null));
@@ -1572,7 +1581,7 @@ async function disposeInTx(
     // T-471b: snapshot the buyer now; the FAF never looks the contact up again. A credit sale is
     // reported from its invoice (which carries the customer TRN), so nothing is captured then.
     const buyer = invoice
-      ? { buyerContactId: null, buyerTrn: null }
+      ? { buyerContactId: null, buyerName: null, buyerTrn: null }
       : await resolveBuyerSnapshot(tx, a.company_id, input);
     const entryId = await post(tx, a, {
       date: input.disposalDate,
@@ -1589,7 +1598,7 @@ async function disposeInTx(
     await tx.execute(
       sql`UPDATE fixed_assets SET status = 'disposed', disposal_date = ${input.disposalDate},
                  disposal_amount = ${fromFils(input.proceedsFils)}, net_book_value = 0,
-                 disposal_entry_id = ${entryId}, buyer_name = ${input.buyerName ?? null},
+                 disposal_entry_id = ${entryId}, buyer_name = ${input.buyerName ?? buyer.buyerName},
                  buyer_contact_id = ${buyer.buyerContactId}, buyer_trn = ${buyer.buyerTrn},
                  disposal_invoice_id = ${invoice?.id ?? null},
                  disposal_vat = ${fromFils(split.vatFils)},

@@ -18,6 +18,7 @@ const blankToNull = (v: string | null | undefined): string | null => {
 
 export interface BuyerSnapshot {
   buyerContactId: string | null;
+  buyerName: string | null;
   buyerTrn: string | null;
 }
 
@@ -25,16 +26,19 @@ export interface BuyerSnapshot {
 export async function resolveBuyerSnapshot(
   tx: LedgerTx,
   companyId: string,
-  input: { buyerContactId?: string | null; buyerTrn?: string | null }
+  input: { buyerContactId?: string | null; buyerName?: string | null; buyerTrn?: string | null }
 ): Promise<BuyerSnapshot> {
+  let contactName: string | null = null;
   let contactTrn: string | null = null;
   if (input.buyerContactId) {
     const contact = await scopedGet(customerContacts, companyId, input.buyerContactId, tx);
     if (!contact) throw new DomainError("CONTACT_NOT_FOUND", 404, { id: input.buyerContactId });
+    contactName = blankToNull(contact.name);
     contactTrn = blankToNull(contact.trnNumber);
   }
   return {
     buyerContactId: input.buyerContactId ?? null,
+    buyerName: blankToNull(input.buyerName) ?? contactName,
     buyerTrn: blankToNull(input.buyerTrn) ?? contactTrn,
   };
 }

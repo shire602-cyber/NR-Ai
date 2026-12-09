@@ -353,6 +353,7 @@
   "serverErrors.FISCAL_YEAR_HARD_CLOSED": "هذه السنة المالية مقفلة نهائيًا. لا يمكن إعادة فتحها إلا من مكتبك المحاسبي أو المسؤول.",
   "serverErrors.FISCAL_YEAR_NOT_CLOSED": "لم تُقفل هذه السنة المالية.",
   "serverErrors.FIXED_ASSET_NOT_FOUND": "تعذّر العثور على الأصل الثابت.",
+  "serverErrors.BUYER_TRN_NOT_ALLOWED_ON_CREDIT": "يُبلَّغ عن البيع الآجل من فاتورته التي تأخذ الرقم الضريبي للعميل. احذف الرقم الضريبي للمشتري أو سجّل البيع كاستبعاد نقدي.",
   "serverErrors.FORBIDDEN_ROLE": "دورك لا يسمح بهذا الإجراء. اطلب ذلك من المالك أو المسؤول.",
   "serverErrors.FORECAST_ACCOUNT_NOT_FOUND": "ليس أي من الحسابات المحددة حسابًا نقديًا أو بنكيًا لهذه الشركة.",
   "serverErrors.FOREIGN_SIDE_MISMATCH": "مبالغ العملة الأجنبية في هذا القيد لا تطابق جانبيه. تحقق من سعر الصرف.",

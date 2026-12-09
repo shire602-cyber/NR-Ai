@@ -96,7 +96,7 @@ describe("T-471b FAF fixed-asset counterparty TRN snapshot", () => {
     expect(up.status, up.text).toBeLessThan(300);
     await contact(t, "Buyer LLC", "100333444400003");
     const del = await t.as.delete(`${base(t)}/customer-contacts/${contactId}`);
-    expect(del.status, del.text).toBeLessThan(500);
+    expect(del.status, del.text).toBeLessThan(300);
 
     const after = await faf(t);
     expect(after.supplies).toEqual(before.supplies);
@@ -132,6 +132,8 @@ describe("T-471b FAF fixed-asset counterparty TRN snapshot", () => {
     });
     expect(up.status, up.text).toBeLessThan(300);
     await vendor(t, "Supplier LLC", "100333444400003");
+    const del = await t.as.delete(`${base(t)}/vendors/${vendorId}`);
+    expect(del.status, del.text).toBeLessThan(300);
 
     const after = await faf(t);
     expect(after.purchases).toEqual(before.purchases);
@@ -168,6 +170,122 @@ describe("T-471b FAF fixed-asset counterparty TRN snapshot", () => {
       supplierTrn: TYPED_TRN,
       supplierName: "Typed Supplier",
     });
+  });
+
+  it("a partial capitalize body keeps the supplier columns it does not send", async () => {
+    const t = await tenant();
+    const bank = await accountByCode(t, "1020");
+    const vendorId = await vendor(t, "Supplier LLC", SUPPLIER_TRN);
+    const newAsset = async (name: string) => {
+      const a = await t.as.post(`${base(t)}/fixed-assets`, {
+        assetName: name,
+        category: "Machinery",
+        purchaseDate: "2026-02-10",
+        purchaseCost: 20000,
+        usefulLifeYears: 4,
+        vendorId,
+      });
+      expect(a.status, a.text).toBe(201);
+      return a.body.id as string;
+    };
+    const cols = async (id: string) =>
+      (
+        await h.sql<{ v: string | null; n: string | null; t: string | null }>(
+          `SELECT supplier_vendor_id AS v, supplier_name AS n, supplier_trn AS t
+             FROM fixed_assets WHERE id = $1`,
+          [id]
+        )
+      )[0];
+    const cap = (id: string, extra: Record<string, unknown>) =>
+      t.as.post(`/api/fixed-assets/${id}/capitalize`, {
+        paymentAccountId: bank.id,
+        inputVat: 1000,
+        date: "2026-02-10",
+        ...extra,
+      });
+
+    const one = await newAsset("Press A");
+    expect(await cols(one)).toEqual({ v: vendorId, n: "Supplier LLC", t: SUPPLIER_TRN });
+    const r1 = await cap(one, { supplierName: "Typed Name" });
+    expect(r1.status, r1.text).toBe(200);
+    expect(await cols(one)).toEqual({ v: vendorId, n: "Typed Name", t: SUPPLIER_TRN });
+
+    const two = await newAsset("Press B");
+    const r2 = await cap(two, { supplierTrn: TYPED_TRN });
+    expect(r2.status, r2.text).toBe(200);
+    expect(await cols(two)).toEqual({ v: vendorId, n: "Supplier LLC", t: TYPED_TRN });
+  });
+
+  it("a second capitalize with supplier fields is a 409 and leaves the snapshot unchanged", async () => {
+    const t = await tenant();
+    const vendorId = await vendor(t, "Supplier LLC", SUPPLIER_TRN);
+    const a = await paidAsset(t, { vendorId });
+    expect(a.status, a.text).toBe(201);
+    const bank = await accountByCode(t, "1020");
+    const again = await t.as.post(`/api/fixed-assets/${a.body.id}/capitalize`, {
+      paymentAccountId: bank.id,
+      supplierName: "Someone Else",
+      supplierTrn: TYPED_TRN,
+    });
+    expect(again.status, again.text).toBe(409);
+    const [row] = await h.sql<{ n: string; t: string }>(
+      `SELECT supplier_name AS n, supplier_trn AS t FROM fixed_assets WHERE id = $1`,
+      [a.body.id]
+    );
+    expect(row).toEqual({ n: "Supplier LLC", t: SUPPLIER_TRN });
+    const f = await faf(t);
+    expect(f.purchases.find((p) => p.invoiceNo === "Server")).toMatchObject({
+      supplierTrn: SUPPLIER_TRN,
+      supplierName: "Supplier LLC",
+    });
+  });
+
+  it("a typed buyerTrn on a credit disposal is a 400 with its own code", async () => {
+    const t = await tenant();
+    const a = await paidAsset(t);
+    expect(a.status, a.text).toBe(201);
+    const r = await dispose(t, a.body.id, { onCredit: true, buyerTrn: TYPED_TRN });
+    expect(r.status, r.text).toBe(400);
+    expect(r.body.code).toBe("BUYER_TRN_NOT_ALLOWED_ON_CREDIT");
+  });
+
+  it("buyer_name falls back to the contact's name when none is typed", async () => {
+    const t = await tenant();
+    const contactId = await contact(t, "Contact Co", BUYER_TRN);
+    const a = await paidAsset(t);
+    expect(a.status, a.text).toBe(201);
+    const d = await dispose(t, a.body.id, { buyerContactId: contactId, buyerName: undefined });
+    expect(d.status, d.text).toBe(200);
+    const [row] = await h.sql<{ b: string }>(
+      `SELECT buyer_name AS b FROM fixed_assets WHERE id = $1`,
+      [a.body.id]
+    );
+    expect(row.b).toBe("Contact Co");
+    const f = await faf(t);
+    expect(f.supplies.find((s) => s.customerName === "Contact Co")?.customerTrn).toBe(BUYER_TRN);
+  });
+
+  it("a credit disposal reaches the FAF from its invoice with the customer's TRN", async () => {
+    const t = await tenant();
+    const contactId = await contact(t, "Credit Buyer", BUYER_TRN);
+    const a = await paidAsset(t);
+    expect(a.status, a.text).toBe(201);
+    const d = await dispose(t, a.body.id, {
+      onCredit: true,
+      buyerContactId: contactId,
+      buyerName: "Credit Buyer",
+    });
+    expect(d.status, d.text).toBe(200);
+    const [row] = await h.sql<{ trn: string | null; inv: string | null }>(
+      `SELECT buyer_trn AS trn, disposal_invoice_id AS inv FROM fixed_assets WHERE id = $1`,
+      [a.body.id]
+    );
+    expect(row.inv).toBeTruthy();
+    expect(row.trn).toBeNull();
+    const f = await faf(t);
+    const rows = f.supplies.filter((s) => s.customerName === "Credit Buyer");
+    expect(rows.length).toBeGreaterThan(0);
+    expect(rows.every((s) => s.customerTrn === BUYER_TRN)).toBe(true);
   });
 
   it("another tenant's contact or vendor id is a 404", async () => {
