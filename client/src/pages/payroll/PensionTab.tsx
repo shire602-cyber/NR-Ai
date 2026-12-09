@@ -4,7 +4,7 @@ import { TrialReadOnlyContext } from "@/lib/trial-access";
 import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { LoadErrorState } from "@/components/ui/load-error-state";
-import { Wallet } from "lucide-react";
+import { Info, Wallet } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -19,6 +19,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { Field, FormActions, FormGrid } from "@/components/ui/form-layout";
 import {
   Select,
@@ -349,7 +350,23 @@ export function PensionTab({ companyId }: { companyId: string }) {
         <DialogContent size="sm">
           <DialogHeader>
             <DialogTitle>{tx("hr.pension.reverse")}</DialogTitle>
-            <DialogDescription>{tx("hr.reverseHint")}</DialogDescription>
+            <div className="flex items-start gap-1.5">
+              <DialogDescription>{tx("hr.reverseHint")}</DialogDescription>
+              <TooltipProvider>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <button
+                      type="button"
+                      aria-label={tx("hr.accountingEntry")}
+                      className="mt-0.5 inline-flex shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      <Info className="h-3.5 w-3.5" aria-hidden />
+                    </button>
+                  </TooltipTrigger>
+                  <TooltipContent>{tx("hr.reverseEntry")}</TooltipContent>
+                </Tooltip>
+              </TooltipProvider>
+            </div>
           </DialogHeader>
           {reversing && (
             <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
@@ -398,7 +415,23 @@ export function PensionTab({ companyId }: { companyId: string }) {
                 ? tx("hr.pension.payTitle", { fund: tx(`hr.pension.fund.${paying.fund}`) })
                 : ""}
             </DialogTitle>
-            <DialogDescription>{tx("hr.pension.payHint")}</DialogDescription>
+            <div className="flex items-start gap-1.5">
+              <DialogDescription>{tx("hr.pension.payHint")}</DialogDescription>
+              <TooltipProvider>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <button
+                      type="button"
+                      aria-label={tx("hr.accountingEntry")}
+                      className="mt-0.5 inline-flex shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      <Info className="h-3.5 w-3.5" aria-hidden />
+                    </button>
+                  </TooltipTrigger>
+                  <TooltipContent>{tx("hr.pension.payEntry")}</TooltipContent>
+                </Tooltip>
+              </TooltipProvider>
+            </div>
           </DialogHeader>
           <form
             className="space-y-6"
@@ -425,7 +458,7 @@ export function PensionTab({ companyId }: { companyId: string }) {
                   <SelectContent>
                     {bankAccounts.map((a) => (
                       <SelectItem key={a.id} value={a.id}>
-                        {a.code} · {accountDisplayName(a, locale)}
+                        {accountDisplayName(a, locale)}
                       </SelectItem>
                     ))}
                   </SelectContent>
