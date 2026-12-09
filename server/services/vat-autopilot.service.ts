@@ -25,6 +25,7 @@ import { uaeToday } from "../../shared/uae-date";
 import { addDaysIso, periodContaining } from "../tax/vat-periods";
 import { resolveNrClientVatPeriodStartMonth } from "./firm-clients.service";
 import { nrTableEligibleSqlText } from "./firm/nr-table-eligibility";
+import { loadDismissedVatPeriods } from "./compliance-obligations.service";
 import { isFiledReturnStatus, loadVatApplicability, periodApplies } from "./vat-applicability";
 import { computeVat201, type VatComputation } from "../tax/vat-engine";
 import { DERIVED_BOX_KEYS, EMIRATE_BOX_PREFIX, type Vat201Key } from "../tax/vat-boxes";
@@ -158,6 +159,8 @@ export interface VatPeriodSummary {
   lifecycle: ReturnLifecycle | null;
   /** T-789: id of the filed return that contains this period (it has no return of its own). */
   coveredByReturnId: string | null;
+  /** T-1001: the user marked this period "filed elsewhere" on the compliance calendar. */
+  dismissedAsFiledElsewhere: boolean;
 }
 
 export interface DueDateView {
@@ -892,6 +895,11 @@ export async function listPeriodsForCompany(
   // inside a contiguous run of filed returns (e.g. three filed months for a quarter). A filed
   // March return does not cover an unfiled January or February.
   const coveringReturnId = makeCoveringReturnId(returns);
+  // T-1001: periods the user marked "filed elsewhere" on the compliance calendar.
+  const dismissed =
+    (await loadDismissedVatPeriods([companyId])).get(companyId) ?? new Set<string>();
+  const isDismissed = (start: string | Date, end: string | Date) =>
+    dismissed.has(lifecycleKey(start, end));
   const coveredDeadline = (dueDate: Date): DeadlineStatus => ({
     ...deadlineStatus(dueDate, now),
     level: "ok",
@@ -904,7 +912,8 @@ export async function listPeriodsForCompany(
     if (row) storedByKey.delete(key);
     const lifecycle = returns.get(lifecycleKey(p.start, p.end)) ?? null;
     const coveredByReturnId = coveringReturnId(p.start, p.end, lifecycle);
-    const covered = !!coveredByReturnId;
+    const dismissedAsFiledElsewhere = !lifecycle?.filed && isDismissed(p.start, p.end);
+    const covered = !!coveredByReturnId || dismissedAsFiledElsewhere;
     return {
       id: row ? String(row.id) : null,
       companyId,
@@ -923,6 +932,7 @@ export async function listPeriodsForCompany(
       deadline: covered ? coveredDeadline(p.dueDate) : lifecycleDeadline(p.dueDate, now, lifecycle),
       lifecycle,
       coveredByReturnId,
+      dismissedAsFiledElsewhere,
     };
   });
 
@@ -935,7 +945,8 @@ export async function listPeriodsForCompany(
     const due = new Date(row.due_date);
     const lifecycle = returns.get(lifecycleKey(row.period_start, periodEnd)) ?? null;
     const coveredByReturnId = coveringReturnId(row.period_start, periodEnd, lifecycle);
-    const covered = !!coveredByReturnId;
+    const dismissedAsFiledElsewhere = !lifecycle?.filed && isDismissed(row.period_start, periodEnd);
+    const covered = !!coveredByReturnId || dismissedAsFiledElsewhere;
     summaries.push({
       id: String(row.id),
       companyId,
@@ -954,6 +965,7 @@ export async function listPeriodsForCompany(
       deadline: covered ? coveredDeadline(due) : lifecycleDeadline(due, now, lifecycle),
       lifecycle,
       coveredByReturnId,
+      dismissedAsFiledElsewhere,
     });
   }
 
@@ -1131,6 +1143,7 @@ export async function listDueDates(
 
   const applicability = await loadVatApplicability(companyIds);
   const lifecycle = await loadReturnLifecycle(companyIds);
+  const dismissedByCompany = await loadDismissedVatPeriods(companyIds);
   const out: DueDateView[] = [];
   for (const c of companyRes.rows as Array<Record<string, unknown>>) {
     const cid = String(c.id);
@@ -1154,7 +1167,10 @@ export async function listDueDates(
     // (T-795: containment, not "ends before the latest filed end", so an unfiled gap stays due).
     // The own-key lookup keeps a filed monthly March return from standing in for Q1's figures.
     const coveringReturnId = makeCoveringReturnId(returns);
+    // T-1001: a period the user dismissed as "filed elsewhere" is not still to file, so it is no gap.
+    const dismissed = dismissedByCompany.get(cid) ?? new Set<string>();
     const stillToFile = (start: Date, end: Date) =>
+      !dismissed.has(lifecycleKey(start, end)) &&
       !returns.get(lifecycleKey(start, end))?.filed &&
       !coveringReturnId(start, end, returns.get(lifecycleKey(start, end)) ?? null);
     const anyFiled = [...returns.values()].some((r) => r.filed);

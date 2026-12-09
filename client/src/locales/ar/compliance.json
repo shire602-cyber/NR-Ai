@@ -179,6 +179,7 @@
   "compliance.periodsPrepare": "إعداد",
   "compliance.periodsReview": "مراجعة",
   "compliance.periodsCovered": "مشمولة في إقرار مقدَّم",
+  "compliance.periodsFiledElsewhere": "قُدّمت خارج [[brand]]",
   "compliance.filedReturnsTitle": "الإقرارات المقدمة",
   "compliance.filedReturnsEmptyHint": "تُحفظ هنا الإقرارات التي تقدمها إلى الهيئة مع ملفاتها.",
   "compliance.tasksDueThisWeek": "مستحقة هذا الأسبوع",

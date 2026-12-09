@@ -70,6 +70,8 @@ interface VatPeriodSummary {
   lifecycle?: ReturnLifecycle | null;
   /** The filed return that contains this period (it has no return of its own). */
   coveredByReturnId?: string | null;
+  /** T-1001: marked "filed elsewhere" on the compliance calendar. */
+  dismissedAsFiledElsewhere?: boolean;
 }
 
 /** E3 (J3-r3): the period's return on the Returns tab (server: vat-autopilot ReturnLifecycle). */
@@ -525,7 +527,9 @@ export function VatPeriodsPanel() {
                       <TableCell>
                         <div className="flex items-center gap-2">
                           {formatDate(p.dueDate, locale)}
-                          {p.lifecycle?.filed || p.coveredByReturnId ? null : (
+                          {p.lifecycle?.filed ||
+                          p.coveredByReturnId ||
+                          p.dismissedAsFiledElsewhere ? null : (
                             <Badge className={LEVEL_BADGE[p.deadline.level].className}>
                               {t[LEVEL_BADGE[p.deadline.level].labelKey]}
                             </Badge>
@@ -533,7 +537,7 @@ export function VatPeriodsPanel() {
                         </div>
                       </TableCell>
                       <TableCell>
-                        {p.coveredByReturnId ? null : (
+                        {p.coveredByReturnId || p.dismissedAsFiledElsewhere ? null : (
                           <Badge
                             variant={STATUS_VARIANT[p.status]}
                             data-testid={`status-vat-period-${p.periodStart.slice(0, 10)}`}
@@ -558,6 +562,13 @@ export function VatPeriodsPanel() {
                             data-testid={`text-vat-period-covered-${p.periodStart.slice(0, 10)}`}
                           >
                             {t["compliance.periodsCovered"]}
+                          </span>
+                        ) : p.dismissedAsFiledElsewhere ? (
+                          <span
+                            className="text-xs text-muted-foreground"
+                            data-testid={`text-vat-period-filed-elsewhere-${p.periodStart.slice(0, 10)}`}
+                          >
+                            {t["compliance.periodsFiledElsewhere"]}
                           </span>
                         ) : (
                           <Button

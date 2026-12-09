@@ -179,6 +179,7 @@
   "compliance.periodsPrepare": "Prepare",
   "compliance.periodsReview": "Review",
   "compliance.periodsCovered": "Included in a filed return",
+  "compliance.periodsFiledElsewhere": "Filed outside Ticked",
   "compliance.filedReturnsTitle": "Filed returns",
   "compliance.filedReturnsEmptyHint": "Returns you file with the FTA are kept here with their files.",
   "compliance.tasksDueThisWeek": "Due this week",
