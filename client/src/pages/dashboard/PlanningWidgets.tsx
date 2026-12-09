@@ -1,8 +1,10 @@
 import type React from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "wouter";
+import { ArrowRight } from "lucide-react";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { Badge, StatusBadge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { StatusBadge as ToneBadge } from "@/components/ui/status-badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { LoadErrorState } from "@/components/ui/load-error-state";
@@ -389,12 +391,15 @@ function OverdueList({
   const tt = t as Record<string, string>;
   return (
     <div className="min-w-0" data-testid={testId}>
-      <div className="flex items-baseline justify-between gap-2">
+      <div className="flex items-center justify-between gap-2">
         <h3 className="text-caption font-medium text-muted-foreground">{title}</h3>
         {docs.length > 0 && (
-          <Link href={href} className="text-caption font-medium text-accent hover:underline">
-            {tt["dashboard.viewAll"]}
-          </Link>
+          <Button asChild variant="ghost" size="sm" className="-me-2 text-accent hover:text-accent">
+            <Link href={href}>
+              {tt["dashboard.viewAll"]}
+              <ArrowRight className="rtl:rotate-180" aria-hidden />
+            </Link>
+          </Button>
         )}
       </div>
       {docs.length === 0 ? (
@@ -460,10 +465,12 @@ export function BudgetVsActualWidget({
   companyId,
   asOf,
   locale,
+  currency,
 }: {
   companyId: string | undefined;
   asOf: string | undefined;
   locale: string;
+  currency?: string;
 }) {
   const { t } = useTranslation();
   const tt = t as Record<string, string>;
@@ -482,14 +489,23 @@ export function BudgetVsActualWidget({
   });
   if (isLoading) return <Skeleton className="h-40 w-full" />;
   const rows = (data ?? [])
-    .slice()
+    .filter((r) => r.budgeted !== 0)
     .sort((a, b) => Math.abs(b.variance) - Math.abs(a.variance))
     .slice(0, 5);
+  if (!isLoadingError && !isRefetchError && rows.length === 0) return null;
+  const currencyCode = currency?.trim();
   return (
     <Card className="flex h-full flex-col" data-testid="dashboard-budget-vs-actual">
       <CardHeader className="pb-2">
         <CardTitle className="flex items-center justify-between gap-3">
-          <span>{tt["dashboard.budgetTitle"]}</span>
+          <span className="flex flex-wrap items-baseline gap-2">
+            <span>{tt["dashboard.budgetTitle"]}</span>
+            {currencyCode ? (
+              <span dir="ltr" className="text-caption font-normal text-muted-foreground">
+                {currencyCode}
+              </span>
+            ) : null}
+          </span>
           <Link href="/budgets" className="text-small font-medium text-accent hover:underline">
             {tt["dashboard.budgetOpen"]}
           </Link>
@@ -508,9 +524,7 @@ export function BudgetVsActualWidget({
             forbiddenDescription={tt["dashboard.loadForbiddenBody"]}
             testId="budget-load-error"
           />
-        ) : rows.length === 0 ? (
-          <p className="text-caption text-muted-foreground">{tt["dashboard.budgetNone"]}</p>
-        ) : (
+        ) : rows.length > 0 ? (
           <table className="mobile-fit w-full table-fixed border-separate border-spacing-0 text-caption tabular-nums sm:text-sm">
             <thead>
               <tr className="text-caption text-muted-foreground">
@@ -557,7 +571,7 @@ export function BudgetVsActualWidget({
               ))}
             </tbody>
           </table>
-        )}
+        ) : null}
       </CardContent>
     </Card>
   );
