@@ -46,7 +46,6 @@ import {
   Table,
   TableBody,
   TableCell,
-  TableFooter,
   TableHead,
   TableHeader,
   TableRow,
@@ -54,12 +53,9 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { StatusBadge } from "@/components/ui/badge";
 import { DataTableCard } from "@/components/ui/data-table";
-import { StatCard } from "@/components/ui/stat-card";
-import { SectionCard } from "@/components/ui/section-card";
 import { Money, MoneyCell } from "@/components/ui/money";
 import { RowActions, RowActionButton } from "@/components/ui/row-actions";
 import { ErrorState } from "@/components/ui/error-state";
-import { Skeleton } from "@/components/ui/skeleton";
 import { Calendar } from "@/components/ui/calendar";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import {
@@ -74,7 +70,9 @@ import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdow
 import { useToast } from "@/hooks/use-toast";
 import { useDisabledFeatures } from "@/hooks/useDisabledFeatures";
 import { formatMessage, useTranslation, translateNow } from "@/lib/i18n";
-import { useLocation, useSearch } from "wouter";
+import { Link, useLocation, useSearch } from "wouter";
+import { Switch } from "@/components/ui/switch";
+import { Label } from "@/components/ui/label";
 import { InboundCreditNotesCard } from "@/components/bills/InboundCreditNotesCard";
 import {
   BillCapturePanel,
@@ -134,7 +132,6 @@ import {
   DollarSign,
   AlertTriangle,
   CreditCard,
-  BarChart3,
   Receipt,
   Send,
   Ban,
@@ -352,22 +349,6 @@ interface BillPaymentPage {
   nextCursor: string | null;
 }
 
-interface BillSummary {
-  pending: { count: number; total: number };
-  approved: { count: number; total: number };
-  partial: { count: number; total: number; paid: number };
-  paid: { count: number; total: number };
-  overdue: { count: number; total: number };
-}
-
-interface AgingReport {
-  current: { amount: number; count: number };
-  days_1_30: { amount: number; count: number };
-  days_31_60: { amount: number; count: number };
-  days_61_90: { amount: number; count: number };
-  days_90_plus: { amount: number; count: number };
-}
-
 // ===========================
 // Schemas
 // ===========================
@@ -536,26 +517,6 @@ export default function BillPay() {
     retry: false,
   });
 
-  const {
-    data: summary,
-    error: summaryError,
-    refetch: refetchSummary,
-  } = useQuery<BillSummary>({
-    queryKey: ["/api/companies", companyId, "bills", "summary"],
-    queryFn: () => apiRequest("GET", `/api/companies/${companyId}/bills/summary`),
-    enabled: !!companyId && activeTab === "summary",
-  });
-
-  const {
-    data: aging,
-    error: agingError,
-    refetch: refetchAging,
-  } = useQuery<AgingReport>({
-    queryKey: ["/api/companies", companyId, "bills", "aging"],
-    queryFn: () => apiRequest("GET", `/api/companies/${companyId}/bills/aging`),
-    enabled: !!companyId && activeTab === "summary",
-  });
-
   // WQ2 (8.15): pending bills and whether this user may sign the next step (approval rules).
   const { data: approvalQueue = [] } = useQuery<ApprovalQueueEntry[]>({
     queryKey: ["/api/companies", companyId, "bills", "approval-queue"],
@@ -670,7 +631,6 @@ export default function BillPay() {
 
   const invalidateBills = () => {
     queryClient.invalidateQueries({ queryKey: ["/api/companies", companyId, "bills"] });
-    queryClient.invalidateQueries({ queryKey: ["/api/companies", companyId, "bills", "summary"] });
     queryClient.invalidateQueries({ queryKey: ["/api/companies", companyId, "bills", "aging"] });
     queryClient.invalidateQueries({
       queryKey: ["/api/companies", companyId, "bills", "all-payments"],
@@ -1949,10 +1909,6 @@ export default function BillPay() {
             <CreditCard className="w-4 h-4" />
             <T k="pages.payments" />
           </TabsTrigger>
-          <TabsTrigger value="summary">
-            <BarChart3 className="w-4 h-4" />
-            <T k="pages.summary" />
-          </TabsTrigger>
         </TabsList>
 
         {/* ================================== */}
@@ -1996,6 +1952,34 @@ export default function BillPay() {
               {formatMessage(t["purchases.tabs.awaitingMe"], { n: tabCounts.awaitingMe })}
             </p>
           )}
+          {billTabForFilter(statusFilter) === "to_pay" && (
+            <div className="flex items-center gap-2">
+              <Switch
+                id="bill-overdue-only"
+                checked={statusFilter === "overdue"}
+                onCheckedChange={(on) => setStatusFilter(on ? "overdue" : "open")}
+                data-testid="bill-overdue-only"
+              />
+              <Label htmlFor="bill-overdue-only" className="text-sm font-normal">
+                {t["purchases.tabs.overdueOnly"]}
+                <span
+                  className="ms-1.5 rounded-full bg-muted px-1.5 text-xs tabular-nums text-muted-foreground"
+                  data-testid="bill-tab-count-overdue"
+                >
+                  {tabCounts.overdue}
+                </span>
+              </Label>
+            </div>
+          )}
+          <p className="text-sm text-muted-foreground">
+            <Link
+              href="/reports?report=ap-aging"
+              className="underline underline-offset-2"
+              data-testid="bill-aging-report-link"
+            >
+              {t["purchases.tabs.agingLink"]}
+            </Link>
+          </p>
           {/* Filters (one row, not in a card) */}
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative w-full sm:w-72">
@@ -2341,140 +2325,6 @@ export default function BillPay() {
                 : t["screens.loadMorePayments"]}
             </Button>
           ) : null}
-        </TabsContent>
-
-        {/* ================================== */}
-        {/* SUMMARY TAB                        */}
-        {/* ================================== */}
-        <TabsContent value="summary" className="space-y-6 mt-0">
-          {summaryError && !summary ? (
-            <ErrorState compact onRetry={() => void refetchSummary()} />
-          ) : (
-            <div
-              className="grid grid-cols-2 gap-4 xl:grid-cols-4 mobile-keep-cols"
-              data-testid={summary ? "bill-summary-balances" : undefined}
-            >
-              <StatCard
-                label={t["pages.pending"]}
-                value={<Money amount={summary?.pending.total || 0} />}
-                hint={formatMessage(t["screens.billsCount"], {
-                  count: summary?.pending.count || 0,
-                })}
-                loading={!summary}
-              />
-              <StatCard
-                label={t["pages.approved"]}
-                value={<Money amount={summary?.approved.total || 0} />}
-                hint={formatMessage(t["screens.billsCount"], {
-                  count: summary?.approved.count || 0,
-                })}
-                loading={!summary}
-              />
-              <StatCard
-                label={c.paidStatus}
-                value={<Money amount={summary?.paid.total || 0} />}
-                hint={formatMessage(t["screens.billsCount"], { count: summary?.paid.count || 0 })}
-                loading={!summary}
-              />
-              <StatCard
-                label={t["pages.overdue"]}
-                value={<Money amount={summary?.overdue.total || 0} />}
-                hint={formatMessage(t["screens.billsCount"], {
-                  count: summary?.overdue.count || 0,
-                })}
-                loading={!summary}
-              />
-            </div>
-          )}
-
-          {/* Aging Report */}
-          <SectionCard
-            title={t["pages.agingReport"]}
-            description={t["pages.outstandingPayablesByAgeOfDueDate"]}
-            flush
-          >
-            {aging ? (
-              <Table className="mobile-fit">
-                <TableHeader>
-                  <TableRow>
-                    <TableHead className="w-full">
-                      <T k="pages.period" />
-                    </TableHead>
-                    <TableHead data-numeric="">
-                      <T k="pages.amount" />
-                    </TableHead>
-                    <TableHead data-numeric="">
-                      <T k="pages.bills" />
-                    </TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {(
-                    [
-                      ["screens.agingCurrent", aging.current],
-                      ["screens.aging1to30", aging.days_1_30],
-                      ["screens.aging31to60", aging.days_31_60],
-                      ["screens.aging61to90", aging.days_61_90],
-                      ["screens.aging90plus", aging.days_90_plus],
-                    ] as const
-                  ).map(([key, bucket]) => (
-                    <TableRow key={key}>
-                      <TableCell
-                        className={cn(
-                          "font-medium",
-                          key === "screens.aging90plus" && bucket.amount > 0 && "text-danger"
-                        )}
-                      >
-                        {t[key]}
-                      </TableCell>
-                      <MoneyCell
-                        amount={bucket.amount}
-                        className={
-                          key === "screens.aging90plus" && bucket.amount > 0
-                            ? "text-danger"
-                            : undefined
-                        }
-                      />
-                      <TableCell data-numeric="" className="text-muted-foreground">
-                        {bucket.count}
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-                <TableFooter>
-                  <TableRow>
-                    <TableCell>
-                      <T k="pages.totalOutstanding" />
-                    </TableCell>
-                    <MoneyCell
-                      amount={
-                        aging.current.amount +
-                        aging.days_1_30.amount +
-                        aging.days_31_60.amount +
-                        aging.days_61_90.amount +
-                        aging.days_90_plus.amount
-                      }
-                    />
-                    <TableCell data-numeric="">
-                      {aging.current.count +
-                        aging.days_1_30.count +
-                        aging.days_31_60.count +
-                        aging.days_61_90.count +
-                        aging.days_90_plus.count}
-                    </TableCell>
-                  </TableRow>
-                </TableFooter>
-              </Table>
-            ) : agingError ? (
-              <ErrorState compact onRetry={() => void refetchAging()} />
-            ) : (
-              <div className="space-y-3 p-5">
-                {[1, 2, 3, 4, 5].map((i) => (
-                  <Skeleton key={i} className="h-10 w-full" />
-                ))}
-              </div>
-            )}
-          </SectionCard>
         </TabsContent>
       </Tabs>
 

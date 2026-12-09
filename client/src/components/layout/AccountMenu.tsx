@@ -1,20 +1,24 @@
 import { MARKETING_BRAND } from "@shared/marketing-brand";
 import { Link } from "wouter";
 import {
-  Building2,
   Check,
-  Languages,
   LifeBuoy,
   LogOut,
   MessageSquare,
   MessageSquareText,
+  Monitor,
+  Moon,
+  Pause,
+  Play,
   Store,
+  Sun,
   User,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
@@ -24,25 +28,34 @@ import { useTranslation } from "@/lib/i18n";
 import { useSessionActions } from "@/hooks/useSessionActions";
 import { useCurrentUser } from "@/hooks/useCurrentUser";
 import { useMotionPreference } from "@/lib/motion/preference";
+import { useTheme, type ThemePreference } from "@/lib/theme";
 
 /** Support mailbox published on the Help centre (client/src/pages/HelpCenter.tsx). */
 // eslint-disable-next-line react-refresh/only-export-components
 export const SUPPORT_EMAIL = MARKETING_BRAND.supportEmail;
 
+const THEME_OPTIONS: { value: ThemePreference; icon: typeof Sun; labelKey: string }[] = [
+  { value: "light", icon: Sun, labelKey: "shell.themeLight" },
+  { value: "dark", icon: Moon, labelKey: "shell.themeDark" },
+  { value: "system", icon: Monitor, labelKey: "shell.themeSystem" },
+];
+
 /**
- * Top-bar avatar menu (R3, CTO 23): the profile entry plus a persistent way to reach help
- * and a person — the Help centre and "Talk to an accountant" (the firm behind Ticked,
- * see /services) — from every authenticated screen.
+ * Top-bar avatar menu (R3, CTO 23): appearance and motion preferences, sign-out, plus a
+ * persistent way to reach help and a person — the Help centre and "Talk to an accountant"
+ * (the firm behind Ticked, see /services) — from every authenticated screen.
  */
 export function AccountMenu() {
   const { t } = useTranslation();
   const tt = t as Record<string, string>;
-  const { signOut, toggleLanguage, locale } = useSessionActions();
+  const { signOut } = useSessionActions();
   // STEP5: a login that accepted a supplier's invitation can open that supplier's portal.
   const { data: me } = useCurrentUser();
   const hasPortals = Number(me?.portalAccounts) > 0;
+  const { preference, setPreference } = useTheme();
   const motion = useMotionPreference();
   const motionOff = motion.paused || motion.systemReduced;
+  const MotionIcon = motionOff ? Play : Pause;
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -64,21 +77,17 @@ export function AccountMenu() {
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-64" data-testid="menu-account">
-        <DropdownMenuItem asChild>
-          <Link href="/settings/company" data-testid="menu-account-profile">
-            <Building2 aria-hidden />
-            {tt["shell.accountCompanyProfile"]}
-          </Link>
-        </DropdownMenuItem>
         {hasPortals && (
-          <DropdownMenuItem asChild>
-            <Link href="/client-portal/dashboard" data-testid="menu-account-portals">
-              <Store aria-hidden />
-              {tt["portal.account.suppliers"]}
-            </Link>
-          </DropdownMenuItem>
+          <>
+            <DropdownMenuItem asChild>
+              <Link href="/client-portal/dashboard" data-testid="menu-account-portals">
+                <Store aria-hidden />
+                {tt["portal.account.suppliers"]}
+              </Link>
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+          </>
         )}
-        <DropdownMenuSeparator />
         <DropdownMenuLabel className="text-caption font-medium text-muted-foreground">
           {tt["shell.accountHelpHeading"]}
         </DropdownMenuLabel>
@@ -112,12 +121,30 @@ export function AccountMenu() {
           </a>
         </DropdownMenuItem>
         <DropdownMenuSeparator />
-        <DropdownMenuItem onSelect={toggleLanguage} data-testid="menu-account-language">
-          <Languages aria-hidden />
-          <span lang={locale === "en" ? "ar" : "en"}>
-            {locale === "en" ? "العربية" : "English"}
-          </span>
-        </DropdownMenuItem>
+        <DropdownMenuLabel className="text-caption font-medium text-muted-foreground">
+          {tt["shell.themeLabel"]}
+        </DropdownMenuLabel>
+        <DropdownMenuGroup aria-label={tt["shell.themeLabel"]}>
+          {THEME_OPTIONS.map((option) => (
+            <DropdownMenuItem
+              key={option.value}
+              role="menuitemradio"
+              aria-checked={preference === option.value}
+              onSelect={(event) => {
+                event.preventDefault();
+                setPreference(option.value);
+              }}
+              data-testid={`theme-option-${option.value}`}
+            >
+              <option.icon className="text-muted-foreground" aria-hidden />
+              <span className="flex-1">{tt[option.labelKey]}</span>
+              <Check
+                aria-hidden
+                className={preference === option.value ? "text-accent" : "invisible"}
+              />
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuGroup>
         <DropdownMenuItem
           role="menuitemcheckbox"
           aria-checked={motionOff}
@@ -129,9 +156,11 @@ export function AccountMenu() {
           title={motion.systemReduced ? tt["shell.motionSystemReduced"] : undefined}
           data-testid="menu-account-motion"
         >
-          <Check aria-hidden className={motionOff ? undefined : "invisible"} />
-          {tt["shell.motionPause"]}
+          <MotionIcon aria-hidden className="text-muted-foreground rtl:-scale-x-100" />
+          <span className="flex-1">{tt["shell.motionPause"]}</span>
+          <Check aria-hidden className={motionOff ? "text-accent" : "invisible"} />
         </DropdownMenuItem>
+        <DropdownMenuSeparator />
         <DropdownMenuItem onSelect={() => void signOut()} data-testid="menu-account-logout">
           <LogOut aria-hidden className="rtl:-scale-x-100" />
           {t.logout}

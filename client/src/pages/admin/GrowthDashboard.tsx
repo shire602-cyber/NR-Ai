@@ -1,5 +1,12 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { StatCard } from "@/components/ui/stat-card";
 import {
@@ -100,7 +107,6 @@ export default function GrowthDashboard() {
   const planActivations = sumOrNull(rows.map((r) => r.plan?.grossTotal ?? null));
   const netActivations = sumOrNull(rows.map((r) => okValue(r.actual?.net)));
 
-  const select = "h-9 w-fit rounded-md border bg-background px-2";
   const loading = drill.isLoading || overdue.isLoading || today.isLoading || founder.isLoading;
 
   return (
@@ -109,19 +115,23 @@ export default function GrowthDashboard() {
         <label htmlFor="growth-period" className="text-caption">
           {t["growthDash.period"]}
         </label>
-        <select
-          id="growth-period"
-          className={select}
-          value={months}
-          onChange={(e) => setMonths(Number(e.target.value))}
-          data-testid="growth-period"
-        >
-          {PERIODS.map((m) => (
-            <option key={m} value={m}>
-              {t["growthDash.periodMonths"].replace("{n}", formatInteger(m, locale))}
-            </option>
-          ))}
-        </select>
+        <Select value={String(months)} onValueChange={(value) => setMonths(Number(value))}>
+          <SelectTrigger
+            id="growth-period"
+            className="w-48"
+            aria-label={t["growthDash.period"]}
+            data-testid="growth-period"
+          >
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {PERIODS.map((m) => (
+              <SelectItem key={m} value={String(m)}>
+                {t["growthDash.periodMonths"].replace("{n}", formatInteger(m, locale))}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
       </div>
 
       {loading ? (
@@ -158,6 +168,24 @@ export default function GrowthDashboard() {
                 label={t["growthDash.tasksOverdue"]}
                 value={num(overdue.data?.total)}
                 testId="stat-tasks-overdue"
+              />
+              <StatCard
+                label={t["growthDash.actual"]}
+                value={num(actualActivations)}
+                hint={`${t["growthDash.activations"]} (${from} - ${to})`}
+                testId="stat-actual"
+              />
+              <StatCard
+                label={t["growthDash.plan"]}
+                value={num(planActivations)}
+                hint={`${t["growthDash.activations"]} (${from} - ${to})`}
+                testId="stat-plan"
+              />
+              <StatCard
+                label={t["growthDash.net"]}
+                value={num(netActivations)}
+                hint={`${t["growthDash.activations"]} (${from} - ${to})`}
+                testId="stat-net"
               />
             </div>
           </section>
@@ -206,25 +234,6 @@ export default function GrowthDashboard() {
                 ))}
               </TableBody>
             </Table>
-          </section>
-
-          <section className="grid gap-3">
-            <h2 className="text-lg font-semibold">
-              {t["growthDash.activations"]} ({from} - {to})
-            </h2>
-            <div className="grid gap-4 sm:grid-cols-3">
-              <StatCard
-                label={t["growthDash.actual"]}
-                value={num(actualActivations)}
-                testId="stat-actual"
-              />
-              <StatCard
-                label={t["growthDash.plan"]}
-                value={num(planActivations)}
-                testId="stat-plan"
-              />
-              <StatCard label={t["growthDash.net"]} value={num(netActivations)} testId="stat-net" />
-            </div>
           </section>
         </>
       )}

@@ -362,6 +362,7 @@
   "einvoicing.taxId.cardTitle": "هوية الفوترة الإلكترونية",
   "einvoicing.taxId.cardDescription": "بيانات البائع التي تحملها كل فاتورة إلكترونية في الإمارات: رقم التعريف الضريبي ووثيقة رسمية وعنوان كامل.",
   "einvoicing.taxId.statusMissing": "بيانات ناقصة",
+  "einvoicing.taxId.missingInCompanyForm": "بعض البيانات ناقصة. أكملها في نموذج بيانات الشركة أعلاه.",
   "einvoicing.taxId.statusReady": "جاهزة للفواتير الإلكترونية",
   "einvoicing.taxId.save": "حفظ الهوية",
   "einvoicing.taxId.saved": "حُفظت هوية الفوترة الإلكترونية",

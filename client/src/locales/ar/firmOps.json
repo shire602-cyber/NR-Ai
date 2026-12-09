@@ -180,8 +180,10 @@
   "firmOps.chaseCalendarDescription": "مواعيد الإمارات (الرخصة التجارية والتأشيرات وإقرارات الهيئة الاتحادية للضرائب والجوهر الاقتصادي).",
   "firmOps.edit": "تعديل",
   "firmOps.clientTabOverview": "نظرة عامة",
+  "firmOps.clientTabDetails": "التفاصيل",
   "firmOps.clientTabDocuments": "المستندات",
   "firmOps.clientTabTasks": "المهام",
+  "firmOps.clientKeyFacts": "البيانات الأساسية",
   "firmOps.clientDocumentsTitle": "المستندات المطلوبة من هذا العميل",
   "firmOps.clientDocumentsEmpty": "لا توجد مستندات مطلوبة من هذا العميل.",
   "firmOps.clientTasksTitle": "مهام هذا العميل",
@@ -308,5 +310,10 @@
   "firmOps.einvCsvInvoices": "الفواتير (12 شهرًا)",
   "firmOps.einvCsvBills": "فواتير الموردين (12 شهرًا)",
   "firmOps.einvCsvDocs": "مستندات الفوترة الإلكترونية (هذا العام)",
-  "firmOps.einvSwitchFailed": "تعذّر فتح إعدادات هذا العميل"
+  "firmOps.einvSwitchFailed": "تعذّر فتح إعدادات هذا العميل",
+  "firmOps.chaseClientLabel": "العميل",
+  "firmOps.chaseClientPlaceholder": "اختر عميلًا",
+  "firmOps.chaseSwitchFailed": "تعذّر التبديل إلى هذا العميل",
+  "firmOps.chaseEffectivenessSummary": "إجمالي المتابعات: {chased} · إجمالي المستلم: {received}",
+  "firmOps.chaseOpenComplianceCalendar": "فتح تقويم الامتثال"
 }

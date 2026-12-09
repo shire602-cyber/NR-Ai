@@ -86,12 +86,26 @@ const settle = () =>
     await new Promise((r) => setTimeout(r, 0));
   });
 
+/** Radix mounts only the active tab, so switch tabs as a click would before reading a tab's cards. */
+const openTab = (node: HTMLElement, tab: "rates" | "revaluation") =>
+  act(async () => {
+    const id = tab === "rates" ? "tab-exchange-rates" : "tab-gains-revaluation";
+    q(node, id)?.dispatchEvent(
+      new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 })
+    );
+    await new Promise((r) => setTimeout(r, 0));
+  });
+
 async function render(
   locale: "en" | "ar",
   ratesRequest: () => Promise<unknown>,
   fxRequest: () => Promise<unknown>,
   test: (node: HTMLDivElement, client: QueryClient) => Promise<void>,
-  options: { offline?: boolean; history?: () => Promise<unknown> } = {}
+  options: {
+    offline?: boolean;
+    history?: () => Promise<unknown>;
+    tab?: "revaluation" | "gains";
+  } = {}
 ) {
   await loadNamespaces(locale, ["common", "components", "pages", "exchangeRates"]);
   const prior = useI18n.getState().locale;
@@ -101,6 +115,11 @@ async function render(
   useI18n.setState({ locale });
   if (options.offline) onlineManager.setOnline(false);
   fetchCalls = [];
+  window.history.replaceState(
+    null,
+    "",
+    options.tab ? `/exchange-rates?tab=${options.tab}` : "/exchange-rates"
+  );
   // The rates and FX queries use the real getQueryFn, so they reach this stub; the other
   // queries on the page use the default mock below.
   vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
@@ -143,6 +162,7 @@ async function render(
   } finally {
     onlineManager.setOnline(true);
     vi.unstubAllGlobals();
+    window.history.replaceState(null, "", "/");
     await act(async () => root.unmount());
     node.remove();
     client.clear();
@@ -157,19 +177,22 @@ describe.each(["en", "ar"] as const)("exchange rates screen (%s)", (locale) => {
     const fxRequest = vi.fn().mockRejectedValueOnce(serverError()).mockResolvedValue(emptyFx);
     await render(locale, ratesRequest, fxRequest, async (node) => {
       const ratesErr = q(node, "rates-load-error");
-      const fxErr = q(node, "fx-load-error");
       expect(ratesErr?.getAttribute("role")).toBe("alert");
-      expect(fxErr).not.toBeNull();
       expect(ratesErr?.textContent).not.toContain("boom");
       // No empty-state copy while the load has only failed.
-      expect(q(node, "fx-exposure-empty")).toBeNull();
       expect(q(node, "rates-empty")).toBeNull();
       await act(async () => ratesErr?.querySelector("button")?.click());
-      await act(async () => fxErr?.querySelector("button")?.click());
       await vi.waitFor(() => {
         expect(q(node, "rates-load-error")).toBeNull();
-        expect(q(node, "fx-load-error")).toBeNull();
         expect(q(node, "rates-empty")).not.toBeNull();
+      });
+      await openTab(node, "revaluation");
+      const fxErr = q(node, "fx-load-error");
+      expect(fxErr).not.toBeNull();
+      expect(q(node, "fx-exposure-empty")).toBeNull();
+      await act(async () => fxErr?.querySelector("button")?.click());
+      await vi.waitFor(() => {
+        expect(q(node, "fx-load-error")).toBeNull();
         expect(q(node, "fx-exposure-empty")).not.toBeNull();
       });
     });
@@ -182,21 +205,25 @@ describe.each(["en", "ar"] as const)("exchange rates screen (%s)", (locale) => {
       async () => emptyFx,
       async (node) => {
         expect(q(node, "rates-paused")?.getAttribute("role")).toBe("status");
-        expect(q(node, "fx-paused")).not.toBeNull();
         expect(q(node, "rates-empty")).toBeNull();
-        expect(q(node, "fx-exposure-empty")).toBeNull();
         expect(q(node, "rates-load-error")).toBeNull();
+        await openTab(node, "revaluation");
+        expect(q(node, "fx-paused")).not.toBeNull();
+        expect(q(node, "fx-exposure-empty")).toBeNull();
         expect(q(node, "history-paused")?.getAttribute("role")).toBe("status");
         expect(q(node, "history-empty")).toBeNull();
         expect(q(node, "history-load-error")).toBeNull();
         await act(async () => onlineManager.setOnline(true));
         await vi.waitFor(() => {
-          expect(q(node, "rates-paused")).toBeNull();
           expect(q(node, "fx-paused")).toBeNull();
           expect(q(node, "history-paused")).toBeNull();
-          expect(q(node, "rates-empty")).not.toBeNull();
           expect(q(node, "fx-exposure-empty")).not.toBeNull();
           expect(q(node, "history-empty")).not.toBeNull();
+        });
+        await openTab(node, "rates");
+        await vi.waitFor(() => {
+          expect(q(node, "rates-paused")).toBeNull();
+          expect(q(node, "rates-empty")).not.toBeNull();
         });
       },
       { offline: true }
@@ -216,35 +243,40 @@ describe.each(["en", "ar"] as const)("exchange rates screen (%s)", (locale) => {
       .mockRejectedValueOnce(serverError())
       .mockResolvedValue(fxWithRow);
     await render(locale, ratesRequest, fxRequest, async (node, client) => {
+      await openTab(node, "revaluation");
       const exportButton = q(node, "button-export-fx") as HTMLButtonElement;
       expect(exportButton.disabled).toBe(false);
       await act(async () => {
         await client.refetchQueries({ queryKey: [RATES] });
         await client.refetchQueries({ queryKey: [FX] });
       });
-      // React Query batches observer notifications, so the warnings can land after act returns.
+      // React Query batches observer notifications, so the warning can land after act returns.
       await vi.waitFor(async () => {
         await settle();
-        expect(q(node, "rates-refresh-error")?.getAttribute("role")).toBe("alert");
         expect(q(node, "fx-refresh-error")?.getAttribute("role")).toBe("alert");
       });
-      const ratesWarn = q(node, "rates-refresh-error");
       const fxWarn = q(node, "fx-refresh-error");
       // Cached data stays visible; nothing claims the data is empty or failed to load.
-      expect(q(node, "rates-load-error")).toBeNull();
       expect(q(node, "fx-load-error")).toBeNull();
       expect(q(node, "fx-exposure-empty")).toBeNull();
       expect(node.textContent).toContain("INV-FX-1");
-      expect(node.querySelectorAll("tbody tr").length).toBeGreaterThanOrEqual(3);
-      expect(exportButton.disabled).toBe(true);
-      await act(async () => ratesWarn?.querySelector("button")?.click());
+      expect((q(node, "button-export-fx") as HTMLButtonElement).disabled).toBe(true);
       await act(async () => fxWarn?.querySelector("button")?.click());
       await vi.waitFor(() => {
-        expect(q(node, "rates-refresh-error")).toBeNull();
         expect(q(node, "fx-refresh-error")).toBeNull();
-        expect(exportButton.disabled).toBe(false);
+        expect((q(node, "button-export-fx") as HTMLButtonElement).disabled).toBe(false);
       });
       expect(node.textContent).toContain("INV-FX-1");
+      await openTab(node, "rates");
+      await vi.waitFor(() =>
+        expect(q(node, "rates-refresh-error")?.getAttribute("role")).toBe("alert")
+      );
+      expect(q(node, "rates-load-error")).toBeNull();
+      expect(node.querySelectorAll("tbody tr").length).toBeGreaterThanOrEqual(2);
+      const ratesWarn = q(node, "rates-refresh-error");
+      await act(async () => ratesWarn?.querySelector("button")?.click());
+      await vi.waitFor(() => expect(q(node, "rates-refresh-error")).toBeNull());
+      expect(node.querySelectorAll("tbody tr").length).toBeGreaterThanOrEqual(2);
     });
   });
 
@@ -255,24 +287,27 @@ describe.each(["en", "ar"] as const)("exchange rates screen (%s)", (locale) => {
       async () => rows,
       async () => fxWithRow,
       async (node, client) => {
-        const exportButton = q(node, "button-export-fx") as HTMLButtonElement;
-        expect(exportButton.disabled).toBe(false);
+        await openTab(node, "revaluation");
+        expect((q(node, "button-export-fx") as HTMLButtonElement).disabled).toBe(false);
         await act(async () => onlineManager.setOnline(false));
         await act(async () => {
           void client.invalidateQueries({ queryKey: [RATES] });
           void client.invalidateQueries({ queryKey: [FX] });
         });
-        await vi.waitFor(() => {
-          expect(q(node, "rates-refresh-paused")?.getAttribute("role")).toBe("status");
-          expect(q(node, "fx-refresh-paused")).not.toBeNull();
-        });
+        await vi.waitFor(() => expect(q(node, "fx-refresh-paused")).not.toBeNull());
         expect(node.textContent).toContain("INV-FX-1");
-        expect(exportButton.disabled).toBe(true);
+        expect((q(node, "button-export-fx") as HTMLButtonElement).disabled).toBe(true);
+        await openTab(node, "rates");
+        await vi.waitFor(() =>
+          expect(q(node, "rates-refresh-paused")?.getAttribute("role")).toBe("status")
+        );
+        expect(node.querySelectorAll("tbody tr").length).toBeGreaterThanOrEqual(1);
         await act(async () => onlineManager.setOnline(true));
+        await vi.waitFor(() => expect(q(node, "rates-refresh-paused")).toBeNull());
+        await openTab(node, "revaluation");
         await vi.waitFor(() => {
-          expect(q(node, "rates-refresh-paused")).toBeNull();
           expect(q(node, "fx-refresh-paused")).toBeNull();
-          expect(exportButton.disabled).toBe(false);
+          expect((q(node, "button-export-fx") as HTMLButtonElement).disabled).toBe(false);
         });
       }
     );
@@ -297,7 +332,7 @@ describe.each(["en", "ar"] as const)("exchange rates screen (%s)", (locale) => {
         });
         expect(historyRequest).toHaveBeenCalledTimes(2);
       },
-      { history: historyRequest }
+      { history: historyRequest, tab: "revaluation" }
     );
   });
 
@@ -319,7 +354,7 @@ describe.each(["en", "ar"] as const)("exchange rates screen (%s)", (locale) => {
           expect(q(node, "history-empty")).not.toBeNull();
         });
       },
-      { history: () => pending }
+      { history: () => pending, tab: "revaluation" }
     );
   });
 
@@ -364,7 +399,7 @@ describe.each(["en", "ar"] as const)("exchange rates screen (%s)", (locale) => {
         });
         expect(node.querySelectorAll("tbody tr").length).toBe(1);
       },
-      { history: historyRequest }
+      { history: historyRequest, tab: "revaluation" }
     );
   });
 
@@ -387,7 +422,7 @@ describe.each(["en", "ar"] as const)("exchange rates screen (%s)", (locale) => {
         await act(async () => release([]));
         await vi.waitFor(() => expect(q(node, "history-empty")).not.toBeNull());
       },
-      { history: historyRequest }
+      { history: historyRequest, tab: "revaluation" }
     );
   });
 
@@ -499,5 +534,45 @@ describe.each(["en", "ar"] as const)("exchange rates screen (%s)", (locale) => {
         expect(ratesRequest).toHaveBeenCalledTimes(3);
       }
     );
+  });
+});
+
+describe("exchange rates tabs and deep links", () => {
+  const state = (node: HTMLElement, id: string) => q(node, id)?.getAttribute("data-state");
+  const run = (
+    options: Parameters<typeof render>[4],
+    test: (node: HTMLDivElement) => Promise<void>
+  ) =>
+    render(
+      "en",
+      async () => [],
+      async () => emptyFx,
+      test,
+      options
+    );
+
+  it("opens on the Rates tab by default", async () => {
+    await run({}, async (node) => {
+      expect(state(node, "tab-exchange-rates")).toBe("active");
+      expect(state(node, "tab-gains-revaluation")).toBe("inactive");
+    });
+  });
+
+  it("opens the revaluation tab for ?tab=revaluation and the gains alias", async () => {
+    for (const tab of ["revaluation", "gains"] as const) {
+      await run({ tab }, async (node) => {
+        expect(state(node, "tab-gains-revaluation")).toBe("active");
+        expect(state(node, "tab-exchange-rates")).toBe("inactive");
+      });
+    }
+  });
+
+  it("writes ?tab to the URL when a tab is clicked and drops it for Rates", async () => {
+    await run({}, async (node) => {
+      await openTab(node, "revaluation");
+      expect(window.location.search).toBe("?tab=revaluation");
+      await openTab(node, "rates");
+      expect(window.location.search).toBe("");
+    });
   });
 });

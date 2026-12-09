@@ -136,5 +136,9 @@
   "exchangeRates.historyLoadFailedBody": "تحقق من اتصالك وحاول مرة أخرى.",
   "exchangeRates.historyRefreshFailedTitle": "تعذر تحديث سجل إعادة التقييم",
   "exchangeRates.historyRefreshFailedBody": "يُعرض آخر سجل جرى تحميله، وقد يكون غير محدَّث.",
-  "exchangeRates.historyRefreshPausedBody": "يُعرض آخر سجل جرى تحميله. سيُستأنف التحديث تلقائيًا."
+  "exchangeRates.historyRefreshPausedBody": "يُعرض آخر سجل جرى تحميله. سيُستأنف التحديث تلقائيًا.",
+  "exchangeRates.tabRates": "الأسعار",
+  "exchangeRates.tabGainsRevaluation": "الأرباح وإعادة التقييم",
+  "exchangeRates.showConverter": "فتح المحول",
+  "exchangeRates.hideConverter": "إخفاء المحول"
 }

@@ -173,6 +173,8 @@
   "purchases.tabs.to_approve": "للاعتماد",
   "purchases.tabs.to_pay": "للدفع",
   "purchases.tabs.overdue": "متأخرة",
+  "purchases.tabs.overdueOnly": "المتأخرة فقط",
+  "purchases.tabs.agingLink": "عرض أعمار الذمم الدائنة في التقارير",
   "purchases.tabs.paid": "مدفوعة",
   "purchases.tabs.all": "كل الفواتير",
   "purchases.tabs.awaitingMe": "{n} بانتظار اعتمادك وفق قواعد الاعتماد في شركتك.",

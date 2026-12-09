@@ -144,7 +144,7 @@ describe("Numbering page states", () => {
   const byTestId = (id: string) => container.querySelector(`[data-testid="${id}"]`);
   async function clickSave() {
     await act(async () => {
-      (byTestId("numbering-save-invoice") as HTMLButtonElement).click();
+      (byTestId("numbering-save") as HTMLButtonElement).click();
     });
     await settle();
   }
@@ -247,6 +247,7 @@ describe("Numbering page states", () => {
     it("never claims a queued save when offline is discovered after the save starts", async () => {
       mode = "rows";
       await mount();
+      await type("numbering-prefix-invoice", "ABC");
       const postMessage = vi.fn();
       // TanStack still says online, so the mutation runs; only the browser knows it is offline.
       vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
@@ -259,7 +260,7 @@ describe("Numbering page states", () => {
       expect(container.querySelector('[role="alert"]')?.textContent).toBe(
         en["settingsNumbering.numberingSaveFailed"]
       );
-      expect(byTestId("numbering-save-waiting-invoice")).toBeNull();
+      expect(byTestId("numbering-save-waiting")).toBeNull();
       expect(postMessage).not.toHaveBeenCalled();
       expect(puts()).toHaveLength(0);
     });
@@ -274,10 +275,10 @@ describe("Numbering page states", () => {
       await clickSave();
 
       const expectWaiting = () => {
-        const waiting = byTestId("numbering-save-waiting-invoice");
+        const waiting = byTestId("numbering-save-waiting");
         expect(waiting?.getAttribute("role")).toBe("status");
         expect(waiting?.textContent).toBe(en["settingsNumbering.numberingSaveWaiting"]);
-        expect((byTestId("numbering-save-invoice") as HTMLButtonElement).disabled).toBe(true);
+        expect((byTestId("numbering-save") as HTMLButtonElement).disabled).toBe(true);
         expect(puts()).toHaveLength(0);
       };
       expectWaiting();
@@ -305,7 +306,7 @@ describe("Numbering page states", () => {
         yearlyReset: false,
         nextNumber: 9,
       });
-      expect(byTestId("numbering-save-waiting-invoice")).toBeNull();
+      expect(byTestId("numbering-save-waiting")).toBeNull();
 
       // The refresh returned the saved row, and the later edits survived it.
       expect(gets().length).toBeGreaterThan(getsBefore);
@@ -350,8 +351,8 @@ describe("Numbering page states", () => {
       // server row is untouched.
       await clickSave();
       expect(puts()).toHaveLength(1);
-      // Scoped to the invoice card: the page-level refresh alert is a separate element.
-      expect(byTestId("numbering-invoice")?.querySelector('[role="alert"]')?.textContent).toContain(
+      // Scoped to the invoice row error: the page-level refresh alert is a separate element.
+      expect(byTestId("numbering-error-invoice")?.textContent).toContain(
         formatMessage(en["settingsNumbering.numberingBelowIssued"], { last: 8 })
       );
       expect(serverRow.nextNumber).toBe(9);

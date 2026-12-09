@@ -307,8 +307,10 @@ describe("Mobile launch UX guards", () => {
 describe("S5 chart of accounts page wiring", () => {
   it("the Chart of Accounts page wires parent selection, CSV export and CSV import", () => {
     const page = read("client/src/pages/ChartOfAccounts.tsx");
-    expect(page).toContain("parentCandidates(");
-    expect(page).toContain('apiRequest("PUT", `/api/accounts/${parentFor!.id}`');
+    const drawer = read("client/src/components/accounts/AccountDrawer.tsx");
+    expect(page).toContain("<AccountDrawer");
+    expect(drawer).toContain("drawerParentCandidates(");
+    expect(drawer).toContain('apiRequest("PUT", `/api/accounts/${account!.id}`');
     expect(page).toContain("/imports/chart-of-accounts/export");
     expect(page).toContain('navigate("/import?kind=chart_of_accounts")');
     expect(read("client/src/pages/ImportWizard.tsx")).toContain("kindFromSearch(");

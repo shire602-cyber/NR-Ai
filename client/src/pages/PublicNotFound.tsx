@@ -18,7 +18,9 @@ export default function PublicNotFound() {
       <section className="mk-section mk-notfound" aria-labelledby="mk-nf-title">
         <span className="mk-ruling mk-ruling--fill bg-ledger-ruling" aria-hidden="true" />
         <div className="mk-container">
-          <p className="mk-eyebrow">{"404"}</p>
+          <p className="mk-eyebrow" dir="ltr">
+            {"404"}
+          </p>
           <h1 id="mk-nf-title" className="mk-h2 mk-notfound__title" data-testid="public-404">
             {t["marketing.nfTitle"]}
           </h1>
@@ -30,15 +32,11 @@ export default function PublicNotFound() {
                 {t["marketing.nfHome"]}
               </Link>
             </Button>
-            {signedIn ? (
+            {signedIn && (
               <Button asChild variant="outline" size="lg">
                 <Link href="/dashboard" data-testid="button-404-dashboard">
                   {t["marketing.nfDashboard"]}
                 </Link>
-              </Button>
-            ) : (
-              <Button asChild variant="ghost" size="lg">
-                <Link href="/help">{t["marketing.nfHelp"]}</Link>
               </Button>
             )}
           </div>

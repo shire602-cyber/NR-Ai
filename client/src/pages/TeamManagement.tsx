@@ -357,7 +357,8 @@ export default function TeamManagement() {
 
         {access && (
           <p className="text-sm text-muted-foreground" data-testid="text-your-role">
-            {t["pages.teamYourRole"]}: {access.role ? roleLabel(access.role) : "NRA"}
+            {t["pages.teamYourRole"]}:{" "}
+            {access.role ? roleLabel(access.role) : t["pages.teamRoleFallback"]}
             {!canManage && <span className="ms-2">{t["pages.teamReadOnly"]}</span>}
           </p>
         )}

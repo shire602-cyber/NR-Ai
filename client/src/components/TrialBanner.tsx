@@ -7,10 +7,10 @@ import { formatDate } from "@/lib/format-date";
 import { planCta, planPhase, planPhraseKey } from "@/lib/plan-state";
 import { useSubscription, type ChosenPlan } from "@/hooks/useSubscription";
 import type { TrialState } from "@shared/trial";
-import { TrialReadOnlyContext } from "@/lib/trial-access";
+import { TrialReadOnlyContext, TrialStatusManagedContext } from "@/lib/trial-access";
 
-/** The trial banner goes to the warning tone this many days before the end. */
-const WARN_DAYS = 3;
+/** The trial banner goes to the warning tone (and moves to the shell status slot) this many days before the end. */
+export const TRIAL_WARN_DAYS = 3;
 
 /**
  * Free-trial banner for the dashboard (shared/trial.ts). One of six states (lib/plan-state.ts),
@@ -40,11 +40,13 @@ export function TrialBanner({
 }) {
   const { t, locale } = useTranslation();
   const readOnly = useContext(TrialReadOnlyContext);
+  const managedByShell = useContext(TrialStatusManagedContext);
   const { trial: fetched, chosenPlan, activationRequestedAt } = useSubscription();
   const trial = given === undefined ? fetched : given;
   const chosen = givenChosen === undefined ? chosenPlan : givenChosen;
   const requestedAt = givenRequested === undefined ? activationRequestedAt : givenRequested;
-  if (readOnly || !trial || (endedOnly && !trial.ended)) return null;
+  if (readOnly || (managedByShell && given === undefined) || !trial || (endedOnly && !trial.ended))
+    return null;
   const phase = planPhase({
     trialEnded: trial.ended,
     chosen: !!chosen,
@@ -54,7 +56,7 @@ export function TrialBanner({
   const plan = chosen ? t[planPhraseKey(chosen.planId)] : "";
   const endDate = formatDate(trial.endsAt, locale);
   const requestedDate = requestedAt ? formatDate(requestedAt, locale) : "";
-  const warn = !trial.ended && trial.daysLeft <= WARN_DAYS;
+  const warn = !trial.ended && trial.daysLeft <= TRIAL_WARN_DAYS;
   const urgent = trial.ended || (warn && phase.choice !== "requested");
   const Icon = trial.ended ? Lock : Clock;
   const daysLeft = formatMessage(t["marketing.trialDaysLeft"], { count: trial.daysLeft });
@@ -106,7 +108,7 @@ export function TrialBanner({
   return (
     <div
       role="region"
-      aria-label={t["marketing.trialBannerLabel"]}
+      aria-label={t["shell.trialPillLabel"]}
       data-testid="trial-banner"
       data-trial-state={trial.ended ? "ended" : "active"}
       data-plan-phase={phase.key}
@@ -130,6 +132,65 @@ export function TrialBanner({
           {label}
         </Link>
       )}
+    </div>
+  );
+}
+
+/**
+ * Quiet one-line trial pill for the sidebar footer while more than TRIAL_WARN_DAYS remain.
+ * At TRIAL_WARN_DAYS or less, ProtectedLayout switches to the full TrialBanner in its status slot.
+ */
+export function TrialSidebarPill({
+  trial: given,
+  chosen: givenChosen,
+  activationRequestedAt: givenRequested,
+  onNavigate,
+}: {
+  trial?: TrialState | null;
+  chosen?: ChosenPlan | null;
+  activationRequestedAt?: string | null;
+  onNavigate?: () => void;
+}) {
+  const { t } = useTranslation();
+  const readOnly = useContext(TrialReadOnlyContext);
+  const { trial: fetched, chosenPlan, activationRequestedAt } = useSubscription();
+  const trial = given === undefined ? fetched : given;
+  const chosen = givenChosen === undefined ? chosenPlan : givenChosen;
+  const requestedAt = givenRequested === undefined ? activationRequestedAt : givenRequested;
+
+  if (readOnly || !trial || trial.ended || trial.daysLeft <= TRIAL_WARN_DAYS) return null;
+
+  const phase = planPhase({
+    trialEnded: false,
+    chosen: !!chosen,
+    activationRequestedAt: requestedAt,
+  });
+  const cta = planCta(phase);
+  const href = cta === "choose" ? "/subscription" : "/subscription#after-trial";
+  const label = cta === "choose" ? t["shell.trialPillSeePlans"] : t["shell.trialPillSeePlan"];
+  const daysLeft = formatMessage(t["shell.trialPillDaysLeft"], { count: trial.daysLeft });
+
+  return (
+    <div
+      role="status"
+      aria-label={t["shell.trialPillLabel"]}
+      data-testid="trial-sidebar-pill"
+      data-trial-state="active"
+      data-plan-phase={phase.key}
+      className="flex items-center gap-2 rounded-full border border-sidebar-border bg-sidebar-accent/60 px-3 py-1.5 text-xs text-sidebar-accent-foreground"
+    >
+      <Clock className="h-3.5 w-3.5 shrink-0 text-sidebar-primary" aria-hidden="true" />
+      <span className="min-w-0 flex-1 truncate" title={daysLeft}>
+        {daysLeft}
+      </span>
+      <Link
+        href={href}
+        onClick={onNavigate}
+        data-testid="trial-see-plans"
+        className="shrink-0 whitespace-nowrap rounded-sm font-medium text-sidebar-primary underline underline-offset-4 hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring"
+      >
+        {label}
+      </Link>
     </div>
   );
 }

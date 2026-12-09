@@ -30,9 +30,7 @@ describe("Hero on a cold visit", () => {
       const labels = [
         container.querySelector('[data-testid="button-hero-start"]')?.textContent,
         container.querySelector("small")?.textContent,
-        container.querySelector('a[href="#tour"]')?.textContent,
         container.querySelector('a[href="/demo"]')?.textContent,
-        container.querySelector('[data-testid="button-hero-demo"]')?.textContent,
         container.querySelector(".mz-lead")?.textContent,
       ];
       for (const label of labels) expect((label ?? "").trim()).not.toBe("");

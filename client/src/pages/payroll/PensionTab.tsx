@@ -35,7 +35,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { MoneyCell } from "@/components/ui/money";
+import { Money, MoneyCell } from "@/components/ui/money";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { accountDisplayName } from "@/lib/account-name";
@@ -104,6 +104,7 @@ export function PensionTab({ companyId }: { companyId: string }) {
   const [account, setAccount] = useState("");
   const [date, setDate] = useState(() => uaeToday());
   const [reference, setReference] = useState("");
+  const [reversing, setReversing] = useState<PensionPayment | null>(null);
 
   const refresh = () => {
     queryClient.invalidateQueries({ queryKey: liabilityKey });
@@ -144,6 +145,7 @@ export function PensionTab({ companyId }: { companyId: string }) {
     },
     onSuccess: () => {
       refresh();
+      setReversing(null);
       toast({ title: tx("hr.pension.reversed") });
     },
     onError: fail,
@@ -218,48 +220,97 @@ export function PensionTab({ companyId }: { companyId: string }) {
         )}
 
         {payments.length > 0 && (
-          <div className="overflow-x-auto">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>{tx("hr.paymentDate")}</TableHead>
-                  <TableHead>{tx("hr.pension.fund")}</TableHead>
-                  <TableHead>{tx("hr.pension.reference")}</TableHead>
-                  <TableHead data-numeric>{tx("hr.pension.amount")}</TableHead>
-                  <TableHead>{tx("hr.statusLabel")}</TableHead>
-                  <TableHead data-numeric>{tx("hr.actions")}</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {payments.map((p) => (
-                  <TableRow key={p.id}>
-                    <TableCell data-nowrap>{formatDate(p.payment_date, locale)}</TableCell>
-                    <TableCell>{tx(`hr.pension.fund.${p.fund}`)}</TableCell>
-                    <TableCell dir="auto">{p.reference ?? p.entry_number ?? "—"}</TableCell>
-                    <MoneyCell amount={Number(p.amount)} currency="AED" />
-                    <TableCell>
-                      <StatusBadge status={p.status} />
-                    </TableCell>
-                    <TableCell data-numeric>
-                      {p.status === "posted" && (
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          disabled={readOnly || reverse.isPending}
-                          {...gate("payroll.approve")}
-                          onClick={() => reverse.mutate(p.id)}
-                        >
-                          {tx("hr.pension.reverse")}
-                        </Button>
-                      )}
-                    </TableCell>
+          <div>
+            <h3 className="mb-2 text-sm font-semibold">{tx("hr.pension.history")}</h3>
+            <div className="overflow-x-auto">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>{tx("hr.paymentDate")}</TableHead>
+                    <TableHead>{tx("hr.pension.fund")}</TableHead>
+                    <TableHead>{tx("hr.pension.reference")}</TableHead>
+                    <TableHead data-numeric>{tx("hr.pension.amount")}</TableHead>
+                    <TableHead>{tx("hr.statusLabel")}</TableHead>
+                    <TableHead data-numeric>{tx("hr.actions")}</TableHead>
                   </TableRow>
-                ))}
-              </TableBody>
-            </Table>
+                </TableHeader>
+                <TableBody>
+                  {payments.map((p) => (
+                    <TableRow key={p.id}>
+                      <TableCell data-nowrap>{formatDate(p.payment_date, locale)}</TableCell>
+                      <TableCell>{tx(`hr.pension.fund.${p.fund}`)}</TableCell>
+                      <TableCell dir="auto">{p.reference ?? p.entry_number ?? "—"}</TableCell>
+                      <MoneyCell amount={Number(p.amount)} currency="AED" />
+                      <TableCell>
+                        <StatusBadge status={p.status} />
+                      </TableCell>
+                      <TableCell data-numeric>
+                        {p.status === "posted" && (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            disabled={readOnly || reverse.isPending}
+                            {...gate("payroll.approve")}
+                            onClick={() => setReversing(p)}
+                            data-testid={`button-reverse-pension-${p.id}`}
+                          >
+                            {tx("hr.pension.reverse")}
+                          </Button>
+                        )}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
           </div>
         )}
       </CardContent>
+
+      <Dialog open={!!reversing} onOpenChange={(o) => !o && setReversing(null)}>
+        <DialogContent size="sm">
+          <DialogHeader>
+            <DialogTitle>{tx("hr.pension.reverse")}</DialogTitle>
+            <DialogDescription>{tx("hr.reverseHint")}</DialogDescription>
+          </DialogHeader>
+          {reversing && (
+            <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
+              <dt className="text-muted-foreground">{tx("hr.pension.fund")}</dt>
+              <dd data-testid="reverse-pension-fund">{tx(`hr.pension.fund.${reversing.fund}`)}</dd>
+              <dt className="text-muted-foreground">{tx("hr.paymentDate")}</dt>
+              <dd data-testid="reverse-pension-date">
+                {formatDate(reversing.payment_date, locale)}
+              </dd>
+              <dt className="text-muted-foreground">{tx("hr.pension.amount")}</dt>
+              <dd data-testid="reverse-pension-amount">
+                <Money amount={Number(reversing.amount)} currency="AED" />
+              </dd>
+              {reversing.reference && (
+                <>
+                  <dt className="text-muted-foreground">{tx("hr.pension.reference")}</dt>
+                  <dd dir="auto" data-testid="reverse-pension-reference">
+                    {reversing.reference}
+                  </dd>
+                </>
+              )}
+            </dl>
+          )}
+          <FormActions>
+            <Button type="button" variant="outline" onClick={() => setReversing(null)}>
+              {tx("hr.cancel")}
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={readOnly || !can("payroll.approve") || reverse.isPending}
+              onClick={() => reversing && reverse.mutate(reversing.id)}
+              data-testid="button-confirm-reverse-pension"
+            >
+              {tx("hr.confirm")}
+            </Button>
+          </FormActions>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={!!paying} onOpenChange={(o) => !o && setPaying(null)}>
         <DialogContent size="sm">
