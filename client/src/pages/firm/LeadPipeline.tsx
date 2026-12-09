@@ -3,6 +3,7 @@ import { PracticeNav } from "@/components/firm/PracticeNav";
 import { PageHeader } from "@/components/ui/page-header";
 import { useState, useRef } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
+import { useLocation } from "wouter";
 import { Plus, UserPlus, MoreHorizontal, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -28,6 +29,7 @@ import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useTranslation, formatMessage, translateNow } from "@/lib/i18n";
 import { formatDate } from "@/lib/format-date";
+import { RevenueGrowthPanel } from "@/pages/firm/portfolio/RevenueGrowthPanel";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -593,6 +595,7 @@ function AutoDiscoverDialog({ open, onClose }: { open: boolean; onClose: () => v
 export default function LeadPipeline() {
   const { t } = useTranslation();
   const { toast } = useToast();
+  const [, navigate] = useLocation();
 
   const [addOpen, setAddOpen] = useState(false);
   const [editLead, setEditLead] = useState<Lead | null>(null);
@@ -698,6 +701,8 @@ export default function LeadPipeline() {
           ))}
         </div>
       </TooltipProvider>
+
+      <RevenueGrowthPanel onOpenClient={(id) => navigate(`/firm/clients/${id}`)} />
 
       {/* Dialogs */}
       <AutoDiscoverDialog open={showDiscover} onClose={() => setShowDiscover(false)} />

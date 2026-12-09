@@ -456,5 +456,6 @@
   "portal.doc.dueShort": "الاستحقاق",
   "portal.inviteDeleteConfirm": "حذف هذه الدعوة؟",
   "portal.inviteLoadFailed": "تعذّر تحميل الدعوات. تحقق من اتصالك وحاول مرة أخرى.",
-  "portal.inviteCopyFailed": "تعذّر نسخ الرابط. انسخه يدويًا."
+  "portal.inviteCopyFailed": "تعذّر نسخ الرابط. انسخه يدويًا.",
+  "portal.access.createLink": "إنشاء رابط مشاركة"
 }

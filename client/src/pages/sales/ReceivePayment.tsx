@@ -103,6 +103,9 @@ export default function ReceivePayment() {
   const [date, setDate] = useState(() => uaeToday());
   const [amount, setAmount] = useState("");
   const [fee, setFee] = useState("");
+  // The bank-fee field stays out of the way until asked for, or until a fee already has a value.
+  const [feeOpen, setFeeOpen] = useState(false);
+  const feeShown = feeOpen || fee.trim() !== "";
   // A typed rate belongs to the currency it was typed for.
   const [typedRate, setTypedRate] = useState({ currency: "", value: "" });
   const [reference, setReference] = useState("");
@@ -161,6 +164,16 @@ export default function ReceivePayment() {
   const overInvoice = open.some(
     (i) => toFils(applied[i.id] ?? 0) > Math.round(i.openBalance * 100)
   );
+
+  // Hiding the field clears it, so the receipt then goes out with no fee, as a blank field does.
+  const toggleFee = () => {
+    if (feeShown) {
+      setFeeOpen(false);
+      setFee("");
+    } else {
+      setFeeOpen(true);
+    }
+  };
 
   const autoApply = () => {
     const plan = autoApplyOldestFirst(
@@ -353,7 +366,20 @@ export default function ReceivePayment() {
               data-testid="input-receive-amount"
             />
           </div>
-          <div className="space-y-2">
+          <div className="sm:col-span-2">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              aria-expanded={feeShown}
+              aria-controls="receive-fee-field"
+              onClick={toggleFee}
+              data-testid="button-receive-fee-toggle"
+            >
+              {feeShown ? t["invoices.receive.removeFee"] : t["invoices.receive.addFee"]}
+            </Button>
+          </div>
+          <div id="receive-fee-field" className="space-y-2" hidden={!feeShown}>
             <Label htmlFor="receive-fee">
               {formatMessage(t["invoices.receive.fee"], { currency: baseCurrency })}
             </Label>

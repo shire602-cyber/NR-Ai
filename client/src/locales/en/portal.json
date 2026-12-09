@@ -456,5 +456,6 @@
   "portal.doc.dueShort": "Due",
   "portal.inviteDeleteConfirm": "Delete this invitation?",
   "portal.inviteLoadFailed": "Invitations could not be loaded. Check your connection and try again.",
-  "portal.inviteCopyFailed": "The link could not be copied. Copy it by hand instead."
+  "portal.inviteCopyFailed": "The link could not be copied. Copy it by hand instead.",
+  "portal.access.createLink": "Create share link"
 }

@@ -18,6 +18,7 @@ import { StatementDialog } from "./bank-accounts/StatementDialog";
 import { sectionState } from "./bank-accounts/query-states";
 import { RefreshFailed } from "./bank-accounts/RefreshFailed";
 import { DataTableCard } from "@/components/ui/data-table";
+import { Disclosure } from "@/components/ui/disclosure";
 import { RowActions, RowActionButton } from "@/components/ui/row-actions";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { formatDate } from "@/lib/format";
@@ -386,110 +387,122 @@ export default function BankAccounts() {
       </DataTableCard>
 
       <section className="space-y-3">
-        <h2 className="text-h2 text-foreground">{tr("banking.imports.title")}</h2>
-        {importsState.refreshFailed && (
-          <RefreshFailed
-            message={tr("banking.common.refreshFailed")}
-            onRetry={() => void refetchImports()}
-            testId="bank-imports-refresh-error"
-          />
-        )}
-        <DataTableCard
-          status={
-            importsState.kind === "ready"
-              ? (imports ?? []).length === 0
-                ? "empty"
-                : "ready"
-              : importsState.kind === "loading"
-                ? "loading"
-                : "error"
+        <Disclosure
+          title={tr("banking.imports.title")}
+          forceOpen={
+            importsState.kind === "error" ||
+            importsState.kind === "offline" ||
+            importsState.refreshFailed
           }
-          error={
-            importsState.kind === "offline"
-              ? {
-                  title: tr("banking.common.offline"),
-                  description: tr("banking.common.offlineBody"),
-                  onRetry: () => void refetchImports(),
-                  testId: "bank-imports-offline",
-                }
-              : {
-                  title: tr("banking.imports.loadError"),
-                  description: tr("banking.accounts.loadErrorBody"),
-                  onRetry: () => void refetchImports(),
-                  testId: "bank-imports-error",
-                }
-          }
-          empty={{ icon: FileSpreadsheet, title: tr("banking.imports.none") }}
+          contentClassName="space-y-3"
         >
-          <Table className="row-cards">
-            <TableHeader>
-              <TableRow>
-                <TableHead>{tr("banking.common.date")}</TableHead>
-                <TableHead>{tr("banking.accounts.name")}</TableHead>
-                <TableHead className="w-full">{tr("banking.imports.file")}</TableHead>
-                <TableHead data-numeric="">{tr("banking.imports.rows")}</TableHead>
-                <TableHead data-numeric="">{tr("banking.imports.imported")}</TableHead>
-                <TableHead>{tr("banking.common.status")}</TableHead>
-                <TableHead>
-                  <span className="sr-only">{tr("banking.common.actions")}</span>
-                </TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {(imports ?? []).map((b) => (
-                <TableRow key={b.id}>
-                  <TableCell data-nowrap="" data-cell="meta" className="text-muted-foreground">
-                    {formatDate(b.createdAt, locale)}
-                  </TableCell>
-                  <TableCell data-nowrap="" data-cell="meta" className="text-muted-foreground">
-                    {accountName(b.bankAccountId)}
-                  </TableCell>
-                  <TableCell data-truncate="" data-cell="title">
-                    {b.fileName ? (
-                      <bdi>{b.fileName}</bdi>
-                    ) : (
-                      formatMessage(t["banking.imports.sourceImport"], {
-                        format: importFormatLabel(b.format || b.source),
-                      })
-                    )}
-                    {b.continuityWarning && (
-                      <p className="truncate text-caption text-warning" title={b.continuityWarning}>
-                        {tr("banking.imports.continuity")}: {b.continuityWarning}
-                      </p>
-                    )}
-                  </TableCell>
-                  <TableCell data-numeric="" className="text-muted-foreground">
-                    {b.rowCount}
-                  </TableCell>
-                  <TableCell data-numeric="" data-cell="amount">
-                    {b.importedCount}
-                  </TableCell>
-                  <TableCell data-nowrap="" data-cell="status">
-                    {b.status === "undone" ? (
-                      <Badge variant="neutral" dot>
-                        {tr("banking.imports.undone")}
-                      </Badge>
-                    ) : (
-                      <StatusBadge status={b.status} />
-                    )}
-                  </TableCell>
-                  <TableCell data-cell="actions">
-                    {b.status !== "undone" && (
-                      <RowActions maxInline={1} collapseOnMobile>
-                        <RowActionButton
-                          label={tr("banking.imports.undo")}
-                          icon={RotateCcw}
-                          onClick={() => undoMutation.mutate(b.id)}
-                          disabled={undoMutation.isPending}
-                        />
-                      </RowActions>
-                    )}
-                  </TableCell>
+          {importsState.refreshFailed && (
+            <RefreshFailed
+              message={tr("banking.common.refreshFailed")}
+              onRetry={() => void refetchImports()}
+              testId="bank-imports-refresh-error"
+            />
+          )}
+          <DataTableCard
+            status={
+              importsState.kind === "ready"
+                ? (imports ?? []).length === 0
+                  ? "empty"
+                  : "ready"
+                : importsState.kind === "loading"
+                  ? "loading"
+                  : "error"
+            }
+            error={
+              importsState.kind === "offline"
+                ? {
+                    title: tr("banking.common.offline"),
+                    description: tr("banking.common.offlineBody"),
+                    onRetry: () => void refetchImports(),
+                    testId: "bank-imports-offline",
+                  }
+                : {
+                    title: tr("banking.imports.loadError"),
+                    description: tr("banking.accounts.loadErrorBody"),
+                    onRetry: () => void refetchImports(),
+                    testId: "bank-imports-error",
+                  }
+            }
+            empty={{ icon: FileSpreadsheet, title: tr("banking.imports.none") }}
+          >
+            <Table className="row-cards">
+              <TableHeader>
+                <TableRow>
+                  <TableHead>{tr("banking.common.date")}</TableHead>
+                  <TableHead>{tr("banking.accounts.name")}</TableHead>
+                  <TableHead className="w-full">{tr("banking.imports.file")}</TableHead>
+                  <TableHead data-numeric="">{tr("banking.imports.rows")}</TableHead>
+                  <TableHead data-numeric="">{tr("banking.imports.imported")}</TableHead>
+                  <TableHead>{tr("banking.common.status")}</TableHead>
+                  <TableHead>
+                    <span className="sr-only">{tr("banking.common.actions")}</span>
+                  </TableHead>
                 </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </DataTableCard>
+              </TableHeader>
+              <TableBody>
+                {(imports ?? []).map((b) => (
+                  <TableRow key={b.id}>
+                    <TableCell data-nowrap="" data-cell="meta" className="text-muted-foreground">
+                      {formatDate(b.createdAt, locale)}
+                    </TableCell>
+                    <TableCell data-nowrap="" data-cell="meta" className="text-muted-foreground">
+                      {accountName(b.bankAccountId)}
+                    </TableCell>
+                    <TableCell data-truncate="" data-cell="title">
+                      {b.fileName ? (
+                        <bdi>{b.fileName}</bdi>
+                      ) : (
+                        formatMessage(t["banking.imports.sourceImport"], {
+                          format: importFormatLabel(b.format || b.source),
+                        })
+                      )}
+                      {b.continuityWarning && (
+                        <p
+                          className="truncate text-caption text-warning"
+                          title={b.continuityWarning}
+                        >
+                          {tr("banking.imports.continuity")}: {b.continuityWarning}
+                        </p>
+                      )}
+                    </TableCell>
+                    <TableCell data-numeric="" className="text-muted-foreground">
+                      {b.rowCount}
+                    </TableCell>
+                    <TableCell data-numeric="" data-cell="amount">
+                      {b.importedCount}
+                    </TableCell>
+                    <TableCell data-nowrap="" data-cell="status">
+                      {b.status === "undone" ? (
+                        <Badge variant="neutral" dot>
+                          {tr("banking.imports.undone")}
+                        </Badge>
+                      ) : (
+                        <StatusBadge status={b.status} />
+                      )}
+                    </TableCell>
+                    <TableCell data-cell="actions">
+                      {b.status !== "undone" && (
+                        <RowActions maxInline={1} collapseOnMobile>
+                          <RowActionButton
+                            label={tr("banking.imports.undo")}
+                            icon={RotateCcw}
+                            onClick={() => undoMutation.mutate(b.id)}
+                            disabled={undoMutation.isPending}
+                          />
+                        </RowActions>
+                      )}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </DataTableCard>
+        </Disclosure>
       </section>
 
       {/* Create */}

@@ -69,6 +69,7 @@ const COPY = {
       "Not set. Your corporate tax data suggests this band; the calendar shows estimated dates. Choose a band and save to confirm it.",
     bandSuggestedLarge: "Suggested: revenue AED 50m or more",
     bandSuggestedStandard: "Suggested: revenue below AED 50m",
+    bandFromProfile: "from your corporate tax profile",
     goLiveOverride: "Go-live date override",
     goLive: "Go-live",
     appointBy: "Appoint an ASP by",
@@ -158,6 +159,7 @@ const COPY = {
     bandSuggested:
       "غير محددة. تشير بياناتك الضريبية إلى هذه الشريحة، ويعرض التقويم تواريخ تقديرية. اختر شريحة واحفظ لتأكيدها.",
     bandSuggestedLarge: "مقترحة: إيرادات 50 مليون درهم أو أكثر",
+    bandFromProfile: "من ملفك الضريبي لضريبة الشركات",
     bandSuggestedStandard: "مقترحة: إيرادات أقل من 50 مليون درهم",
     goLiveOverride: "تاريخ تطبيق مخصص",
     goLive: "موعد التطبيق",
@@ -255,10 +257,13 @@ interface SettingsView {
     einvoicePayeeIban: string | null;
     einvoicePaymentMeansCode: string | null;
   };
+  effectiveBand?: string | null;
+  effectiveBandSource?: string | null;
   scope: {
     scope: string | null;
     band: string | null;
     suggestedBand?: string | null;
+    bandSource?: string | null;
     goLiveDate: string | null;
     appointAspBy: string | null;
     mandatory: boolean;
@@ -593,7 +598,8 @@ function CompanyEInvoicingSettings({
                           {view.scope.suggestedBand === "large"
                             ? s.bandSuggestedLarge
                             : s.bandSuggestedStandard}
-                          . {s.bandSuggested}
+                          {view.scope.bandSource === "ct_profile" ? ` (${s.bandFromProfile})` : ""}.{" "}
+                          {s.bandSuggested}
                         </p>
                       ) : null}
                     </div>

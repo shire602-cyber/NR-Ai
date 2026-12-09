@@ -75,7 +75,7 @@ export default function Feedback() {
   return (
     <div className="mx-auto max-w-[760px] space-y-6">
       <PageHeader
-        eyebrow="Workspace"
+        eyebrow={t["pages.eyebrowWorkspace"]}
         title={t["feedback.feedback"]}
         description={t["feedback.helpUsImproveBySharing"]}
       />

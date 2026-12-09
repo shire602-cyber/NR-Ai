@@ -47,7 +47,7 @@ export function HistoryTab({ companyId, rows }: { companyId?: string; rows: Agin
     <div className="space-y-8">
       {/* Figures only once something has been sent: no row of zeros. */}
       {(eff?.totalChases ?? 0) > 0 && (
-        <div className="grid gap-3 sm:grid-cols-3 sm:gap-4">
+        <div className="grid gap-3 sm:grid-cols-2 sm:gap-4">
           <StatCard
             testId="metric-conversion-rate"
             label={tt["invoices.reminders.metricConversion"]}
@@ -66,16 +66,6 @@ export function HistoryTab({ companyId, rows }: { companyId?: string; rows: Agin
             label={tt["invoices.reminders.metricAvgDays"]}
             value={<span className="money">{eff?.avgDaysToPayment ?? "—"}</span>}
             hint={tt["invoices.reminders.metricAvgDaysHint"]}
-          />
-          <StatCard
-            testId="metric-windowed"
-            label={tt["invoices.reminders.metricWindow"]}
-            value={
-              <span className="money" dir="ltr">
-                {`${eff?.paidWithin7 ?? 0} · ${eff?.paidWithin14 ?? 0} · ${eff?.paidWithin30 ?? 0}`}
-              </span>
-            }
-            hint={tt["invoices.reminders.metricWindowHint"]}
           />
         </div>
       )}

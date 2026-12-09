@@ -321,6 +321,7 @@ async function settingsView(company: Company) {
         )
       : null;
   const secret = inboundWebhookSecret();
+  const scope = await resolvedEinvoicingScope(c);
   return {
     companyId: company.id,
     identity: {
@@ -339,9 +340,13 @@ async function settingsView(company: Company) {
       einvoicePaymentMeansCode: c.einvoicePaymentMeansCode ?? null,
     },
     scope: {
-      ...(await resolvedEinvoicingScope(c)),
+      ...scope,
       timeline: EINVOICE_TIMELINE,
     },
+    // T-1012: the one band every screen shows (read-only; the resolver is the single rule).
+    // A band that is not stored is only a suggestion: mandate, go-live and readiness use the stored band.
+    effectiveBand: scope.band ?? scope.suggestedBand,
+    effectiveBandSource: scope.bandSource,
     asp: {
       capability: {
         ...asp,

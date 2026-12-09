@@ -375,7 +375,7 @@
   "marketing.hxPriceMatrixLead": "Every plan includes e-invoicing, bilingual invoices, VAT 201 and bank CSV import. Higher plans add limits and modules.",
   "marketing.hxPriceMatrixCaption": "Feature comparison by plan",
   "marketing.hxPriceMatrixFeature": "Feature",
-  "marketing.hxPriceReadOnly": "When your trial ends, your workspace becomes read-only until you activate a paid plan. You can still view and export your books.",
+  "marketing.hxPriceReadOnly": "When your trial ends, your workspace becomes read-only until you activate a paid plan.",
   "marketing.hxPriceFullComparison": "View the full plan comparison",
   "marketing.hxFaqTitle": "Frequently asked questions",
   "marketing.hxFaqDeadlineQ": "When is the UAE e-invoicing deadline?",

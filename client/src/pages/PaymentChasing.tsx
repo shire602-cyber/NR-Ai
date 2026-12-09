@@ -204,7 +204,7 @@ export default function PaymentChasing() {
       />
 
       {/* An empty ledger shows no zero tiles (spec 2.6). */}
-      {(overdueLoading || rows.length > 0) && (
+      {tab === "overdue" && (overdueLoading || rows.length > 0) && (
         <div className="mobile-keep-cols grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
           {bucketTiles.map((tile) => (
             <StatCard

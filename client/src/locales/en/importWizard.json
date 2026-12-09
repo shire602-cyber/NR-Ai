@@ -129,5 +129,16 @@
   "importWizard.issue.V_CUT_OVER_MISMATCH": "Use the trial balance cut-over date {date}",
   "importWizard.issue.V_NO_OPENING_TB": "Until the opening trial balance is imported, the offset sits in Opening Balance Equity",
   "importWizard.issue.V_STALE_EXCHANGE_RATE": "The exchange rate on file is out of date for this document",
-  "importWizard.issue.V_NO_EXCHANGE_RATE": "No exchange rate for the document date"
+  "importWizard.issue.V_NO_EXCHANGE_RATE": "No exchange rate for the document date",
+  "importWizard.resultSummary": "Created {created}, skipped {skipped}.",
+  "importWizard.resultLinkAccounts": "View chart of accounts",
+  "importWizard.resultLinkContacts": "View contacts",
+  "importWizard.resultLinkItems": "View items",
+  "importWizard.resultLinkInvoices": "View invoices",
+  "importWizard.resultLinkBills": "View bills",
+  "importWizard.technicalDetails": "Technical details",
+  "importWizard.showDetails": "Show details",
+  "importWizard.showAllErrors": "Show all errors ({count})",
+  "importWizard.glossArAp": "A/R is money customers owe you. A/P is money you owe suppliers.",
+  "importWizard.glossFx": "Realised FX is the gain or loss when a foreign-currency amount is settled at a different rate from the one it was booked at."
 }

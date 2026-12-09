@@ -21,17 +21,16 @@ import {
   BarChart3,
   Wallet,
   CreditCard,
-  Briefcase,
-  ShoppingBag,
-  Building2,
   FileSpreadsheet,
   Settings,
   Plus,
-  Sparkles,
   Camera,
   Clock,
   Store,
 } from "lucide-react";
+import { useNavGroups } from "@/components/layout/useNavGroups";
+import { isCustomerOnlyRoute } from "@/lib/route-config";
+import { SETTINGS_NAV } from "@/components/layout/settings-nav";
 import { Badge } from "@/components/ui/badge";
 import {
   interpretPaletteQuery,
@@ -65,7 +64,7 @@ interface PaletteItem {
   id: string;
   label: string;
   description?: string;
-  group: "Navigate" | "Reports" | "Create" | "Settings";
+  group: "Go to" | "Reports" | "Actions" | "Settings";
   icon: React.ComponentType<{ className?: string }>;
   href?: string;
   action?: () => void | Promise<void>;
@@ -75,34 +74,26 @@ interface PaletteItem {
 
 // D2b (CTO 11): palette groups and items read the nav / report catalogs in the UI locale.
 const PALETTE_GROUP_KEYS: Record<PaletteItem["group"], string> = {
-  Navigate: "shell.cmdGroupNavigate",
+  "Go to": "shell.cmdGroupNavigate",
   Reports: "shell.cmdGroupReports",
-  Create: "shell.cmdGroupCreate",
+  Actions: "shell.cmdGroupActions",
   Settings: "shell.cmdGroupSettings",
 };
 
-const PALETTE_ITEM_KEYS: Record<string, string> = {
-  "nav-dashboard": "shell.cmdDashboard",
-  "nav-invoices": "shell.cmdInvoices",
-  "nav-receipts": "shell.cmdReceipts",
-  "nav-journal": "shell.cmdJournal",
-  "nav-contacts": "shell.cmdContacts",
-  "nav-reports": "shell.cmdReports",
-  "nav-bank": "shell.cmdBankReconciliation",
-  "nav-billpay": "shell.cmdBillPay",
-  "nav-payroll": "shell.cmdPayroll",
-  "nav-inventory": "shell.cmdInventory",
-  "nav-vat": "shell.cmdVatFiling",
-  "nav-vat-bad-debt-relief": "shell.cmdBadDebtRelief",
-  "nav-corp-tax": "shell.cmdCorporateTax",
-  "nav-aichat": "shell.cmdAiChat",
-  "create-invoice": "shell.cmdNewInvoice",
-  "create-journal": "shell.cmdNewJournalEntry",
-  "create-receipt": "shell.cmdUploadReceipt",
-  "settings-company": "shell.cmdCompanyProfile",
-  "settings-team": "shell.cmdTeam",
-  "settings-integrations": "shell.cmdIntegrations",
+const PALETTE_SHORTCUTS: Record<string, string> = {
+  "nav-dashboard": "g d",
+  "nav-invoices": "g i",
+  "nav-journal": "g j",
+  "nav-reports": "g r",
 };
+
+const PALETTE_ITEM_KEYS: Record<string, string> = {
+  "nav-vat-bad-debt-relief": "shell.cmdBadDebtRelief",
+};
+
+function navItemId(href: string): string {
+  return `nav-${href.replace(/^\//, "").replace(/\//g, "-")}`;
+}
 
 interface CommandPaletteProps {
   open: boolean;
@@ -141,6 +132,8 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
   const [, navigate] = useLocation();
   const { companyId: selectedCompanyId } = useDefaultCompany();
   const { t } = useTranslation();
+  const tt = t as Record<string, string>;
+  const { allGroups, userType } = useNavGroups();
   const disabledFeatures = useDisabledFeatures();
   const ct = useCatalogText();
   // R3 (CTO 17): controlled query so the palette can echo its interpretation, show records,
@@ -204,47 +197,89 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
     return syncedContext?.reportHref ?? reportPersonaHref(report, reportActionPersona) ?? null;
   };
 
+  // Same rule as the mobile More sheet: client-portal users never see customer-only routes.
+  const hiddenForUser = (href: string) => userType === "client" && isCustomerOnlyRoute(href);
+  const seenHrefs = new Set<string>();
+  const goToItems: PaletteItem[] = [];
+  const addGoToItem = (item: Omit<PaletteItem, "group" | "shortcut">) => {
+    if (!item.href || seenHrefs.has(item.href) || hiddenForUser(item.href)) return;
+    seenHrefs.add(item.href);
+    goToItems.push({
+      ...item,
+      group: "Go to",
+      shortcut: PALETTE_SHORTCUTS[item.id],
+    });
+  };
+
+  addGoToItem({
+    id: "nav-dashboard",
+    label: tt["shell.cmdDashboard"] ?? "shell.cmdDashboard",
+    icon: Home,
+    href: "/dashboard",
+  });
+
+  for (const group of allGroups) {
+    if (group.key === "settings") continue;
+    if (group.url) {
+      addGoToItem({
+        id: navItemId(group.url),
+        label: tt[group.titleKey] ?? group.titleKey,
+        icon: group.icon,
+        href: group.url,
+      });
+    }
+    for (const item of group.items) {
+      addGoToItem({
+        id: navItemId(item.url),
+        label: tt[item.titleKey] ?? item.titleKey,
+        icon: item.icon ?? group.icon,
+        href: item.url,
+      });
+    }
+  }
+
+  const settingsItems: PaletteItem[] = [];
+  for (const item of SETTINGS_NAV) {
+    // Settings has its own list: a page that is also a Go-to entry (e-invoicing) stays here too.
+    if (routeIsDisabled(item.href, disabledFeatures) || hiddenForUser(item.href)) continue;
+    settingsItems.push({
+      id: `settings-${item.key}`,
+      label: tt[item.labelKey] ?? item.labelKey,
+      group: "Settings",
+      icon: Settings,
+      href: item.href,
+    });
+  }
+
+  const quickActions: PaletteItem[] = [
+    {
+      id: "action-new-invoice",
+      label: tt["shell.cmdActionNewInvoice"],
+      group: "Actions",
+      icon: Plus,
+      href: "/invoices?new=1",
+      keywords: "create add invoice",
+    },
+    {
+      id: "action-scan-receipt",
+      label: tt["shell.cmdActionScanReceipt"],
+      group: "Actions",
+      icon: Camera,
+      href: "/receipts?upload=1",
+      keywords: "create add receipt expense",
+    },
+    {
+      id: "action-new-journal",
+      label: tt["shell.cmdNewJournalEntry"],
+      group: "Actions",
+      icon: Plus,
+      href: "/journal?new=1",
+      keywords: "create add journal entry",
+    },
+  ];
+
   const allItems: PaletteItem[] = [
-    {
-      id: "nav-dashboard",
-      label: "Dashboard",
-      group: "Navigate",
-      icon: Home,
-      href: "/dashboard",
-      shortcut: "g d",
-    },
-    {
-      id: "nav-invoices",
-      label: "Invoices",
-      group: "Navigate",
-      icon: FileText,
-      href: "/invoices",
-      shortcut: "g i",
-    },
-    { id: "nav-receipts", label: "Receipts", group: "Navigate", icon: Receipt, href: "/receipts" },
-    {
-      id: "nav-journal",
-      label: "Journal",
-      group: "Navigate",
-      icon: BookMarked,
-      href: "/journal",
-      shortcut: "g j",
-    },
-    {
-      id: "nav-contacts",
-      label: "Customer contacts",
-      group: "Navigate",
-      icon: Users,
-      href: "/contacts",
-    },
-    {
-      id: "nav-reports",
-      label: "Reports",
-      group: "Navigate",
-      icon: BarChart3,
-      href: "/reports",
-      shortcut: "g r",
-    },
+    ...goToItems,
     ...commandReadyReports.map((report): PaletteItem => {
       return {
         id: `report-${report.id}`,
@@ -256,101 +291,8 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
         keywords: `${report.commandKeywords} ${report.decisionQuestion}`,
       };
     }),
-    {
-      id: "nav-bank",
-      label: "Bank Reconciliation",
-      group: "Navigate",
-      icon: Wallet,
-      href: "/bank-reconciliation",
-    },
-    {
-      id: "nav-billpay",
-      label: "Bill Pay",
-      group: "Navigate",
-      icon: CreditCard,
-      href: "/bill-pay",
-    },
-    { id: "nav-payroll", label: "Payroll", group: "Navigate", icon: Briefcase, href: "/payroll" },
-    {
-      id: "nav-inventory",
-      label: "Inventory",
-      group: "Navigate",
-      icon: ShoppingBag,
-      href: "/inventory",
-    },
-    {
-      id: "nav-vat",
-      label: "VAT filing",
-      group: "Navigate",
-      icon: FileSpreadsheet,
-      href: "/vat-filing",
-    },
-    {
-      id: "nav-vat-bad-debt-relief",
-      label: "Bad-debt relief",
-      group: "Navigate",
-      icon: FileSpreadsheet,
-      href: "/vat-bad-debt-relief",
-    },
-    {
-      id: "nav-corp-tax",
-      label: "Corporate Tax",
-      group: "Navigate",
-      icon: Building2,
-      href: "/corporate-tax",
-    },
-    {
-      id: "nav-aichat",
-      label: "AI chat",
-      group: "Navigate",
-      icon: Sparkles,
-      href: "/ai?tab=chat",
-    },
-    {
-      id: "create-invoice",
-      label: "New invoice",
-      group: "Create",
-      icon: Plus,
-      href: "/invoices?new=1",
-      keywords: "create add invoice",
-    },
-    {
-      id: "create-journal",
-      label: "New journal entry",
-      group: "Create",
-      icon: Plus,
-      href: "/journal?new=1",
-      keywords: "create add journal entry",
-    },
-    {
-      id: "create-receipt",
-      label: "Upload receipt",
-      group: "Create",
-      icon: Plus,
-      href: "/receipts?upload=1",
-      keywords: "create add receipt expense",
-    },
-    {
-      id: "settings-company",
-      label: "Company profile",
-      group: "Settings",
-      icon: Settings,
-      href: "/company-profile",
-    },
-    {
-      id: "settings-team",
-      label: "Team management",
-      group: "Settings",
-      icon: Users,
-      href: "/team",
-    },
-    {
-      id: "settings-integrations",
-      label: "Integrations",
-      group: "Settings",
-      icon: Settings,
-      href: "/integrations-hub",
-    },
+    ...quickActions,
+    ...settingsItems,
   ];
 
   // T-320: entries for features this deployment excludes (DISABLED_FEATURES) are not offered.
@@ -390,7 +332,6 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
 
   const readyReportIds = new Set(commandReadyReports.map((report) => report.id as string));
   const localizeItem = (item: PaletteItem): PaletteItem => {
-    const tt = t as Record<string, string>;
     const key = PALETTE_ITEM_KEYS[item.id];
     if (key && tt[key]) return { ...item, label: tt[key] };
     if (item.id.startsWith("report-")) {
@@ -416,7 +357,6 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
     void item.action?.();
   };
 
-  const tt = t as Record<string, string>;
   const recordTypeLabel: Record<PaletteRecord["kind"], string> = {
     invoice: tt["shell.cmdRecordInvoice"],
     customer: tt["shell.cmdRecordCustomer"],
@@ -460,29 +400,6 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
     setRecents(pushPaletteRecent(recent));
     navigate(recent.href);
   };
-  const quickActions: PaletteItem[] = [
-    {
-      id: "action-new-invoice",
-      label: tt["shell.cmdActionNewInvoice"],
-      group: "Create",
-      icon: Plus,
-      href: "/invoices?new=1",
-    },
-    {
-      id: "action-scan-receipt",
-      label: tt["shell.cmdActionScanReceipt"],
-      group: "Create",
-      icon: Camera,
-      href: "/receipts?upload=1",
-    },
-    {
-      id: "action-new-journal",
-      label: tt["shell.cmdNewJournalEntry"],
-      group: "Create",
-      icon: Plus,
-      href: "/journal?new=1",
-    },
-  ];
   const renderPaletteItem = (sourceItem: PaletteItem) => {
     // Localized label/description; the English text stays searchable via keywords.
     const item = {
@@ -564,13 +481,26 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
                 ))}
               </CommandGroup>
             ) : null}
-            <CommandGroup heading={tt["shell.cmdGroupActions"]} data-testid="command-group-actions">
-              {quickActions.map(renderPaletteItem)}
-            </CommandGroup>
+            {(grouped.Actions ?? []).length > 0 ? (
+              <CommandGroup
+                heading={tt["shell.cmdGroupActions"]}
+                data-testid="command-group-actions"
+              >
+                {(grouped.Actions ?? []).map(renderPaletteItem)}
+              </CommandGroup>
+            ) : null}
             <CommandSeparator />
-            <CommandGroup heading={tt[PALETTE_GROUP_KEYS.Navigate] ?? "Navigate"}>
-              {(grouped.Navigate ?? []).map(renderPaletteItem)}
+            <CommandGroup heading={tt[PALETTE_GROUP_KEYS["Go to"]]}>
+              {(grouped["Go to"] ?? []).map(renderPaletteItem)}
             </CommandGroup>
+            {(grouped.Settings ?? []).length > 0 ? (
+              <>
+                <CommandSeparator />
+                <CommandGroup heading={tt[PALETTE_GROUP_KEYS.Settings]}>
+                  {(grouped.Settings ?? []).map(renderPaletteItem)}
+                </CommandGroup>
+              </>
+            ) : null}
           </>
         ) : (
           <>
@@ -611,16 +541,19 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
                 })}
               </CommandGroup>
             ) : null}
-            {Object.entries(grouped).map(([group, groupItems], groupIdx) => (
-              <div key={group}>
-                {(groupIdx > 0 || recordResults.length > 0) && <CommandSeparator />}
-                <CommandGroup
-                  heading={tt[PALETTE_GROUP_KEYS[group as PaletteItem["group"]]] ?? group}
-                >
-                  {groupItems.map(renderPaletteItem)}
-                </CommandGroup>
-              </div>
-            ))}
+            {Object.entries(grouped)
+              .filter(([, groupItems]) => groupItems.length > 0)
+              .map(([group, groupItems], groupIdx) => (
+                <div key={group}>
+                  {(groupIdx > 0 || recordResults.length > 0) && <CommandSeparator />}
+                  <CommandGroup
+                    heading={tt[PALETTE_GROUP_KEYS[group as PaletteItem["group"]]] ?? group}
+                    data-testid={group === "Actions" ? "command-group-actions" : undefined}
+                  >
+                    {groupItems.map(renderPaletteItem)}
+                  </CommandGroup>
+                </div>
+              ))}
           </>
         )}
       </CommandList>

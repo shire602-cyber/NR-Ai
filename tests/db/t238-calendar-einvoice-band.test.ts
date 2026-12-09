@@ -139,6 +139,38 @@ describe("T-238 calendar e-invoicing band", () => {
     expect(rows.map((r) => r.dueDate)).toEqual(["2027-03-01"]);
   });
 
+  it("T-1012: the settings GET returns the resolver's effective band and its source", async () => {
+    restore = freezeTime("2026-12-02T08:00:00Z");
+    const get = async (t: Tenant) =>
+      (await t.as.get(`/api/companies/${t.company.id}/einvoicing/settings`)).body;
+    const unset = await h.createTenant({ name: "T1012unset" });
+    expect(await get(unset)).toMatchObject({ effectiveBand: null, effectiveBandSource: "unset" });
+
+    const ct = await h.createTenant({ name: "T1012ct" });
+    await setProfileBand(ct, "lt_50m");
+    expect(await get(ct)).toMatchObject({
+      effectiveBand: "standard",
+      effectiveBandSource: "ct_profile",
+    });
+
+    // A CT return revenue gives a suggestion with its own source.
+    const rev = await h.createTenant({ name: "T1012rev" });
+    await addReturn(rev, 60_000_000, "computed");
+    expect(await get(rev)).toMatchObject({
+      effectiveBand: "large",
+      effectiveBandSource: "ct_revenue",
+    });
+
+    // The stored companies band wins over the CT profile band.
+    await h.sql(`UPDATE companies SET einvoice_turnover_band = 'government' WHERE id = $1`, [
+      ct.company.id,
+    ]);
+    expect(await get(ct)).toMatchObject({
+      effectiveBand: "government",
+      effectiveBandSource: "stored",
+    });
+  });
+
   it("a settings PUT without a band never stores the derived band", async () => {
     restore = freezeTime("2026-12-02T08:00:00Z");
     const t = await h.createTenant({ name: "T238put" });
