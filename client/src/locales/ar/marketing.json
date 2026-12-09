@@ -780,5 +780,7 @@
   "marketing.prEinvoiceB5": "تعمل إلى جانب برنامجك المحاسبي الحالي",
   "marketing.pricingEinvoiceNote": "فوترة سنوية لكل شركة.",
   "marketing.pricingEinvoiceCta": "احصل على الفوترة الإلكترونية",
-  "marketing.prBilledYearly": "تُفوتر سنويًا: {amount} في السنة"
+  "marketing.prBilledYearly": "تُفوتر سنويًا: {amount} في السنة",
+  "marketing.hxPriceSecondaryTitle": "لمكاتب المحاسبة والإضافات",
+  "marketing.hxPriceCompareAllFeatures": "قارن جميع الميزات"
 }
