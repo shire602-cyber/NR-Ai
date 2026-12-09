@@ -167,6 +167,7 @@
   "serverErrors.COMPANY_SCHEMA_REPAIR_REQUIRED": "يجري تحديث بيانات شركتك. حاول مرة أخرى بعد قليل.",
   "serverErrors.COMPANY_TYPE_ADMIN_ONLY": "يمكن لمسؤول المنصة فقط تحديد نوع الشركة.",
   "serverErrors.COMPANY_VALUE_TAKEN": "هذه القيمة مستخدمة في شركة أخرى. اختر قيمة مختلفة.",
+  "serverErrors.COMPLIANCE_STATUS_CHANGED": "تم تعديل هذا الالتزام من قبل مستخدم آخر. أعد التحميل وحاول مرة أخرى.",
   "serverErrors.COMPLIANCE_TASK_NOT_FOUND": "تعذّر العثور على مهمة الامتثال.",
   "serverErrors.CONFIRMATION_REQUIRED": "اكتب عبارة التأكيد للمتابعة.",
   "serverErrors.CONSOLIDATION_RATE_MISSING": "سعر صرف مطلوب للتوحيد غير موجود. أضفه من صفحة أسعار الصرف.",

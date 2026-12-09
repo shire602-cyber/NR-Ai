@@ -219,13 +219,24 @@ export function registerComplianceCalendarRoutes(app: Express) {
           );
         }
       }
-      await pool.query(
+      // T-2019: guard on the status this request validated against. A regeneration or another
+      // user changing the row in between must not be overwritten by a stale transition.
+      const updated = await pool.query(
         `UPDATE compliance_calendar
             SET status = $3, completed_at = CASE WHEN $3 = 'completed' THEN now() END,
                 updated_at = now()
-          WHERE company_id = $1 AND id = $2`,
-        [companyId, eventId, status]
+          WHERE company_id = $1 AND id = $2 AND status = $4
+          RETURNING id`,
+        [companyId, eventId, status, row.status]
       );
+      if (updated.rowCount === 0) {
+        throw new DomainError(
+          "COMPLIANCE_STATUS_CHANGED",
+          409,
+          undefined,
+          "This obligation changed while you were editing it. Reload and try again."
+        );
+      }
       const { recordAudit } = await import("../services/audit.service");
       await recordAudit({
         userId: req.user!.id,
