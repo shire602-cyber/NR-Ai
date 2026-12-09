@@ -195,7 +195,7 @@
   "purchases.debitNote.lineRequired": "يحتاج كل بند إلى وصف ومبلغ أكبر من صفر",
   "purchases.debitNote.sectionSupplier": "المورد والفاتورة",
   "purchases.debitNote.sectionLines": "ما يُخصم",
-  "purchases.debitNote.linesDesc": "اذكر ما يرده لك المورد من بنود.",
+  "purchases.debitNote.linesDesc": "اذكر البنود التي يخصمها لك المورد.",
   "purchases.debitNote.description": "الوصف",
   "purchases.debitNote.stockReturn": "مرتجع إلى المخزون",
   "purchases.debitNote.removeLine": "حذف البند {n}",
