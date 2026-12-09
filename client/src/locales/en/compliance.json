@@ -129,6 +129,7 @@
   "compliance.autopilotDeadlinesHint": "VAT 201 due dates for the active company file.",
   "compliance.autopilotDaysLeft": "{n}d",
   "compliance.autopilotDaysLate": "{n}d late",
+  "compliance.autopilotNextReturnDue": "Next return due: {end} · due {due} · {days}",
   "compliance.autopilotBoxLabel": "Box",
   "compliance.autopilotBoxOpt.box1aAbuDhabiAmount": "Box 1a — Abu Dhabi standard supplies (amount)",
   "compliance.autopilotBoxOpt.box1aAbuDhabiVat": "Box 1a — Abu Dhabi standard supplies (VAT)",

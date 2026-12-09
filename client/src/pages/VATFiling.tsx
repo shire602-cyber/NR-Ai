@@ -1244,7 +1244,7 @@ function CompanyVatFiling({ workspace }: { workspace: ReturnType<typeof useDefau
           </TabsTrigger>
           <TabsTrigger value="workpaper" data-testid="tab-vat-workpaper">
             <FileSpreadsheet className="me-2 h-4 w-4" />
-            {locale === "ar" ? "ورقة العمل" : "Workpaper"}
+            {locale === "ar" ? "ورقة عمل المحاسب" : "Accountant workpaper"}
           </TabsTrigger>
         </TabsList>
 
