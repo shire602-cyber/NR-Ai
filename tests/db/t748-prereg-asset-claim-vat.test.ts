@@ -41,6 +41,27 @@ async function asset(t: Tenant, date: string) {
   return r.body.id as string;
 }
 
+async function unpaidAsset(t: Tenant, date: string) {
+  const r = await t.as.post(`/api/companies/${t.company.id}/fixed-assets`, {
+    assetName: "Printer",
+    category: "IT Equipment",
+    purchaseDate: date,
+    purchaseCost: 100000,
+    usefulLifeYears: 3,
+  });
+  expect(r.status, r.text).toBeLessThan(300);
+  const bank = await h.sql<{ id: string }>(
+    `SELECT id FROM accounts WHERE company_id = $1 AND code = '1020'`,
+    [t.company.id]
+  );
+  const cap = await t.as.post(`/api/fixed-assets/${r.body.id}/capitalize`, {
+    paymentAccountId: bank[0].id,
+    inputVat: 5000,
+  });
+  expect(cap.status, cap.text).toBeLessThan(300);
+  return r.body.id as string;
+}
+
 async function claim(t: Tenant, date: string) {
   const c = await t.as.post(`/api/companies/${t.company.id}/expense-claims`, {
     title: "Claim",
@@ -98,5 +119,28 @@ describe("T-748 pre-registration assets and claims recover no input VAT", () => 
     await claim(t, AFTER);
     const posted = await lines(t, "expense_claim");
     expect(Number(posted.find((l) => l.code === "1050")?.debit)).toBeCloseTo(5, 2);
+  });
+
+  it("capitalising an unpaid asset dated before registration: VAT goes into cost, no 1050", async () => {
+    const t = await tenant();
+    const id = await unpaidAsset(t, BEFORE);
+    const posted = await lines(t, "fixed_asset");
+    expect(posted.length).toBeGreaterThan(0);
+    expect(posted.some((l) => l.code === "1050")).toBe(false);
+    const row = await h.sql<{ c: string; n: string; v: string }>(
+      `SELECT purchase_cost::text AS c, net_book_value::text AS n, acquisition_vat::text AS v
+         FROM fixed_assets WHERE id = $1`,
+      [id]
+    );
+    expect(Number(row[0].c)).toBe(105000);
+    expect(Number(row[0].n)).toBe(105000);
+    expect(Number(row[0].v)).toBe(0);
+  });
+
+  it("capitalising an unpaid asset dated after registration still posts 1050", async () => {
+    const t = await tenant();
+    await unpaidAsset(t, AFTER);
+    const posted = await lines(t, "fixed_asset");
+    expect(Number(posted.find((l) => l.code === "1050")?.debit)).toBe(5000);
   });
 });
