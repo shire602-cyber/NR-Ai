@@ -145,7 +145,7 @@
   "corporateTax.adjResultTaxPayable": "الضريبة المستحقة",
   "corporateTax.adjResultAddBacks": "الإضافات",
   "corporateTax.adjResultDeductions": "الخصومات",
-  "corporateTax.adjUnsaved": "تغييرات غير محفوظة: لا تتضمنها الأرقام أدناه بعد.",
+  "corporateTax.adjUnsaved": "التعديلات غير المحفوظة غير مضمّنة في الملخص بعد.",
   "corporateTax.tabReturnsCalculator": "الإقرارات والحاسبة",
   "corporateTax.tabProfileYearEnd": "الملف ونهاية السنة",
   "corporateTax.amendShort": "تعديل"

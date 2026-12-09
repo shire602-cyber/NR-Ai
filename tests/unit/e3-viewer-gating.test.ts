@@ -10,6 +10,7 @@
  * every button / menu item whose label is a write action, and require each to be disabled with
  * the reason. The same page as an owner keeps them enabled.
  */
+import { act } from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   COMPANY,
@@ -259,7 +260,7 @@ const PAGE_FIXTURES: Record<string, Record<string, unknown>> = {
 const ROW_PROBES: Record<string, string> = {
   Invoices: `button-add-payment-${INV}`,
   Journal: `button-void-journal-${JE}`,
-  CorporateTax: "button-ct-amend-ct000000-0000-4000-8000-000000000004",
+  CorporateTax: "button-ct-paid-ct000000-0000-4000-8000-000000000004",
 };
 
 const PAGES = [
@@ -297,6 +298,30 @@ describe("[E3][J4-r3] a read-only viewer is offered no enabled write control", (
       page === "Invoices" || page === "BillPay" ? 90_000 : 30_000
     );
   }
+
+  it("CorporateTax: gated items inside the row More actions menu are denied for a viewer", async () => {
+    await renderAs("viewer", "CorporateTax", PAGE_FIXTURES.CorporateTax);
+    const trigger = document.querySelector<HTMLElement>(
+      '[data-testid="button-ct-more-ct000000-0000-4000-8000-000000000004"]'
+    )!;
+    expect(trigger).not.toBeNull();
+    await act(async () => {
+      trigger.dispatchEvent(
+        new PointerEvent("pointerdown", { bubbles: true, button: 0, ctrlKey: false })
+      );
+    });
+    await flush(5);
+    const unfile = document.querySelector<HTMLElement>(
+      '[data-testid="button-ct-unfile-ct000000-0000-4000-8000-000000000004"]'
+    );
+    expect(unfile, "unfile menu item").not.toBeNull();
+    expect(unfile!.getAttribute("data-permission-denied")).toBe("true");
+    expect(unfile!.title).toMatch(/role does not allow/i);
+    const amend = document.querySelector<HTMLElement>(
+      '[data-testid="button-ct-amend-ct000000-0000-4000-8000-000000000004"]'
+    );
+    expect(amend!.getAttribute("data-permission-denied")).toBe("true");
+  }, 30_000);
 
   it("an owner keeps the same controls enabled", async () => {
     await renderAs("owner", "CustomerContacts");

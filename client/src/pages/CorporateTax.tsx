@@ -999,7 +999,22 @@ export default function CorporateTax() {
                                     {t["corporateTax.markFiled"]}
                                   </Button>
                                 )}
-                                {(taxReturn.status === "filed" || taxReturn.status === "paid") && (
+                                {taxReturn.status === "filed" && (
+                                  <Button
+                                    variant="outline"
+                                    size="sm"
+                                    onClick={() =>
+                                      transitionMutation.mutate({ id: taxReturn.id, to: "paid" })
+                                    }
+                                    disabled={transitionMutation.isPending}
+                                    {...gate("tax.submit")}
+                                    data-testid={`button-ct-paid-${taxReturn.id}`}
+                                  >
+                                    <Banknote className="w-4 h-4 me-2" aria-hidden />
+                                    {t["corporateTax.markPaid"]}
+                                  </Button>
+                                )}
+                                {taxReturn.status === "paid" && (
                                   <Button
                                     variant="outline"
                                     size="sm"
@@ -1027,6 +1042,7 @@ export default function CorporateTax() {
                                   <DropdownMenuContent align="end">
                                     <DropdownMenuItem
                                       onSelect={() => {
+                                        setServerFigures(undefined);
                                         setViewReturn(taxReturn);
                                         setViewDialogOpen(true);
                                       }}
@@ -1088,17 +1104,13 @@ export default function CorporateTax() {
                                     )}
                                     {taxReturn.status === "filed" && (
                                       <DropdownMenuItem
-                                        onSelect={() =>
-                                          transitionMutation.mutate({
-                                            id: taxReturn.id,
-                                            to: "paid",
-                                          })
-                                        }
-                                        disabled={transitionMutation.isPending}
+                                        onSelect={() => amendMutation.mutate(taxReturn.id)}
+                                        disabled={nonAedBase || amendMutation.isPending}
                                         {...gate("tax.submit")}
+                                        data-testid={`button-ct-amend-${taxReturn.id}`}
                                       >
-                                        <Banknote className="w-4 h-4" aria-hidden />{" "}
-                                        {t["corporateTax.markPaid"]}
+                                        <FilePen className="w-4 h-4" aria-hidden />{" "}
+                                        {t["corporateTax.amend"]}
                                       </DropdownMenuItem>
                                     )}
                                     {taxReturn.status === "filed" && (
@@ -1767,8 +1779,11 @@ export default function CorporateTax() {
                 <span className="text-muted-foreground">
                   <T k="pages.deductions" />
                 </span>
-                <span className="text-end font-medium">
-                  <Money amount={viewReturn.totalDeductions} currency={"AED"} />
+                <span className="text-end font-medium" data-testid="ct-detail-deductions">
+                  <Money
+                    amount={serverFigures?.totalDeductions ?? viewReturn.totalDeductions}
+                    currency={"AED"}
+                  />
                 </span>
 
                 <span className="text-muted-foreground">
