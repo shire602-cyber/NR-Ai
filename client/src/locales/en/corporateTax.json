@@ -141,11 +141,12 @@
   "corporateTax.adjLedgerTitle": "From the books (read-only)",
   "corporateTax.adjLedgerHint": "These come from tagged accounts and journal lines. Pull the workpaper from the books to refresh them.",
   "corporateTax.adjReadOnly": "Adjustments and the election cannot be changed once the return is reviewed or filed.",
-  "corporateTax.adjResultTaxableIncome": "Taxable income (server)",
-  "corporateTax.adjResultTaxPayable": "Tax payable (server)",
-  "corporateTax.adjResultAddBacks": "Add-backs (server)",
-  "corporateTax.adjResultDeductions": "Deductions (server)",
+  "corporateTax.adjResultTaxableIncome": "Taxable income",
+  "corporateTax.adjResultTaxPayable": "Tax payable",
+  "corporateTax.adjResultAddBacks": "Add-backs",
+  "corporateTax.adjResultDeductions": "Deductions",
   "corporateTax.adjUnsaved": "Unsaved changes: the figures below do not include them yet.",
   "corporateTax.tabReturnsCalculator": "Returns & calculator",
-  "corporateTax.tabProfileYearEnd": "Profile & year-end"
+  "corporateTax.tabProfileYearEnd": "Profile & year-end",
+  "corporateTax.amendShort": "Amend"
 }

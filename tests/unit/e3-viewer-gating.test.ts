@@ -259,7 +259,7 @@ const PAGE_FIXTURES: Record<string, Record<string, unknown>> = {
 const ROW_PROBES: Record<string, string> = {
   Invoices: `button-add-payment-${INV}`,
   Journal: `button-void-journal-${JE}`,
-  CorporateTax: "button-ct-unfile-ct000000-0000-4000-8000-000000000004",
+  CorporateTax: "button-ct-amend-ct000000-0000-4000-8000-000000000004",
 };
 
 const PAGES = [

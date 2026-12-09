@@ -141,11 +141,12 @@
   "corporateTax.adjLedgerTitle": "من الدفاتر (للقراءة فقط)",
   "corporateTax.adjLedgerHint": "تأتي هذه من الحسابات الموسومة وسطور القيود. اسحب ورقة العمل من الدفاتر لتحديثها.",
   "corporateTax.adjReadOnly": "لا يمكن تغيير التسويات والاختيار بعد مراجعة الإقرار أو تقديمه.",
-  "corporateTax.adjResultTaxableIncome": "الدخل الخاضع للضريبة (من الخادم)",
-  "corporateTax.adjResultTaxPayable": "الضريبة المستحقة (من الخادم)",
-  "corporateTax.adjResultAddBacks": "الإضافات (من الخادم)",
-  "corporateTax.adjResultDeductions": "الخصومات (من الخادم)",
+  "corporateTax.adjResultTaxableIncome": "الدخل الخاضع للضريبة",
+  "corporateTax.adjResultTaxPayable": "الضريبة المستحقة",
+  "corporateTax.adjResultAddBacks": "الإضافات",
+  "corporateTax.adjResultDeductions": "الخصومات",
   "corporateTax.adjUnsaved": "تغييرات غير محفوظة: لا تتضمنها الأرقام أدناه بعد.",
   "corporateTax.tabReturnsCalculator": "الإقرارات والحاسبة",
-  "corporateTax.tabProfileYearEnd": "الملف ونهاية السنة"
+  "corporateTax.tabProfileYearEnd": "الملف ونهاية السنة",
+  "corporateTax.amendShort": "تعديل"
 }

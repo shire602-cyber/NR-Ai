@@ -515,12 +515,24 @@ describe("T-566 CT SBR election and adjustments", () => {
         createElement(QueryClientProvider, { client: queryClient }, createElement(CorporateTax))
       );
     });
-    const view = () =>
-      container.querySelector(
-        `button[aria-label="${translateNow("screens.viewDetails")}"]`
-      ) as HTMLButtonElement;
-    await vi.waitFor(() => expect(view()).not.toBeNull());
-    await act(async () => view().click());
+    const moreButton = () =>
+      container.querySelector('button[data-testid^="button-ct-more-"]') as HTMLButtonElement;
+    // The row's actions live in the "..." menu: open it, then pick "View details".
+    const openView = async () => {
+      await act(async () => {
+        moreButton().dispatchEvent(
+          new PointerEvent("pointerdown", { bubbles: true, button: 0, ctrlKey: false })
+        );
+      });
+      await vi.waitFor(() =>
+        expect(document.querySelector('[data-testid^="menu-ct-view-"]')).not.toBeNull()
+      );
+      await act(async () =>
+        (document.querySelector('[data-testid^="menu-ct-view-"]') as HTMLElement).click()
+      );
+    };
+    await vi.waitFor(() => expect(moreButton()).not.toBeNull());
+    await openView();
     await vi.waitFor(() => expect(document.querySelector("#m-1-amount")).not.toBeNull());
     await setValue(document.querySelector("#m-1-amount") as HTMLInputElement, "321");
     await act(async () =>
@@ -532,7 +544,7 @@ describe("T-566 CT SBR election and adjustments", () => {
       document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     });
     await vi.waitFor(() => expect(document.querySelector("#m-1-amount")).toBeNull());
-    await act(async () => view().click());
+    await openView();
     await vi.waitFor(() => expect(document.querySelector("#m-1-amount")).not.toBeNull());
     expect((document.querySelector("#m-1-amount") as HTMLInputElement).value).toBe("321");
   });
