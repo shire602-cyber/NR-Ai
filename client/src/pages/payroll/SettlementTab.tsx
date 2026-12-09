@@ -122,7 +122,7 @@ export function SettlementTab({ companyId }: { companyId: string }) {
   const [reversing, setReversing] = useState<SettlementRow | null>(null);
   const [payAccount, setPayAccount] = useState("");
   const [payDate, setPayDate] = useState(uaeToday());
-  const [form, setForm] = useState({
+  const emptyForm = () => ({
     employeeId: "",
     terminationDate: uaeToday(),
     reason: "",
@@ -131,6 +131,7 @@ export function SettlementTab({ companyId }: { companyId: string }) {
     otherAdditions: "0",
     deductions: "0",
   });
+  const [form, setForm] = useState(emptyForm);
   const [preview, setPreview] = useState<Preview | null>(null);
   const fmt = (v: string) => formatCurrency(Number(v), "AED", locale);
   const body = () => ({
@@ -167,15 +168,7 @@ export function SettlementTab({ companyId }: { companyId: string }) {
       queryClient.invalidateQueries({ queryKey: [`/api/companies/${companyId}/employees`] });
       setPreview(null);
       setPayNowAccount("");
-      setForm({
-        employeeId: "",
-        terminationDate: uaeToday(),
-        reason: "",
-        noticeDaysInLieu: "0",
-        leaveEncashmentDays: "",
-        otherAdditions: "0",
-        deductions: "0",
-      });
+      setForm(emptyForm());
       setCreateOpen(false);
       toast({ title: tx("hr.settlementPosted") });
     },
@@ -215,6 +208,16 @@ export function SettlementTab({ companyId }: { companyId: string }) {
     },
     onError: fail,
   });
+  // Closing the dialog without posting (Cancel, Escape, overlay) drops the draft so a reopened
+  // dialog never shows the previous employee's values.
+  const handleCreateOpenChange = (open: boolean) => {
+    setCreateOpen(open);
+    if (!open) {
+      setForm(emptyForm());
+      setPreview(null);
+      setPayNowAccount("");
+    }
+  };
   const termMonth = form.terminationDate ? Number(form.terminationDate.slice(5, 7)) : 0;
   const hasAdjustments =
     (form.noticeDaysInLieu !== "" && form.noticeDaysInLieu !== "0") ||
@@ -352,7 +355,7 @@ export function SettlementTab({ companyId }: { companyId: string }) {
         </CardContent>
       </Card>
 
-      <Dialog open={createOpen} onOpenChange={setCreateOpen}>
+      <Dialog open={createOpen} onOpenChange={handleCreateOpenChange}>
         <DialogContent size="md" data-testid="dialog-settlement-form">
           <DialogHeader>
             <DialogTitle>{tx("hr.newSettlement")}</DialogTitle>
@@ -406,7 +409,7 @@ export function SettlementTab({ companyId }: { companyId: string }) {
 
             <Disclosure
               title={tx("hr.settlementAdjustments")}
-              defaultOpen={hasAdjustments}
+              forceOpen={hasAdjustments}
               data-testid="settlement-adjustments"
             >
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -455,6 +458,12 @@ export function SettlementTab({ companyId }: { companyId: string }) {
                     {tx("hr.leaveEncashment")} ({preview.leaveEncashmentDays}):{" "}
                     <Money amount={Number(preview.leaveEncashment)} currency="AED" />
                   </div>
+                  {Number(preview.otherAdditions) !== 0 && (
+                    <div data-testid="settlement-preview-other-additions">
+                      {tx("hr.otherAdditions")}:{" "}
+                      <Money amount={Number(preview.otherAdditions)} currency="AED" />
+                    </div>
+                  )}
                   <div>
                     {tx("hr.deductions")}:{" "}
                     <Money amount={Number(preview.deductions)} currency="AED" />
@@ -481,7 +490,7 @@ export function SettlementTab({ companyId }: { companyId: string }) {
             <p className="text-xs text-muted-foreground">{tx("hr.counselReviewNote")}</p>
           </div>
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => setCreateOpen(false)}>
+            <Button type="button" variant="outline" onClick={() => handleCreateOpenChange(false)}>
               {tx("hr.cancel")}
             </Button>
             <Button
