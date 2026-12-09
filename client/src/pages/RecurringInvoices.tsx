@@ -143,8 +143,7 @@ export default function RecurringInvoices() {
   const { toast } = useToast();
   const { companyId: selectedCompanyId, company } = useDefaultCompany();
   // T-2015: a new template defaults to the company base currency, not a literal AED.
-  const baseCurrency: string =
-    (company as { baseCurrency?: string } | undefined)?.baseCurrency || "AED";
+  const baseCurrency: string = company?.baseCurrency || "AED";
   // A template is issued unattended as the owner: every mutation needs ledger.post (server-enforced).
   const { can, gate } = useCompanyPermission();
   const canPostTemplates = can("ledger.post");
@@ -154,6 +153,8 @@ export default function RecurringInvoices() {
   const [itemToDelete, setItemToDelete] = useState<string | null>(null);
   /** WQ1: the invoice number this new schedule was made from (shown in the header). */
   const [seededFrom, setSeededFrom] = useState<string | null>(null);
+  /** True once the form was seeded from an invoice (even one with no number). */
+  const [seeded, setSeeded] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
   const searchInputRef = useRef<HTMLInputElement>(null);
 
@@ -193,9 +194,9 @@ export default function RecurringInvoices() {
   });
   // The company arrives after first render: until the user picks a currency, follow its base currency.
   useEffect(() => {
-    if (editingItem || seededFrom || form.formState.dirtyFields.currency) return;
+    if (editingItem || seeded || form.formState.dirtyFields.currency) return;
     form.setValue("currency", baseCurrency);
-  }, [baseCurrency, editingItem, seededFrom, form]);
+  }, [baseCurrency, editingItem, seeded, form]);
   const watchedLines = form.watch("lines");
   const watchedCurrency = form.watch("currency");
 
@@ -319,6 +320,7 @@ export default function RecurringInvoices() {
   const handleCreate = () => {
     setEditingItem(null);
     setSeededFrom(null);
+    setSeeded(false);
     form.reset({
       contactId: "",
       customerName: "",
@@ -432,6 +434,7 @@ export default function RecurringInvoices() {
         sendToEmail: email,
       });
       setSeededFrom(inv.number ?? null);
+      setSeeded(true);
       setEditorOpen(true);
     } catch (error) {
       toast({

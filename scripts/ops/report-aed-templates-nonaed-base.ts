@@ -1,14 +1,16 @@
 #!/usr/bin/env -S npx tsx
 // READ ONLY (SELECT only; nothing is written). T-2015: before the recurring scheduler converts
 // templates into the company base currency, lists companies whose base currency is not AED but
-// which still have ACTIVE recurring invoice templates stored as AED (the old default). For each:
-// company id, base currency, active AED template count, and whether a rate AED -> base resolves
-// through fx.getRate for that company (the rate the scheduler would use).
+// which still have recurring invoice templates stored as AED (the old default). For each:
+// company id, base currency, active and inactive AED template counts, and whether a rate
+// AED -> base resolves through getRate for that company (the rate the scheduler would use), with
+// its date and stale flag. A row whose rate lookup throws prints "ERROR <code>" and the report
+// carries on. Only companies with at least one ACTIVE AED template are listed.
 //
 // Usage:
 //   DATABASE_URL=... npx tsx scripts/ops/report-aed-templates-nonaed-base.ts
 //
-// Output: tab separated rows. Exit code 1 when any row is listed or any lacks a rate.
+// Exit code 1 when any row is listed.
 
 if (!process.env.DATABASE_URL) {
   console.error("DATABASE_URL is required");
@@ -17,37 +19,53 @@ if (!process.env.DATABASE_URL) {
 
 const { sql } = await import("drizzle-orm");
 const { closePool, db } = await import("../../server/db");
-const { getRate } = await import("../../server/services/fx");
-const { DomainError } = await import("../../server/errors");
+const { getRate } = await import("../../server/services/fx/rates");
 
 try {
+  // Blank base currency means AED (baseCurrencyOf), so it is compared trimmed and upper-cased.
   const result = await db.execute(sql`
-    SELECT c.id AS company_id, c.base_currency, COUNT(*)::int AS template_count
+    SELECT c.id AS company_id,
+           upper(btrim(c.base_currency)) AS base_currency,
+           COUNT(*) FILTER (WHERE ri.is_active)::int AS active_count,
+           COUNT(*) FILTER (WHERE NOT ri.is_active)::int AS inactive_count
       FROM recurring_invoices ri
       JOIN companies c ON c.id = ri.company_id
-     WHERE ri.is_active = true AND ri.currency = 'AED' AND c.base_currency <> 'AED'
-     GROUP BY c.id, c.base_currency
+     WHERE ri.currency = 'AED'
+       AND btrim(coalesce(c.base_currency, '')) <> ''
+       AND upper(btrim(c.base_currency)) <> 'AED'
+     GROUP BY c.id, upper(btrim(c.base_currency))
+    HAVING COUNT(*) FILTER (WHERE ri.is_active) > 0
      ORDER BY c.id`);
   const rows =
     (result as unknown as { rows?: Array<Record<string, unknown>> }).rows ??
     (result as unknown as Array<Record<string, unknown>>);
   let missing = 0;
-  console.log(["company_id", "base_currency", "aed_templates", "aed_to_base_rate"].join("\t"));
+  console.log(
+    [
+      "company_id",
+      "base_currency",
+      "active_aed_templates",
+      "inactive_aed_templates",
+      "aed_to_base_rate",
+      "rate_date",
+      "stale",
+    ].join("\t")
+  );
   for (const r of rows) {
     const companyId = String(r.company_id);
     const base = String(r.base_currency);
-    let hasRate: boolean;
+    let cells: [string, string, string];
     try {
-      await getRate(companyId, "AED", base);
-      hasRate = true;
+      const rate = await getRate(companyId, "AED", base);
+      cells = ["yes", rate.date, String(rate.stale)];
     } catch (err) {
-      if (err instanceof DomainError && err.code === "NO_EXCHANGE_RATE") hasRate = false;
-      else throw err;
+      missing++;
+      const code = (err as { code?: string } | null)?.code;
+      cells = code === "NO_EXCHANGE_RATE" ? ["NO", "", ""] : [`ERROR ${code ?? "UNKNOWN"}`, "", ""];
     }
-    if (!hasRate) missing++;
-    console.log([companyId, base, r.template_count, hasRate ? "yes" : "NO"].join("\t"));
+    console.log([companyId, base, r.active_count, r.inactive_count, ...cells].join("\t"));
   }
-  console.log(`${rows.length} company(ies) listed, ${missing} without an AED -> base rate`);
+  console.log(`${rows.length} company(ies) listed, ${missing} without a usable AED -> base rate`);
   process.exitCode = rows.length > 0 ? 1 : 0;
 } finally {
   await closePool();

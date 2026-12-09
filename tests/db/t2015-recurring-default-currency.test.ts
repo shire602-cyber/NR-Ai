@@ -44,6 +44,18 @@ describe("[T-2015] recurring template currency defaults to the company base curr
     expect(await storedCurrency(res.body.id)).toBe("AED");
   });
 
+  it("PATCH of another field leaves the stored currency alone", async () => {
+    const t = await h.createTenant({ name: "T2015-patch" });
+    await h.sql(`UPDATE companies SET base_currency = 'USD' WHERE id = $1`, [t.company.id]);
+    const created = await t.as.post(base(t), body({ currency: "EUR" }));
+    expect(created.status, created.text).toBe(200);
+    const res = await t.as.patch(`/api/recurring-invoices/${created.body.id}`, {
+      customerName: "T2015 Renamed",
+    });
+    expect(res.status, res.text).toBe(200);
+    expect(await storedCurrency(created.body.id)).toBe("EUR");
+  });
+
   it("an explicit currency is kept, whatever the base", async () => {
     const t = await h.createTenant({ name: "T2015-exp" });
     await h.sql(`UPDATE companies SET base_currency = 'USD' WHERE id = $1`, [t.company.id]);
