@@ -183,13 +183,14 @@ export function LeaveTab({ companyId }: { companyId: string }) {
   );
 
   /** Approve/reject/cancel controls: shared by the phone cards and the desktop table. */
-  const leaveActions = (r: LeaveRequest) => (
+  const leaveActions = (r: LeaveRequest, testIdPrefix = "") => (
     <>
       {r.status === "pending" && (
         <>
           <Button
             size="sm"
             disabled={readOnly || decide.isPending}
+            data-testid={`${testIdPrefix}leave-approve-${r.id}`}
             onClick={() => decide.mutate({ id: r.id, decision: "approve" })}
           >
             <Check className="me-1 h-4 w-4" aria-hidden />
@@ -199,6 +200,7 @@ export function LeaveTab({ companyId }: { companyId: string }) {
             size="sm"
             variant="outline"
             disabled={readOnly || decide.isPending}
+            data-testid={`${testIdPrefix}leave-reject-${r.id}`}
             onClick={() => decide.mutate({ id: r.id, decision: "reject" })}
           >
             <X className="me-1 h-4 w-4" aria-hidden />
@@ -211,6 +213,7 @@ export function LeaveTab({ companyId }: { companyId: string }) {
           size="sm"
           variant="ghost"
           disabled={readOnly || decide.isPending}
+          data-testid={`${testIdPrefix}leave-cancel-${r.id}`}
           onClick={() => decide.mutate({ id: r.id, decision: "cancel" })}
         >
           {tx("hr.cancelLeave")}
@@ -277,7 +280,7 @@ export function LeaveTab({ companyId }: { companyId: string }) {
                     </div>
                     {(r.status === "pending" || r.status === "approved") && (
                       <div className="flex flex-wrap items-center justify-end gap-2">
-                        {leaveActions(r)}
+                        {leaveActions(r, "mobile-")}
                       </div>
                     )}
                   </li>
