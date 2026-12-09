@@ -684,12 +684,11 @@ export default function VatWorkpaperPanel({
             {(detail?.warnings ?? []).map((w) => (
               <li
                 key={w.code}
-                role="alert"
                 className="flex items-start gap-2 rounded-lg border border-warning/40 bg-warning-subtle p-3 text-sm"
                 data-testid={`vat-workpaper-warning-${w.code}`}
               >
                 <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
-                <span>{localizeServerWarning(w)}</span>
+                <span role="alert">{localizeServerWarning(w)}</span>
               </li>
             ))}
           </ul>

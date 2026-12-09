@@ -20,7 +20,7 @@ import { COMPANY, COMPANY_ID } from "./helpers/form-harness";
 const PROFILE_PATH = `/api/companies/${COMPANY_ID}`;
 const WP_ID = "22222222-2222-4222-8222-222222222222";
 const ENGLISH =
-  "An import recovery row is approved, so the automatic import VAT recovery in Box 13 is off for all manual imports in this workpaper. Enter one recovery row per import, covering all the recoverable import VAT.";
+  "Explicit import recovery rows turn off the automatic Box 13 mirror. Enter recovery rows that cover all recoverable import VAT, including import adjustments (Box 7).";
 let container: HTMLDivElement;
 let root: Root;
 let withWarning = true;
@@ -159,7 +159,7 @@ describe("T-2022 workpaper warning banner", () => {
     await mountPanel();
     const text = banner()?.textContent ?? "";
     expect(text).toContain("استرداد");
-    expect(text).not.toContain("import recovery");
+    expect(text).not.toContain("recovery rows");
   });
 
   it("renders no banner without warnings", async () => {

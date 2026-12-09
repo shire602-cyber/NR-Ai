@@ -60,7 +60,7 @@ describe("T-2022 mirror-off warning counts every mirrored Box 6/7 contribution",
     expect(code([adj, rec("300")])).toBeNull();
   });
 
-  it("a pulled import with no approved partner of its own counts as unpaired", () => {
+  it("a pulled import with no partner row counts as unpaired", () => {
     // Generated import for another document: its recovery partner does not exist, so the mirror
     // would have covered it. With a manual import and an explicit row there are two contributions.
     expect(code([imp("500", generated({})), imp("400"), rec("600")])).toBe(
@@ -85,32 +85,23 @@ describe("T-2022 mirror-off warning counts every mirrored Box 6/7 contribution",
   });
 });
 
-describe("T-2022 a generated import_adjustment of a paired document is paired in totals and cap", () => {
-  const pulled = imp("500", generated({}));
-  const partner = {
-    ...base,
-    rowCategory: "reverse_charge_input",
-    taxableAmount: "10000",
-    vatAmount: "500",
-    ...generated({}),
-  };
-  const adjustment = box7("50", generated({}));
-
-  it("totals: Box 7 counts, but the paired adjustment is not mirrored into Box 13", () => {
-    const totals = calculateVatWorkpaperTotals([pulled, partner, adjustment] as never);
+describe("T-2022 totals pairing is unchanged (T-2012): only `import` pairs", () => {
+  it("a generated import_adjustment of a paired document is still mirrored", () => {
+    const pulled = imp("500", generated({}));
+    const partner = {
+      ...base,
+      rowCategory: "reverse_charge_input",
+      taxableAmount: "10000",
+      vatAmount: "500",
+      ...generated({}),
+    };
+    const totals = calculateVatWorkpaperTotals([
+      pulled,
+      partner,
+      box7("50", generated({})),
+    ] as never);
     expect(totals.box7ImportsAdjVat).toBe(50);
-    expect(totals.box13RecoverableTax).toBe(500);
-  });
-
-  it("an unpaired import_adjustment is still mirrored", () => {
-    const totals = calculateVatWorkpaperTotals([imp("500"), box7("50")] as never);
     expect(totals.box13RecoverableTax).toBe(550);
-  });
-
-  it("cap: the same paired adjustment is no headroom for a manual recovery", () => {
-    expect(() =>
-      assertImportRecoveryWithinImportVat([pulled, partner, adjustment, rec("20")] as never)
-    ).toThrow();
   });
 });
 

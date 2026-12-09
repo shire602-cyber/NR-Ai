@@ -392,13 +392,9 @@ function analyseVatWorkpaper(rows: WorkpaperTotalsRow[]): {
       !approvedGeneratedImportDocs.has(key)
     )
       continue;
-    // T-2022: a generated import_adjustment of a paired document is paired too. The cap
-    // (assertImportRecoveryWithinImportVat) already drops it from headroom because the generated
-    // recovery row covers that document's whole import VAT; the mirror must agree.
-    const pairedImport =
-      (category === "import" || category === "import_adjustment") &&
-      key !== null &&
-      recoveryDocs.has(key);
+    // Only `import` pairs here (T-2012). The books pull emits generated Box 7 as a
+    // manual_adjustment on box7ImportsAdjVat, never as a generated import_adjustment.
+    const pairedImport = category === "import" && key !== null && recoveryDocs.has(key);
     if (isImportRecoveryRow(row)) {
       explicitBox10Rows += 1;
     }
@@ -546,9 +542,7 @@ export function importRecoveryMirrorWarning(
   return {
     code: IMPORT_RECOVERY_MIRROR_OFF_CODE,
     message:
-      "An import recovery row is approved, so the automatic import VAT recovery in Box 13 is off for " +
-      "all manual imports in this workpaper. Enter one recovery row per import, covering all the " +
-      "recoverable import VAT.",
+      "Explicit import recovery rows turn off the automatic Box 13 mirror. Enter recovery rows that cover all recoverable import VAT, including import adjustments (Box 7).",
   };
 }
 
