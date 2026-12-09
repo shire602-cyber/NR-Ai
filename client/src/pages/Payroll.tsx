@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { Suspense, lazy, useState } from "react";
 import { useSearch } from "wouter";
 import { T } from "@/components/layout/T";
 import { Banknote, CalendarDays, FileText, Landmark, LogOut, PiggyBank, Users } from "lucide-react";
@@ -14,8 +14,10 @@ import { RunsTab } from "./payroll/RunsTab";
 import { LeaveTab } from "./payroll/LeaveTab";
 import { PayslipsTab } from "./payroll/PayslipsTab";
 import { SettlementTab } from "./payroll/SettlementTab";
-import { WpsTab } from "./payroll/WpsTab";
 import { PensionTab } from "./payroll/PensionTab";
+
+// WPS settings and file generation are rarely opened: keep them out of the Payroll chunk.
+const WpsTab = lazy(() => import("./payroll/WpsTab").then((m) => ({ default: m.WpsTab })));
 
 const PAYROLL_TABS = [
   { value: "runs", label: "hr.tab.runs", icon: Banknote },
@@ -123,7 +125,9 @@ export default function Payroll() {
           <SettlementTab companyId={companyId} />
         </TabsContent>
         <TabsContent value="wps">
-          <WpsTab companyId={companyId} />
+          <Suspense fallback={null}>
+            <WpsTab companyId={companyId} />
+          </Suspense>
         </TabsContent>
         <TabsContent value="pension">
           <PensionTab companyId={companyId} />
