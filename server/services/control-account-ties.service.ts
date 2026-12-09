@@ -38,6 +38,7 @@ import {
 import { computeVat201, type VatComputation } from "../tax/vat-engine";
 import { inputEffect } from "../tax/vat-boxes";
 import { assetRegister } from "./fixed-assets";
+import { computeFxExposure } from "./fx/exposure";
 
 export type ControlTieKey =
   | "receivables"
@@ -65,6 +66,15 @@ export interface ControlTie {
    * does not change `reconciled`, and no VAT 201 figure reads it.
    */
   sourceDrift?: VatSourceDrift[];
+  /**
+   * T-2008: set on the `receivables` and `payables` ties only. True when the unrealised FX
+   * revaluation stored in the GL (the aging report's fxRevaluation) differs by more than one
+   * fil from the revaluation the FX exposure engine computes today for the period end, for
+   * example after a payment or void back-dated on or before the revaluation date. The tie
+   * itself can still pass because it compares the GL with an aging total that includes the
+   * stored (stale) revaluation. Reporting only: nothing is posted.
+   */
+  fxRevaluationStale?: boolean;
 }
 
 export interface VatSourceDrift {
@@ -319,6 +329,18 @@ export async function controlAccountTies(
     () => agedReceivables({ companyId, asOf: periodEnd }, q),
     () => agedPayables({ companyId, asOf: periodEnd }, q)
   );
+  // T-2008: the stored revaluation (aging fxRevaluation) against what the exposure engine
+  // computes now. Receivable gains add to the receivable balance; the aging payable figure is
+  // the liability increase, i.e. the negative of the engine's payable gain.
+  const exposure = await computeFxExposure(companyId, periodEnd, {}, tx);
+  const FX_TOLERANCE_FILS = 1;
+  // A company that never revalued (stored figure 0) is step 10's concern, not a stale one.
+  const arStored = fils(ar.fxRevaluation);
+  const apStored = fils(ap.fxRevaluation);
+  const arStale =
+    arStored !== 0 && Math.abs(arStored - exposure.totals.receivableFils) > FX_TOLERANCE_FILS;
+  const apStale =
+    apStored !== 0 && Math.abs(apStored + exposure.totals.payableFils) > FX_TOLERANCE_FILS;
   out.push(
     tie(
       "receivables",
@@ -335,6 +357,9 @@ export async function controlAccountTies(
       fils(ap.reconciliation.adjustedAgingTotal)
     )
   );
+
+  out[0].fxRevaluationStale = arStale;
+  out[1].fxRevaluationStale = apStale;
 
   out.push(await inventoryTie(companyId, periodEnd, q));
   const grni = await grniTie(companyId, periodEnd, q);

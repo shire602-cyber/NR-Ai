@@ -511,19 +511,24 @@ export async function getCloseChecklist(
         driftNotes.length > 10 ? ` and ${driftNotes.length - 10} more` : ""
       }`
     : "";
+  // T-2008: a revaluation made stale by a back-dated payment or void keeps the step open.
+  const fxStale = ties.some((t) => t.fxRevaluationStale);
+  const fxStaleMessage = "FX revaluation is out of date: undo it and run it again";
+  const baseDetails =
+    (fxStale ? `${fxStaleMessage}. ` : "") +
+    (applicable.length === 0
+      ? `No control-account activity in this period${driftNote}`
+      : broken.length === 0
+        ? `${applicable.length} control account(s) tie to their sub-ledgers${driftNote}`
+        : `${broken.length} control account(s) differ from their sub-ledger: ${list}${driftNote}`);
   checklist.push({
     id: 11,
     key: "control_accounts",
     title: "Control accounts reconciled",
     description:
       "Receivables, payables, inventory, VAT and payroll control accounts equal their sub-ledgers",
-    status: broken.length === 0 ? "complete" : "incomplete",
-    details:
-      applicable.length === 0
-        ? `No control-account activity in this period${driftNote}`
-        : broken.length === 0
-          ? `${applicable.length} control account(s) tie to their sub-ledgers${driftNote}`
-          : `${broken.length} control account(s) differ from their sub-ledger: ${list}${driftNote}`,
+    status: broken.length === 0 && !fxStale ? "complete" : "incomplete",
+    details: fxStale && broken.length === 0 && !driftNote ? fxStaleMessage : baseDetails,
     actionHref: "/reports",
     ties,
   });

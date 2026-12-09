@@ -595,6 +595,7 @@
   "components.srv.monthEnd.controls.none": "لا توجد حركة على الحسابات الرقابية في هذه الفترة",
   "components.srv.monthEnd.controls.tied": "{n} حسابات رقابية مطابقة لدفاترها الفرعية",
   "components.srv.monthEnd.controls.differences": "{n} حسابات رقابية تختلف عن دفترها الفرعي: {list}",
+  "components.srv.monthEnd.controls.fxStale": "إعادة تقييم العملات الأجنبية قديمة: تراجَع عنها ثم شغِّلها من جديد",
   "components.srv.monthEnd.opening.title": "اكتمال الأرصدة الافتتاحية",
   "components.srv.monthEnd.opening.description": "تم استيراد الفواتير المفتوحة وفواتير الموردين التي يستند إليها ميزان المراجعة الافتتاحي",
   "components.srv.monthEnd.opening.pending": "الأرصدة الافتتاحية في {date} ما زالت بانتظار مستنداتها: الذمم المدينة {ar}، الذمم الدائنة {ap}؛ وإلى حين استيرادها يبقى الفرق في حقوق ملكية الأرصدة الافتتاحية (3040)",
