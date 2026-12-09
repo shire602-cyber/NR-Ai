@@ -236,8 +236,7 @@ describe("X3 pricing makes only true claims", () => {
     // The comparison no longer lists an "AI receipt reading" row at all.
     expect(text).not.toMatch(/AI receipt reading/i);
     expect(text).toContain("E-invoicing (PINT AE)");
-    expect(text).toContain("E-invoicing is included in every Ticked plan.");
-    expect(text).toContain("appoint an accredited service provider through EmaraTax");
+    expect(text).toContain("with e-invoicing included on every accounting plan.");
     expect(text).not.toMatch(/A-?Cube|Complyance/i);
     expect(text).not.toMatch(/coming\s+soon/i);
   });

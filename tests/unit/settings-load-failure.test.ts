@@ -13,7 +13,7 @@ vi.mock("@/hooks/useDefaultCompany", () => ({
   useDefaultCompany: () => ({ companyId: "company-1" }),
 }));
 vi.mock("@/hooks/useSubscription", () => ({
-  useSubscription: () => ({ canAccess: () => true }),
+  useSubscription: () => ({ canAccess: () => true, canWrite: () => true }),
 }));
 
 // 403 is not retried by the query client, so the failure surfaces immediately.

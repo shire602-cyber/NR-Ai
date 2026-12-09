@@ -510,16 +510,8 @@ describe("D1 public site", () => {
   });
 
   it.each([
-    [
-      "en",
-      "read-only",
-      "E-invoicing is included in every Ticked plan. Before sending live e-invoices, appoint an accredited service provider through EmaraTax",
-    ],
-    [
-      "ar",
-      "للقراءة فقط",
-      "الفوترة الإلكترونية مشمولة في كل باقات محاسب. قبل البدء بإرسال الفواتير الإلكترونية فعليًا، عيّن مزوّد خدمة معتمدًا عبر إمارات تاكس",
-    ],
+    ["en", "read-only", "with e-invoicing included on every accounting plan."],
+    ["ar", "للقراءة فقط", "والفوترة الإلكترونية مشمولة في كل خطة محاسبية."],
   ] as const)(
     "explains trial expiry and included e-invoicing in %s pricing",
     async (locale, lock, einvoicing) => {

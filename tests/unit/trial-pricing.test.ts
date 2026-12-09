@@ -60,6 +60,7 @@ function freshState(): Record<string, unknown> {
     tierName: "enterprise",
     isLoading: false,
     enforcement: true,
+    canWrite: () => true,
     checkoutAvailable: false,
     planState: "trial",
     entitlement: {

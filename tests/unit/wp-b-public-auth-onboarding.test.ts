@@ -98,7 +98,7 @@ describe("[WP-B] /pricing", () => {
     const featured = container.querySelector("[data-testid=card-plan-professional]");
     expect(featured?.getAttribute("data-featured")).toBe("true");
     expect(text()).toContain("Pay yearly and save up to 16%.");
-    expect(text()).toContain("accredited service provider");
+    expect(text()).toContain("e-invoicing included on every accounting plan");
     expect(text()).not.toMatch(/A-?Cube|Complyance/i);
     expect(text()).not.toMatch(/coming\s+soon/i);
   });

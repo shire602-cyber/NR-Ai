@@ -16,7 +16,7 @@ vi.mock("@/hooks/useCompanyPermission", () => ({
   useCompanyPermission: () => ({ can: () => true, gate: () => ({}), gateApproval: () => ({}) }),
 }));
 vi.mock("@/hooks/useSubscription", () => ({
-  useSubscription: () => ({ canAccess: () => true }),
+  useSubscription: () => ({ canAccess: () => true, canWrite: () => true }),
 }));
 vi.mock("@/components/layout/SettingsLayout", () => ({
   SettingsLayout: ({ children }: { children: ReactNode }) => children,

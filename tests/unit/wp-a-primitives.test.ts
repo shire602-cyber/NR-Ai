@@ -11,6 +11,10 @@ import { join } from "node:path";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
+vi.mock("../../client/src/hooks/useSubscription", () => ({
+  useSubscription: () => ({ canAccess: () => true, canWrite: () => true, isLoading: false }),
+}));
+
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const read = (p: string) => readFileSync(join(process.cwd(), p), "utf8");

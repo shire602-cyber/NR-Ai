@@ -37,6 +37,7 @@ vi.mock("../../client/src/hooks/useSubscription", () => ({
     tierName: "enterprise",
     isFreeTier: false,
     canAccess: () => true,
+    canWrite: () => true,
     getRequiredTier: () => "starter",
     isLoading: false,
   }),

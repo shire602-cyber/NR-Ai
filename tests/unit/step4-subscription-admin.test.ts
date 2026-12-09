@@ -68,6 +68,7 @@ function trialState_(extra: Record<string, unknown> = {}): Record<string, unknow
     tierName: "enterprise",
     isLoading: false,
     enforcement: true,
+    canWrite: () => true,
     checkoutAvailable: false,
     planState: "trial",
     entitlement: {
