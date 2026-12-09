@@ -237,9 +237,24 @@ interface ExpiryRow {
 export function ExpiringDocumentsBanner({ companyId }: { companyId: string }) {
   const { tx, locale } = useHr();
   const [expanded, setExpanded] = useState(false);
-  const { data: expiries = [] } = useQuery<ExpiryRow[]>({
+  const {
+    data: expiries = [],
+    isLoadingError,
+    error,
+    refetch,
+  } = useQuery<ExpiryRow[]>({
     queryKey: [`/api/companies/${companyId}/payroll/expiries`],
   });
+  if (isLoadingError) {
+    return (
+      <LoadErrorState
+        compact
+        error={error}
+        onRetry={() => void refetch()}
+        testId="expiring-documents-error"
+      />
+    );
+  }
   if (expiries.length === 0) return null;
   return (
     <div

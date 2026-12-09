@@ -181,4 +181,32 @@ describe.each(["en", "ar"] as const)("payroll tabs: failed loads (%s)", (locale)
       });
     }
   );
+
+  it("shows a Retry error for a failed expiring-documents load, then the banner count", async () => {
+    const path = COMPANY_PATH + "/payroll/expiries";
+    const request = vi
+      .fn()
+      .mockRejectedValueOnce(serverError())
+      .mockResolvedValueOnce([
+        { employeeName: "Samira", document: "passport", expiryDate: "2026-12-01", daysLeft: 6 },
+      ]);
+    await withTab(locale, EmployeesTab, path, request, async (node) => {
+      const errorBox = () => node.querySelector('[data-testid="expiring-documents-error"]');
+      await waitForView(() => expect(errorBox()).not.toBeNull());
+      expect(errorBox()?.textContent).toContain(firm["firm.loadFailedBody"]);
+      expect(errorBox()?.textContent).not.toContain("boom");
+      expect(node.querySelector('[data-testid="expiring-documents-banner"]')).toBeNull();
+      const button = errorBox()?.querySelector("button");
+      expect(button?.textContent).toBe(firm["firm.retry"]);
+      await act(async () => button?.click());
+      expect(request).toHaveBeenCalledTimes(2);
+      await waitForView(() => {
+        expect(node.querySelector('[data-testid="expiring-documents-banner"]')).not.toBeNull();
+      });
+      expect(errorBox()).toBeNull();
+      expect(
+        node.querySelector('[data-testid="expiring-documents-banner"]')?.textContent
+      ).toContain(hr["hr.expiringDocuments"].replace("{count}", "1"));
+    });
+  });
 });
