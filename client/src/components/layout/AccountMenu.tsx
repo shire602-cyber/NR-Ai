@@ -3,6 +3,7 @@ import { MARKETING_BRAND } from "@shared/marketing-brand";
 import { Link } from "wouter";
 import {
   Check,
+  Keyboard,
   LifeBuoy,
   LogOut,
   MessageSquare,
@@ -16,6 +17,7 @@ import {
   Sun,
   User,
 } from "lucide-react";
+import { OPEN_SHORTCUTS_EVENT } from "@/hooks/useKeyboardShortcuts";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -117,6 +119,13 @@ export function AccountMenu() {
               <LifeBuoy aria-hidden />
               {tt["shell.accountHelpCentre"]}
             </Link>
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            onSelect={() => window.dispatchEvent(new Event(OPEN_SHORTCUTS_EVENT))}
+            data-testid="menu-account-shortcuts"
+          >
+            <Keyboard aria-hidden />
+            {tt["shell.accountKeyboardShortcuts"]}
           </DropdownMenuItem>
           <DropdownMenuItem asChild>
             <Link href="/feedback" data-testid="menu-account-feedback">
