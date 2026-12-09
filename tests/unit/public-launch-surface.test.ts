@@ -378,7 +378,7 @@ describe("Public SaaS launch surface", () => {
     expect(JSON.stringify(en)).not.toContain("Accounting LLC");
     // The residency line is flag-gated (default off); when on it names no provider and no region.
     expect(en["marketing.trustResidencyBody"]).toContain(
-      "Ticked runs on managed cloud infrastructure."
+      "[[brand]] runs on managed cloud infrastructure."
     );
     expect(en["marketing.trustResidencyBody"]).toContain("data processing terms");
     for (const key of [
