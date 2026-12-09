@@ -183,6 +183,8 @@
   "invoices.toastTryAgain": "Please try again.",
   "invoices.toastBrandingUpdated": "Invoice branding updated",
   "invoices.toastBrandingBody": "Your invoice customization settings have been saved.",
+  "invoices.toastSettingsSaved": "Invoice settings saved",
+  "invoices.toastTemplateNotSaved": "Branding saved, but the template could not be saved",
   "invoices.toastBrandingFailed": "Failed to update branding",
   "invoices.toastNoData": "No data",
   "invoices.toastExportOk": "Export successful",

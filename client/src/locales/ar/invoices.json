@@ -183,6 +183,8 @@
   "invoices.toastTryAgain": "يرجى المحاولة مرة أخرى.",
   "invoices.toastBrandingUpdated": "تم تحديث هوية الفاتورة",
   "invoices.toastBrandingBody": "تم حفظ إعدادات تخصيص الفاتورة.",
+  "invoices.toastSettingsSaved": "تم حفظ إعدادات الفاتورة",
+  "invoices.toastTemplateNotSaved": "تم حفظ الهوية، لكن تعذّر حفظ القالب",
   "invoices.toastBrandingFailed": "تعذّر تحديث هوية الفاتورة",
   "invoices.toastNoData": "لا توجد بيانات",
   "invoices.toastExportOk": "تم التصدير بنجاح",
