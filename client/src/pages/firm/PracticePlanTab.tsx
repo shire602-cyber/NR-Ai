@@ -1,12 +1,12 @@
 import { useMemo, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useLocation } from "wouter";
-import { BookOpen, LayoutGrid } from "lucide-react";
+import { BookOpen } from "lucide-react";
 import { T } from "@/components/layout/T";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Disclosure } from "@/components/ui/disclosure";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import {
   Table,
   TableBody,
@@ -95,13 +95,9 @@ export function PracticePlanTab() {
           className="overflow-hidden"
           contentClassName="border-t-0 p-0"
         >
-          <Card>
+          <Card className="rounded-none border-0 shadow-none">
             <CardHeader className="pb-3">
               <div className="flex items-center justify-between gap-3">
-                <CardTitle className="text-base flex items-center gap-2">
-                  <LayoutGrid className="w-4 h-4 text-primary" />
-                  <T k="pages.portfolioProductionMatrix" />
-                </CardTitle>
                 <Badge variant="outline">
                   {Math.min(clients.length, 12)} / {clients.length}
                 </Badge>

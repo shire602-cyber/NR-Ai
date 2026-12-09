@@ -3,7 +3,6 @@ import { useTranslation } from "@/lib/i18n";
 import { T } from "@/components/layout/T";
 import { useMemo, useState } from "react";
 import {
-  LayoutGrid,
   ChevronRight,
   Users,
   Calendar,
@@ -15,7 +14,6 @@ import {
   FileText,
   TrendingUp,
   UserCheck,
-  Target,
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -424,14 +422,10 @@ export function BookkeeperCommandCenter({
         className="overflow-hidden"
         contentClassName="border-t-0 p-0"
       >
-        <Card>
+        <Card className="rounded-none border-0 shadow-none">
           <CardHeader className="pb-3">
             <div className="flex items-center justify-between gap-3">
               <div>
-                <CardTitle className="text-base flex items-center gap-2">
-                  <Target className="w-4 h-4 text-primary" />
-                  <T k="pages.clientServiceMatrix" />
-                </CardTitle>
                 <p className="text-xs text-muted-foreground mt-1">
                   {b(
                     "Scope every client by service before planning VAT, corporate tax, bookkeeping, or accounting work.",
@@ -700,14 +694,10 @@ export function BookkeeperCommandCenter({
         className="overflow-hidden"
         contentClassName="border-t-0 p-0"
       >
-        <Card>
+        <Card className="rounded-none border-0 shadow-none">
           <CardHeader className="pb-3">
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
               <div>
-                <CardTitle className="text-base flex items-center gap-2">
-                  <Target className="w-4 h-4 text-primary" />
-                  <T k="pages.interventionRadar" />
-                </CardTitle>
                 <p className="text-xs text-muted-foreground mt-1">
                   {b(
                     "Prioritize files by deadline pressure, source-document gaps, owner gaps, and collection exposure.",
@@ -905,14 +895,10 @@ export function BookkeeperCommandCenter({
         className="overflow-hidden"
         contentClassName="border-t-0 p-0"
       >
-        <Card>
+        <Card className="rounded-none border-0 shadow-none">
           <CardHeader className="pb-3">
             <div className="flex items-center justify-between gap-3">
               <div>
-                <CardTitle className="text-base flex items-center gap-2">
-                  <LayoutGrid className="w-4 h-4 text-primary" />
-                  <T k="pages.serviceLaneForecast" />
-                </CardTitle>
                 <p className="text-xs text-muted-foreground mt-1">
                   {b(
                     "One portfolio view for VAT cohorts, corporate tax, bookkeeping close, and accounting review cadence.",
@@ -974,13 +960,9 @@ export function BookkeeperCommandCenter({
           className="overflow-hidden"
           contentClassName="border-t-0 p-0"
         >
-          <Card>
+          <Card className="rounded-none border-0 shadow-none">
             <CardHeader className="pb-3">
               <div className="flex items-center justify-between gap-3">
-                <CardTitle className="text-base flex items-center gap-2">
-                  <Target className="w-4 h-4 text-primary" />
-                  <T k="pages.actionQueues" />
-                </CardTitle>
                 <Badge variant="outline">
                   {activeQueueItems.length} {b("active", "نشطة")}
                 </Badge>
@@ -1222,7 +1204,7 @@ export function BookkeeperCommandCenter({
       </Card>
 
       <Disclosure
-        title={b("Priority queue, tax, close and review", "الأولويات والضريبة والإقفال والمراجعة")}
+        title={<T k="pages.priorityTaxCloseReview" />}
         className="overflow-hidden"
         contentClassName="border-t-0 p-0"
       >
