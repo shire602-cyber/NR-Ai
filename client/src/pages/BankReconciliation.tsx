@@ -64,6 +64,7 @@ import {
   DialogTitle,
   DialogFooter,
 } from "@/components/ui/dialog";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import {
   Table,
   TableBody,
@@ -105,8 +106,10 @@ import {
   Check,
   BarChart3,
   Eye,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  HelpCircle,
 } from "lucide-react";
 import { T } from "@/components/layout/T";
 import { cn } from "@/lib/utils";
@@ -308,6 +311,17 @@ interface ReviewedStatement {
   preview: StatementPreview;
 }
 
+function shouldAutoOpenColumnSettings(preview: StatementPreview): boolean {
+  return (
+    preview.validRows <= 0 ||
+    preview.errorRows > 0 ||
+    preview.firstInvalidDateRow != null ||
+    preview.warnings.length > 0 ||
+    preview.requiresChoice ||
+    preview.sampleRows.some((row) => row.errors.length > 0)
+  );
+}
+
 async function fileToBase64(file: File): Promise<string> {
   const bytes = new Uint8Array(await file.arrayBuffer());
   let binary = "";
@@ -389,6 +403,7 @@ function CompanyBankReconciliation({ company }: { company: ReturnType<typeof use
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [statementOverrides, setStatementOverrides] = useState<StatementOverrides>({});
   const [acknowledgeAmbiguity, setAcknowledgeAmbiguity] = useState(false);
+  const [adjustColumnsOpen, setAdjustColumnsOpen] = useState(false);
   const [isImporting, setIsImporting] = useState(false);
 
   // ─── Queries ──────────────────────────────────────────────────────────────
@@ -817,6 +832,7 @@ function CompanyBankReconciliation({ company }: { company: ReturnType<typeof use
     decimalPoint: t["banking.import.decimalPoint"],
     decimalComma: t["banking.import.decimalComma"],
     columnMapping: t["banking.import.columnMapping"],
+    adjustColumns: t["banking.import.adjustColumns"],
     notMapped: t["banking.import.notMapped"],
     confirmAssumption: t["banking.import.confirmAssumption"],
     previewLoading: t["banking.import.previewLoading"],
@@ -850,6 +866,7 @@ function CompanyBankReconciliation({ company }: { company: ReturnType<typeof use
     setPreviewError(null);
     setStatementOverrides({});
     setAcknowledgeAmbiguity(false);
+    setAdjustColumnsOpen(false);
   };
 
   const runStatementPreview = async (
@@ -890,6 +907,7 @@ function CompanyBankReconciliation({ company }: { company: ReturnType<typeof use
       )) as StatementPreview;
       if (requestId !== latestPreviewRequest.current || !isActive()) return;
       setReviewedStatement({ requestId, companyId, file, payload, preview });
+      if (shouldAutoOpenColumnSettings(preview)) setAdjustColumnsOpen(true);
     } catch {
       if (requestId !== latestPreviewRequest.current || !isActive()) return;
       setReviewedStatement(null);
@@ -1624,11 +1642,7 @@ function CompanyBankReconciliation({ company }: { company: ReturnType<typeof use
               </>
             ) : matchesError && !isLoadingMatches ? (
               <div data-testid="match-suggestions-error">
-                <ErrorState
-                  compact
-                  testId="error-matches"
-                  onRetry={() => void refetchMatches()}
-                />
+                <ErrorState compact testId="error-matches" onRetry={() => void refetchMatches()} />
               </div>
             ) : null}
             {isLoadingMatches ? (
@@ -1928,89 +1942,114 @@ function CompanyBankReconciliation({ company }: { company: ReturnType<typeof use
                   </ul>
                 )}
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {statementPreview.dateOrder && statementPreview.dateOrder !== "YMD" && (
-                    <div className="space-y-1">
-                      <Label className="text-xs">{strings.dateOrder}</Label>
-                      <Select
-                        disabled={previewLoading || isImporting}
-                        value={statementOverrides.dateOrder ?? statementPreview.dateOrder}
-                        onValueChange={(value) =>
-                          updateOverrides({
-                            ...statementOverrides,
-                            dateOrder: value as "DMY" | "MDY",
-                          })
-                        }
-                      >
-                        <SelectTrigger data-testid="select-statement-date-order">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="DMY">DD/MM/YYYY</SelectItem>
-                          <SelectItem value="MDY">MM/DD/YYYY</SelectItem>
-                        </SelectContent>
-                      </Select>
-                    </div>
-                  )}
-                  <div className="space-y-1">
-                    <Label className="text-xs">{strings.decimalSeparator}</Label>
-                    <Select
-                      disabled={previewLoading || isImporting}
-                      value={
-                        statementOverrides.decimalSeparator ?? statementPreview.decimalSeparator
-                      }
-                      onValueChange={(value) =>
-                        updateOverrides({
-                          ...statementOverrides,
-                          decimalSeparator: value as "." | ",",
-                        })
-                      }
-                    >
-                      <SelectTrigger data-testid="select-statement-decimal">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value=".">{strings.decimalPoint}</SelectItem>
-                        <SelectItem value=",">{strings.decimalComma}</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </div>
-                </div>
+                <div className="space-y-3">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    aria-expanded={adjustColumnsOpen}
+                    aria-controls={adjustColumnsOpen ? "statement-column-settings" : undefined}
+                    onClick={() => setAdjustColumnsOpen((open) => !open)}
+                    data-testid="button-toggle-adjust-columns"
+                  >
+                    {strings.adjustColumns}
+                    <ChevronDown
+                      aria-hidden
+                      className={cn(
+                        "transition-transform motion-reduce:transition-none",
+                        adjustColumnsOpen && "rotate-180"
+                      )}
+                    />
+                  </Button>
 
-                {statementPreview.headers.length > 0 && (
-                  <div className="space-y-2">
-                    <p className="text-xs font-medium">{strings.columnMapping}</p>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      {MAPPER_FIELDS.map((field) => {
-                        const current = (statementOverrides.mapping ?? statementPreview.mapping)[
-                          field
-                        ];
-                        return (
-                          <div key={field} className="space-y-1">
-                            <Label className="text-xs">{strings.fields[field]}</Label>
+                  {adjustColumnsOpen && (
+                    <div id="statement-column-settings" className="space-y-3">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        {statementPreview.dateOrder && statementPreview.dateOrder !== "YMD" && (
+                          <div className="space-y-1">
+                            <Label className="text-xs">{strings.dateOrder}</Label>
                             <Select
                               disabled={previewLoading || isImporting}
-                              value={current == null ? "__none" : String(current)}
-                              onValueChange={(value) => handleMappingChange(field, value)}
+                              value={statementOverrides.dateOrder ?? statementPreview.dateOrder}
+                              onValueChange={(value) =>
+                                updateOverrides({
+                                  ...statementOverrides,
+                                  dateOrder: value as "DMY" | "MDY",
+                                })
+                              }
                             >
-                              <SelectTrigger data-testid={`select-map-${field}`}>
+                              <SelectTrigger data-testid="select-statement-date-order">
                                 <SelectValue />
                               </SelectTrigger>
                               <SelectContent>
-                                <SelectItem value="__none">{strings.notMapped}</SelectItem>
-                                {statementPreview.headers.map((header, index) => (
-                                  <SelectItem key={index} value={String(index)}>
-                                    {index + 1}. {header || "—"}
-                                  </SelectItem>
-                                ))}
+                                <SelectItem value="DMY">DD/MM/YYYY</SelectItem>
+                                <SelectItem value="MDY">MM/DD/YYYY</SelectItem>
                               </SelectContent>
                             </Select>
                           </div>
-                        );
-                      })}
+                        )}
+                        <div className="space-y-1">
+                          <Label className="text-xs">{strings.decimalSeparator}</Label>
+                          <Select
+                            disabled={previewLoading || isImporting}
+                            value={
+                              statementOverrides.decimalSeparator ??
+                              statementPreview.decimalSeparator
+                            }
+                            onValueChange={(value) =>
+                              updateOverrides({
+                                ...statementOverrides,
+                                decimalSeparator: value as "." | ",",
+                              })
+                            }
+                          >
+                            <SelectTrigger data-testid="select-statement-decimal">
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value=".">{strings.decimalPoint}</SelectItem>
+                              <SelectItem value=",">{strings.decimalComma}</SelectItem>
+                            </SelectContent>
+                          </Select>
+                        </div>
+                      </div>
+
+                      {statementPreview.headers.length > 0 && (
+                        <div className="space-y-2">
+                          <p className="text-xs font-medium">{strings.columnMapping}</p>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            {MAPPER_FIELDS.map((field) => {
+                              const current = (statementOverrides.mapping ??
+                                statementPreview.mapping)[field];
+                              return (
+                                <div key={field} className="space-y-1">
+                                  <Label className="text-xs">{strings.fields[field]}</Label>
+                                  <Select
+                                    disabled={previewLoading || isImporting}
+                                    value={current == null ? "__none" : String(current)}
+                                    onValueChange={(value) => handleMappingChange(field, value)}
+                                  >
+                                    <SelectTrigger data-testid={`select-map-${field}`}>
+                                      <SelectValue />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                      <SelectItem value="__none">{strings.notMapped}</SelectItem>
+                                      {statementPreview.headers.map((header, index) => (
+                                        <SelectItem key={index} value={String(index)}>
+                                          {index + 1}. {header || "—"}
+                                        </SelectItem>
+                                      ))}
+                                    </SelectContent>
+                                  </Select>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
                     </div>
-                  </div>
-                )}
+                  )}
+                </div>
 
                 {statementPreview.sampleRows.length > 0 && (
                   <div className="space-y-1">
@@ -2082,36 +2121,62 @@ function CompanyBankReconciliation({ company }: { company: ReturnType<typeof use
                 )}
               </div>
             )}
-            <div className="bg-muted/50 p-3 rounded-md text-sm space-y-1.5">
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div className="space-y-1.5">
-                  <p className="font-medium text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="shrink-0"
+                onClick={downloadSampleBankCsv}
+                data-testid="button-download-sample-bank-csv"
+              >
+                <T k="pageLabels.sampleCSV" />
+              </Button>
+              <Popover>
+                <PopoverTrigger asChild>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="text-muted-foreground"
+                    data-testid="button-csv-requirements-help"
+                  >
+                    <HelpCircle aria-hidden />
+                    <T k="banking.import.csvDetails" />
+                  </Button>
+                </PopoverTrigger>
+                <PopoverContent
+                  align="start"
+                  dir={locale === "ar" ? "rtl" : "ltr"}
+                  className="w-80 max-w-[calc(100vw-2rem)] space-y-2 text-xs"
+                  data-testid="popover-csv-requirements"
+                >
+                  <p className="font-medium text-foreground">
                     <T k="banking.import.csvDetails" />
                   </p>
-                  <div className="flex items-center gap-2 text-xs">
-                    <FileSpreadsheet className="w-3.5 h-3.5 text-success" />
+                  <div className="flex items-start gap-2">
+                    <FileSpreadsheet
+                      className="w-3.5 h-3.5 mt-0.5 shrink-0 text-success"
+                      aria-hidden
+                    />
                     <span>{strings.formatCsv}</span>
                   </div>
-                  <div className="flex items-center gap-2 text-xs">
-                    <CheckCircle2 className="w-3.5 h-3.5 text-success" />
+                  <div className="flex items-start gap-2">
+                    <CheckCircle2
+                      className="w-3.5 h-3.5 mt-0.5 shrink-0 text-success"
+                      aria-hidden
+                    />
                     <span>{strings.formatDelimiters}</span>
                   </div>
-                  <div className="flex items-center gap-2 text-xs">
-                    <CheckCircle2 className="w-3.5 h-3.5 text-success" />
+                  <div className="flex items-start gap-2">
+                    <CheckCircle2
+                      className="w-3.5 h-3.5 mt-0.5 shrink-0 text-success"
+                      aria-hidden
+                    />
                     <span>{strings.formatDrCr}</span>
                   </div>
-                </div>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="shrink-0"
-                  onClick={downloadSampleBankCsv}
-                  data-testid="button-download-sample-bank-csv"
-                >
-                  <T k="pageLabels.sampleCSV" />
-                </Button>
-              </div>
+                </PopoverContent>
+              </Popover>
             </div>
           </div>
           <DialogFooter>

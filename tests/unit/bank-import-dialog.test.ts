@@ -192,7 +192,10 @@ describe("bank statement import dialog", () => {
 
   it("in English: the same lines come from the catalog", async () => {
     await mountPage("en");
-    const text = dialog()?.textContent ?? "";
+    // The CSV requirements now sit in a help popover (portalled to body) next to Sample CSV.
+    await click(dialog()?.querySelector('[data-testid="button-csv-requirements-help"]') ?? null);
+    const text =
+      document.querySelector('[data-testid="popover-csv-requirements"]')?.textContent ?? "";
     expect(text).toContain("CSV files can use commas, semicolons, or tabs");
     expect(text).not.toMatch(/PDF|XLSX|MT940|CAMT|OFX/);
     expect(dialog()?.querySelector('[data-testid="button-confirm-import"]')?.textContent).toContain(
@@ -511,6 +514,8 @@ describe("bank statement import dialog", () => {
     const badge = () => mapper()?.querySelector('[data-testid="statement-recognized"]') ?? null;
     const decimal = () => dialog()!.querySelector('[data-testid="select-statement-decimal"]');
     expect(badge()).not.toBeNull();
+    // A clean statement keeps the column settings collapsed; open them to change the separator.
+    await click(dialog()!.querySelector('[data-testid="button-toggle-adjust-columns"]'));
 
     await pickOption(decimal(), /Comma/);
     await vi.waitFor(() => expect(previews).toHaveLength(2));
