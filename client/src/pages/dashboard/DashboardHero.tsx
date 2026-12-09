@@ -11,12 +11,11 @@ import { Link } from "wouter";
 import { formatDateRange } from "@/lib/format-date";
 import { currencyLabel } from "@/lib/format-money";
 import { useReadOnlyPlanCta } from "@/hooks/useReadOnlyPlanCta";
-import { PeriodSelector } from "./PeriodSelector";
 import { NeedsYouStrip } from "./NeedsYouStrip";
 import type { DashboardModel } from "./useCustomerDashboardModel";
 
 export function DashboardHero({ m, empty = false }: { m: DashboardModel; empty?: boolean }) {
-  const { t, locale, stats, periodChoice, setPeriodChoice } = m;
+  const { t, locale, stats } = m;
   const companyName = m.companyName;
   const tt = t as Record<string, string>;
   const disabledFeatures = useDisabledFeatures();
@@ -115,11 +114,6 @@ export function DashboardHero({ m, empty = false }: { m: DashboardModel; empty?:
             </DropdownMenu>
           </div>
         </div>
-        {!empty && (
-          <div className="min-w-0 border-t border-border px-card py-3">
-            <PeriodSelector choice={periodChoice} onChange={setPeriodChoice} locale={locale} />
-          </div>
-        )}
       </div>
       {!empty && (
         <NeedsYouStrip
