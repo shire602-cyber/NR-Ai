@@ -1,8 +1,12 @@
 // @vitest-environment jsdom
 /**
- * T-899: OCR review and Edit receipt dialogs share one ReceiptCategorySelect offering the union
- * of both category lists (14 options), preserving unknown saved values and submit payloads.
+ * T-899: OCR review and Edit receipt dialogs share one ReceiptCategorySelect offering the 13
+ * active categories (excluding legacy Meals & Entertainment unless already saved), preserving
+ * unknown saved values and submit payloads.
  */
+import { readdirSync, readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { act, createElement, useEffect, type ComponentType } from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -23,7 +27,7 @@ import {
   unmountPage,
 } from "./helpers/form-harness";
 import { useReceiptQueue } from "../../client/src/components/receipts/ReceiptQueueProvider";
-import { RECEIPT_CATEGORY_OPTIONS } from "@/components/receipts/ReceiptCategorySelect";
+import { RECEIPT_CATEGORY_OPTIONS, receiptCategoryLabel } from "@/lib/receiptSearch";
 import type { ExtractedData, ProcessedReceipt } from "../../client/src/lib/receipt-draft-types";
 import { loadLocale, useI18n } from "../../client/src/lib/i18n";
 import { permissionsForRole } from "../../shared/permissions";
@@ -57,8 +61,22 @@ const R_UNKNOWN = "r0000000-0000-4000-8000-000000000894";
 const R_EDIT = "r0000000-0000-4000-8000-000000000895";
 const noop = () => {};
 
+const LOCALES_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "../../client/src/locales");
+
+function loadMergedCatalog(locale: "en" | "ar"): Record<string, string> {
+  const dir = join(LOCALES_DIR, locale);
+  const merged: Record<string, string> = {};
+  const files = readdirSync(dir).filter((f) => f.endsWith(".json"));
+  files.sort();
+  for (const file of files) {
+    Object.assign(merged, JSON.parse(readFileSync(join(dir, file), "utf8")));
+  }
+  return merged;
+}
+
 beforeAll(async () => {
   await loadLocale("en");
+  await loadLocale("ar");
   (globalThis as any).ResizeObserver ??= class {
     observe = noop;
     unobserve = noop;
@@ -189,7 +207,7 @@ async function closeEditDialog() {
 }
 
 describe("T-899 shared receipts category Select", () => {
-  it("offers the same 14 category options in OCR review and Edit", async () => {
+  it("offers the same 13 options in OCR and Edit without Meals & Entertainment", async () => {
     await renderReceipts({
       ocr: [makeOcr("ocr-0", { category: "Office Supplies" })],
       saved: [makeSaved({ id: R_RENT, category: "Rent" })],
@@ -201,12 +219,29 @@ describe("T-899 shared receipts category Select", () => {
     await openEditFor(R_RENT);
     const editOptions = await openAndReadOptions(byTestId("select-edit-category"));
 
-    expect(ocrOptions).toHaveLength(14);
-    expect(editOptions).toHaveLength(14);
+    expect(RECEIPT_CATEGORY_OPTIONS).toHaveLength(13);
+    expect(ocrOptions).toHaveLength(13);
+    expect(editOptions).toHaveLength(13);
     expect(ocrOptions).toEqual(editOptions);
     expect(ocrOptions.map((o) => o.value)).toEqual(RECEIPT_CATEGORY_OPTIONS.map((o) => o.value));
-    expect(ocrOptions.map((o) => o.value)).toEqual(
-      expect.arrayContaining(["Meals", "Meals & Entertainment", "Software", "Rent"])
+    expect(ocrOptions.map((o) => o.value)).toEqual([
+      "Office Supplies",
+      "Meals",
+      "Travel",
+      "Utilities",
+      "Marketing",
+      "Equipment",
+      "Communication",
+      "Professional Services",
+      "Insurance",
+      "Maintenance",
+      "Rent",
+      "Other",
+      "Software",
+    ]);
+    expect(ocrOptions.map((o) => o.value)).not.toContain("Meals & Entertainment");
+    expect(ocrOptions.find((o) => o.value === "Meals")?.label).toBe(
+      enForms["forms.claim.cat.Meals"]
     );
   }, 120_000);
 
@@ -263,9 +298,68 @@ describe("T-899 shared receipts category Select", () => {
     expect(trigger.textContent?.trim()).toBe("Transport");
 
     const options = await openAndReadOptions(trigger);
-    expect(options).toHaveLength(15);
+    expect(options).toHaveLength(14);
     expect(options[0]).toEqual({ value: "Transport", label: "Transport" });
   }, 120_000);
+
+  it("submits an untouched unknown saved category like Transport unchanged on Edit", async () => {
+    await renderReceipts({
+      saved: [makeSaved({ id: R_UNKNOWN, category: "Transport" })],
+    });
+
+    await openEditFor(R_UNKNOWN);
+    await submit(byTestId("button-submit-edit-receipt"));
+    await flushUntil(() => apiCalls("PUT").length === 1, 5_000);
+
+    const puts = apiCalls("PUT").filter((c) => c.url === `/api/receipts/${R_UNKNOWN}`);
+    expect(puts).toHaveLength(1);
+    expect(puts[0].body).toEqual({
+      merchant: "Atlas Stationery",
+      date: "2026-11-01",
+      amount: 210,
+      vatAmount: 10,
+      category: "Transport",
+      currency: "AED",
+    });
+  }, 120_000);
+
+  it("renders Arabic labels for Meals and legacy saved Meals & Entertainment", async () => {
+    await act(async () => {
+      useI18n.getState().setLocale("ar");
+    });
+
+    await renderReceipts({
+      saved: [makeSaved({ id: R_MEALS_ENT, category: "Meals & Entertainment" })],
+    });
+
+    await openEditFor(R_MEALS_ENT);
+    const trigger = byTestId("select-edit-category")!;
+    expect(trigger.textContent?.trim()).toBe("وجبات وضيافة");
+
+    const options = await openAndReadOptions(trigger);
+    expect(options).toHaveLength(14);
+    expect(options[0]).toEqual({ value: "Meals & Entertainment", label: "وجبات وضيافة" });
+    expect(options.find((o) => o.value === "Meals")).toEqual({ value: "Meals", label: "وجبات" });
+  }, 120_000);
+
+  it("gives all 13 offered options pairwise distinct labels in both EN and AR catalogs", () => {
+    for (const locale of ["en", "ar"] as const) {
+      const catalog = loadMergedCatalog(locale);
+      const labels = RECEIPT_CATEGORY_OPTIONS.map((opt) => catalog[opt.labelKey]);
+
+      expect(labels).toHaveLength(13);
+      for (const label of labels) {
+        expect(label).toBeTruthy();
+      }
+      expect(new Set(labels).size).toBe(13);
+      expect(
+        RECEIPT_CATEGORY_OPTIONS.map((opt) => receiptCategoryLabel(catalog, opt.value))
+      ).toEqual(labels);
+      expect(receiptCategoryLabel(catalog, "Meals")).not.toBe(
+        receiptCategoryLabel(catalog, "Meals & Entertainment")
+      );
+    }
+  });
 
   it("sends the picked category value unchanged in the Edit submit payload", async () => {
     await renderReceipts({

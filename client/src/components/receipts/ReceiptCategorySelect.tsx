@@ -6,29 +6,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-
-export interface ReceiptCategoryOption {
-  readonly value: string;
-  readonly labelKey: string;
-}
-
-// eslint-disable-next-line react-refresh/only-export-components -- shared category option list co-located with its Select
-export const RECEIPT_CATEGORY_OPTIONS: readonly ReceiptCategoryOption[] = [
-  { value: "Office Supplies", labelKey: "pageLabels.officeSupplies" },
-  { value: "Meals", labelKey: "pages.receiptsCategoryMeals" },
-  { value: "Meals & Entertainment", labelKey: "pageLabels.mealsEntertainment" },
-  { value: "Travel", labelKey: "pages.travel" },
-  { value: "Utilities", labelKey: "pages.utilities" },
-  { value: "Marketing", labelKey: "pageLabels.marketing" },
-  { value: "Software", labelKey: "pageLabels.software" },
-  { value: "Equipment", labelKey: "pages.equipment" },
-  { value: "Communication", labelKey: "pageLabels.communication" },
-  { value: "Professional Services", labelKey: "pages.professionalServices" },
-  { value: "Insurance", labelKey: "pages.insurance" },
-  { value: "Maintenance", labelKey: "pages.maintenance" },
-  { value: "Rent", labelKey: "pages.receiptsCategoryRent" },
-  { value: "Other", labelKey: "pages.other" },
-] as const;
+import { RECEIPT_CATEGORY_OPTIONS, receiptCategoryLabel } from "@/lib/receiptSearch";
 
 const KNOWN_RECEIPT_CATEGORIES = new Set(RECEIPT_CATEGORY_OPTIONS.map((option) => option.value));
 
@@ -67,7 +45,7 @@ export function ReceiptCategorySelect({
       <SelectContent>
         {isCustomValue && (
           <SelectItem value={normalizedValue} data-value={normalizedValue}>
-            {normalizedValue}
+            {receiptCategoryLabel(t, normalizedValue)}
           </SelectItem>
         )}
         {RECEIPT_CATEGORY_OPTIONS.map((option) => (
