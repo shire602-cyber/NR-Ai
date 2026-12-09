@@ -541,5 +541,12 @@
   "journal.imbalanceDifference": "يختلف إجمالي المدين عن إجمالي الدائن بمقدار",
   "journal.createdBy": "أنشئ بواسطة",
   "journal.viewSourceDocument": "عرض المستند المصدر",
-  "journal.viewAuditTrail": "عرض سجل التدقيق"
+  "journal.viewAuditTrail": "عرض سجل التدقيق",
+  "journal.colLines": "البنود",
+  "journal.colEntry": "القيد",
+  "journal.colDate": "التاريخ",
+  "journal.colStatus": "الحالة",
+  "journal.colAmount": "المبلغ",
+  "journal.showLines": "عرض البنود",
+  "journal.hideLines": "إخفاء البنود"
 }
