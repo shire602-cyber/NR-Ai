@@ -624,5 +624,18 @@
   "invoices.paymentsNeedingReview.reviewFailed": "Could not mark this payment as reviewed.",
   "invoices.paymentsNeedingReview.amountLink": "Payment link amount:",
   "invoices.paymentsNeedingReview.showing": "Showing {shown} of {total}",
-  "invoices.paymentsNeedingReview.loadMore": "Load more"
+  "invoices.paymentsNeedingReview.loadMore": "Load more",
+  "invoices.receiptPost.title": "Record expense",
+  "invoices.receiptPost.description": "Choose the expense account and the account used to pay.",
+  "invoices.receiptPost.expenseAccountLabel": "Expense account",
+  "invoices.receiptPost.expenseAccountHint": "The category this expense is recorded under.",
+  "invoices.receiptPost.paidFromLabel": "Paid from",
+  "invoices.receiptPost.paidFromHint": "The cash or bank account used to pay this expense.",
+  "invoices.receiptPost.showAccountingEntry": "Show accounting entry",
+  "invoices.receiptPost.hideAccountingEntry": "Hide accounting entry",
+  "invoices.receiptPost.debitShort": "Dr.",
+  "invoices.receiptPost.creditShort": "Cr.",
+  "invoices.receiptPost.paymentAccountFallback": "Payment account",
+  "invoices.line.more": "More",
+  "invoices.line.moreCustom": "Custom"
 }

@@ -10,6 +10,7 @@ import {
 } from "@/components/ui/form";
 import { Button } from "@/components/ui/button";
 import { Calendar } from "@/components/ui/calendar";
+import { Disclosure } from "@/components/ui/disclosure";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import {
   Select,
@@ -52,6 +53,9 @@ export function InvoiceTermsFields<T extends TermsFormShape>({
   // The generic form shape is narrowed here; react-hook-form's path types cannot follow it.
   const f = form as unknown as UseFormReturn<TermsFormShape>;
   const current = f.watch("paymentTerms");
+  const notesValue = f.watch("notes");
+  const hasNotes = Boolean(notesValue?.trim());
+  const hasNotesError = Boolean(f.formState.errors.notes);
   const termOptions =
     current && !(PAYMENT_TERM_OPTIONS as readonly string[]).includes(current)
       ? [...PAYMENT_TERM_OPTIONS, current]
@@ -146,29 +150,39 @@ export function InvoiceTermsFields<T extends TermsFormShape>({
           )}
         />
       </div>
-      <FormField
-        control={f.control}
-        name="notes"
-        render={({ field }) => (
-          <FormItem className="mt-4">
-            <FormLabel>{t["invoices.notes.label"]}</FormLabel>
-            <FormControl>
-              <Textarea
-                {...field}
-                value={field.value ?? ""}
-                dir="auto"
-                rows={3}
-                maxLength={4000}
-                placeholder={t["invoices.notes.placeholder"]}
-                data-testid="input-invoice-notes"
-              />
-            </FormControl>
-            <FormDescription>
-              {issued ? t["invoices.notes.issuedHint"] : t["invoices.notes.hint"]}
-            </FormDescription>
-          </FormItem>
-        )}
-      />
+      <Disclosure
+        className="mt-4"
+        title={t["invoices.notes.label"]}
+        defaultOpen={hasNotes}
+        latchOpen={hasNotes}
+        forceOpen={hasNotesError}
+        data-testid="disclosure-invoice-notes"
+      >
+        <FormField
+          control={f.control}
+          name="notes"
+          render={({ field }) => (
+            <FormItem>
+              <FormLabel className="sr-only">{t["invoices.notes.label"]}</FormLabel>
+              <FormControl>
+                <Textarea
+                  {...field}
+                  value={field.value ?? ""}
+                  dir="auto"
+                  rows={3}
+                  maxLength={4000}
+                  placeholder={t["invoices.notes.placeholder"]}
+                  data-testid="input-invoice-notes"
+                />
+              </FormControl>
+              <FormDescription>
+                {issued ? t["invoices.notes.issuedHint"] : t["invoices.notes.hint"]}
+              </FormDescription>
+              <FormMessage />
+            </FormItem>
+          )}
+        />
+      </Disclosure>
     </>
   );
 }

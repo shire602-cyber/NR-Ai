@@ -1,7 +1,8 @@
 import { uaeToday } from "@shared/uae-date";
+import { COUNTRIES, resolveCountryCode } from "@shared/countries";
 import { errorHeading } from "@/lib/error-heading";
 import { translateNow } from "@/lib/i18n";
-import { useContext, useState } from "react";
+import { useContext, useMemo, useState } from "react";
 import { TrialReadOnlyContext } from "@/lib/trial-access";
 import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -25,6 +26,7 @@ import {
   Select,
   SelectContent,
   SelectItem,
+  SelectSeparator,
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
@@ -39,6 +41,7 @@ import {
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { Money } from "@/components/ui/money";
+import { Disclosure } from "@/components/ui/disclosure";
 import {
   ErrorSummary,
   Field,
@@ -121,12 +124,27 @@ const TEXT_FIELDS: Array<{ key: string; label: string; type?: string; col?: keyo
 ];
 
 const FIELD_BY_KEY = new Map(TEXT_FIELDS.map((f) => [f.key, f]));
-/** D5b: the employee form grouped into sections (every TEXT_FIELDS key appears once). */
-const EMPLOYEE_SECTIONS: Array<{ title: string; keys: string[] }> = [
+/** Always-open sections of the employee form. */
+const OPEN_EMPLOYEE_SECTIONS: Array<{ title: string; keys: string[] }> = [
   {
     title: "forms.section.personal",
-    keys: ["fullName", "fullNameAr", "employeeNumber", "nationality", "email"],
+    keys: ["fullName", "fullNameAr", "employeeNumber", "nationality", "email", "joinDate"],
   },
+  {
+    title: "forms.section.pay",
+    keys: [
+      "salaryCurrency",
+      "basicSalary",
+      "housingAllowance",
+      "transportAllowance",
+      "otherAllowance",
+      "pensionScheme",
+    ],
+  },
+  { title: "forms.section.wps", keys: ["bankName", "iban", "routingCode"] },
+];
+/** Optional identity and employment sections collapsed under "More details". */
+const MORE_DETAILS_SECTIONS: Array<{ title: string; keys: string[] }> = [
   {
     title: "forms.employee.documents",
     keys: [
@@ -143,23 +161,21 @@ const EMPLOYEE_SECTIONS: Array<{ title: string; keys: string[] }> = [
   },
   {
     title: "forms.section.employment",
-    keys: ["department", "designation", "joinDate", "contractType", "contractStart", "contractEnd"],
+    keys: ["department", "designation", "contractType", "contractStart", "contractEnd"],
   },
-  {
-    title: "forms.section.pay",
-    keys: [
-      "salaryCurrency",
-      "basicSalary",
-      "housingAllowance",
-      "transportAllowance",
-      "otherAllowance",
-      "pensionScheme",
-      "openingGratuityProvision",
-      "openingGratuityAsOf",
-    ],
-  },
-  { title: "forms.section.wps", keys: ["bankName", "iban", "routingCode"] },
 ];
+const MORE_DETAILS_KEYS = MORE_DETAILS_SECTIONS.flatMap((s) => s.keys);
+const OPENING_BALANCE_KEYS = ["openingGratuityProvision", "openingGratuityAsOf"] as const;
+/** Select sentinel to clear nationality (Radix items cannot carry ""). */
+const NATIONALITY_NONE = "__none__";
+/** UAE and GCC ISO alpha-2 codes eligible for statutory pension schemes. */
+const PRIORITY_COUNTRY_CODES = ["AE", "SA", "BH", "KW", "OM", "QA"] as const;
+const PENSION_COUNTRY_CODES = new Set<string>(PRIORITY_COUNTRY_CODES);
+const COUNTRY_BY_CODE = new Map(COUNTRIES.map((row) => [row[0], row]));
+const PRIORITY_COUNTRIES = PRIORITY_COUNTRY_CODES.map((code) => COUNTRY_BY_CODE.get(code)!).filter(
+  Boolean
+);
+const OTHER_COUNTRIES = COUNTRIES.filter((row) => !PENSION_COUNTRY_CODES.has(row[0]));
 /** Latin identifiers and codes: LTR, tabular, start-aligned in Arabic. */
 const LTR_KEYS = new Set([
   "employeeNumber",
@@ -197,7 +213,7 @@ export function EmployeesTab({ companyId }: { companyId: string }) {
   const readOnly = useContext(TrialReadOnlyContext);
   // The server requires payroll.manage for every employee write (approvers cannot).
   const { gate, can } = useCompanyPermission();
-  const { tx } = useHr();
+  const { tx, locale } = useHr();
   const { toast } = useToast();
   const key = [`/api/companies/${companyId}/employees`];
   const {
@@ -354,6 +370,200 @@ export function EmployeesTab({ companyId }: { companyId: string }) {
     );
   });
 
+  const sortedOtherCountries = useMemo(
+    () =>
+      [...OTHER_COUNTRIES].sort((a, b) =>
+        (locale === "ar" ? a[3] : a[2]).localeCompare(
+          locale === "ar" ? b[3] : b[2],
+          locale === "ar" ? "ar" : "en"
+        )
+      ),
+    [locale]
+  );
+
+  const rawNationality = form.nationality.trim().toUpperCase();
+  const resolvedNationality = resolveCountryCode(form.nationality);
+  const nationalitySelectValue = resolvedNationality ?? rawNationality;
+  const hasUnknownNationality =
+    Boolean(nationalitySelectValue) && !COUNTRY_BY_CODE.has(nationalitySelectValue);
+  const showPensionScheme =
+    !rawNationality ||
+    (resolvedNationality !== null && PENSION_COUNTRY_CODES.has(resolvedNationality)) ||
+    Boolean(form.pensionScheme) ||
+    Boolean(editing?.pension_scheme) ||
+    Boolean(serverErrors.pensionScheme);
+  const moreDetailsForceOpen = MORE_DETAILS_KEYS.some(
+    (k) =>
+      Boolean(form[k]?.trim()) || Boolean(serverErrors[k]) || Boolean(formGate.errorFor(`emp-${k}`))
+  );
+  const openingBalancesForceOpen = OPENING_BALANCE_KEYS.some(
+    (k) =>
+      Boolean(form[k]?.trim()) || Boolean(serverErrors[k]) || Boolean(formGate.errorFor(`emp-${k}`))
+  );
+
+  const clearServerError = (field: string) => {
+    if (serverErrors[field]) {
+      const { [field]: _cleared, ...rest } = serverErrors;
+      setServerErrors(rest);
+    }
+  };
+
+  const renderField = (k: string) => {
+    if (k === "nationality") {
+      return (
+        <Field
+          key={k}
+          id="emp-nationality"
+          label={tx("hr.field.nationality")}
+          error={serverErrors.nationality}
+        >
+          <Select
+            value={nationalitySelectValue}
+            onValueChange={(v) => {
+              setForm({ ...form, nationality: v === NATIONALITY_NONE ? "" : v });
+              clearServerError("nationality");
+            }}
+          >
+            <SelectTrigger
+              id="emp-nationality"
+              aria-invalid={serverErrors.nationality ? true : undefined}
+              aria-describedby={serverErrors.nationality ? "emp-nationality-error" : undefined}
+            >
+              <SelectValue placeholder={tx("hr.select")} />
+            </SelectTrigger>
+            <SelectContent className="max-h-72">
+              {nationalitySelectValue && (
+                <>
+                  <SelectItem value={NATIONALITY_NONE}>{tx("hr.nationalityNone")}</SelectItem>
+                  <SelectSeparator />
+                </>
+              )}
+              {hasUnknownNationality && (
+                <>
+                  <SelectItem value={nationalitySelectValue}>{nationalitySelectValue}</SelectItem>
+                  <SelectSeparator />
+                </>
+              )}
+              {PRIORITY_COUNTRIES.map(([code, , en, ar]) => (
+                <SelectItem key={code} value={code}>
+                  {locale === "ar" ? ar : en}
+                </SelectItem>
+              ))}
+              <SelectSeparator />
+              {sortedOtherCountries.map(([code, , en, ar]) => (
+                <SelectItem key={code} value={code}>
+                  {locale === "ar" ? ar : en}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </Field>
+      );
+    }
+    if (k === "pensionScheme") {
+      if (!showPensionScheme) return null;
+      return (
+        <Field
+          key={k}
+          id="emp-pensionScheme"
+          label={tx("hr.field.pensionScheme")}
+          help={tx("hr.pensionSchemeHint")}
+          error={serverErrors.pensionScheme}
+        >
+          <Select
+            value={form.pensionScheme || "auto"}
+            onValueChange={(v) => {
+              setForm({ ...form, pensionScheme: v === "auto" ? "" : v });
+              clearServerError("pensionScheme");
+            }}
+          >
+            <SelectTrigger
+              id="emp-pensionScheme"
+              aria-invalid={serverErrors.pensionScheme ? true : undefined}
+              aria-describedby={
+                serverErrors.pensionScheme
+                  ? "emp-pensionScheme-help emp-pensionScheme-error"
+                  : "emp-pensionScheme-help"
+              }
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {PENSION_SCHEME_OPTIONS.map((c) => (
+                <SelectItem key={c} value={c}>
+                  {tx(`hr.pensionScheme.${c}`)}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </Field>
+      );
+    }
+    if (k === "contractType") {
+      return (
+        <Field
+          key={k}
+          id="emp-contractType"
+          label={tx("hr.field.contractType")}
+          error={serverErrors.contractType}
+        >
+          <Select
+            value={form.contractType || undefined}
+            onValueChange={(v) => {
+              setForm({ ...form, contractType: v });
+              clearServerError("contractType");
+            }}
+          >
+            <SelectTrigger
+              id="emp-contractType"
+              aria-invalid={serverErrors.contractType ? true : undefined}
+              aria-describedby={serverErrors.contractType ? "emp-contractType-error" : undefined}
+            >
+              <SelectValue placeholder={tx("hr.select")} />
+            </SelectTrigger>
+            <SelectContent>
+              {CONTRACT_TYPES.map((c) => (
+                <SelectItem key={c} value={c}>
+                  {tx(`hr.contract.${c}`)}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </Field>
+      );
+    }
+    const f = FIELD_BY_KEY.get(k)!;
+    return (
+      <Field
+        key={f.key}
+        id={`emp-${f.key}`}
+        label={tx(f.label)}
+        required={f.key === "fullName"}
+        error={formGate.errorFor(`emp-${f.key}`) ?? serverErrors[f.key]}
+      >
+        <Input
+          type={f.type === "number" ? "text" : (f.type ?? "text")}
+          inputMode={f.type === "number" ? "decimal" : undefined}
+          ltr={LTR_KEYS.has(f.key)}
+          dir={
+            f.key === "fullNameAr"
+              ? "rtl"
+              : f.type === "date"
+                ? "ltr"
+                : LTR_KEYS.has(f.key)
+                  ? undefined
+                  : "auto"
+          }
+          value={form[f.key] ?? ""}
+          onChange={(ev) => {
+            setForm({ ...form, [f.key]: ev.target.value });
+            clearServerError(f.key);
+          }}
+        />
+      </Field>
+    );
+  };
+
   return (
     <Card>
       <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
@@ -498,96 +708,35 @@ export function EmployeesTab({ companyId }: { companyId: string }) {
             }}
           >
             <ErrorSummary items={formGate.summary} />
-            {EMPLOYEE_SECTIONS.map((section) => (
+            {OPEN_EMPLOYEE_SECTIONS.map((section) => (
               <FormSection key={section.title} title={tx(section.title)}>
-                <FormGrid>
-                  {section.keys.map((k) => {
-                    if (k === "pensionScheme") {
-                      return (
-                        <Field
-                          key={k}
-                          id="emp-pensionScheme"
-                          label={tx("hr.field.pensionScheme")}
-                          help={tx("hr.pensionSchemeHint")}
-                        >
-                          <Select
-                            value={form.pensionScheme || "auto"}
-                            onValueChange={(v) =>
-                              setForm({ ...form, pensionScheme: v === "auto" ? "" : v })
-                            }
-                          >
-                            <SelectTrigger id="emp-pensionScheme">
-                              <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                              {PENSION_SCHEME_OPTIONS.map((c) => (
-                                <SelectItem key={c} value={c}>
-                                  {tx(`hr.pensionScheme.${c}`)}
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-                        </Field>
-                      );
-                    }
-                    if (k === "contractType") {
-                      return (
-                        <Field key={k} id="emp-contractType" label={tx("hr.field.contractType")}>
-                          <Select
-                            value={form.contractType || undefined}
-                            onValueChange={(v) => setForm({ ...form, contractType: v })}
-                          >
-                            <SelectTrigger id="emp-contractType">
-                              <SelectValue placeholder={tx("hr.select")} />
-                            </SelectTrigger>
-                            <SelectContent>
-                              {CONTRACT_TYPES.map((c) => (
-                                <SelectItem key={c} value={c}>
-                                  {tx(`hr.contract.${c}`)}
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-                        </Field>
-                      );
-                    }
-                    const f = FIELD_BY_KEY.get(k)!;
-                    return (
-                      <Field
-                        key={f.key}
-                        id={`emp-${f.key}`}
-                        label={tx(f.label)}
-                        required={f.key === "fullName"}
-                        error={formGate.errorFor(`emp-${f.key}`) ?? serverErrors[f.key]}
-                      >
-                        <Input
-                          type={f.type === "number" ? "text" : (f.type ?? "text")}
-                          inputMode={f.type === "number" ? "decimal" : undefined}
-                          ltr={LTR_KEYS.has(f.key)}
-                          dir={
-                            f.key === "fullNameAr"
-                              ? "rtl"
-                              : f.type === "date"
-                                ? "ltr"
-                                : LTR_KEYS.has(f.key)
-                                  ? undefined
-                                  : "auto"
-                          }
-                          value={form[f.key] ?? ""}
-                          onChange={(ev) => {
-                            setForm({ ...form, [f.key]: ev.target.value });
-                            if (serverErrors[f.key]) {
-                              const { [f.key]: _cleared, ...rest } = serverErrors;
-                              setServerErrors(rest);
-                            }
-                          }}
-                        />
-                      </Field>
-                    );
-                  })}
-                </FormGrid>
+                <FormGrid>{section.keys.map(renderField)}</FormGrid>
               </FormSection>
             ))}
+            <Disclosure
+              key={`more-${editing?.id ?? "new"}`}
+              title={tx("forms.employee.moreDetails")}
+              forceOpen={moreDetailsForceOpen}
+              data-testid="employee-more-details"
+              contentClassName="space-y-6 pt-4"
+            >
+              {MORE_DETAILS_SECTIONS.map((section) => (
+                <FormSection key={section.title} title={tx(section.title)}>
+                  <FormGrid>{section.keys.map(renderField)}</FormGrid>
+                </FormSection>
+              ))}
+            </Disclosure>
+            {editing && (
+              <Disclosure
+                key={`opening-${editing.id}`}
+                title={tx("forms.employee.openingBalances")}
+                forceOpen={openingBalancesForceOpen}
+                data-testid="employee-opening-balances"
+                contentClassName="pt-4"
+              >
+                <FormGrid>{OPENING_BALANCE_KEYS.map(renderField)}</FormGrid>
+              </Disclosure>
+            )}
             <FormActions sticky>
               <Button type="button" variant="outline" onClick={() => setOpen(false)}>
                 {tx("hr.cancel")}

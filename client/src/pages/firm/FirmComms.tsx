@@ -206,17 +206,17 @@ function InboxTab() {
     <div className="space-y-4">
       <div className="flex gap-3 flex-wrap">
         <Select
-          value={filterCompany}
+          value={filterCompany || "all"}
           onValueChange={(v) => {
             setFilterCompany(v === "all" ? "" : v);
             setPage(1);
           }}
         >
           <SelectTrigger className="w-48" aria-label={t["firmOps.ariaCommsClient"]}>
-            <SelectValue placeholder={t.selectClient} />
+            <SelectValue placeholder={t["firmOps.commsAllClients"]} />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="all">{t.allAccounts}</SelectItem>
+            <SelectItem value="all">{t["firmOps.commsAllClients"]}</SelectItem>
             {clients?.map((c) => (
               <SelectItem key={c.id} value={c.id}>
                 {c.name}
@@ -226,17 +226,17 @@ function InboxTab() {
         </Select>
 
         <Select
-          value={filterChannel}
+          value={filterChannel || "all"}
           onValueChange={(v) => {
             setFilterChannel(v === "all" ? "" : v);
             setPage(1);
           }}
         >
           <SelectTrigger className="w-36" aria-label={t["firmOps.ariaCommsChannel"]}>
-            <SelectValue placeholder={t.channel} />
+            <SelectValue placeholder={t["firmOps.commsAllChannels"]} />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="all">{t.allAccounts}</SelectItem>
+            <SelectItem value="all">{t["firmOps.commsAllChannels"]}</SelectItem>
             <SelectItem value="email">{t.email}</SelectItem>
             <SelectItem value="whatsapp">{t.whatsapp}</SelectItem>
           </SelectContent>
@@ -258,7 +258,7 @@ function InboxTab() {
                 <TableHeader>
                   <TableRow>
                     <TableHead>{t.channel}</TableHead>
-                    <TableHead>{t.clientPortfolio}</TableHead>
+                    <TableHead>{t.client}</TableHead>
                     <TableHead>{t["firmOps.commsSubjectPreview"]}</TableHead>
                     <TableHead>{t.status}</TableHead>
                     <TableHead>{t.date}</TableHead>
@@ -329,7 +329,7 @@ function InboxTab() {
 
 // ─── Compose Tab ──────────────────────────────────────────────────────────────
 
-function ComposeTab() {
+function ComposeTab({ whatsappConfigured = false }: { whatsappConfigured?: boolean } = {}) {
   const { t, locale } = useTranslation();
   const { toast } = useToast();
   const queryClient = useQueryClient();
@@ -414,6 +414,7 @@ function ComposeTab() {
   }
 
   function handleSend() {
+    if (channel === "whatsapp" && !whatsappConfigured) return;
     if (!companyId)
       return toast({ variant: "destructive", title: t["firmComms.selectAClientFirst"] });
     if (!body.trim())
@@ -437,7 +438,7 @@ function ComposeTab() {
   return (
     <div className="max-w-2xl space-y-5">
       {/* Channel toggle */}
-      <div className="flex gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <Button
           variant={channel === "email" ? "default" : "outline"}
           size="sm"
@@ -446,14 +447,27 @@ function ComposeTab() {
           <Mail className="h-4 w-4 me-1.5" />
           {t.sendEmail}
         </Button>
-        <Button
-          variant={channel === "whatsapp" ? "default" : "outline"}
-          size="sm"
-          onClick={() => setChannel("whatsapp")}
-        >
-          <MessageCircle className="h-4 w-4 me-1.5" />
-          {t.sendWhatsApp}
-        </Button>
+        <div className="inline-flex items-center gap-2">
+          <Button
+            variant={channel === "whatsapp" ? "default" : "outline"}
+            size="sm"
+            disabled={!whatsappConfigured}
+            aria-describedby={!whatsappConfigured ? "whatsapp-not-connected-hint" : undefined}
+            onClick={() => setChannel("whatsapp")}
+          >
+            <MessageCircle className="h-4 w-4 me-1.5" />
+            {t.sendWhatsApp}
+          </Button>
+          {!whatsappConfigured && (
+            <span
+              id="whatsapp-not-connected-hint"
+              className="text-xs text-muted-foreground"
+              data-testid="whatsapp-not-connected-hint"
+            >
+              {t["firmComms.notConnected"]}
+            </span>
+          )}
+        </div>
       </div>
 
       {/* Client */}
@@ -540,12 +554,15 @@ function ComposeTab() {
         />
       </div>
 
-      <Button onClick={handleSend} disabled={sendMutation.isPending}>
+      <Button
+        onClick={handleSend}
+        disabled={sendMutation.isPending || (channel === "whatsapp" && !whatsappConfigured)}
+      >
         <Send className="h-4 w-4 me-1.5" />
-        {sendMutation.isPending ? t.loading : t.sendEmail}
+        {sendMutation.isPending ? t.loading : channel === "whatsapp" ? t.sendWhatsApp : t.sendEmail}
       </Button>
 
-      {channel === "whatsapp" && (
+      {channel === "whatsapp" && !whatsappConfigured && (
         <p className="text-xs text-muted-foreground mt-1">
           {t["firmComms.whatsappBusinessApiIntegrationIs"]}
         </p>

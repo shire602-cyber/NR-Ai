@@ -143,6 +143,7 @@
   "banking.import.decimalPoint": "نقطة (1,234.50)",
   "banking.import.decimalComma": "فاصلة (1.234,50)",
   "banking.import.columnMapping": "ربط الأعمدة",
+  "banking.import.adjustColumns": "تعديل الأعمدة",
   "banking.import.notMapped": "— غير مربوط —",
   "banking.import.confirmAssumption": "استيراد بالإعدادات الموضحة أعلاه",
   "banking.import.previewLoading": "جارٍ قراءة الكشف...",

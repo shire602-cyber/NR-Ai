@@ -23,7 +23,7 @@ import { useToast } from "@/hooks/use-toast";
 import { SettingsLoadError } from "@/components/layout/SettingsLoadError";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { subscribeToPush, unsubscribeFromPush, isPushSubscribed } from "@/lib/push";
-import { Bell, Mail, FileText, Calendar, CreditCard, BarChart3 } from "lucide-react";
+import { Bell, Mail, FileText, Calendar, CreditCard } from "lucide-react";
 
 const preferencesSchema = z.object({
   pushEnabled: z.boolean().default(false),
@@ -107,6 +107,14 @@ export default function NotificationPreferences() {
       });
     }
   }, [preferences, form]);
+
+  const dailyDigestOn = form.watch("dailyDigest");
+  const weeklyDigestOn = form.watch("weeklyDigest");
+  const digestMode = dailyDigestOn ? "daily" : weeklyDigestOn ? "weekly" : "off";
+  const setDigestMode = (mode: "off" | "daily" | "weekly") => {
+    form.setValue("dailyDigest", mode === "daily", { shouldDirty: true });
+    form.setValue("weeklyDigest", mode === "weekly", { shouldDirty: true });
+  };
 
   const typePrefs = typePrefsDraft ?? preferences?.typePreferences ?? {};
 
@@ -223,89 +231,88 @@ export default function NotificationPreferences() {
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-6">
-                <FormField
-                  control={form.control}
-                  name="pushEnabled"
-                  render={({ field }) => (
-                    <FormItem className="flex items-center justify-between rounded-lg border p-4">
-                      <div className="space-y-0.5">
-                        <FormLabel className="text-base">
-                          <T k="pages.pushNotifications" />
-                        </FormLabel>
-                        <FormDescription>
-                          <T k="pages.receiveInstantBrowserPushNotifications" />
-                        </FormDescription>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        {pushUnavailable && (
-                          <span
-                            className="text-xs text-muted-foreground"
-                            data-testid="push-unavailable"
-                          >
-                            <T k="settingsPages.notAvailableYet" />
-                          </span>
-                        )}
-                        {!pushActive && !pushUnavailable && (
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            onClick={handleEnablePush}
-                          >
-                            <T k="pages.enablePush" />
-                          </Button>
-                        )}
-                        <FormControl>
-                          <Switch
-                            checked={field.value}
-                            disabled={pushUnavailable}
-                            onCheckedChange={(checked) => {
-                              if (checked && !pushActive) {
-                                handleEnablePush();
-                              } else if (!checked && pushActive) {
-                                handleEnablePush();
-                              } else {
-                                field.onChange(checked);
-                              }
-                            }}
-                          />
-                        </FormControl>
-                      </div>
-                    </FormItem>
-                  )}
-                />
+                {!pushUnavailable && (
+                  <FormField
+                    control={form.control}
+                    name="pushEnabled"
+                    render={({ field }) => (
+                      <FormItem className="flex items-center justify-between rounded-lg border p-4">
+                        <div className="space-y-0.5">
+                          <FormLabel className="text-base">
+                            <T k="pages.pushNotifications" />
+                          </FormLabel>
+                          <FormDescription>
+                            <T k="pages.receiveInstantBrowserPushNotifications" />
+                          </FormDescription>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          {!pushActive && !pushUnavailable && (
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              onClick={handleEnablePush}
+                            >
+                              <T k="pages.enablePush" />
+                            </Button>
+                          )}
+                          <FormControl>
+                            <Switch
+                              checked={field.value}
+                              disabled={pushUnavailable}
+                              onCheckedChange={(checked) => {
+                                if (checked && !pushActive) {
+                                  handleEnablePush();
+                                } else if (!checked && pushActive) {
+                                  handleEnablePush();
+                                } else {
+                                  field.onChange(checked);
+                                }
+                              }}
+                            />
+                          </FormControl>
+                        </div>
+                      </FormItem>
+                    )}
+                  />
+                )}
+
+                {emailStatus !== "disabled" && (
+                  <FormField
+                    control={form.control}
+                    name="emailEnabled"
+                    render={({ field }) => (
+                      <FormItem className="flex items-center justify-between rounded-lg border p-4">
+                        <div className="space-y-0.5">
+                          <FormLabel className="text-base flex items-center gap-2">
+                            <Mail className="w-4 h-4" />
+                            <T k="pages.emailNotifications" />
+                          </FormLabel>
+                          <FormDescription>
+                            <T k="pages.receiveNotificationsViaEmail" />
+                          </FormDescription>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <FormControl>
+                            <Switch checked={field.value} onCheckedChange={field.onChange} />
+                          </FormControl>
+                        </div>
+                      </FormItem>
+                    )}
+                  />
+                )}
 
                 <FormField
                   control={form.control}
-                  name="emailEnabled"
+                  name="inAppEnabled"
                   render={({ field }) => (
                     <FormItem className="flex items-center justify-between rounded-lg border p-4">
-                      <div className="space-y-0.5">
-                        <FormLabel className="text-base flex items-center gap-2">
-                          <Mail className="w-4 h-4" />
-                          <T k="pages.emailNotifications" />
-                        </FormLabel>
-                        <FormDescription>
-                          <T k="pages.receiveNotificationsViaEmail" />
-                        </FormDescription>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        {emailStatus === "disabled" && (
-                          <span
-                            className="text-xs text-muted-foreground"
-                            data-testid="email-not-configured"
-                          >
-                            <T k="settingsPages.notAvailableYet" />
-                          </span>
-                        )}
-                        <FormControl>
-                          <Switch
-                            checked={field.value}
-                            disabled={emailStatus === "disabled"}
-                            onCheckedChange={field.onChange}
-                          />
-                        </FormControl>
-                      </div>
+                      <FormLabel className="text-base">
+                        <T k="portal.inAppNotifications" />
+                      </FormLabel>
+                      <FormControl>
+                        <Switch checked={field.value} onCheckedChange={field.onChange} />
+                      </FormControl>
                     </FormItem>
                   )}
                 />
@@ -386,102 +393,81 @@ export default function NotificationPreferences() {
                   )}
                 />
 
-                <FormField
-                  control={form.control}
-                  name="weeklyDigest"
-                  render={({ field }) => (
-                    <FormItem className="flex items-center justify-between rounded-lg border p-4">
-                      <div className="space-y-0.5">
-                        <FormLabel className="text-base flex items-center gap-2">
-                          <BarChart3 className="w-4 h-4" />
-                          <T k="pages.weeklyDigest" />
-                        </FormLabel>
-                        <FormDescription>
-                          <T k="pages.receiveAWeeklySummaryOfYourFinancialActivity" />
-                        </FormDescription>
-                      </div>
-                      <FormControl>
-                        <Switch checked={field.value} onCheckedChange={field.onChange} />
-                      </FormControl>
-                    </FormItem>
-                  )}
-                />
-              </CardContent>
-            </Card>
-
-            <Card>
-              <CardHeader>
-                <CardTitle>
-                  <T k="portal.notificationTypes" />
-                </CardTitle>
-                <CardDescription>
-                  <T k="portal.notificationTypesHelp" />
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                <FormField
-                  control={form.control}
-                  name="inAppEnabled"
-                  render={({ field }) => (
-                    <FormItem className="flex items-center justify-between rounded-lg border p-4">
-                      <FormLabel className="text-base">
-                        <T k="portal.inAppNotifications" />
-                      </FormLabel>
-                      <FormControl>
-                        <Switch checked={field.value} onCheckedChange={field.onChange} />
-                      </FormControl>
-                    </FormItem>
-                  )}
-                />
-                <FormField
-                  control={form.control}
-                  name="dailyDigest"
-                  render={({ field }) => (
-                    <FormItem className="flex items-center justify-between rounded-lg border p-4">
-                      <div className="space-y-0.5">
-                        <FormLabel className="text-base">
-                          <T k="portal.dailyDigest" />
-                        </FormLabel>
-                        <FormDescription>
-                          <T k="portal.dailyDigestHelp" />
-                        </FormDescription>
-                      </div>
-                      <FormControl>
-                        <Switch checked={field.value} onCheckedChange={field.onChange} />
-                      </FormControl>
-                    </FormItem>
-                  )}
-                />
-                <div className="divide-y rounded-lg border">
-                  <div className="grid grid-cols-3 gap-2 p-3 text-sm font-medium">
-                    <span />
-                    <span id={`${channelLabels}-in-app`}>
-                      <T k="portal.channelInApp" />
-                    </span>
-                    <span id={`${channelLabels}-email`}>
-                      <T k="portal.channelEmail" />
-                    </span>
-                  </div>
-                  {(preferences?.eventTypes ?? [])
-                    .filter((type) => type !== "bank.sync_failed")
-                    .map((type) => (
-                      <div key={type} className="grid grid-cols-3 gap-2 p-3 items-center text-sm">
-                        <span id={`${channelLabels}-${type}`}>
-                          <T k={`portal.eventType.${type}`} />
-                        </span>
-                        <Switch
-                          aria-labelledby={`${channelLabels}-${type} ${channelLabels}-in-app`}
-                          checked={typePrefs[type]?.inApp !== false}
-                          onCheckedChange={(v) => setTypePref(type, "inApp", v)}
-                        />
-                        <Switch
-                          aria-labelledby={`${channelLabels}-${type} ${channelLabels}-email`}
-                          checked={typePrefs[type]?.email ?? false}
-                          onCheckedChange={(v) => setTypePref(type, "email", v)}
-                        />
-                      </div>
+                <div className="space-y-2 rounded-lg border p-4" data-testid="digest-control">
+                  <p className="text-base font-medium" id={`${channelLabels}-digest`}>
+                    <T k="settingsPages.digestTitle" />
+                  </p>
+                  <div
+                    role="radiogroup"
+                    aria-labelledby={`${channelLabels}-digest`}
+                    className="inline-flex rounded-md border p-1"
+                  >
+                    {(
+                      [
+                        ["off", "settingsPages.digestOff"],
+                        ["daily", "settingsPages.digestDaily"],
+                        ["weekly", "settingsPages.digestWeekly"],
+                      ] as const
+                    ).map(([value, labelKey]) => (
+                      <Button
+                        key={value}
+                        type="button"
+                        role="radio"
+                        aria-checked={digestMode === value}
+                        size="sm"
+                        variant={digestMode === value ? "default" : "ghost"}
+                        data-testid={`digest-${value}`}
+                        onClick={() => setDigestMode(value)}
+                      >
+                        <T k={labelKey} />
+                      </Button>
                     ))}
+                  </div>
                 </div>
+
+                <details className="rounded-lg border p-4" data-testid="customise-by-event">
+                  <summary className="cursor-pointer text-base font-medium">
+                    <T k="settingsPages.customiseByEvent" />
+                  </summary>
+                  <p className="mt-2 text-sm text-muted-foreground">
+                    <T k="portal.notificationTypesHelp" />
+                  </p>
+                  <div className="mt-3">
+                    <div className="divide-y rounded-lg border">
+                      <div className="grid grid-cols-3 gap-2 p-3 text-sm font-medium">
+                        <span />
+                        <span id={`${channelLabels}-in-app`}>
+                          <T k="portal.channelInApp" />
+                        </span>
+                        <span id={`${channelLabels}-email`}>
+                          <T k="portal.channelEmail" />
+                        </span>
+                      </div>
+                      {(preferences?.eventTypes ?? [])
+                        .filter((type) => type !== "bank.sync_failed")
+                        .map((type) => (
+                          <div
+                            key={type}
+                            className="grid grid-cols-3 gap-2 p-3 items-center text-sm"
+                          >
+                            <span id={`${channelLabels}-${type}`}>
+                              <T k={`portal.eventType.${type}`} />
+                            </span>
+                            <Switch
+                              aria-labelledby={`${channelLabels}-${type} ${channelLabels}-in-app`}
+                              checked={typePrefs[type]?.inApp !== false}
+                              onCheckedChange={(v) => setTypePref(type, "inApp", v)}
+                            />
+                            <Switch
+                              aria-labelledby={`${channelLabels}-${type} ${channelLabels}-email`}
+                              checked={typePrefs[type]?.email ?? false}
+                              onCheckedChange={(v) => setTypePref(type, "email", v)}
+                            />
+                          </div>
+                        ))}
+                    </div>
+                  </div>
+                </details>
               </CardContent>
             </Card>
 

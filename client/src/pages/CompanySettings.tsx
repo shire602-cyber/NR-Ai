@@ -7,10 +7,11 @@ import { useTranslation, translateNow } from "@/lib/i18n";
 import { PageHeader } from "@/components/ui/page-header";
 import { useState, useEffect, useRef } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
-import { useLocation } from "wouter";
+import { Link, useLocation } from "wouter";
 import { useForm, useWatch } from "react-hook-form";
 import { z } from "zod";
 import { zodResolver } from "@/lib/zod-resolver";
+import { Alert } from "@/components/ui/alert";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -44,7 +45,6 @@ import { companyLogoFileError, companyLogoSrc, uploadCompanyLogo } from "@/lib/c
 import type { Company } from "@shared/schema";
 import { companyPreferencesSchema } from "@shared/schema-values";
 import { Building2, Save, Upload } from "lucide-react";
-import { WpsSettingsCard } from "./payroll/WpsTab";
 import { CompanyTaxIdentityCard } from "@/components/einvoice/CompanyTaxIdentityCard";
 import type { IdentityGroup } from "@/components/einvoice/TaxIdentityFields";
 
@@ -1136,8 +1136,25 @@ export default function CompanySettings() {
           />
         )}
 
-        {/* W3-D: WPS / MOL settings used by the payroll SIF (SCR record). */}
-        {companyId && <WpsSettingsCard companyId={companyId} />}
+        {/* W3-D: WPS / MOL settings live in Payroll > WPS. */}
+        {companyId && (
+          <Alert
+            tone="neutral"
+            role="note"
+            title={t["pageLabels.companySettings.wpsTitle"]}
+            className="flex-wrap sm:flex-nowrap"
+            data-testid="company-settings-wps-notice"
+            action={
+              <Button asChild size="sm" variant="outline">
+                <Link href="/payroll?tab=wps" data-testid="link-company-settings-wps">
+                  {t["pageLabels.companySettings.wpsLink"]}
+                </Link>
+              </Button>
+            }
+          >
+            {t["pageLabels.companySettings.wpsDescription"]}
+          </Alert>
+        )}
       </div>
       {leaveGuard.pending && (
         <LeaveWithoutSavingDialog

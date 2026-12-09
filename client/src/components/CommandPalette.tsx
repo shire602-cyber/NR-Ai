@@ -57,7 +57,6 @@ import {
   reportAutomationTriggerRuleHref,
   reportAutomationTriggerRules,
   readyReportCatalog,
-  reportAutomationImpactProfiles,
   reportAutomationStarterHref,
   reportAutomationStarters,
   reportComparisonPresetHref,
@@ -138,7 +137,6 @@ const PALETTE_SECTION_KEYS: Array<[string, string]> = [
   ["report-quick-access-", "shell.cmdSectionQuickAccess"],
   ["report-saved-views-", "shell.cmdSectionSavedViews"],
   ["report-automation-operations-", "shell.cmdSectionAutomationOperations"],
-  ["report-automation-impact-", "shell.cmdSectionAutomationImpact"],
   ["report-decision-shortcuts-", "shell.cmdSectionDecisionShortcuts"],
   ["report-trigger-rules-", "shell.cmdSectionTriggerRules"],
   ["report-delivery-subscriptions-", "shell.cmdSectionDeliverySubscriptions"],
@@ -332,8 +330,6 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
   const commandQuickAccessProfiles =
     syncedReportCatalog?.quickAccessProfiles ?? reportQuickAccessProfiles;
   const commandSavedViewProfiles = syncedReportCatalog?.savedViews ?? reportSavedViewProfiles;
-  const commandAutomationImpactProfiles =
-    syncedReportCatalog?.automationImpactProfiles ?? reportAutomationImpactProfiles;
   const commandReadyReports = (syncedReportCatalog?.reports ?? readyReportCatalog).filter(
     (report) => report.status !== "planned"
   );
@@ -1031,24 +1027,6 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
         icon: reportWorkspaceIcons[workspace.icon],
         href: reportSectionHref(workspace, "automation-operations"),
         keywords: `${workspace.commandKeywords} operations control room readiness delivery failures automation health next action`,
-      },
-      {
-        id: `report-automation-impact-${workspace.persona}`,
-        label: `Automation impact - ${workspace.title}`,
-        group: "Reports",
-        icon: reportWorkspaceIcons[workspace.icon],
-        href: reportSectionHref(workspace, "automation-impact"),
-        description: ct(
-          "impact",
-          workspace.persona,
-          "outcome",
-          commandAutomationImpactProfiles.find((profile) => profile.persona === workspace.persona)
-            ?.outcome ?? ""
-        ),
-        keywords: `${workspace.commandKeywords} ${
-          commandAutomationImpactProfiles.find((profile) => profile.persona === workspace.persona)
-            ?.commandKeywords ?? ""
-        } automation impact time saved work removed reports`,
       },
       {
         id: `report-decision-shortcuts-${workspace.persona}`,

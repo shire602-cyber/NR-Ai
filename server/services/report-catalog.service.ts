@@ -127,7 +127,7 @@ export function buildReportCatalogDiscovery(options: ReportCatalogDiscoveryOptio
             quickAccessProfile && workspace ? reportSectionHref(workspace, "quick-access") : null,
           automationImpactHref:
             automationImpactProfile && workspace
-              ? reportSectionHref(workspace, "automation-impact")
+              ? reportSectionHref(workspace, "automation-operations")
               : null,
           automationStarters: reportAutomationStarters
             .filter(
@@ -354,7 +354,7 @@ export function buildReportCatalogDiscovery(options: ReportCatalogDiscoveryOptio
       quickAccessHref: reportSectionHref(workspace, "quick-access"),
       savedViewsHref: reportSectionHref(workspace, "saved-views"),
       operationsHref: reportSectionHref(workspace, "automation-operations"),
-      automationImpactHref: reportSectionHref(workspace, "automation-impact"),
+      automationImpactHref: reportSectionHref(workspace, "automation-operations"),
       decisionShortcutsHref: reportSectionHref(workspace, "decision-shortcuts"),
       recommendationsHref: reportSectionHref(workspace, "recommendations"),
       automationStartersHref: reportSectionHref(workspace, "automation-starters"),
@@ -444,7 +444,7 @@ export function buildReportCatalogDiscovery(options: ReportCatalogDiscoveryOptio
       const workspace = reportPersonaWorkspaces.find((item) => item.persona === profile.persona);
       return {
         ...profile,
-        href: workspace ? reportSectionHref(workspace, "automation-impact") : "/reports",
+        href: workspace ? reportSectionHref(workspace, "automation-operations") : "/reports",
       };
     }),
     productDepthAreas: productDepthAreas.map((area) => ({

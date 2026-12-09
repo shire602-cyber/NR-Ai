@@ -9,7 +9,6 @@ import { Link } from "wouter";
 import { Skeleton } from "@/components/ui/skeleton";
 import { T } from "@/components/layout/T";
 import { Money } from "@/components/ui/money";
-import { formatDeliveryRunTimestamp } from "../shared";
 import { reportSectionHref } from "@/lib/reportCatalog";
 import { useReportsPageContext } from "../context";
 import { AutomationRuleSections } from "./sections/AutomationRuleSections";
@@ -19,19 +18,14 @@ export default function AutomationPanel() {
   const {
     applyReportWorkflowGapFilter,
     automationLoading,
-    latestReportDeliverySchedulerScan,
     personaFilter,
     personaScopeDescription,
-    reportAutomationImpactTotals,
     reportAutomationOperationsLoading,
     reportAutomationOperationsNeedingReview,
-    reportDeliverySchedulerGuardrailSkips,
     reportDeliverySchedulerHandoffReviews,
-    reportDeliverySchedulerHandoffSkipCount,
     reportWorkflowGapFilter,
     reportWorkspacePanelClass,
     setReportPersonaFilter,
-    visibleReportAutomationImpactSummaries,
     visibleReportAutomationOperations,
     visibleReportAutomationStarters,
     visibleReportDecisionShortcuts,
@@ -375,167 +369,6 @@ export default function AutomationPanel() {
       </section>
       <section
         className={reportWorkspacePanelClass("automation", "space-y-4")}
-        aria-labelledby="report-automation-impact-title"
-      >
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
-          <div>
-            <h2 id="report-automation-impact-title" className="text-xl font-semibold">
-              <T k="reportCenter.automationImpact" />
-            </h2>
-            <p className="text-sm text-muted-foreground">
-              {formatMessage(t["reportCenter.aoImpactIntro"], { scope: personaScopeDescription })}
-            </p>
-          </div>
-          <Badge
-            variant={reportAutomationImpactTotals.reviewItemCount > 0 ? "warning" : "success"}
-            dot
-          >
-            {formatMessage(t["reportCenter.hrsSavedPerMonth"], {
-              n: reportAutomationImpactTotals.estimatedMonthlyHoursSaved,
-            })}
-          </Badge>
-        </div>
-
-        {reportAutomationOperationsLoading ? (
-          <Skeleton className="h-56 w-full" />
-        ) : (
-          <div
-            className="grid grid-cols-1 gap-3 xl:grid-cols-3"
-            data-testid="report-automation-impact"
-          >
-            {visibleReportAutomationImpactSummaries.map((item) => {
-              const workspace = item.workspace;
-              const WorkspaceIcon = workspace.icon;
-              const impactVariant =
-                item.estimate.status === "compounding"
-                  ? "success"
-                  : item.estimate.status === "review"
-                    ? "warning"
-                    : "neutral";
-
-              return (
-                <Card
-                  key={workspace.persona}
-                  data-testid={`report-automation-impact-${workspace.persona}`}
-                >
-                  <CardHeader className="space-y-3 pb-3">
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="flex min-w-0 items-center gap-2">
-                        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-secondary">
-                          <WorkspaceIcon className="h-4 w-4 text-muted-foreground" />
-                        </div>
-                        <div className="min-w-0">
-                          <CardTitle className="text-base font-semibold">
-                            {item.profile.title}
-                          </CardTitle>
-                          <CardDescription>{item.profile.outcome}</CardDescription>
-                        </div>
-                      </div>
-                      <Badge variant={impactVariant} dot>
-                        {item.estimate.statusLabel}
-                      </Badge>
-                    </div>
-                  </CardHeader>
-                  <CardContent className="space-y-4">
-                    <div className="grid grid-cols-2 gap-2 text-xs">
-                      <div className="rounded-md border p-3">
-                        <div className="text-muted-foreground">
-                          <T k="reportCenter.hoursSaved" />
-                        </div>
-                        <div className="mt-1 tabular-nums text-lg font-semibold">
-                          {item.estimate.estimatedMonthlyHoursSaved}
-                        </div>
-                        <div className="mt-1 text-muted-foreground">
-                          {t["reportCenter.estimatedPerMonth"]}
-                        </div>
-                      </div>
-                      <div className="rounded-md border p-3">
-                        <div className="text-muted-foreground">
-                          <T k="reportCenter.automatedItems" />
-                        </div>
-                        <div className="mt-1 tabular-nums text-lg font-semibold">
-                          {item.estimate.estimatedAutomatedItemCount}
-                        </div>
-                        <div className="mt-1 text-muted-foreground">
-                          {item.profile.itemUnitLabel}
-                        </div>
-                      </div>
-                      <div className="rounded-md border p-3">
-                        <div className="text-muted-foreground">
-                          <T k="reportCenter.coverage" />
-                        </div>
-                        <div className="mt-1 tabular-nums text-lg font-semibold">
-                          {item.estimate.coverageScore}%
-                        </div>
-                        <div className="mt-1 text-muted-foreground">
-                          {formatMessage(t["reportCenter.nTriggerRules"], {
-                            n: item.triggerRules.length,
-                          })}
-                        </div>
-                      </div>
-                      <div className="rounded-md border p-3">
-                        <div className="text-muted-foreground">
-                          <T k="reportCenter.amountWatched" />
-                        </div>
-                        <div className="mt-1 truncate tabular-nums text-sm font-semibold">
-                          <Money amount={item.estimate.amountAtRisk} currency={"AED"} />
-                        </div>
-                        <div className="mt-1 text-muted-foreground">
-                          {formatMessage(t["reportCenter.nReviewItems"], {
-                            n: item.estimate.reviewItemCount,
-                          })}
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="rounded-md border p-3 text-xs">
-                      <div className="font-medium text-foreground">
-                        {item.profile.manualWorkLabel}
-                      </div>
-                      <p className="mt-1 text-muted-foreground">{item.estimate.summary}</p>
-                    </div>
-
-                    <div className="space-y-2">
-                      {item.profile.evidence.map((evidence) => (
-                        <div key={evidence.label} className="rounded-md bg-muted/30 p-2 text-xs">
-                          <div className="font-medium text-foreground">{evidence.label}</div>
-                          <div className="mt-1 text-muted-foreground">{evidence.detail}</div>
-                        </div>
-                      ))}
-                    </div>
-
-                    <div className="flex flex-wrap gap-1">
-                      {item.reports.slice(0, 4).map((report) => (
-                        <Badge key={report.id} variant="outline">
-                          {report.name}
-                        </Badge>
-                      ))}
-                      {item.reports.length > 4 ? (
-                        <Badge variant="neutral">+{item.reports.length - 4}</Badge>
-                      ) : null}
-                    </div>
-
-                    <div className="flex flex-wrap gap-2">
-                      <Button asChild size="sm" variant="outline">
-                        <Link href={item.commandCenterHref}>
-                          <T k="reportCenter.openCommandCenter" />
-                        </Link>
-                      </Button>
-                      <Button asChild size="sm" variant="outline">
-                        <Link href={item.starterHref}>
-                          <T k="reportCenter.openAutopilot" />
-                        </Link>
-                      </Button>
-                    </div>
-                  </CardContent>
-                </Card>
-              );
-            })}
-          </div>
-        )}
-      </section>
-      <section
-        className={reportWorkspacePanelClass("automation", "space-y-4")}
         aria-labelledby="decision-shortcuts-title"
       >
         <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
@@ -682,78 +515,6 @@ export default function AutomationPanel() {
               n: visibleReportAutomationStarters.length,
             })}
           </Badge>
-        </div>
-
-        <div
-          className="grid grid-cols-2 gap-2 text-xs lg:grid-cols-6"
-          data-testid="report-delivery-scheduler-health"
-        >
-          <div className="rounded-md border p-3">
-            <div className="flex items-center justify-between gap-2">
-              <div className="text-muted-foreground">
-                <T k="reportCenter.lastScan" />
-              </div>
-              <Badge
-                variant={
-                  latestReportDeliverySchedulerScan?.status === "error"
-                    ? "danger"
-                    : latestReportDeliverySchedulerScan
-                      ? "success"
-                      : "neutral"
-                }
-                dot
-              >
-                {latestReportDeliverySchedulerScan?.status
-                  ? (t[
-                      `reportCenter.scanStatus${latestReportDeliverySchedulerScan.status.charAt(0).toUpperCase()}${latestReportDeliverySchedulerScan.status.slice(1)}`
-                    ] ?? latestReportDeliverySchedulerScan.status)
-                  : t["reportCenter.scanPending"]}
-              </Badge>
-            </div>
-            <div className="mt-1 font-medium text-foreground">
-              {formatDeliveryRunTimestamp(latestReportDeliverySchedulerScan?.finishedAt)}
-            </div>
-          </div>
-          <div className="rounded-md border p-3">
-            <div className="text-muted-foreground">
-              <T k="reportCenter.queuedByScan" />
-            </div>
-            <div className="mt-1 tabular-nums text-base font-semibold">
-              {latestReportDeliverySchedulerScan?.queuedRuns ?? 0}
-            </div>
-          </div>
-          <div className="rounded-md border p-3">
-            <div className="text-muted-foreground">
-              <T k="reportCenter.guardrailSkips" />
-            </div>
-            <div className="mt-1 tabular-nums text-base font-semibold">
-              {reportDeliverySchedulerGuardrailSkips}
-            </div>
-          </div>
-          <div className="rounded-md border p-3">
-            <div className="text-muted-foreground">
-              <T k="reportCenter.handoffSkips" />
-            </div>
-            <div className="mt-1 tabular-nums text-base font-semibold">
-              {reportDeliverySchedulerHandoffSkipCount}
-            </div>
-          </div>
-          <div className="rounded-md border p-3">
-            <div className="text-muted-foreground">
-              <T k="reportCenter.actorSkips" />
-            </div>
-            <div className="mt-1 tabular-nums text-base font-semibold">
-              {latestReportDeliverySchedulerScan?.skippedNoActor ?? 0}
-            </div>
-          </div>
-          <div className="rounded-md border p-3">
-            <div className="text-muted-foreground">
-              <T k="reportCenter.scanErrors" />
-            </div>
-            <div className="mt-1 tabular-nums text-base font-semibold">
-              {latestReportDeliverySchedulerScan?.errors ?? 0}
-            </div>
-          </div>
         </div>
 
         {reportDeliverySchedulerHandoffReviews.length > 0 ? (

@@ -33,7 +33,6 @@ export type ReportSection =
   | "saved-views"
   | "workflow-finder"
   | "automation-operations"
-  | "automation-impact"
   | "decision-shortcuts"
   | "recommendations"
   | "automation-starters"
@@ -6217,7 +6216,6 @@ const reportSectionAnchors: Record<ReportSection, string> = {
   "saved-views": "report-saved-views-title",
   "workflow-finder": "report-workflow-finder-title",
   "automation-operations": "report-automation-operations-title",
-  "automation-impact": "report-automation-impact-title",
   "decision-shortcuts": "decision-shortcuts-title",
   recommendations: "recommended-reports-title",
   "automation-starters": "automation-starters-title",
