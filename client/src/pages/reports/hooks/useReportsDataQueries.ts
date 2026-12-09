@@ -1,7 +1,5 @@
 // Report periods and every report data query (statements, tax, comparisons, consolidation, documents, payroll, assets, inventory).
 // Stage of the Reports page state; useReportsPage composes the stages in order (R20-09).
-import { useCompanyPermission } from "@/hooks/useCompanyPermission";
-import { canOpenReportDelivery } from "../model/advancedAccess";
 import { packSourcesWantedOnLanding } from "../model/exportGuards";
 import { isCtNotAedError } from "@/lib/ct-non-aed";
 import {
@@ -65,32 +63,28 @@ type UseReportsDataQueriesDeps = Pick<
   ReportsWorkspaceStateState,
   | "accessibleCompanies"
   | "activeReportWorkspaceTab"
-  | "advancedAccess"
   | "balanceSheetAsOf"
   | "balanceSheetAsOfChoice"
   | "dateRange"
   | "hasFocusedReportSelection"
   | "selectedCompanyId"
   | "selectedReportId"
->;
+> & {
+  /** True when the export pack button is shown (canOpenReportDelivery); callers without it get false. */
+  packButtonShown?: boolean;
+};
 
 export function useReportsDataQueries({
   accessibleCompanies,
   activeReportWorkspaceTab,
-  advancedAccess,
   balanceSheetAsOf,
   balanceSheetAsOfChoice,
   dateRange,
   hasFocusedReportSelection,
   selectedCompanyId,
   selectedReportId,
+  packButtonShown = false,
 }: UseReportsDataQueriesDeps) {
-  const { can, known } = useCompanyPermission();
-  // Same condition ReportsPanel uses to show the pack export button.
-  const canUsePack = canOpenReportDelivery({
-    canManageCompany: known && can("settings.company"),
-    advancedAllowed: advancedAccess.allowed,
-  });
   const dateParams =
     dateRange.from && dateRange.to
       ? `?startDate=${format(dateRange.from, "yyyy-MM-dd")}&endDate=${format(dateRange.to, "yyyy-MM-dd")}`
@@ -174,7 +168,7 @@ export function useReportsDataQueries({
   const shouldLoadPackData = (...reportIds: string[]) =>
     shouldLoadReportData(...reportIds) ||
     (Boolean(selectedCompanyId) &&
-      packSourcesWantedOnLanding(activeReportWorkspaceTab, hasFocusedReportSelection, canUsePack));
+      packSourcesWantedOnLanding(activeReportWorkspaceTab, hasFocusedReportSelection, packButtonShown));
   const shouldLoadWorkflowData =
     Boolean(selectedCompanyId) && activeReportWorkspaceTab !== "reports";
   const shouldLoadReportDeliveryData =
