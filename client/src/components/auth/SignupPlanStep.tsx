@@ -1,5 +1,5 @@
 import { WhenPriced } from "@/components/billing/PricesUnavailable";
-import { forwardRef, useMemo } from "react";
+import { forwardRef } from "react";
 import { Link } from "wouter";
 import { CalendarCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -7,13 +7,10 @@ import { Segmented } from "@/components/marketing/Segmented";
 import { PlanChoiceList } from "@/components/billing/PlanChoiceList";
 import { AUTH_BUTTON } from "./AuthBlocks";
 import { BILLING_CYCLES, yearlySavePercent, type BillingCycle } from "@/components/marketing/plans";
-import { formatDate } from "@/lib/format-date";
-import { formatAmountDigits, formatMoneyText } from "@/lib/format-money";
+import { formatMoneyText } from "@/lib/format-money";
 import { formatMessage, useTranslation } from "@/lib/i18n";
-import { TRIAL_LIMITS, type PaidPlanId } from "@shared/plans";
+import type { PaidPlanId } from "@shared/plans";
 import { TRIAL_DAYS } from "@shared/trial";
-
-const DAY_MS = 24 * 60 * 60 * 1000;
 
 export interface SignupPlanStepProps {
   planId: PaidPlanId;
@@ -32,10 +29,6 @@ export interface SignupPlanStepProps {
 export const SignupPlanStep = forwardRef<HTMLHeadingElement, SignupPlanStepProps>(
   function SignupPlanStep({ planId, cycle, onPlanChange, onCycleChange, onContinue }, headingRef) {
     const { t, locale } = useTranslation();
-    const trialEnd = useMemo(
-      () => formatDate(new Date(Date.now() + TRIAL_DAYS * DAY_MS), locale),
-      [locale]
-    );
     const dueToday = formatMoneyText(0, "AED", locale, { fractionDigits: 0 });
     return (
       <div className="w-full" data-testid="signup-plan-step">
@@ -64,22 +57,11 @@ export const SignupPlanStep = forwardRef<HTMLHeadingElement, SignupPlanStepProps
             aria-hidden="true"
             className="mt-0.5 h-5 w-5 flex-none text-brand-600 dark:text-brand-400"
           />
-          <p className="text-small">
-            <span className="block font-medium text-foreground">
-              {formatMessage(t["marketing.signupTrialUntil"], { date: trialEnd })}
-            </span>
-            <span className="block text-muted-foreground" data-testid="signup-due-today">
-              {formatMessage(t["marketing.signupDueToday"], { amount: dueToday })}
-            </span>
-            <span className="block text-muted-foreground" data-testid="signup-trial-caps">
-              {formatMessage(t["marketing.signupTrialCaps"], {
-                companies: TRIAL_LIMITS.maxCompanies,
-                credits: formatAmountDigits(TRIAL_LIMITS.aiCreditsPerMonth, 0),
-                storage: formatMessage(t["marketing.prValGb"], {
-                  n: formatAmountDigits(TRIAL_LIMITS.maxStorageMb / 1024, 0),
-                }),
-              })}
-            </span>
+          <p className="text-small font-medium text-foreground" data-testid="signup-due-today">
+            {formatMessage(t["marketing.signupTrialLine"], {
+              days: TRIAL_DAYS,
+              amount: dueToday,
+            })}
           </p>
         </div>
 

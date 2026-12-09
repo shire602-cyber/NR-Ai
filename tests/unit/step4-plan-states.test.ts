@@ -731,7 +731,7 @@ describe.each(["en", "ar"] as const)("sign-up plan step (%s)", (locale) => {
         ? `Try Enterprise free for ${TRIAL_DAYS} days. No card needed.`
         : `جرّب باقة المؤسسات مجانًا لمدة ${TRIAL_DAYS} يومًا، دون بطاقة.`
     );
-    expect(q("signup-trial-caps")!.textContent).toBe(trialCaps[locale]);
+    expect(q("signup-trial-caps")).toBeNull();
   });
 });
 
