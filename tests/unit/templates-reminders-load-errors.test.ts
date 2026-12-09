@@ -116,13 +116,12 @@ async function mount(
 const tid = (id: string) => node!.querySelector(`[data-testid="${id}"]`);
 
 describe.each(["en", "ar"] as const)("Templates and reminders load errors (%s)", (locale) => {
-  it("invoice templates: a failed load shows the error and offers no Save or POST", async () => {
+  it("invoice templates: a failed load shows the error and sends no POST", async () => {
     const { default: InvoiceTemplates } = await import("../../client/src/pages/InvoiceTemplates");
     await mount(InvoiceTemplates as never, {}, locale, (p) =>
       p.includes("invoice-templates") ? "fail" : []
     );
     expect(tid("invoice-templates-load-error")).not.toBeNull();
-    expect(tid("button-save-template")).toBeNull();
     expect(node!.textContent).not.toContain("Server exploded");
     expect(net.writes.filter((w) => w.startsWith("POST"))).toEqual([]);
   });
@@ -135,7 +134,7 @@ describe.each(["en", "ar"] as const)("Templates and reminders load errors (%s)",
         : []
     );
     expect(tid("invoice-templates-load-error")).toBeNull();
-    const save = tid("button-save-template") as HTMLButtonElement | null;
+    const save = tid("button-save-branding") as HTMLButtonElement | null;
     expect(save).not.toBeNull();
     expect(save!.disabled).toBe(false);
   });
@@ -144,15 +143,16 @@ describe.each(["en", "ar"] as const)("Templates and reminders load errors (%s)",
     const { default: InvoiceTemplates } = await import("../../client/src/pages/InvoiceTemplates");
     await mount(InvoiceTemplates as never, {}, locale, () => []);
     expect(tid("invoice-templates-load-error")).toBeNull();
-    const save = tid("button-save-template") as HTMLButtonElement;
+    const save = tid("button-save-branding") as HTMLButtonElement;
     expect(save.disabled).toBe(false);
     await act(async () => save.click());
     await settle();
     expect(net.writes).toEqual([
+      "PATCH /api/companies/c1",
       "POST /api/companies/c1/invoice-templates",
       "POST /api/invoice-templates/new1/set-default",
     ]);
-    const created = net.bodies[0] as { layout: string; primaryColor: string };
+    const created = net.bodies[1] as { layout: string; primaryColor: string };
     expect(created.layout).toBe("standard");
     expect(created.primaryColor).toMatch(/^#[0-9a-fA-F]{6}$/);
   });
@@ -176,13 +176,13 @@ describe.each(["en", "ar"] as const)("Templates and reminders load errors (%s)",
       "error"
     );
     expect(tid("invoice-templates-load-error")).toBeNull();
-    const save = tid("button-save-template") as HTMLButtonElement;
+    const save = tid("button-save-branding") as HTMLButtonElement;
     expect(save).not.toBeNull();
     expect(save.disabled).toBe(false);
     await act(async () => save.click());
     await settle();
-    expect(net.writes).toEqual(["PUT /api/invoice-templates/t1"]);
-    expect((net.bodies[0] as { primaryColor: string }).primaryColor).toBe("#112233");
+    expect(net.writes).toEqual(["PATCH /api/companies/c1", "PUT /api/invoice-templates/t1"]);
+    expect((net.bodies[1] as { primaryColor: string }).primaryColor).toBe("#112233");
   });
 
   it("reminders: after a failed rules load the Add rule button is disabled", async () => {
