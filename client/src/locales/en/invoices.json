@@ -635,5 +635,7 @@
   "invoices.receiptPost.hideAccountingEntry": "Hide accounting entry",
   "invoices.receiptPost.debitShort": "Dr.",
   "invoices.receiptPost.creditShort": "Cr.",
-  "invoices.receiptPost.paymentAccountFallback": "Payment account"
+  "invoices.receiptPost.paymentAccountFallback": "Payment account",
+  "invoices.line.more": "More",
+  "invoices.line.moreCustom": "Custom"
 }

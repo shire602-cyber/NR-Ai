@@ -211,4 +211,25 @@ describe("Disclosure", () => {
     expect(wrapper?.className).toContain("custom-disclosure-class");
     expect(wrapper?.className).toContain("rounded-lg");
   });
+
+  it("latchOpen opens when the value appears and stays open when it is cleared", async () => {
+    const render = (latchOpen: boolean) =>
+      act(async () => {
+        root.render(
+          createElement(Disclosure, { title: "Notes", latchOpen }, createElement("p", null, "body"))
+        );
+      });
+    await render(false);
+    const button = container.querySelector<HTMLButtonElement>("button")!;
+    expect(button.getAttribute("aria-expanded")).toBe("false");
+    await render(true);
+    expect(button.getAttribute("aria-expanded")).toBe("true");
+    await render(false);
+    expect(button.getAttribute("aria-expanded")).toBe("true");
+    // The user can still close it.
+    await act(async () => {
+      button.click();
+    });
+    expect(button.getAttribute("aria-expanded")).toBe("false");
+  });
 });

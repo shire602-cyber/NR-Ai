@@ -635,5 +635,7 @@
   "invoices.receiptPost.hideAccountingEntry": "إخفاء القيد المحاسبي",
   "invoices.receiptPost.debitShort": "مدين",
   "invoices.receiptPost.creditShort": "دائن",
-  "invoices.receiptPost.paymentAccountFallback": "حساب الدفع"
+  "invoices.receiptPost.paymentAccountFallback": "حساب الدفع",
+  "invoices.line.more": "المزيد",
+  "invoices.line.moreCustom": "مخصّص"
 }

@@ -33,6 +33,11 @@ export interface DisclosureProps extends Omit<React.HTMLAttributes<HTMLDivElemen
   defaultOpen?: boolean;
   /** Keeps the disclosure open (for example when the section holds a value or an error). */
   forceOpen?: boolean;
+  /**
+   * Opens the disclosure when this turns true (a value appeared) and then leaves it to the user:
+   * clearing the value does not collapse it, and the user can still close it.
+   */
+  latchOpen?: boolean;
   /** Optional localStorage key that remembers the open/closed state. */
   storageKey?: string;
   /** Optional callback invoked whenever the user toggles the disclosure. */
@@ -51,6 +56,7 @@ const Disclosure = React.forwardRef<HTMLDivElement, DisclosureProps>(
       className,
       defaultOpen = false,
       forceOpen = false,
+      latchOpen = false,
       storageKey,
       onOpenChange,
       triggerClassName,
@@ -63,6 +69,10 @@ const Disclosure = React.forwardRef<HTMLDivElement, DisclosureProps>(
       const stored = readStoredOpen(storageKey);
       return stored ?? defaultOpen;
     });
+
+    React.useEffect(() => {
+      if (latchOpen) setIsOpen(true);
+    }, [latchOpen]);
 
     const expanded = forceOpen || isOpen;
     const baseId = React.useId();
