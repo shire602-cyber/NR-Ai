@@ -35,6 +35,7 @@ export default function DeliveryPanel() {
   } = useReportsPageContext();
   return (
     <>
+      <DeliverySubscriptionsSection />
       <section
         className={reportWorkspacePanelClass("delivery", "space-y-4")}
         aria-labelledby="report-accountant-handoff-title"
@@ -153,7 +154,6 @@ export default function DeliveryPanel() {
           ))}
         </div>
       </section>
-      <DeliverySubscriptionsSection />
       <section
         className={reportWorkspacePanelClass("delivery", "space-y-4")}
         aria-labelledby="report-pack-readiness-title"
