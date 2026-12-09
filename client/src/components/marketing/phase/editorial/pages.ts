@@ -6,6 +6,14 @@ interface EditorialPage {
   lead: Bilingual;
 }
 
+const trustPage = {
+  title: ["Trust and security", "الثقة والأمان"],
+  lead: [
+    "See how workspace access, activity history and backup tools help you manage your accounting records.",
+    "تعرّف على كيفية إدارة سجلاتك المحاسبية باستخدام صلاحيات الوصول وسجل النشاط وأدوات النسخ الاحتياطي.",
+  ],
+} as const satisfies EditorialPage;
+
 export const launchPages = {
   "/product": {
     title: [
@@ -48,6 +56,7 @@ export const launchPages = {
       "اطلب عرضًا توضيحيًا أو استفسر عن الخدمات المحاسبية أو تواصل مع الدعم. تجنّب إرفاق المستندات المالية في رسالتك الأولى.",
     ],
   },
+  "/trust": trustPage,
 } as const satisfies Record<string, EditorialPage>;
 
 export type LaunchPagePath = keyof typeof launchPages;
@@ -186,13 +195,7 @@ export const editorialPages = {
       "صدّر بيانات شركتك من Zoho وراجع ميزان المراجعة والمستندات المفتوحة وتعيين المعاملات الضريبية قبل الانتقال.",
     ],
   },
-  "/trust": {
-    title: ["Trust and security", "الثقة والأمان"],
-    lead: [
-      "See how workspace access, activity history and backup tools help you manage your accounting records.",
-      "تعرّف على كيفية إدارة سجلاتك المحاسبية باستخدام صلاحيات الوصول وسجل النشاط وأدوات النسخ الاحتياطي.",
-    ],
-  },
+  "/trust": trustPage,
 } as const satisfies Record<string, EditorialPage>;
 
 export type EditorialPath = keyof typeof editorialPages;
