@@ -198,3 +198,9 @@ practical, non-obvious things that rules don't say.
 - 2026-12-09: With two computers, check open PRs (gh pr list --search T-<id>) before starting any ticket; PC1 duplicated two PC2 tickets because the board lagged behind PC2's claims.
 - 2026-12-09: Bare tool names in agy --settings allow lists are silently ignored ("invalid grant string" in --log-file); use read_file(<dir>), write_file(<dir>), command(regex:...). A soft-denied tool cancels the whole turn yet agy reports SUCCESS; run-gemini now exits 1 with no-changes or missing-new-files, so judge runs by its status, not agy's.
 - 2026-12-09: agy regex: grants match the whole raw line; whitelist argument tokens instead of ( .*)?$. Self-test: node scripts/agents/run-gemini.mjs --self-test.
+- 2026-12-09: When a server requirePermission lists several permissions (OR), build the client gate from can(a)||can(b); gate() takes one permission and would hide the control from allowed roles.
+- 2026-12-09: useSubscription().canAccess is always true (reads never gated); plan-tier UI uses canWrite(feature). Settings nav visibility is filtered in SettingsLayout.tsx, so nav-hiding tickets must list it.
+- 2026-12-09: Phase editorial pages.ts holds only title+lead; launch page body needs a LaunchPages.tsx case. 'Delete dead page' tickets must count importing tests first (Pricing.tsx has 8).
+- 2026-12-09: A small chunk named after a locale namespace (e.g. analytics.js) growing usually means locale JSON grew, not a dependency; check client/src/locales/*/<name>.json first.
+- 2026-12-09: When a ticket changes a hook's API that tests mock (useSubscription), list those mock files in the brief. Run the i18n ratchet and duplicate-key checks from the worktree, not the owner checkout.
+- 2026-12-09: PC1 must push BOARD.md right after marking tickets building AND have builders open a draft PR first thing; twice now PC2 picked PC1 tickets the board showed as ready.
