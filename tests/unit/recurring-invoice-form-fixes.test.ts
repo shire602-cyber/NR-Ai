@@ -7,6 +7,7 @@ import {
   buttonByText,
   byTestId,
   click,
+  pickOption,
   flushUntil,
   formHarnessCompanyMock,
   formHarnessQueryClientMock,
@@ -14,6 +15,7 @@ import {
   resetHarness,
   setFixtures,
   submit,
+  type,
   unmountPage,
 } from "./helpers/form-harness";
 import RecurringInvoices from "../../client/src/pages/RecurringInvoices";
@@ -110,5 +112,63 @@ describe("T-574 recurring invoice editor", () => {
     const body = (call.body ?? call.data) as Record<string, unknown>;
     expect(body.startDate).toBe("2026-01-01");
     expect("nextRunDate" in body).toBe(false);
+  });
+
+  describe("contact link payload", () => {
+    const contacts = [
+      { id: "contact-a", name: "Contact A LLC", trnNumber: "100000000000001", email: null },
+      { id: "contact-b", name: "Contact B LLC", trnNumber: "100000000000002", email: null },
+    ];
+    const bodyOf = (call: unknown) =>
+      ((call as { body?: Record<string, unknown>; data?: Record<string, unknown> }).body ??
+        (call as { data?: Record<string, unknown> }).data) as Record<string, unknown>;
+
+    it("creates with the picked contact, then PATCH changes it and clears it to null", async () => {
+      Element.prototype.scrollIntoView ??= () => undefined;
+      vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+      setFixtures({
+        [`/api/companies/${COMPANY_ID}/recurring-invoices`]: [
+          { ...fixture, contactId: "contact-a", totalGenerated: 0 },
+        ],
+        [`/api/companies/${COMPANY_ID}/customer-contacts`]: contacts,
+      });
+      await renderPage(RecurringInvoices);
+
+      // Create with a contact.
+      await click(buttonByText(/new|جديد/i));
+      await flushUntil(() => !!byTestId("select-recurring-contact"));
+      await pickOption(byTestId("select-recurring-contact"), "Contact A LLC");
+      const named = (n: string) => document.querySelector<HTMLInputElement>(`[name="${n}"]`);
+      await type(named("lines.0.description"), "Monthly retainer");
+      await type(named("lines.0.quantity"), "1");
+      await type(named("lines.0.unitPrice"), "4500");
+      await submit(byTestId("button-submit-recurring"));
+      await flushUntil(() => apiCalls("POST").length > 0);
+      expect(bodyOf(apiCalls("POST")[0]).contactId).toBe("contact-a");
+
+      // Edit: change to another contact.
+      const openEdit = async () => {
+        await flushUntil(() => !byTestId("button-submit-recurring"));
+        const editBtn = [...document.querySelectorAll("button")].find((b) =>
+          /edit|تعديل/i.test(`${b.textContent} ${b.getAttribute("aria-label")}`)
+        );
+        await click(editBtn ?? null);
+        await flushUntil(() => !!byTestId("select-recurring-contact"));
+      };
+      await openEdit();
+      await pickOption(byTestId("select-recurring-contact"), "Contact B LLC");
+      await submit(byTestId("button-submit-recurring"));
+      await flushUntil(() => apiCalls("PATCH").length > 0);
+      expect(bodyOf(apiCalls("PATCH")[0]).contactId).toBe("contact-b");
+
+      // Edit again: clear the contact.
+      await openEdit();
+      await pickOption(byTestId("select-recurring-contact"), /no linked contact/i);
+      await submit(byTestId("button-submit-recurring"));
+      await flushUntil(() => apiCalls("PATCH").length > 1);
+      const cleared = bodyOf(apiCalls("PATCH")[1]);
+      expect("contactId" in cleared).toBe(true);
+      expect(cleared.contactId).toBeNull();
+    });
   });
 });

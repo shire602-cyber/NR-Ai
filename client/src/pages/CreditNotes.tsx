@@ -97,8 +97,8 @@ const creditNoteSchema = z.object({
   // The server assigns the number when the draft is created; the field only shows it.
   number: z.string().optional(),
   invoiceId: z.string().optional(),
-  contactId: z.string().optional(),
-  customerName: z.string().min(1, "forms.errors.customerNameRequired"),
+  // Display only: the customer comes from the chosen invoice and is not sent on save.
+  customerName: z.string().optional(),
   customerTrn: z.string().optional(),
   date: z.date(),
   reason: z.string().min(1, "forms.errors.reasonRequired"),
@@ -133,6 +133,7 @@ interface Invoice {
   id: string;
   number: string;
   customerName: string;
+  customerTrn?: string | null;
 }
 
 export default function CreditNotes() {
@@ -178,20 +179,12 @@ export default function CreditNotes() {
     enabled: !!selectedCompanyId,
   });
 
-  const { data: contacts = [] } = useQuery<
-    Array<{ id: string; name: string; trnNumber?: string | null; email?: string | null }>
-  >({
-    queryKey: ["/api/companies", selectedCompanyId, "customer-contacts"],
-    enabled: !!selectedCompanyId,
-  });
-
   const form = useForm<CreditNoteFormData>({
     resolver: zodResolver(creditNoteSchema),
     defaultValues: {
       companyId: selectedCompanyId || "",
       number: "",
       invoiceId: "",
-      contactId: "",
       customerName: "",
       customerTrn: "",
       date: uaeTodayAsLocalDate(),
@@ -272,7 +265,6 @@ export default function CreditNotes() {
       companyId: selectedCompanyId || "",
       number: "",
       invoiceId: "",
-      contactId: "",
       customerName: "",
       customerTrn: "",
       date: uaeTodayAsLocalDate(),
@@ -315,7 +307,6 @@ export default function CreditNotes() {
         companyId: selectedCompanyId || "",
         number: "",
         invoiceId: inv.id,
-        contactId: inv.contactId ?? "",
         customerName: inv.customerName ?? "",
         customerTrn: inv.customerTrn ?? "",
         date: uaeTodayAsLocalDate(),
@@ -485,7 +476,17 @@ export default function CreditNotes() {
                     <FormLabel>
                       <T k="pages.relatedInvoice" />
                     </FormLabel>
-                    <Select onValueChange={field.onChange} value={field.value || ""}>
+                    <Select
+                      onValueChange={(val) => {
+                        field.onChange(val);
+                        const picked = invoices.find((i) => i.id === val);
+                        if (picked) {
+                          form.setValue("customerName", picked.customerName ?? "");
+                          form.setValue("customerTrn", picked.customerTrn ?? "");
+                        }
+                      }}
+                      value={field.value || ""}
+                    >
                       <FormControl>
                         <SelectTrigger>
                           <SelectValue placeholder={t["screens.selectInvoiceOptional"]} />
@@ -597,79 +598,30 @@ export default function CreditNotes() {
 
           <FormSection headingLevel={2} title={t["forms.section.customer"]}>
             <FormGrid>
-              <FormField
-                control={form.control}
-                name="contactId"
-                render={({ field }) => (
-                  <FormItem className={formSpanFull}>
-                    <FormLabel>{t["invoices.contact"]}</FormLabel>
-                    <Select
-                      value={field.value || "none"}
-                      onValueChange={(val) => {
-                        // Radix fires "" when the saved contact is not in the list yet; ignore it.
-                        if (val === "") return;
-                        const id = val === "none" ? "" : val;
-                        field.onChange(id);
-                        const c = contacts.find((x) => x.id === id);
-                        if (c) {
-                          form.setValue("customerName", c.name, { shouldValidate: true });
-                          form.setValue("customerTrn", c.trnNumber || "");
-                        }
-                      }}
-                    >
-                      <FormControl>
-                        <SelectTrigger data-testid="select-credit-note-contact">
-                          <SelectValue placeholder={t["invoices.chooseCustomer"]} />
-                        </SelectTrigger>
-                      </FormControl>
-                      <SelectContent>
-                        <SelectItem value="none">{t["invoices.noContact"]}</SelectItem>
-                        {contacts.map((c) => (
-                          <SelectItem key={c.id} value={c.id}>
-                            {c.name}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-              <FormField
-                control={form.control}
-                name="customerName"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel required>
-                      <T k="pages.customerName" />
-                    </FormLabel>
-                    <FormControl>
-                      <Input {...field} dir="auto" />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-              <FormField
-                control={form.control}
-                name="customerTrn"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>
-                      <T k="pages.customerTrn" />
-                    </FormLabel>
-                    <FormControl>
-                      <Input
-                        {...field}
-                        ltr
-                        inputMode="numeric"
-                        placeholder={t["screens.optional"]}
-                      />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
+              <FormItem>
+                <FormLabel>
+                  <T k="pages.customerName" />
+                </FormLabel>
+                <Input
+                  value={form.watch("customerName") ?? ""}
+                  readOnly
+                  dir="auto"
+                  data-testid="credit-note-customer-name"
+                />
+              </FormItem>
+              {form.watch("customerTrn") ? (
+                <FormItem>
+                  <FormLabel>
+                    <T k="pages.customerTrn" />
+                  </FormLabel>
+                  <Input
+                    value={form.watch("customerTrn") ?? ""}
+                    readOnly
+                    ltr
+                    data-testid="credit-note-customer-trn"
+                  />
+                </FormItem>
+              ) : null}
             </FormGrid>
           </FormSection>
 

@@ -230,6 +230,8 @@ export default function RecurringInvoices() {
     mutationFn: async ({ id, data }: { id: string; data: RecurringInvoiceFormData }) => {
       const startDate = format(data.startDate, "yyyy-MM-dd");
       return await apiRequest("PATCH", `/api/recurring-invoices/${id}`, {
+        // Always sent so changing or clearing the contact updates the link.
+        contactId: data.contactId || null,
         customerName: data.customerName,
         customerTrn: data.customerTrn || null,
         currency: data.currency,
