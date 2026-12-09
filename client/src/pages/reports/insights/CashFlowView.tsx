@@ -14,6 +14,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import { Link } from "wouter";
 import { Label } from "@/components/ui/label";
 import { LoadErrorState } from "@/components/ui/load-error-state";
 import { MoneyCell, Money } from "@/components/ui/money";
@@ -165,6 +166,13 @@ export default function CashFlowView({ companyId }: { companyId: string }) {
                 {t["analytics.showProjection"]}
               </Label>
             </div>
+            <Link
+              href="/cashflow-forecast"
+              data-testid="insights-see-full-forecast"
+              className="text-small font-medium text-primary underline-offset-4 hover:underline"
+            >
+              {t["analytics.seeFullForecast"]}
+            </Link>
           </>
         }
         end={

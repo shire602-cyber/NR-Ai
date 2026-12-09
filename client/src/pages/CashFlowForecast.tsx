@@ -37,7 +37,7 @@ import {
 import { Disclosure } from "@/components/ui/disclosure";
 import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { useTranslation } from "@/lib/i18n";
+import { formatMessage, useTranslation } from "@/lib/i18n";
 import {
   describeCashForecastItemText,
   describeCashForecastText,
@@ -113,20 +113,18 @@ interface ScheduledItem {
   occurrences: number;
 }
 
-const KIND_LABELS: Record<string, { en: string; ar: string }> = {
-  receivable: { en: "Invoice receipt", ar: "تحصيل فاتورة" },
-  payable: { en: "Bill payment", ar: "سداد فاتورة" },
-  recurring_invoice: { en: "Recurring invoice", ar: "فاتورة متكررة" },
-  payroll: { en: "Payroll", ar: "الرواتب" },
-  vat: { en: "VAT payment", ar: "سداد ضريبة القيمة المضافة" },
-  corporate_tax: { en: "Corporate tax", ar: "ضريبة الشركات" },
-  loan_repayment: { en: "Loan repayment", ar: "سداد قرض" },
-  one_off_inflow: { en: "One-off inflow", ar: "إيراد لمرة واحدة" },
-  one_off_outflow: { en: "One-off outflow", ar: "مصروف لمرة واحدة" },
-  what_if: { en: "What-if", ar: "افتراض" },
+const KIND_LABEL_KEYS: Record<string, string> = {
+  receivable: "analytics.cashFlowForecast.kindReceivable",
+  payable: "analytics.cashFlowForecast.kindPayable",
+  recurring_invoice: "analytics.cashFlowForecast.kindRecurringInvoice",
+  payroll: "analytics.cashFlowForecast.kindPayroll",
+  vat: "analytics.cashFlowForecast.kindVat",
+  corporate_tax: "analytics.cashFlowForecast.kindCorporateTax",
+  loan_repayment: "analytics.cashFlowForecast.kindLoanRepayment",
+  one_off_inflow: "analytics.cashFlowForecast.kindOneOffInflow",
+  one_off_outflow: "analytics.cashFlowForecast.kindOneOffOutflow",
+  what_if: "analytics.cashFlowForecast.kindWhatIf",
 };
-
-const tr = (locale: string, en: string, ar: string) => (locale === "ar" ? ar : en);
 
 const removeKeyPrefix = ["cashflow-item-delete"] as const;
 
@@ -145,14 +143,11 @@ interface MonthlyCashHistory {
 }
 
 export default function CashFlowForecast() {
-  const { t } = useTranslation();
-  const { t: _t, locale } = useTranslation();
+  const { t, locale } = useTranslation();
   /** Server sentence -> reader's language via stable message keys (en text is the fallback). */
   const serverText = (text: string, d: CopyDescriptor | null | undefined) => {
     const desc = d ?? describeCashForecastText(text) ?? describeCashForecastItemText(text);
-    return desc
-      ? renderDescriptor(desc.key, desc.params, text, _t as Record<string, string>)
-      : text;
+    return desc ? renderDescriptor(desc.key, desc.params, text, t as Record<string, string>) : text;
   };
   const { companyId, isLoading: isLoadingCompany } = useDefaultCompany();
   const [forecastDays, setForecastDays] = useState("90");
@@ -256,7 +251,7 @@ export default function CashFlowForecast() {
     },
     onError: (err: Error) =>
       toast({
-        title: tr(locale, "Could not add item", "تعذر إضافة البند"),
+        title: t["analytics.cashFlowForecast.addItemFailedTitle"],
         description: err.message,
         variant: "destructive",
       }),
@@ -346,7 +341,7 @@ export default function CashFlowForecast() {
   const getInsightBadge = (insight: string) => {
     const lower = insight.toLowerCase();
     if (lower.includes("warning") || lower.includes("negative")) {
-      return <Badge variant="danger">{tr(locale, "Risk", "مخاطرة")}</Badge>;
+      return <Badge variant="danger">{t["analytics.cashFlowForecast.badgeRisk"]}</Badge>;
     }
     if (lower.includes("positive") || lower.includes("improve")) {
       return (
@@ -355,7 +350,7 @@ export default function CashFlowForecast() {
         </Badge>
       );
     }
-    return <Badge variant="neutral">{tr(locale, "Info", "معلومة")}</Badge>;
+    return <Badge variant="neutral">{t["analytics.cashFlowForecast.badgeInfo"]}</Badge>;
   };
 
   // Calculate summary stats from projections
@@ -388,11 +383,7 @@ export default function CashFlowForecast() {
       <PageHeader
         eyebrow={t["shell.nav.reports"]}
         title={<T k="pages.cashFlowForecast" />}
-        description={tr(
-          locale,
-          "Built from open invoices, vendor bills, payroll, tax dates and scheduled items. Nothing is extrapolated from past averages.",
-          "مبنية على الفواتير المفتوحة وفواتير الموردين والرواتب ومواعيد الضرائب والبنود المجدولة. لا يتم استنتاج أي شيء من المتوسطات السابقة."
-        )}
+        description={t["analytics.cashFlowForecast.pageDescription"]}
         primaryAction={
           <Button
             onClick={() => setAddDialogOpen(true)}
@@ -409,9 +400,9 @@ export default function CashFlowForecast() {
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="30">{tr(locale, "30 days", "30 يومًا")}</SelectItem>
-            <SelectItem value="60">{tr(locale, "60 days", "60 يومًا")}</SelectItem>
-            <SelectItem value="90">{tr(locale, "90 days", "90 يومًا")}</SelectItem>
+            <SelectItem value="30">{t["analytics.cashFlowForecast.days30"]}</SelectItem>
+            <SelectItem value="60">{t["analytics.cashFlowForecast.days60"]}</SelectItem>
+            <SelectItem value="90">{t["analytics.cashFlowForecast.days90"]}</SelectItem>
           </SelectContent>
         </Select>
         <Select value={scenario} onValueChange={(v) => setScenario(v as Scenario)}>
@@ -419,14 +410,18 @@ export default function CashFlowForecast() {
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="base">{tr(locale, "Base case", "الحالة الأساسية")}</SelectItem>
-            <SelectItem value="conservative">{tr(locale, "Conservative", "متحفظ")}</SelectItem>
-            <SelectItem value="optimistic">{tr(locale, "Optimistic", "متفائل")}</SelectItem>
+            <SelectItem value="base">{t["analytics.cashFlowForecast.scenarioBase"]}</SelectItem>
+            <SelectItem value="conservative">
+              {t["analytics.cashFlowForecast.scenarioConservative"]}
+            </SelectItem>
+            <SelectItem value="optimistic">
+              {t["analytics.cashFlowForecast.scenarioOptimistic"]}
+            </SelectItem>
           </SelectContent>
         </Select>
         <div className="flex items-center gap-2">
           <label className="text-xs text-muted-foreground" htmlFor="delay-receipts">
-            {tr(locale, "Delay receipts (days)", "تأخير التحصيل (أيام)")}
+            {t["analytics.cashFlowForecast.delayReceiptsDays"]}
           </label>
           <Input
             id="delay-receipts"
@@ -478,11 +473,11 @@ export default function CashFlowForecast() {
             value={<CashBalance amount={forecast.currentBalance} currency={"AED"} />}
           />
           <StatCard
-            label={`${tr(locale, "Projected inflows", "التدفقات الداخلة المتوقعة")} (${forecastDays}${tr(locale, "d", " يوم")})`}
+            label={`${t["analytics.cashFlowForecast.projectedInflows"]} (${forecastDays}${t["analytics.cashFlowForecast.daySuffix"]})`}
             value={<Money amount={totalProjectedInflows} currency={"AED"} />}
           />
           <StatCard
-            label={`${tr(locale, "Projected outflows", "التدفقات الخارجة المتوقعة")} (${forecastDays}${tr(locale, "d", " يوم")})`}
+            label={`${t["analytics.cashFlowForecast.projectedOutflows"]} (${forecastDays}${t["analytics.cashFlowForecast.daySuffix"]})`}
             value={<Money amount={totalProjectedOutflows} currency={"AED"} />}
           />
         </div>
@@ -494,14 +489,10 @@ export default function CashFlowForecast() {
           <CardHeader>
             <CardTitle className="text-lg flex items-center gap-2">
               <DollarSign className="h-5 w-5 text-primary" />
-              {tr(locale, "Forecast notes", "ملاحظات التوقعات")}
+              {t["analytics.cashFlowForecast.forecastNotesTitle"]}
             </CardTitle>
             <CardDescription>
-              {tr(
-                locale,
-                "Rule-based observations from your open documents and scheduled items",
-                "ملاحظات قائمة على القواعد من مستنداتك المفتوحة والبنود المجدولة"
-              )}
+              {t["analytics.cashFlowForecast.forecastNotesDescription"]}
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -533,11 +524,9 @@ export default function CashFlowForecast() {
               <T k="pageLabels.weeklyProjections" />
             </CardTitle>
             <CardDescription>
-              {tr(
-                locale,
-                `Projected cash inflows and outflows for the next ${forecastDays} days`,
-                `التدفقات النقدية الداخلة والخارجة المتوقعة خلال ${forecastDays} يومًا القادمة`
-              )}
+              {formatMessage(t["analytics.cashFlowForecast.weeklyProjectionsDescription"], {
+                days: forecastDays,
+              })}
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -552,7 +541,7 @@ export default function CashFlowForecast() {
                 <Table>
                   <TableHeader>
                     <TableRow>
-                      <TableHead>{tr(locale, "Week", "الأسبوع")}</TableHead>
+                      <TableHead>{t["analytics.cashFlowForecast.week"]}</TableHead>
                       <TableHead>
                         <T k="pages.period" />
                       </TableHead>
@@ -571,7 +560,7 @@ export default function CashFlowForecast() {
                     {forecast.projections.map((proj) => (
                       <TableRow key={proj.week}>
                         <TableCell className="font-medium" data-nowrap>
-                          {tr(locale, "Week", "الأسبوع")} {proj.week}
+                          {t["analytics.cashFlowForecast.week"]} {proj.week}
                         </TableCell>
                         <TableCell className="text-small text-muted-foreground" data-nowrap>
                           {formatDateRange(proj.weekStart, proj.weekEnd, locale)}
@@ -609,14 +598,10 @@ export default function CashFlowForecast() {
         <Card data-testid="forecast-scheduled-items">
           <CardHeader>
             <CardTitle className="text-lg">
-              {tr(locale, "Scheduled items", "البنود المجدولة")}
+              {t["analytics.cashFlowForecast.scheduledItemsTitle"]}
             </CardTitle>
             <CardDescription>
-              {tr(
-                locale,
-                "Loan repayments and known one-off payments or receipts that are not yet invoices or bills.",
-                "أقساط القروض والمدفوعات أو المقبوضات المعروفة التي لم تُسجّل بعد كفواتير."
-              )}
+              {t["analytics.cashFlowForecast.scheduledItemsDescription"]}
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-3">
@@ -634,12 +619,8 @@ export default function CashFlowForecast() {
                 className="flex items-center justify-between gap-2 rounded-md border p-2 text-sm"
               >
                 <span>
-                  {tr(
-                    locale,
-                    KIND_LABELS[it.kind]?.en ?? it.kind,
-                    KIND_LABELS[it.kind]?.ar ?? it.kind
-                  )}{" "}
-                  · {it.description} · {formatDate(it.dueDate, locale)}
+                  {KIND_LABEL_KEYS[it.kind] ? t[KIND_LABEL_KEYS[it.kind]] : it.kind} ·{" "}
+                  {it.description} · {formatDate(it.dueDate, locale)}
                   {it.repeatMonths > 0 ? ` ×${it.occurrences}` : ""}
                 </span>
                 <span className="flex items-center gap-3">
@@ -657,7 +638,7 @@ export default function CashFlowForecast() {
                     disabled={removingIds.has(it.id)}
                     data-testid={`button-remove-forecast-item-${it.id}`}
                   >
-                    {tr(locale, "Remove", "حذف")}
+                    {t["analytics.cashFlowForecast.remove"]}
                   </Button>
                 </span>
               </div>
@@ -670,14 +651,8 @@ export default function CashFlowForecast() {
       {adjustments.length > 0 && (
         <Card data-testid="forecast-what-if">
           <CardHeader>
-            <CardTitle className="text-lg">{tr(locale, "What-if", "ماذا لو")}</CardTitle>
-            <CardDescription>
-              {tr(
-                locale,
-                "Try a one-off receipt or payment. It changes this view only and is not saved.",
-                "جرّب مقبوضًا أو دفعة لمرة واحدة. يغيّر هذا العرض فقط ولا يُحفظ."
-              )}
-            </CardDescription>
+            <CardTitle className="text-lg">{t["analytics.cashFlowForecast.whatIfTitle"]}</CardTitle>
+            <CardDescription>{t["analytics.cashFlowForecast.whatIfDescription"]}</CardDescription>
           </CardHeader>
           <CardContent className="space-y-3">
             {adjustments.map((a, i) => (
@@ -695,7 +670,7 @@ export default function CashFlowForecast() {
                   variant="ghost"
                   onClick={() => setAdjustments(adjustments.filter((_, j) => j !== i))}
                 >
-                  {tr(locale, "Remove", "حذف")}
+                  {t["analytics.cashFlowForecast.remove"]}
                 </Button>
               </div>
             ))}
@@ -714,7 +689,7 @@ export default function CashFlowForecast() {
           <Card data-testid="forecast-items">
             <CardHeader>
               <CardTitle className="text-lg">
-                {tr(locale, "What is in this forecast", "ما الذي يتضمنه هذا التوقع")}
+                {t["analytics.cashFlowForecast.whatIsInThisForecast"]}
               </CardTitle>
               <CardDescription>
                 <ul className="list-disc ps-5 space-y-1">
@@ -727,21 +702,17 @@ export default function CashFlowForecast() {
             <CardContent>
               {forecast.items.length === 0 ? (
                 <p className="text-muted-foreground text-sm">
-                  {tr(
-                    locale,
-                    "No dated items yet. Add invoices, vendor bills or scheduled items below.",
-                    "لا توجد بنود مؤرخة بعد. أضف فواتير أو فواتير موردين أو بنودًا مجدولة أدناه."
-                  )}
+                  {t["analytics.cashFlowForecast.noDatedItems"]}
                 </p>
               ) : (
                 <div className="overflow-x-auto">
                   <Table>
                     <TableHeader>
                       <TableRow>
-                        <TableHead>{tr(locale, "Date", "التاريخ")}</TableHead>
-                        <TableHead>{tr(locale, "Type", "النوع")}</TableHead>
-                        <TableHead>{tr(locale, "Description", "الوصف")}</TableHead>
-                        <TableHead data-numeric>{tr(locale, "Amount", "المبلغ")}</TableHead>
+                        <TableHead>{t["analytics.cashFlowForecast.date"]}</TableHead>
+                        <TableHead>{t["analytics.cashFlowForecast.type"]}</TableHead>
+                        <TableHead>{t["analytics.cashFlowForecast.description"]}</TableHead>
+                        <TableHead data-numeric>{t["analytics.cashFlowForecast.amount"]}</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
@@ -751,11 +722,7 @@ export default function CashFlowForecast() {
                             {formatDate(it.date, locale)}
                           </TableCell>
                           <TableCell>
-                            {tr(
-                              locale,
-                              KIND_LABELS[it.kind]?.en ?? it.kind,
-                              KIND_LABELS[it.kind]?.ar ?? it.kind
-                            )}
+                            {KIND_LABEL_KEYS[it.kind] ? t[KIND_LABEL_KEYS[it.kind]] : it.kind}
                           </TableCell>
                           <TableCell className="text-sm">
                             {formatEmbeddedDates(serverText(it.description, null), locale)}
@@ -898,11 +865,7 @@ export default function CashFlowForecast() {
 
             <TabsContent value="schedule" className="space-y-4">
               <p className="text-sm text-muted-foreground">
-                {tr(
-                  locale,
-                  "Loan repayments and known one-off payments or receipts that are not yet invoices or bills.",
-                  "أقساط القروض والمدفوعات أو المقبوضات المعروفة التي لم تُسجّل بعد كفواتير."
-                )}
+                {t["analytics.cashFlowForecast.scheduledItemsDescription"]}
               </p>
               <div className="space-y-3">
                 <div className="space-y-1.5">
@@ -918,13 +881,13 @@ export default function CashFlowForecast() {
                     </SelectTrigger>
                     <SelectContent>
                       <SelectItem value="loan_repayment">
-                        {tr(locale, "Loan repayment", "سداد قرض")}
+                        {t["analytics.cashFlowForecast.kindLoanRepayment"]}
                       </SelectItem>
                       <SelectItem value="one_off_outflow">
-                        {tr(locale, "One-off payment", "دفعة لمرة واحدة")}
+                        {t["analytics.cashFlowForecast.oneOffPayment"]}
                       </SelectItem>
                       <SelectItem value="one_off_inflow">
-                        {tr(locale, "One-off receipt", "مقبوض لمرة واحدة")}
+                        {t["analytics.cashFlowForecast.oneOffReceipt"]}
                       </SelectItem>
                     </SelectContent>
                   </Select>
@@ -969,7 +932,7 @@ export default function CashFlowForecast() {
 
                 {draftItem.kind === "loan_repayment" && (
                   <div className="flex flex-wrap items-center gap-2 text-sm">
-                    <span>{tr(locale, "Repeat every", "تكرار كل")}</span>
+                    <span>{t["analytics.cashFlowForecast.repeatEvery"]}</span>
                     <Input
                       type="number"
                       min={1}
@@ -979,7 +942,7 @@ export default function CashFlowForecast() {
                       onChange={(e) => setDraftItem({ ...draftItem, repeatMonths: e.target.value })}
                       className="h-8 w-16"
                     />
-                    <span>{tr(locale, "month(s),", "شهر،")}</span>
+                    <span>{t["analytics.cashFlowForecast.monthsComma"]}</span>
                     <Input
                       type="number"
                       min={1}
@@ -989,7 +952,7 @@ export default function CashFlowForecast() {
                       onChange={(e) => setDraftItem({ ...draftItem, occurrences: e.target.value })}
                       className="h-8 w-16"
                     />
-                    <span>{tr(locale, "times", "مرة")}</span>
+                    <span>{t["analytics.cashFlowForecast.times"]}</span>
                   </div>
                 )}
               </div>
@@ -997,11 +960,7 @@ export default function CashFlowForecast() {
 
             <TabsContent value="what_if" className="space-y-4">
               <p className="text-sm text-muted-foreground">
-                {tr(
-                  locale,
-                  "Try a one-off receipt or payment. It changes this view only and is not saved.",
-                  "جرّب مقبوضًا أو دفعة لمرة واحدة. يغيّر هذا العرض فقط ولا يُحفظ."
-                )}
+                {t["analytics.cashFlowForecast.whatIfDescription"]}
               </p>
               <div className="space-y-3">
                 <div className="space-y-1.5">
@@ -1021,8 +980,12 @@ export default function CashFlowForecast() {
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="outflow">{tr(locale, "Payment", "دفعة")}</SelectItem>
-                      <SelectItem value="inflow">{tr(locale, "Receipt", "مقبوض")}</SelectItem>
+                      <SelectItem value="outflow">
+                        {t["analytics.cashFlowForecast.payment"]}
+                      </SelectItem>
+                      <SelectItem value="inflow">
+                        {t["analytics.cashFlowForecast.receipt"]}
+                      </SelectItem>
                     </SelectContent>
                   </Select>
                 </div>

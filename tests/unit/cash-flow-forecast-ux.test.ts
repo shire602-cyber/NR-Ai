@@ -88,7 +88,8 @@ vi.mock("../../client/src/lib/i18n", async (importOriginal) => {
   const firm = (await import("../../client/src/locales/ar/firm.json")).default;
   const finance = (await import("../../client/src/locales/ar/financeViews.json")).default;
   const toasts = (await import("../../client/src/locales/ar/toasts.json")).default;
-  const dict = { ...finance, ...firm, ...toasts } as Record<string, string>;
+  const analytics = (await import("../../client/src/locales/ar/analytics.json")).default;
+  const dict = { ...analytics, ...finance, ...firm, ...toasts } as Record<string, string>;
   return { ...actual, useTranslation: () => ({ t: dict, locale: "ar" }) };
 });
 vi.mock("../../client/src/lib/queryClient", async () => {
