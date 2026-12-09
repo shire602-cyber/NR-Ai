@@ -559,9 +559,9 @@ export function importRecoveryMirrorWarning(
   return {
     code: IMPORT_RECOVERY_MIRROR_OFF_CODE,
     message:
-      "An import recovery row is approved, so the automatic import VAT recovery in Box 13 is off for " +
-      "all manual imports in this workpaper. Enter one recovery row per import, covering all the " +
-      "recoverable import VAT.",
+      "An import recovery row is approved, so the automatic import VAT recovery in Box 13 is " +
+      "off for all import and import adjustment rows (Boxes 6 and 7) without a recovery row of " +
+      "their own. Enter recovery rows covering all the recoverable import VAT.",
   };
 }
 

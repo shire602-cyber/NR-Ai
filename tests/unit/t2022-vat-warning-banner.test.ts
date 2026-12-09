@@ -8,7 +8,14 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { loadLocale, useI18n, type Locale } from "../../client/src/lib/i18n";
+import {
+  isLocaleLoaded,
+  loadFirmNamespaces,
+  setPublicBootScope,
+  t,
+  useI18n,
+  type Locale,
+} from "../../client/src/lib/i18n";
 import { queryClient } from "../../client/src/lib/queryClient";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -37,11 +44,15 @@ beforeAll(async () => {
     removeEventListener() {},
     dispatchEvent: () => false,
   })) as unknown as typeof window.matchMedia;
-  await Promise.all([loadLocale("en"), loadLocale("ar")]);
+  window.history.replaceState({}, "", "/firm/clients");
+  setPublicBootScope("/firm/clients");
   await import("../../client/src/pages/firm/portfolio/VatWorkspace");
 }, 120_000);
 
-afterAll(() => queryClient.clear());
+afterAll(() => {
+  queryClient.clear();
+  setPublicBootScope("/__app");
+});
 
 type WarningItem = { code: string; message: string };
 
@@ -91,6 +102,8 @@ function mockFetch(warnings?: WarningItem[]) {
 }
 
 beforeEach(() => {
+  window.history.replaceState({}, "", "/firm/clients");
+  setPublicBootScope("/firm/clients");
   queryClient.clear();
   useI18n.getState().setLocale("en");
   container = document.createElement("div");
@@ -106,6 +119,9 @@ afterEach(() => {
 });
 
 async function mount(warnings: WarningItem[] | undefined, locale: Locale = "en") {
+  window.history.replaceState({}, "", "/firm/clients");
+  setPublicBootScope("/firm/clients");
+  await loadFirmNamespaces(locale);
   await act(async () => {
     useI18n.getState().setLocale(locale);
   });
@@ -129,7 +145,8 @@ async function mount(warnings: WarningItem[] | undefined, locale: Locale = "en")
     let i = 0;
     i < 100 &&
     (!queryClient.getQueryData(["/api/firm/vat-workpapers/detail", WP_ID]) ||
-      !document.body.querySelector('[data-testid="vat-workpaper-box14-compare"]'));
+      !document.body.querySelector('[data-testid="vat-workpaper-box14-compare"]') ||
+      !t[locale]["serverErrors.IMPORT_RECOVERY_MIRROR_OFF"]);
     i++
   ) {
     await act(async () => new Promise((r) => setTimeout(r, 30)));
@@ -147,25 +164,33 @@ describe("T-2022 firm VAT workpaper warning banner", () => {
     "renders the English localized copy for IMPORT_RECOVERY_MIRROR_OFF",
     { timeout: 30_000 },
     async () => {
+      await loadFirmNamespaces("en");
+      expect(isLocaleLoaded("en")).toBe(false);
+      expect(t.en["serverErrors.IMPORT_RECOVERY_MIRROR_OFF"]).toBeUndefined();
       const warnings = [{ code: "IMPORT_RECOVERY_MIRROR_OFF", message: "server text" }];
 
       const banner = await mount(warnings, "en");
 
       expect(banner).not.toBeNull();
       expect(banner!.textContent).toContain("automatic import VAT recovery in Box 13 is off");
+      expect(isLocaleLoaded("en")).toBe(false);
     }
   );
 
   it(
-    "renders the Arabic localized copy for IMPORT_RECOVERY_MIRROR_OFF",
+    "renders the Arabic localized copy for IMPORT_RECOVERY_MIRROR_OFF under firm namespaces only",
     { timeout: 30_000 },
     async () => {
+      await loadFirmNamespaces("ar");
+      expect(isLocaleLoaded("ar")).toBe(false);
+      expect(t.ar["serverErrors.IMPORT_RECOVERY_MIRROR_OFF"]).toBeUndefined();
       const warnings = [{ code: "IMPORT_RECOVERY_MIRROR_OFF", message: "server text" }];
 
       const banner = await mount(warnings, "ar");
 
       expect(banner).not.toBeNull();
       expect(banner!.textContent).toContain("الخانة 13");
+      expect(isLocaleLoaded("ar")).toBe(false);
     }
   );
 

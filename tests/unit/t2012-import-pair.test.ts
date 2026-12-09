@@ -4,6 +4,7 @@ import {
   assertImportRecoveryWithinImportVat,
   calculateVatWorkpaperTotals,
   importRecoveryMirrorWarning,
+  mapVatWorkpaperRowToBox,
 } from "../../server/services/firm-vat-workspace.service";
 
 const base = {
@@ -261,5 +262,177 @@ describe("T-2022 mirror warning", () => {
     const warning = importRecoveryMirrorWarning(rows as never);
 
     expect(warning).toBeNull();
+  });
+});
+
+describe("T-2022 mirror warning drift matrix", () => {
+  const recovery = {
+    ...base,
+    rowCategory: "import_recovery",
+    sourceMethod: "manual",
+    taxableAmount: "2000",
+    vatAmount: "100",
+  };
+  const manualImport = {
+    ...base,
+    rowCategory: "import",
+    sourceMethod: "manual",
+    taxableAmount: "10000",
+    vatAmount: "500",
+  };
+  const generatedImportRecovery = {
+    ...base,
+    rowCategory: "import_recovery",
+    sourceMethod: "generated",
+    sourceDocumentId: doc,
+    taxableAmount: "10000",
+    vatAmount: "500",
+  };
+
+  const cases: Array<{
+    name: string;
+    extra: Array<Record<string, unknown>>;
+    counts: boolean;
+  }> = [
+    {
+      name: "approved import_adjustment with vatAmount 50 and vat201Box null counts",
+      extra: [
+        {
+          ...base,
+          rowCategory: "import_adjustment",
+          status: "approved",
+          vatAmount: "50",
+          vat201Box: null,
+        },
+      ],
+      counts: true,
+    },
+    {
+      name: "approved manual_adjustment targeting box6ImportsVat counts",
+      extra: [
+        {
+          ...base,
+          rowCategory: "manual_adjustment",
+          status: "approved",
+          vat201Box: "box6ImportsVat",
+          adjustmentAmount: "50",
+          auditReason: "test",
+        },
+      ],
+      counts: true,
+    },
+    {
+      name: "approved manual_adjustment targeting box7ImportsAdjVat counts",
+      extra: [
+        {
+          ...base,
+          rowCategory: "manual_adjustment",
+          status: "approved",
+          vat201Box: "box7ImportsAdjVat",
+          adjustmentAmount: "50",
+          auditReason: "test",
+        },
+      ],
+      counts: true,
+    },
+    {
+      // mapVatWorkpaperRowToBox accepts "box6ImportsAmount" (does not throw), but
+      // importRecoveryMirrorWarning only counts the VAT boxes (box6ImportsVat / box7ImportsAdjVat).
+      name: "approved manual_adjustment targeting box6ImportsAmount does not count",
+      extra: [
+        {
+          ...base,
+          rowCategory: "manual_adjustment",
+          status: "approved",
+          vat201Box: "box6ImportsAmount",
+          adjustmentAmount: "50",
+          auditReason: "test",
+        },
+      ],
+      counts: false,
+    },
+    {
+      // mapVatWorkpaperRowToBox throws ValidationError when vat201Box is null, so it is not counted.
+      name: "approved manual_adjustment with vat201Box null does not count",
+      extra: [
+        {
+          ...base,
+          rowCategory: "manual_adjustment",
+          status: "approved",
+          vat201Box: null,
+          adjustmentAmount: "50",
+          auditReason: "test",
+        },
+      ],
+      counts: false,
+    },
+    {
+      name: "draft import_adjustment does not count",
+      extra: [
+        {
+          ...base,
+          rowCategory: "import_adjustment",
+          status: "draft",
+          vatAmount: "50",
+          vat201Box: null,
+        },
+      ],
+      counts: false,
+    },
+    {
+      name: "paired generated import with approved generated import_recovery does not count",
+      extra: [pulledImport(), generatedImportRecovery],
+      counts: false,
+    },
+    {
+      name: "generated import_adjustment sharing a paired doc still counts (never paired)",
+      extra: [
+        pulledImport(),
+        generatedImportRecovery,
+        {
+          ...base,
+          rowCategory: "import_adjustment",
+          status: "approved",
+          vatAmount: "50",
+          vat201Box: null,
+          sourceMethod: "generated",
+          sourceDocumentId: doc,
+        },
+      ],
+      counts: true,
+    },
+  ];
+
+  it.each(cases)("$name", ({ extra, counts }) => {
+    const warning = importRecoveryMirrorWarning([recovery, manualImport, ...extra] as never);
+    if (counts) {
+      expect(warning).not.toBeNull();
+      expect(warning?.code).toBe(IMPORT_RECOVERY_MIRROR_OFF_CODE);
+    } else {
+      expect(warning).toBeNull();
+    }
+  });
+
+  it("paired import with generated import_recovery and explicit recovery gives null", () => {
+    expect(
+      importRecoveryMirrorWarning([recovery, pulledImport(), generatedImportRecovery] as never)
+    ).toBeNull();
+  });
+
+  it("mapVatWorkpaperRowToBox accepts box6ImportsAmount and throws on null vat201Box", () => {
+    // Confirms why the two negative manual_adjustment matrix cases above do not count:
+    // box6ImportsAmount maps cleanly (non-VAT box), while null throws in mapping.
+    expect(
+      mapVatWorkpaperRowToBox({
+        rowCategory: "manual_adjustment",
+        vat201Box: "box6ImportsAmount",
+      })
+    ).toBe("box6ImportsAmount");
+    expect(() =>
+      mapVatWorkpaperRowToBox({
+        rowCategory: "manual_adjustment",
+        vat201Box: null,
+      })
+    ).toThrow();
   });
 });

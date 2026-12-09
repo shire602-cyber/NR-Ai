@@ -94,10 +94,10 @@ import {
   readFileAsBase64,
   todayInput,
 } from "./helpers";
-import { translateNow, formatMessage } from "@/lib/i18n";
+import { formatMessage, translateNow, useTranslation } from "@/lib/i18n";
 import { useConfirm } from "@/components/ConfirmDialog";
 import { vatWorkpaperTiles } from "@/lib/vat-workpaper-tiles";
-import { failedDownloadMessage } from "@/lib/validation-messages";
+import { SERVER_ERROR_NAMESPACES, failedDownloadMessage } from "@/lib/validation-messages";
 
 type VatWorkpaperWarning = { code: string; message: string };
 
@@ -351,6 +351,7 @@ export function VatWorkspaceDialog({
   onOpenChange: (open: boolean) => void;
 }) {
   const { isAr, vat, fx, fdShort, status: statusWord } = useFirmText();
+  const { t: tServer } = useTranslation(SERVER_ERROR_NAMESPACES);
   const vx = (text: string) => (isAr ? (VX_AR[text] ?? text) : text);
   const { confirm, confirmDialog } = useConfirm();
   const { toast } = useToast();
@@ -1074,8 +1075,8 @@ export function VatWorkspaceDialog({
                   <AlertDescription>
                     {warnings.map((w, index) => {
                       const key = `serverErrors.${w.code}`;
-                      const copy = translateNow(key);
-                      const text = copy === key ? w.message : copy;
+                      const copy = tServer[key];
+                      const text = !copy || copy === key ? w.message : copy;
                       return <p key={`${index}-${w.code}`}>{text}</p>;
                     })}
                   </AlertDescription>
