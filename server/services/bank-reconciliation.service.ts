@@ -2325,8 +2325,9 @@ export async function confirmPendingEntry(input: {
   const result = await withLedgerTx(async (tx) => {
     const locked = await lockTxn(tx, companyId, transactionId);
     if (locked.isReconciled) throw new DomainError("ALREADY_RECONCILED", 409);
-    // T-570: no approvalThresholdFils on purpose: the maker-checker threshold applies to manual
-    // journals only; this posts a reconciliation-generated entry (no actorMayApprove needed).
+    // T-570/T-764: no approvalThresholdFils on purpose. This posts a reconciliation-generated
+    // entry, and journal.routes never makes a non-manual draft pending approval, so it cannot
+    // meet the maker-checker path (which would also need actorMayApprove).
     await postDraft(pending.journalEntryId as string, { actorId, tx, companyId, req: input.req });
     const [m] = await tx
       .update(bankTransactionMatches)
