@@ -8,6 +8,7 @@
 import { uaeToday } from "@shared/uae-date";
 import { DatePicker } from "@/components/ui/date-picker";
 import { useState, type ReactNode } from "react";
+import { Link } from "wouter";
 import { useMutation, useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { CheckCircle2, CheckSquare, Loader2, Play, Square, XCircle } from "lucide-react";
 import { T } from "@/components/layout/T";
@@ -1343,6 +1344,11 @@ export default function PracticeWorkspace() {
         eyebrow={dict["firm.eyebrowFirm"]}
         title={dict["firm.practiceWorkspace"]}
         description={dict["firm.practiceSubtitle"]}
+        actions={
+          <Button asChild variant="outline" data-testid="link-bulk-tools">
+            <Link href="/firm/bulk">{dict["shell.nav.bulkTools"]}</Link>
+          </Button>
+        }
       />
       {membership && (
         <div className="flex flex-wrap gap-3 text-sm">

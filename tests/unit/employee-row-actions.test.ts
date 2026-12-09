@@ -77,13 +77,13 @@ const employee = (extra: Record<string, unknown>) => ({
   ...extra,
 });
 
-async function mountRow() {
+async function mountRow(role = "accountant") {
   setFixtures({
     [`${C}/employees`]: [employee({})],
     [`${C}/accounts`]: [],
     [`${C}/team/me`]: {
-      role: "accountant",
-      permissions: permissionsForRole("accountant"),
+      role,
+      permissions: permissionsForRole(role as any),
       grantableRoles: [],
       viaFirmAccess: false,
     },
@@ -125,5 +125,25 @@ describe("T-815 employee row actions", () => {
     await flush(3);
     expect(byTestId("dialog-employee-confirm")).toBeNull();
     expect(apiCalls("DELETE").length).toBe(0);
+  });
+
+  it("confirming a delete sends DELETE /api/employees/<id>", async () => {
+    await mountRow();
+    await openItem("delete");
+    await click(byTestId("button-employee-confirm"));
+    await flush(3);
+    expect(apiCalls("DELETE").some((c) => c.url === `/api/employees/${EMP}`)).toBe(true);
+  });
+
+  it("disables the mobile row actions without payroll.manage", async () => {
+    await mountRow("viewer");
+    expect((byTestId(`mobile-employee-edit-${EMP}`) as HTMLButtonElement).disabled).toBe(true);
+    const trigger = byTestId(`mobile-employee-more-${EMP}`);
+    expect(trigger, "mobile More trigger").not.toBeNull();
+    trigger!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await flush(3);
+    const del = document.querySelector(`[data-testid="mobile-employee-delete-${EMP}"]`);
+    expect(del, "mobile delete item").not.toBeNull();
+    expect(del!.getAttribute("aria-disabled")).toBe("true");
   });
 });

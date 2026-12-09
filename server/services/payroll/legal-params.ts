@@ -275,6 +275,21 @@ export function pensionRuleFor(
   return { key: country, country, fund: "gpssa" };
 }
 
+/**
+ * The pension fund of one payroll item: the fund recorded at calculation, else the one the
+ * employee's nationality and scheme imply, else GPSSA. One rule for the export file and the
+ * run-detail export buttons, so they cannot disagree.
+ */
+export function itemPensionFund(item: {
+  pension_fund?: string | null;
+  nationality?: string | null;
+  pension_scheme?: string | null;
+}): PensionFund {
+  const recorded = item.pension_fund;
+  if (recorded === "adpf" || recorded === "gpssa") return recorded;
+  return pensionRuleFor(item.nationality, item.pension_scheme)?.fund ?? "gpssa";
+}
+
 export function isUaeOrGccNational(nationality: string | null | undefined): boolean {
   return pensionCountry(nationality) !== null;
 }
