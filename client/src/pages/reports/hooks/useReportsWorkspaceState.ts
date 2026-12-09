@@ -59,7 +59,7 @@ import { useLocation, useSearch } from "wouter";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { effectiveBalanceSheetAsOf, parseAsOfDate } from "../model/balanceSheetAsOf";
 import { useAdvancedReportsAccess } from "../useAdvancedReportsAccess";
-import { resolveReportWorkspaceTab } from "../model/advancedAccess";
+import { reportsRedirectHref, resolveReportWorkspaceTab } from "../model/advancedAccess";
 import { useToast } from "@/hooks/use-toast";
 import { formatMessage, translateNow, useTranslation } from "@/lib/i18n";
 
@@ -135,7 +135,10 @@ export function useReportsWorkspaceState() {
     resolveReportWorkspaceTab(requestedReportWorkspaceTab, advancedAccess);
   useEffect(() => {
     if (!redirectAdvancedWorkspace) return;
-    navigate("/reports", { replace: true });
+    // Keep ?tab=, ?report= and the rest of the URL state; drop only the workspace param and hash.
+    const params = new URLSearchParams(window.location.search);
+    params.delete("workspace");
+    navigate(reportsRedirectHref(params.toString()), { replace: true });
   }, [redirectAdvancedWorkspace, navigate]);
   const [preferredReportPersona, setPreferredReportPersonaState] = useState<ReportPersona | null>(
     () => getPreferredReportPersona()
@@ -179,7 +182,8 @@ export function useReportsWorkspaceState() {
     [navigate, personaFilter]
   );
   const setReportWorkspaceTab = (tab: ReportWorkspaceTab) => {
-    if (advancedAccess.known && !advancedAccess.allowed && tab !== "reports") return;
+    if (advancedAccess.known && !advancedAccess.allowed && tab !== "reports" && tab !== "delivery")
+      return;
     setActiveReportWorkspaceTabState(tab);
     navigate(
       reportsWorkspaceHref({

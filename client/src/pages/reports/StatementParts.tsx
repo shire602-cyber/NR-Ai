@@ -377,6 +377,7 @@ export function StatementsQuickPanel({
   from,
   to,
   onShowAdvanced,
+  onShowDelivery,
 }: {
   companyId: string | null | undefined;
   baseCurrency?: string | null;
@@ -384,6 +385,8 @@ export function StatementsQuickPanel({
   to?: string;
   /** Omitted for roles without access to the advanced tools: the entry is not rendered. */
   onShowAdvanced?: () => void;
+  /** Opens the delivery workspace; omitted for roles that cannot manage delivery. */
+  onShowDelivery?: () => void;
 }) {
   const { t, locale } = useTranslation();
   if (!companyId) return null;
@@ -435,6 +438,17 @@ export function StatementsQuickPanel({
               <T k="reportCenter.partyStatementsTitle" />
             </Link>
           </Button>
+          {onShowDelivery ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={onShowDelivery}
+              data-testid="button-reports-scheduled-delivery"
+            >
+              <T k="reportCenter.scheduledDelivery" />
+            </Button>
+          ) : null}
           {onShowAdvanced ? (
             <Button
               type="button"

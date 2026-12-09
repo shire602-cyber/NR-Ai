@@ -1,7 +1,8 @@
-// Requires the app running against a disposable local database. Registers one customer.
+// Requires the app running against a disposable local database (BASE_URL, DATABASE_URL). Registers one customer.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import ExcelJS from "exceljs";
+import pg from "pg";
 import { chromium } from "playwright-core";
 import { isEnglishLine } from "./lib/latin-text.mjs";
 
@@ -128,6 +129,19 @@ try {
     data: { email, password },
   });
   assert.ok(login.ok(), "Login returned " + login.status());
+  // Report pack export lives in the advanced Setup workspace, open to accountant and firm roles
+  // only, so enrol the freshly registered user as an accountant on their company.
+  assert.ok(process.env.DATABASE_URL, "DATABASE_URL is required to enrol the accountant role");
+  const db = new pg.Client({ connectionString: process.env.DATABASE_URL });
+  await db.connect();
+  try {
+    await db.query(
+      "UPDATE company_users SET role = 'accountant' WHERE user_id = (SELECT id FROM users WHERE email = $1)",
+      [email]
+    );
+  } finally {
+    await db.end();
+  }
   const onboarding = await enrollment.newPage();
   await onboarding.goto(new URL("/onboarding", base).href);
   for (const id of ["onboarding-express", "onboarding-skip", "onboarding-task-explore"]) {

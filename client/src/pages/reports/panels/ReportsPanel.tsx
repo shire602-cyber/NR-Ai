@@ -9,6 +9,8 @@ import { format } from "date-fns";
 import { lazy, Suspense } from "react";
 import { ReportPanelFallback } from "../ReportPanelFallback";
 import { useReportsPageContext } from "../context";
+import { useCompanyPermission } from "@/hooks/useCompanyPermission";
+import { canOpenReportDelivery } from "../model/advancedAccess";
 
 const ProfitLossTab = lazy(() => import("../tabs/ProfitLossTab"));
 const BalanceSheetTab = lazy(() => import("../tabs/BalanceSheetTab"));
@@ -39,6 +41,7 @@ export default function ReportsPanel() {
     advancedAccess,
     t,
   } = useReportsPageContext();
+  const { can, known } = useCompanyPermission();
   return (
     <>
       <div className={reportWorkspacePanelClass("reports", "space-y-6")}>
@@ -50,6 +53,14 @@ export default function ReportsPanel() {
             to={dateRange.to ? format(dateRange.to, "yyyy-MM-dd") : undefined}
             onShowAdvanced={
               advancedAccess.allowed ? () => setReportWorkspaceTab("home") : undefined
+            }
+            onShowDelivery={
+              canOpenReportDelivery({
+                canManageCompany: known && can("settings.company"),
+                advancedAllowed: advancedAccess.allowed,
+              })
+                ? () => setReportWorkspaceTab("delivery")
+                : undefined
             }
           />
         ) : null}

@@ -1,7 +1,10 @@
 // T-847: Reports advanced tools are for accountant and firm roles only.
+import { roleHasPermission } from "../../shared/permissions";
 import { describe, expect, it } from "vitest";
 import {
   ADVANCED_WORKSPACE_TABS,
+  canOpenReportDelivery,
+  reportsRedirectHref,
   canUseAdvancedReportTools,
   resolveReportWorkspaceTab,
 } from "../../client/src/pages/reports/model/advancedAccess";
@@ -20,17 +23,24 @@ describe("canUseAdvancedReportTools", () => {
 describe("resolveReportWorkspaceTab", () => {
   const denied = { known: true, allowed: false };
   it("redirects every advanced workspace to the default view for other roles", () => {
-    for (const tab of [
-      "home",
-      "suites",
-      "comparisons",
-      "automation",
-      "setup",
-      "delivery",
-    ] as const) {
+    for (const tab of ["home", "suites", "comparisons", "automation", "setup"] as const) {
       expect(ADVANCED_WORKSPACE_TABS).toContain(tab);
       expect(resolveReportWorkspaceTab(tab, denied)).toEqual({ tab: "reports", redirect: true });
     }
+  });
+  it("does not gate delivery (the server allows it for settings.company)", () => {
+    expect(resolveReportWorkspaceTab("delivery", denied)).toEqual({
+      tab: "delivery",
+      redirect: false,
+    });
+  });
+  it("keeps ?tab= and ?report= when redirecting, and drops only workspace", () => {
+    const params = new URLSearchParams("workspace=setup&tab=balance-sheet&report=trial-balance");
+    params.delete("workspace");
+    expect(reportsRedirectHref(params.toString())).toBe(
+      "/reports?tab=balance-sheet&report=trial-balance"
+    );
+    expect(reportsRedirectHref("")).toBe("/reports");
   });
   it("keeps the default view and does not redirect it", () => {
     expect(resolveReportWorkspaceTab("reports", denied)).toEqual({
@@ -71,5 +81,40 @@ describe("StatementsQuickPanel advanced tools entry", () => {
     expect(hidden).not.toContain("button-reports-advanced-tools");
     const shown = renderToStaticMarkup(wrap({ ...base, onShowAdvanced: () => {} }));
     expect(shown).toContain("button-reports-advanced-tools");
+  }, 120_000);
+});
+
+describe("Scheduled delivery shortcut", () => {
+  it("is offered to settings.company holders and hidden for viewer and bookkeeper", async () => {
+    for (const role of ["owner", "admin"] as const) {
+      expect(roleHasPermission(role, "settings.company")).toBe(true);
+      expect(canOpenReportDelivery({ canManageCompany: true, advancedAllowed: false })).toBe(true);
+    }
+    for (const role of ["viewer", "bookkeeper"] as const) {
+      expect(roleHasPermission(role, "settings.company")).toBe(false);
+      expect(canOpenReportDelivery({ canManageCompany: false, advancedAllowed: false })).toBe(
+        false
+      );
+    }
+    expect(canOpenReportDelivery({ canManageCompany: false, advancedAllowed: true })).toBe(true);
+
+    const { createElement } = await import("react");
+    const { renderToStaticMarkup } = await import("react-dom/server");
+    const { Router } = await import("wouter");
+    const { loadLocale } = await import("../../client/src/lib/i18n");
+    const { StatementsQuickPanel } = await import("../../client/src/pages/reports/StatementParts");
+    await loadLocale("en");
+    const render = (props: object) =>
+      renderToStaticMarkup(
+        createElement(
+          Router,
+          { hook: (() => ["/reports", () => {}]) as any },
+          createElement(StatementsQuickPanel, { companyId: "c1", ...props } as any)
+        )
+      );
+    expect(render({})).not.toContain("button-reports-scheduled-delivery");
+    const shown = render({ onShowDelivery: () => {} });
+    expect(shown).toContain("button-reports-scheduled-delivery");
+    expect(shown).toContain("Scheduled delivery");
   }, 120_000);
 });

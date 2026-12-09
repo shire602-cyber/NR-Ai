@@ -1,14 +1,15 @@
-// Who may open the Reports advanced workspaces (home, suites, comparisons, automation, setup,
-// delivery): accountants and firm users. Everyone else gets the default reports view.
+// Who may open the Reports advanced workspaces (home, suites, comparisons, automation, setup): accountants and firm users. Everyone else gets the default reports view.
 import type { ReportWorkspaceTab } from "./reportWorkspace";
 
-/** Workspaces that are not the report catalogue. `insights` is a separate mode, not listed here. */
+/**
+ * Workspaces that are not the report catalogue. `delivery` is deliberately absent: the server
+ * allows delivery settings for settings.company (owner, admin), so it is not accountant-only.
+ * `insights` is a separate mode, not listed here. */
 export const ADVANCED_WORKSPACE_TABS: readonly ReportWorkspaceTab[] = [
   "home",
   "suites",
   "comparisons",
   "automation",
-  "delivery",
   "setup",
 ];
 
@@ -34,4 +35,17 @@ export function resolveReportWorkspaceTab(
     return { tab: requested, redirect: false };
   }
   return { tab: "reports", redirect: access.known };
+}
+
+/** Redirect target for a refused advanced workspace: the query string without `workspace`. */
+export function reportsRedirectHref(queryWithoutWorkspace: string): string {
+  return queryWithoutWorkspace ? `/reports?${queryWithoutWorkspace}` : "/reports";
+}
+
+/** The Scheduled delivery shortcut: settings.company (owner, admin) or the advanced tools. */
+export function canOpenReportDelivery(input: {
+  canManageCompany: boolean;
+  advancedAllowed: boolean;
+}): boolean {
+  return input.canManageCompany || input.advancedAllowed;
 }

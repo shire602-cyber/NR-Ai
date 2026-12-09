@@ -493,6 +493,7 @@
   "reportCenter.setUpCompanyGroup": "Company groups",
   "reportCenter.consolidatedGroup": "Consolidated group",
   "reportCenter.eliminationsApplied": "eliminations applied",
+  "reportCenter.scheduledDelivery": "Scheduled delivery",
   "reportCenter.advancedTools": "Advanced tools",
   "reportCenter.showAdvanced": "Show role, automation and delivery tools",
   "reportCenter.hideAdvanced": "Hide advanced tools",
