@@ -397,7 +397,8 @@ export function EmployeesTab({ companyId }: { companyId: string }) {
       Boolean(form[k]?.trim()) || Boolean(serverErrors[k]) || Boolean(formGate.errorFor(`emp-${k}`))
   );
   const openingBalancesForceOpen = OPENING_BALANCE_KEYS.some(
-    (k) => Boolean(serverErrors[k]) || Boolean(formGate.errorFor(`emp-${k}`))
+    (k) =>
+      Boolean(form[k]?.trim()) || Boolean(serverErrors[k]) || Boolean(formGate.errorFor(`emp-${k}`))
   );
 
   const clearServerError = (field: string) => {
