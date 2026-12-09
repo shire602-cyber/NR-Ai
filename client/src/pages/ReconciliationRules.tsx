@@ -780,7 +780,11 @@ export function ReconciliationRulesPanel() {
                     <FormControl>
                       <Input
                         dir="ltr"
-                        placeholder={t["banking.rules.matchValuePlaceholder"]}
+                        placeholder={
+                          isDefaultMatch
+                            ? t["banking.rules.matchValuePlaceholderContains"]
+                            : t["banking.rules.matchValuePlaceholder"]
+                        }
                         {...field}
                       />
                     </FormControl>

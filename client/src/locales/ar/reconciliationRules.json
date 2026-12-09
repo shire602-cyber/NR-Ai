@@ -48,6 +48,7 @@
   "banking.rules.whenDescriptionContains": "عندما يحتوي الوصف على",
   "banking.rules.advancedOptions": "خيارات متقدمة",
   "banking.rules.matchValuePlaceholder": "مثال: RENT أو ^SALARY.*",
+  "banking.rules.matchValuePlaceholderContains": "مثال: RENT",
   "banking.rules.category": "التصنيف (اختياري)",
   "banking.rules.categoryPlaceholder": "مثال: إيجار، رواتب، مرافق",
   "banking.rules.memo": "ملاحظة (اختياري)",

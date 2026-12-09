@@ -48,6 +48,7 @@
   "banking.rules.whenDescriptionContains": "When the description contains",
   "banking.rules.advancedOptions": "Advanced options",
   "banking.rules.matchValuePlaceholder": "e.g. RENT or ^SALARY.*",
+  "banking.rules.matchValuePlaceholderContains": "e.g. RENT",
   "banking.rules.category": "Category (optional)",
   "banking.rules.categoryPlaceholder": "e.g. Rent, Salary, Utilities",
   "banking.rules.memo": "Memo (optional)",
