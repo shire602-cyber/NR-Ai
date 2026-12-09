@@ -35,5 +35,6 @@
   "statements.retry": "حاول مرة أخرى",
   "statements.retryWaitingForConnection": "في انتظار عودة الاتصال. ستُعاد القائمة تلقائيًا عند عودته.",
   "statements.tabShortBs": "الميزانية",
-  "statements.tabShortCf": "التدفق"
+  "statements.tabShortCf": "التدفق",
+  "statements.outOfBalanceBy": "غير متوازن بفارق {amount}"
 }

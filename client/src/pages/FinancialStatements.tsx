@@ -28,7 +28,12 @@ import { formatMessage, useTranslation, translateNow } from "@/lib/i18n";
 import { useDefaultCompany } from "@/hooks/useDefaultCompany";
 import { fiscalYearToDate } from "@/lib/fiscal-year";
 import { useToast } from "@/hooks/use-toast";
-import { exportToExcel, type ExportData } from "@/lib/export";
+import {
+  exportToExcel,
+  prepareBalanceSheetForExport,
+  prepareProfitLossForExport,
+  type ExportData,
+} from "@/lib/export";
 import { currentExportLocale } from "@/lib/export-localize";
 import { formatCurrency, formatDate } from "@/lib/format";
 import { Money } from "@/components/ui/money";
@@ -332,6 +337,7 @@ function ProfitLossTab({
   currency: string;
   fyStartMonth?: number | null;
 }) {
+  const { toast } = useToast();
   const defaults = getDefaultDateRange(fyStartMonth);
   const [startDate, setStartDate] = useState(defaults.startDate);
   const [endDate, setEndDate] = useState(defaults.endDate);
@@ -351,6 +357,29 @@ function ProfitLossTab({
     if (startDate === queryDates.startDate && endDate === queryDates.endDate) void refetch();
     else setQueryDates({ startDate, endDate });
   };
+  const handleExport = async () => {
+    if (!data) return;
+    try {
+      await exportToExcel(
+        prepareProfitLossForExport({
+          revenue: data.breakdown.revenue,
+          expenses: data.breakdown.expenses,
+          totalRevenue: data.revenue,
+          totalExpenses: data.expenses,
+          netProfit: data.netIncome,
+          reportCurrency: currency,
+        }),
+        `profit-and-loss-${data.startDate.slice(0, 10)}-to-${data.endDate.slice(0, 10)}`
+      );
+      toast({ title: translateNow("toasts.reportExported") });
+    } catch (exportError: any) {
+      toast({
+        variant: "destructive",
+        title: translateNow("toasts.exportFailed"),
+        description: exportError?.message,
+      });
+    }
+  };
   const totals = plDisplayTotals(
     data?.statement,
     data?.revenue ?? 0,
@@ -365,7 +394,7 @@ function ProfitLossTab({
     <div className="space-y-4">
       <Card>
         <CardContent className="pt-6">
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-[1fr_1fr_auto] items-end">
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-[1fr_1fr_auto_auto] items-end">
             <div className="space-y-2">
               <Label>
                 <T k="pages.startDate" />
@@ -390,6 +419,10 @@ function ProfitLossTab({
                 <Search className="h-4 w-4 me-2" />
               )}
               <T k="pages.generate" />
+            </Button>
+            <Button variant="outline" onClick={() => void handleExport()} disabled={!data}>
+              <Download className="h-4 w-4 me-2" />
+              <T k="pages.export" />
             </Button>
           </div>
         </CardContent>
@@ -590,6 +623,7 @@ function BalanceSheetTab({
   currency: string;
 }) {
   const { t } = useTranslation();
+  const { toast } = useToast();
   const today = uaeToday();
   const [asOfDate, setAsOfDate] = useState(today);
   const [queryDate, setQueryDate] = useState(today);
@@ -603,6 +637,34 @@ function BalanceSheetTab({
   });
   const loadError = useStickyQueryError(error, data != null, queryKey);
 
+  const handleExport = async () => {
+    if (!data) return;
+    try {
+      await exportToExcel(
+        prepareBalanceSheetForExport(
+          {
+            assets: data.assets.breakdown,
+            totalAssets: data.assets.total,
+            liabilities: data.liabilities.breakdown,
+            totalLiabilities: data.liabilities.total,
+            equity: data.equity.breakdown,
+            totalEquity: data.equity.total,
+            reportCurrency: currency,
+          },
+          { asOf: data.asOfDate }
+        ),
+        `balance-sheet-${data.asOfDate.slice(0, 10)}`
+      );
+      toast({ title: translateNow("toasts.reportExported") });
+    } catch (exportError: any) {
+      toast({
+        variant: "destructive",
+        title: translateNow("toasts.exportFailed"),
+        description: exportError?.message,
+      });
+    }
+  };
+
   const handleGenerate = () => {
     if (asOfDate === queryDate) void refetch();
     else setQueryDate(asOfDate);
@@ -612,7 +674,7 @@ function BalanceSheetTab({
     <div className="space-y-4">
       <Card>
         <CardContent className="pt-6">
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-[1fr_auto] items-end">
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-[1fr_auto_auto] items-end">
             <div className="space-y-2">
               <Label>
                 <T k="statements.asOfDate" />
@@ -631,6 +693,10 @@ function BalanceSheetTab({
                 <Search className="h-4 w-4 me-2" />
               )}
               <T k="pages.generate" />
+            </Button>
+            <Button variant="outline" onClick={() => void handleExport()} disabled={!data}>
+              <Download className="h-4 w-4 me-2" />
+              <T k="pages.export" />
             </Button>
           </div>
         </CardContent>
@@ -669,8 +735,10 @@ function BalanceSheetTab({
                 <T k="statements.balanced" />
               </Badge>
             ) : (
-              <Badge variant="danger" dot>
-                <T k="statements.notBalanced" />
+              <Badge variant="danger" dot data-testid="badge-out-of-balance">
+                {formatMessage(t["statements.outOfBalanceBy"], {
+                  amount: formatCurrency(data.difference ?? 0, currency, locale),
+                })}
               </Badge>
             )}
             <span className="text-sm text-muted-foreground">
@@ -866,31 +934,6 @@ function BalanceSheetTab({
               </div>
             </CardContent>
           </Card>
-
-          {/* Accounting Equation */}
-          <Card className="border-border-strong">
-            <CardContent className="pt-6">
-              <div className="flex items-center justify-between text-lg">
-                <div className="text-center">
-                  <p className="text-sm text-muted-foreground">
-                    <T k="pages.assets" />
-                  </p>
-                  <p className="font-bold">
-                    <Money amount={data.assets.total} currency={currency} />
-                  </p>
-                </div>
-                <Scale className="h-6 w-6 text-muted-foreground" />
-                <div className="text-center">
-                  <p className="text-sm text-muted-foreground">
-                    <T k="statements.liabilitiesAndEquity" />
-                  </p>
-                  <p className="font-bold">
-                    <Money amount={data.totalLiabilitiesAndEquity} currency={currency} />
-                  </p>
-                </div>
-              </div>
-            </CardContent>
-          </Card>
         </>
       )}
     </div>
@@ -940,7 +983,7 @@ function CashFlowTab({
     try {
       await exportToExcel(
         prepareCashFlowExport(data, currency),
-        `cash-flow-statement-${data.startDate}-to-${data.endDate}`
+        `cash-flow-statement-${data.startDate.slice(0, 10)}-to-${data.endDate.slice(0, 10)}`
       );
       toast({
         title: translateNow("toasts.cashFlowExported"),
@@ -1012,31 +1055,43 @@ function CashFlowTab({
 
       {data && (
         <>
-          {/* R11-08: opening and closing cash with a proof against the cash/bank accounts */}
-          {data.openingCash !== undefined && data.closingCash !== undefined && (
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              <Card>
-                <CardHeader className="pb-2">
-                  <CardDescription>
-                    <T k="statements.openingCash" />
-                  </CardDescription>
-                  <CardTitle className="text-xl">
-                    <CashBalance amount={data.openingCash} currency={currency} />
-                  </CardTitle>
-                </CardHeader>
-              </Card>
-              <Card>
-                <CardHeader className="pb-2">
-                  <CardDescription>
-                    <T k="statements.closingCash" />
-                  </CardDescription>
-                  <CardTitle className="text-xl">
-                    <CashBalance amount={data.closingCash} currency={currency} />
-                  </CardTitle>
-                </CardHeader>
-              </Card>
-              <Card>
-                <CardContent className="pt-6 text-sm">
+          {/* One summary strip: opening, net change, closing and the proof against the cash/bank accounts. The three activity totals sit under their breakdown tables below. */}
+          <Card className="border-border-strong" data-testid="cash-flow-summary">
+            <CardContent className="pt-6">
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+                {data.openingCash !== undefined && (
+                  <div>
+                    <p className="text-sm text-muted-foreground">
+                      <T k="statements.openingCash" />
+                    </p>
+                    <p className="text-xl font-semibold">
+                      <CashBalance amount={data.openingCash} currency={currency} />
+                    </p>
+                  </div>
+                )}
+                <div>
+                  <p className="text-sm text-muted-foreground">
+                    <T k="pageLabels.netCashChange" />
+                  </p>
+                  <p
+                    className={`text-xl font-semibold ${data.netCashChange >= 0 ? "text-foreground" : "text-negative"}`}
+                  >
+                    <Money amount={data.netCashChange} currency={currency} />
+                  </p>
+                </div>
+                {data.closingCash !== undefined && (
+                  <div>
+                    <p className="text-sm text-muted-foreground">
+                      <T k="statements.closingCash" />
+                    </p>
+                    <p className="text-xl font-semibold">
+                      <CashBalance amount={data.closingCash} currency={currency} />
+                    </p>
+                  </div>
+                )}
+              </div>
+              {data.openingCash !== undefined && data.closingCash !== undefined && (
+                <div className="mt-4 text-sm">
                   {data.cashProof?.isBalanced !== false ? (
                     <span className="text-success flex items-center gap-2">
                       <CheckCircle2 className="h-4 w-4" />
@@ -1050,61 +1105,10 @@ function CashFlowTab({
                       })}
                     </span>
                   )}
-                </CardContent>
-              </Card>
-            </div>
-          )}
-          {/* Summary */}
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-            <Card>
-              <CardHeader className="pb-2">
-                <CardDescription>
-                  <T k="pageLabels.operating" />
-                </CardDescription>
-                <CardTitle
-                  className={`text-h2 font-semibold ${data.operating.total >= 0 ? "text-foreground" : "text-negative"}`}
-                >
-                  <Money amount={data.operating.total} currency={currency} />
-                </CardTitle>
-              </CardHeader>
-            </Card>
-            <Card>
-              <CardHeader className="pb-2">
-                <CardDescription>
-                  <T k="pageLabels.investing" />
-                </CardDescription>
-                <CardTitle
-                  className={`text-h2 font-semibold ${data.investing.total >= 0 ? "text-foreground" : "text-negative"}`}
-                >
-                  <Money amount={data.investing.total} currency={currency} />
-                </CardTitle>
-              </CardHeader>
-            </Card>
-            <Card>
-              <CardHeader className="pb-2">
-                <CardDescription>
-                  <T k="pageLabels.financing" />
-                </CardDescription>
-                <CardTitle
-                  className={`text-h2 font-semibold ${data.financing.total >= 0 ? "text-foreground" : "text-negative"}`}
-                >
-                  <Money amount={data.financing.total} currency={currency} />
-                </CardTitle>
-              </CardHeader>
-            </Card>
-            <Card className="border-border-strong">
-              <CardHeader className="pb-2">
-                <CardDescription>
-                  <T k="pageLabels.netCashChange" />
-                </CardDescription>
-                <CardTitle
-                  className={`text-h2 font-semibold ${data.netCashChange >= 0 ? "text-foreground" : "text-negative"}`}
-                >
-                  <Money amount={data.netCashChange} currency={currency} />
-                </CardTitle>
-              </CardHeader>
-            </Card>
-          </div>
+                </div>
+              )}
+            </CardContent>
+          </Card>
 
           {/* Operating Activities */}
           <Card>
