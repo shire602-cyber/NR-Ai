@@ -9,6 +9,7 @@ import {
 } from "@/components/ui/form-layout";
 import { useFormGate } from "@/hooks/use-form-gate";
 import { Button } from "@/components/ui/button";
+import { Disclosure } from "@/components/ui/disclosure";
 import { Input } from "@/components/ui/input";
 import {
   Dialog,
@@ -32,6 +33,7 @@ const COPY = {
     terms: "Payment terms (days)",
     iban: "IBAN",
     bank: "Bank",
+    moreDetails: "More details",
     save: "Save",
     cancel: "Cancel",
     saved: "Supplier saved",
@@ -43,6 +45,7 @@ const COPY = {
     terms: "شروط الدفع (أيام)",
     iban: "رقم الآيبان",
     bank: "البنك",
+    moreDetails: "تفاصيل إضافية",
     save: "حفظ",
     cancel: "إلغاء",
     saved: "تم حفظ المورد",
@@ -151,10 +154,7 @@ export default function NewVendorDialog({
         >
           <ErrorSummary items={gate.summary} />
           <FormSection title={t["forms.section.vendor"]}>
-            <FormGrid>
-              {field("name", labels.name, { dir: "auto" }, { required: true })}
-              {field("name_ar", c.nameAr, { dir: "rtl", lang: "ar" })}
-            </FormGrid>
+            <FormGrid>{field("name", labels.name, { dir: "auto" }, { required: true })}</FormGrid>
           </FormSection>
           <FormSection title={t["forms.section.tax"]} description={t["forms.section.taxDesc"]}>
             <FormGrid>
@@ -179,12 +179,19 @@ export default function NewVendorDialog({
               {field("phone", c.phone, { type: "tel", dir: "ltr", autoComplete: "tel" })}
             </FormGrid>
           </FormSection>
-          <FormSection title={t["forms.section.bank"]}>
-            <FormGrid>
-              {field("iban", c.iban, { autoComplete: "off" }, { ltr: true })}
-              {field("bank_name", c.bank, { dir: "auto" })}
-            </FormGrid>
-          </FormSection>
+          <Disclosure
+            title={c.moreDetails}
+            latchOpen={Boolean(form.name_ar || form.iban || form.bank_name)}
+            contentClassName="space-y-5"
+          >
+            <FormGrid>{field("name_ar", c.nameAr, { dir: "rtl", lang: "ar" })}</FormGrid>
+            <FormSection title={t["forms.section.bank"]}>
+              <FormGrid>
+                {field("iban", c.iban, { autoComplete: "off" }, { ltr: true })}
+                {field("bank_name", c.bank, { dir: "auto" })}
+              </FormGrid>
+            </FormSection>
+          </Disclosure>
           <FormActions sticky>
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
               {c.cancel}
