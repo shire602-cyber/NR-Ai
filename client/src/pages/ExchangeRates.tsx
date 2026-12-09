@@ -329,6 +329,7 @@ export default function ExchangeRates() {
         r.fromCurrency,
         r.toCurrency,
         `${r.fromCurrency}/${r.toCurrency}`,
+        `${r.fromCurrency} → ${r.toCurrency}`,
         r.rateType,
         groupLabel(t, "rt", r.rateType),
         r.source,
@@ -339,6 +340,11 @@ export default function ExchangeRates() {
         .includes(q)
     );
   }, [rates, rateSearch, t]);
+
+  const showRateType = useMemo(
+    () => filteredRates.some((r) => r.rateType !== "spot"),
+    [filteredRates]
+  );
 
   const invalidateAll = () => {
     queryClient.invalidateQueries({ queryKey: [ratesKey] });
@@ -778,16 +784,16 @@ export default function ExchangeRates() {
                           <Table>
                             <TableHeader>
                               <TableRow>
-                                <TableHead>{t["exchangeRates.from"]}</TableHead>
-                                <TableHead>{t["exchangeRates.to"]}</TableHead>
+                                <TableHead>{t["exchangeRates.pair"]}</TableHead>
                                 <TableHead className="text-end">
                                   {t["exchangeRates.rateLabel"]}
                                 </TableHead>
-                                <TableHead>{t["exchangeRates.rateType"]}</TableHead>
+                                {showRateType && (
+                                  <TableHead>{t["exchangeRates.rateType"]}</TableHead>
+                                )}
                                 <TableHead>
                                   <T k="pages.effectiveDate" />
                                 </TableHead>
-                                <TableHead>{t["exchangeRates.scope"]}</TableHead>
                                 <TableHead>
                                   <T k="pages.source" />
                                 </TableHead>
@@ -797,35 +803,29 @@ export default function ExchangeRates() {
                             <TableBody>
                               {filteredRates.map((rate) => (
                                 <TableRow key={rate.id}>
-                                  <TableCell className="font-medium">{rate.fromCurrency}</TableCell>
-                                  <TableCell className="font-medium">{rate.toCurrency}</TableCell>
+                                  <TableCell className="font-medium">
+                                    <span className="inline-flex items-center gap-2">
+                                      <span dir="ltr" className="whitespace-nowrap">
+                                        {rate.fromCurrency} → {rate.toCurrency}
+                                      </span>
+                                      {rate.scope === "system" && (
+                                        <Badge variant="outline">
+                                          {t["exchangeRates.defaultTag"]}
+                                        </Badge>
+                                      )}
+                                    </span>
+                                  </TableCell>
                                   <TableCell className="text-end font-mono">
                                     {Number(rate.rate).toFixed(6)}
                                   </TableCell>
-                                  <TableCell>{groupLabel(t, "rt", rate.rateType)}</TableCell>
+                                  {showRateType && (
+                                    <TableCell>{groupLabel(t, "rt", rate.rateType)}</TableCell>
+                                  )}
                                   <TableCell>
                                     {formatDate(rate.effectiveDate, locale)}
                                     {staleIds.has(rate.id) && (
                                       <Badge variant="outline" className="ms-2" title={staleHint}>
                                         {t["exchangeRates.stale"]}
-                                      </Badge>
-                                    )}
-                                  </TableCell>
-                                  <TableCell>
-                                    <Badge
-                                      variant={rate.scope === "company" ? "secondary" : "outline"}
-                                    >
-                                      {rate.scope === "company"
-                                        ? t["exchangeRates.scopeCompany"]
-                                        : t["exchangeRates.scopeSystem"]}
-                                    </Badge>
-                                    {rate.legacyInverted && (
-                                      <Badge
-                                        variant="outline"
-                                        className="ms-2"
-                                        title={t["exchangeRates.rewrittenHint"]}
-                                      >
-                                        {t["exchangeRates.rewritten"]}
                                       </Badge>
                                     )}
                                   </TableCell>
