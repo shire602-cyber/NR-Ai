@@ -228,6 +228,8 @@ export interface ReportViewerOption {
   tab?: ReportTab;
   href?: string;
   persona?: ReportPersona;
+  /** Everyday report shown by default; the rest sit under "More reports" (catalog `core` flag). */
+  core?: boolean;
 }
 
 export interface ReportViewerGroup {
