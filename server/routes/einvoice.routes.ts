@@ -76,7 +76,7 @@ import {
   upsertEInvoiceDocument,
 } from "../services/einvoice/store";
 import { EINVOICE_TIMELINE } from "../services/einvoice/scope";
-import { resolveEinvoicingBand, resolvedEinvoicingScope } from "../services/einvoice/band-resolver";
+import { resolvedEinvoicingScope } from "../services/einvoice/band-resolver";
 import { listCompliancePills } from "../services/einvoice/compliance-pills";
 import { computeEInvoiceReadiness } from "../services/einvoice/readiness";
 import { currentOnboardingEntity, getLegalEntity } from "../services/einvoice/legal-entities";
@@ -321,7 +321,7 @@ async function settingsView(company: Company) {
         )
       : null;
   const secret = inboundWebhookSecret();
-  const effective = await resolveEinvoicingBand(company.id);
+  const scope = await resolvedEinvoicingScope(c);
   return {
     companyId: company.id,
     identity: {
@@ -340,12 +340,13 @@ async function settingsView(company: Company) {
       einvoicePaymentMeansCode: c.einvoicePaymentMeansCode ?? null,
     },
     scope: {
-      ...(await resolvedEinvoicingScope(c)),
+      ...scope,
       timeline: EINVOICE_TIMELINE,
     },
     // T-1012: the one band every screen shows (read-only; the resolver is the single rule).
-    effectiveBand: effective.band,
-    effectiveBandSource: effective.source,
+    // A band that is not stored is only a suggestion: mandate, go-live and readiness use the stored band.
+    effectiveBand: scope.band ?? scope.suggestedBand,
+    effectiveBandSource: scope.bandSource,
     asp: {
       capability: {
         ...asp,

@@ -67,25 +67,66 @@ async function render() {
   });
 }
 
+const text = (id: string) => container.querySelector(`[data-testid='${id}']`)?.textContent;
+
 describe("T-1012 CT profile band is read-only", () => {
-  it("shows the effective band and a link, with no band select", async () => {
-    settings = { effectiveBand: "large", effectiveBandSource: "ct_profile" };
+  it.each([
+    ["stored", "large", "AED 50 million or more", "Change in e-invoicing settings"],
+    [
+      "ct_profile",
+      "large",
+      "AED 50 million or more (Suggested, not confirmed)",
+      "Confirm in e-invoicing settings",
+    ],
+    [
+      "ct_revenue",
+      "standard",
+      "Below AED 50 million (Suggested, not confirmed)",
+      "Confirm in e-invoicing settings",
+    ],
+    ["unset", null, "Not set", "Change in e-invoicing settings"],
+  ])("source %s shows value and link, no select", async (source, band, value, linkText) => {
+    settings = { effectiveBand: band, effectiveBandSource: source };
     await render();
     expect(container.querySelector("#ct-band")).toBeNull();
-    expect(container.querySelector("[data-testid='ct-einvoicing-band-value']")?.textContent).toBe(
-      "AED 50 million or more"
-    );
+    expect(container.querySelector("button[role='combobox'][id='ct-band']")).toBeNull();
+    expect(text("ct-einvoicing-band-value")?.replace(/\s+/g, " ").trim()).toBe(value);
     const link = container.querySelector("[data-testid='ct-einvoicing-band-link']");
     expect(link?.getAttribute("href")).toBe("/settings/einvoicing");
-    expect(link?.textContent).toBe("Change in e-invoicing settings");
-    expect(requests.some((r) => r.method === "PUT")).toBe(false);
+    expect(link?.textContent).toBe(linkText);
+    // The panel itself never writes the profile on load (no band is sent from this screen).
+    expect(requests.filter((r) => r.method === "PUT")).toEqual([]);
   });
 
-  it("says Not set when the resolver finds no band", async () => {
-    settings = { effectiveBand: null, effectiveBandSource: "unset" };
-    await render();
-    expect(container.querySelector("[data-testid='ct-einvoicing-band-value']")?.textContent).toBe(
-      "Not set"
-    );
+  it("shows a dash while loading and when the request fails", async () => {
+    settings = {};
+    let release: (r: Response) => void = () => {};
+    vi.mocked(fetch).mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      requests.push({ method: (init?.method ?? "GET").toUpperCase(), url });
+      if (url.includes("/einvoicing/settings"))
+        return new Promise<Response>((r) => {
+          release = r;
+        });
+      return Promise.resolve(json([]));
+    });
+    await act(async () => {
+      root.render(
+        createElement(
+          QueryClientProvider,
+          { client: queryClient },
+          createElement(CtCompliancePanel, { companyId: "c1" })
+        )
+      );
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(text("ct-einvoicing-band-value")?.trim()).toBe("\u2014");
+    await act(async () => release(new Response("{}", { status: 500 })));
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 50));
+    });
+    expect(text("ct-einvoicing-band-value")?.trim()).toBe("\u2014");
   });
 });

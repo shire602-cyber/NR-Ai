@@ -2150,13 +2150,16 @@ export function CtCompliancePanel({ companyId }: { companyId: string }) {
   const { data: profile } = useQuery<CtProfile>({ queryKey: profileKey });
   const { data: parties = [] } = useQuery<RelatedParty[]>({ queryKey: partiesKey });
   // T-1012: the band is set in e-invoicing settings; this screen only shows what the resolver uses.
-  const { data: einvoiceSettings } = useQuery<{
+  const { data: einvoiceSettings, isError: bandFailed } = useQuery<{
     effectiveBand?: string | null;
     effectiveBandSource?: string | null;
   }>({ queryKey: ["/api/companies", companyId, "einvoicing", "settings"], enabled: !!companyId });
   const effectiveBand = einvoiceSettings?.effectiveBand ?? null;
-  const effectiveBandLabel =
-    effectiveBand === "large"
+  const bandStored = einvoiceSettings?.effectiveBandSource === "stored";
+  const bandLoaded = !!einvoiceSettings && !bandFailed && "effectiveBand" in einvoiceSettings;
+  const effectiveBandLabel = !bandLoaded
+    ? "—"
+    : effectiveBand === "large"
       ? t["corporateTax.einvoicingBandLarge"]
       : effectiveBand === "standard"
         ? t["corporateTax.einvoicingBandSmall"]
@@ -2315,13 +2318,18 @@ export function CtCompliancePanel({ companyId }: { companyId: string }) {
             <Label>{t["corporateTax.einvoicingBand"]}</Label>
             <p className="text-sm" data-testid="ct-einvoicing-band-value">
               {effectiveBandLabel}
+              {bandLoaded && effectiveBand && !bandStored
+                ? ` (${t["corporateTax.einvoicingBandSuggested"]})`
+                : ""}
             </p>
             <Link
               href="/settings/einvoicing"
               className="text-sm underline"
               data-testid="ct-einvoicing-band-link"
             >
-              {t["corporateTax.einvoicingBandChange"]}
+              {bandLoaded && effectiveBand && !bandStored
+                ? t["corporateTax.einvoicingBandConfirm"]
+                : t["corporateTax.einvoicingBandChange"]}
             </Link>
           </div>
         </div>

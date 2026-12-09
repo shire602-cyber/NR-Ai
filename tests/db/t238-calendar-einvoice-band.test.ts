@@ -153,6 +153,14 @@ describe("T-238 calendar e-invoicing band", () => {
       effectiveBandSource: "ct_profile",
     });
 
+    // A CT return revenue gives a suggestion with its own source.
+    const rev = await h.createTenant({ name: "T1012rev" });
+    await addReturn(rev, 60_000_000, "computed");
+    expect(await get(rev)).toMatchObject({
+      effectiveBand: "large",
+      effectiveBandSource: "ct_revenue",
+    });
+
     // The stored companies band wins over the CT profile band.
     await h.sql(`UPDATE companies SET einvoice_turnover_band = 'government' WHERE id = $1`, [
       ct.company.id,

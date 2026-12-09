@@ -69,9 +69,7 @@ const COPY = {
       "Not set. Your corporate tax data suggests this band; the calendar shows estimated dates. Choose a band and save to confirm it.",
     bandSuggestedLarge: "Suggested: revenue AED 50m or more",
     bandSuggestedStandard: "Suggested: revenue below AED 50m",
-    bandEffective: "Current band",
-    bandFromProfile:
-      "from your corporate tax profile. Choose a band and save to set it here; this is now the one place to change it.",
+    bandFromProfile: "from your corporate tax profile",
     goLiveOverride: "Go-live date override",
     goLive: "Go-live",
     appointBy: "Appoint an ASP by",
@@ -161,9 +159,7 @@ const COPY = {
     bandSuggested:
       "غير محددة. تشير بياناتك الضريبية إلى هذه الشريحة، ويعرض التقويم تواريخ تقديرية. اختر شريحة واحفظ لتأكيدها.",
     bandSuggestedLarge: "مقترحة: إيرادات 50 مليون درهم أو أكثر",
-    bandEffective: "الشريحة الحالية",
-    bandFromProfile:
-      "من ملفك الضريبي لضريبة الشركات. اختر شريحة واحفظ لتحديدها هنا؛ هذا هو المكان الوحيد لتغييرها.",
+    bandFromProfile: "من ملفك الضريبي لضريبة الشركات",
     bandSuggestedStandard: "مقترحة: إيرادات أقل من 50 مليون درهم",
     goLiveOverride: "تاريخ تطبيق مخصص",
     goLive: "موعد التطبيق",
@@ -267,6 +263,7 @@ interface SettingsView {
     scope: string | null;
     band: string | null;
     suggestedBand?: string | null;
+    bandSource?: string | null;
     goLiveDate: string | null;
     appointAspBy: string | null;
     mandatory: boolean;
@@ -593,16 +590,7 @@ function CompanyEInvoicingSettings({
                           <SelectItem value="government">{s.bandGovernment}</SelectItem>
                         </SelectContent>
                       </Select>
-                      {!view?.scope.band && view?.effectiveBandSource === "ct_profile" ? (
-                        <p
-                          className="text-xs text-muted-foreground"
-                          data-testid="einvoice-band-effective"
-                        >
-                          {s.bandEffective}:{" "}
-                          {view.effectiveBand === "large" ? s.bandLarge : s.bandStandard} (
-                          {s.bandFromProfile})
-                        </p>
-                      ) : !view?.scope.band && view?.scope.suggestedBand ? (
+                      {!view?.scope.band && view?.scope.suggestedBand ? (
                         <p
                           className="text-xs text-muted-foreground"
                           data-testid="einvoice-band-hint"
@@ -610,7 +598,8 @@ function CompanyEInvoicingSettings({
                           {view.scope.suggestedBand === "large"
                             ? s.bandSuggestedLarge
                             : s.bandSuggestedStandard}
-                          . {s.bandSuggested}
+                          {view.scope.bandSource === "ct_profile" ? ` (${s.bandFromProfile})` : ""}.{" "}
+                          {s.bandSuggested}
                         </p>
                       ) : null}
                     </div>
