@@ -133,6 +133,7 @@ import {
   loadVatApplicabilityFor,
   obligationsApplyFrom,
 } from "./vat-applicability";
+import type { ReturnLifecycle } from "./vat-autopilot.service";
 export { obligationsApplyFrom };
 
 async function loadCompanyFacts(companyId: string): Promise<CompanyFacts | null> {
@@ -364,8 +365,27 @@ export function einvoicingMilestoneSpecs(
   return out;
 }
 
-/** One VAT return obligation (calendar key `vat:<periodEnd>`) for a period and its return state. */
-function vatReturnSpec(p: TaxPeriod, state: ReturnStateRow | undefined): ObligationSpec {
+/**
+ * T-2006: the VAT autopilot's view of one calendar period: its own return (keyed by start AND end,
+ * `lifecycleKey`, so a monthly March return is not the quarter ending the same day) and the filed
+ * return that contains it, if any. Completed = own return filed or covered by a filed return.
+ */
+async function vatPeriodFacts(
+  returns: Map<string, ReturnLifecycle>,
+  start: Date | string,
+  end: Date | string
+): Promise<{ own: ReturnLifecycle | null; coveringId: string | null }> {
+  const { makeCoveringReturnId, lifecycleKey } = await import("./vat-autopilot.service");
+  const own = returns.get(lifecycleKey(start, end)) ?? null;
+  return { own, coveringId: makeCoveringReturnId(returns)(start, end, own) };
+}
+
+/** One VAT return obligation (calendar key `vat:<periodEnd>`) for a period and its own return. */
+function vatReturnSpec(
+  p: TaxPeriod,
+  own: ReturnLifecycle | null,
+  coveringId: string | null
+): ObligationSpec {
   return {
     key: `vat:${p.periodEnd}`,
     type: "vat_return",
@@ -375,9 +395,13 @@ function vatReturnSpec(p: TaxPeriod, state: ReturnStateRow | undefined): Obligat
     periodStart: p.periodStart,
     periodEnd: p.periodEnd,
     legalSource: "FDL 8/2017 Art. 64; Executive Regulation Art. 59 (28 days)",
-    completed: state ? isFiledReturnStatus(state.status, state.fta_reference_number) : false,
-    relatedEntityId: state?.id ?? null,
-    detail: state ? `Return status: ${state.status}` : "No VAT return prepared yet",
+    completed: own?.filed === true || coveringId !== null,
+    relatedEntityId: own?.returnId ?? coveringId,
+    detail: own
+      ? `Return status: ${own.returnStatus}`
+      : coveringId
+        ? "Covered by the filed VAT return"
+        : "No VAT return prepared yet",
   };
 }
 
@@ -386,15 +410,18 @@ export interface VatFacts {
   company: CompanyFacts;
   hasReturnRows: boolean;
   states: Map<string, ReturnStateRow>;
+  returns: Map<string, ReturnLifecycle>;
 }
 
 async function loadVatFacts(companyId: string): Promise<VatFacts | null> {
   const company = await loadCompanyFacts(companyId);
   if (!company) return null;
+  const { loadReturnLifecycle } = await import("./vat-autopilot.service");
   return {
     company,
     hasReturnRows: await hasVatReturnRows(companyId),
     states: await vatReturnStates(companyId),
+    returns: (await loadReturnLifecycle([companyId])).get(companyId) ?? new Map(),
   };
 }
 
@@ -448,7 +475,8 @@ export async function buildHistoricVatSpecs(
     if (!vatRegistered && !facts.hasReturnRows) continue;
     if (periodEnd < vatFrom && !state) continue;
     if (!vatRegistered && !state) continue;
-    specs.push(vatReturnSpec({ periodStart, periodEnd, dueDate }, state));
+    const { own, coveringId } = await vatPeriodFacts(facts.returns, p.start, p.end);
+    specs.push(vatReturnSpec({ periodStart, periodEnd, dueDate }, own, coveringId));
   }
   return { specs, windowStartDue };
 }
@@ -478,7 +506,8 @@ export async function buildObligationSpecs(
       // X5 (J1 D4): no return for a period before registration / the books (unless one exists).
       if (p.periodEnd < vatFrom && !state) continue;
       if (!vatRegistered && !state) continue;
-      specs.push(vatReturnSpec(p, state));
+      const { own, coveringId } = await vatPeriodFacts(facts.returns, p.periodStart, p.periodEnd);
+      specs.push(vatReturnSpec(p, own, coveringId));
     }
   }
 
