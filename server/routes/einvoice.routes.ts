@@ -76,7 +76,7 @@ import {
   upsertEInvoiceDocument,
 } from "../services/einvoice/store";
 import { EINVOICE_TIMELINE } from "../services/einvoice/scope";
-import { resolvedEinvoicingScope } from "../services/einvoice/band-resolver";
+import { resolveEinvoicingBand, resolvedEinvoicingScope } from "../services/einvoice/band-resolver";
 import { listCompliancePills } from "../services/einvoice/compliance-pills";
 import { computeEInvoiceReadiness } from "../services/einvoice/readiness";
 import { currentOnboardingEntity, getLegalEntity } from "../services/einvoice/legal-entities";
@@ -321,6 +321,7 @@ async function settingsView(company: Company) {
         )
       : null;
   const secret = inboundWebhookSecret();
+  const effective = await resolveEinvoicingBand(company.id);
   return {
     companyId: company.id,
     identity: {
@@ -342,6 +343,9 @@ async function settingsView(company: Company) {
       ...(await resolvedEinvoicingScope(c)),
       timeline: EINVOICE_TIMELINE,
     },
+    // T-1012: the one band every screen shows (read-only; the resolver is the single rule).
+    effectiveBand: effective.band,
+    effectiveBandSource: effective.source,
     asp: {
       capability: {
         ...asp,
