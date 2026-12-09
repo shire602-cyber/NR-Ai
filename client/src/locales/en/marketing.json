@@ -682,7 +682,7 @@
   "marketing.prOrYearly": "Or {amount} a year",
   "marketing.prYearlyNote": "Pay yearly and save up to {percent}%.",
   "marketing.prPerYearShort": "{amount} a year",
-  "marketing.prBodyTrial": "Start with a 14-day free Enterprise trial, no card required. The trial includes up to {companies} companies, {credits} AI credits per month and {storageGb} GB of storage. Then choose the plan that fits.",
+  "marketing.prBodyTrial": "Start a 14-day free Enterprise trial with no card, including up to {companies} companies, {credits} AI credits per month and {storageGb} GB of storage.",
   "marketing.pricingTitleTrial": "Three paid plans, e-invoicing, Practice and a managed service, with a 14-day free trial.",
   "marketing.pricingBodyTrial": "Every new company gets 14 days of Enterprise free, no card required. Unlimited users on every plan.",
   "marketing.prFaqTrialTopA": "Yes. Every new company gets a free 14-day Enterprise trial with no card required. The trial includes unlimited users, up to {companies} companies, {credits} AI credits per month and {storageGb} GB of storage.",
