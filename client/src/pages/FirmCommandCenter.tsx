@@ -5,6 +5,7 @@ import type * as React from "react";
  * Executive dashboard for firm owners with key metrics, client health table,
  * alerts feed, period comparison, and batch ops.
  */
+import { FirmDeadlinesCard } from "@/components/firm/FirmDeadlines";
 import { PracticeNav } from "@/components/firm/PracticeNav";
 import { LoadErrorState } from "@/components/ui/load-error-state";
 import { StaleDataNotice } from "@/components/ui/stale-data-notice";
@@ -22,7 +23,7 @@ import { PageHeader } from "@/components/ui/page-header";
 import { formatMessage, useTranslation, translateNow } from "@/lib/i18n";
 import { useMemo, useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
-import { useLocation } from "wouter";
+import { useLocation, useSearch } from "wouter";
 import {
   ArrowDownRight,
   ArrowRight,
@@ -241,8 +242,16 @@ function MetricCard({
 
 const CLIENTS_PAGE_SIZE = 25;
 
+const COMMAND_CENTRE_TABS = ["clients", "alerts", "comparison", "plan"] as const;
+
+/** Deep link target (?tab=): unknown or missing values fall back to Client health. */
+function resolveCommandCentreTab(raw: string | null): (typeof COMMAND_CENTRE_TABS)[number] {
+  return COMMAND_CENTRE_TABS.find((tab) => tab === raw) ?? "clients";
+}
+
 export default function FirmCommandCenter() {
   const [, navigate] = useLocation();
+  const initialTab = resolveCommandCentreTab(new URLSearchParams(useSearch()).get("tab"));
   const { toast } = useToast();
   const { t } = useTranslation();
   const refreshAlertList = () => refreshAfterWrite(["/api/firm/command-center/alerts"]);
@@ -579,7 +588,7 @@ export default function FirmCommandCenter() {
         </p>
       )}
 
-      <Tabs defaultValue="clients" className="space-y-4">
+      <Tabs defaultValue={initialTab} className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <TabsList>
             <TabsTrigger value="clients">
@@ -847,6 +856,7 @@ export default function FirmCommandCenter() {
               )}
             </CardContent>
           </Card>
+          <FirmDeadlinesCard />
         </TabsContent>
 
         {/* ─── Alerts tab ─── */}
