@@ -197,3 +197,4 @@ practical, non-obvious things that rules don't say.
 - 2026-12-09: Arabic catalog strings must write tanween as fathatan before alif (أولًا, not أولاً); step4-plan-states rejects alif+fathatan.
 - 2026-12-09: With two computers, check open PRs (gh pr list --search T-<id>) before starting any ticket; PC1 duplicated two PC2 tickets because the board lagged behind PC2's claims.
 - 2026-12-09: Bare tool names in agy --settings allow lists are silently ignored ("invalid grant string" in --log-file); use read_file(<dir>), write_file(<dir>), command(regex:...). A soft-denied tool cancels the whole turn yet agy reports SUCCESS; run-gemini now exits 1 with no-changes or missing-new-files, so judge runs by its status, not agy's.
+- 2026-12-09: agy regex: grants match the whole raw line; whitelist argument tokens instead of ( .*)?$. Self-test: node scripts/agents/run-gemini.mjs --self-test.

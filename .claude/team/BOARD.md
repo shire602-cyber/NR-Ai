@@ -2904,14 +2904,14 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - 2026-12-09 | T-901 blocked: CT band and settings band are different columns; T-1012 created (tax, high-risk)
 - 2026-12-09 | CI queue backed up (~20 runs, most from other sessions' branches); cancelled own per-PR runs for #1221/#1234/#1239/#1240/#1241 (they go in Train 9). Train 8 run 48289064063 still queued
 - 2026-12-09 | T-939 #1243 -> ci (train 9)
-- T-1013 | ready | P3 | firm | Remove catalog keys left unused by T-911 (firmOps.staffUtilization, firmOps.chartClientsAssigned, firmOps.noFirmAdminStaff, pages.staffWorkloadDistribution) in en+ar after grep; after Train 9 merges | client/src/locales/{en,ar}/*.json | T-911 | by: gemini
+- T-1013 | building (pc2) draft #1292, finishes after Train 10 | P3 | firm | Remove catalog keys left unused by T-911 (firmOps.staffUtilization, firmOps.chartClientsAssigned, firmOps.noFirmAdminStaff, pages.staffWorkloadDistribution) in en+ar after grep; after Train 9 merges | client/src/locales/{en,ar}/*.json | T-911 | by: gemini
 - 2026-12-09 | T-911 #1244 -> ci (train 9); T-1013 cleanup added; T-970 waits for T-911 (same files)
 - 2026-12-09 | T-978 #1245 -> ci (train 9)
 - 2026-12-09: Docs train 1 #1229 green (15 checks), MERGED into integration: codex research #480 #505 #627 #750 #823.
 - 2026-12-09 | Started gemini T-992, T-995. Train 8 CI 6/13 green
 - T-1014 | idea | P3 | reporting | 'Cost center' dimension label in client/src/lib/reportCatalog.ts (lines ~2386, 2620) to 'Cost centre'; leave shared/journal-memo.ts posted memo text alone (stored ledger memos) | client/src/lib/reportCatalog.ts | - | by: gemini
 - 2026-12-09 | T-992 #1246 -> ci (train 9)
-- T-1015 | ready | P3 | ledger | LeaveTab Approve/Reject/Cancel (desktop+mobile) are disabled only by trial read-only; find the server rule for the leave decision routes in companyRolePolicy.ts and give the buttons the matching client gate(...) so a role the server refuses sees them disabled; behaviour test per role | client/src/pages/payroll/LeaveTab.tsx, tests | T-995 | by: builder
+- T-1015 | building (gemini, PC1) | P3 | ledger | LeaveTab Approve/Reject/Cancel (desktop+mobile) are disabled only by trial read-only; find the server rule for the leave decision routes in companyRolePolicy.ts and give the buttons the matching client gate(...) so a role the server refuses sees them disabled; behaviour test per role | client/src/pages/payroll/LeaveTab.tsx, tests | T-995 | by: builder
 - 2026-12-09 | T-995 #1247 -> ci (train 9); T-1015 added (leave buttons lack client permission gate)
 - 2026-12-09 | Started T-1012 (builder, fable after), T-979 (gemini). Train 8 CI 14/15 green
 - 2026-12-09 | T-1012 #1248 built -> fable_review
@@ -2930,7 +2930,7 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - 2026-12-09 | Owner: more gemini, faster. Started T-892, T-918 (gemini). Builders at 6/6
 - 2026-12-09 | Owner: builders to 8 (extra for gemini). Started T-894, T-889 (gemini). Builders 8/8 (6 gemini)
 - 2026-12-09: OWNER: use Gemini Neon for reviewing and auditing (different perspective). Every PR now gets a Gemini 4 Neon review in addition to Claude reviewers; Fable still decides high-risk. Tool (scripts/agents/gemini-review.mjs + gemini-reviewer agent) being built on agent/gemini-pr-review.
-- T-1016 | ready | P3 | frontend | broken-path-sweep e2e: expand each sidebar 'More' (data-testid=more-<group>) before crawling so specialist links stay covered after T-808 | tests/e2e/* (broken-path sweep script) | T-808 | by: builder
+- T-1016 | ci PR #1293 (based on train/10; merge after #1290) | P3 | frontend | broken-path-sweep e2e: expand each sidebar 'More' (data-testid=more-<group>) before crawling so specialist links stay covered after T-808 | tests/e2e/* (broken-path sweep script) | T-808 | by: builder
 - 2026-12-09 | T-808 #1253 -> ci (train 10); T-1016 added; started T-958 (gemini)
 - 2026-12-09 | T-839 gemini interim: edits done, waiting on tsc (all 8 builders' tsc contend for CPU)
 - 2026-12-09 | T-839 #1254 -> ci (train 10); started T-956 (gemini)
@@ -2992,3 +2992,9 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - 2026-12-09 | Owner: start PC2 (Mac) now. Sent setup brief to Mac session 'NR-Ai repository setup' over Remote Control; waiting for T-1019 before Gemini runs there.
 - 2026-12-09 | PC2 (Mac) live: #1283 T-854, #1284 T-803, #1286 T-909, #1287 T-859, #1289 T-953 ready -> Train 11. Stopped PC1 duplicates of T-909/T-953 (nothing pushed).
 - 2026-12-09 | MERGED T-1019 #1291 into chore/agent-team-loop: cross-platform agent tooling, agy grants fixed (scoped read_file/write_file), --expect-new, no-changes status
+- T-1020 | done (#1294) | P1 | platform | Tighten run-gemini agy command grants: reject shell metacharacters, git --output/-c/--ext-diff, rg --pre (found by PC2 review) | scripts/agents/run-gemini.mjs | T-1019 | by: builder
+- 2026-12-09 | Started T-1015, T-1016 (gemini), T-1020 (Sonnet). PC2 started T-1013 (gemini smoke).
+- 2026-12-09 | PC2 Gemini smoke on T-1013 OK first attempt (T-1019 works on macOS); draft #1292 held until Train 10. Mac doc nits (Windows paths in agent examples, junction step, cat -A) -> T-1021.
+- T-1021 | done (in #1294; no other nits found) | P3 | platform | Agent docs Mac nits: Windows path examples left in builder.md/gemini-builder.md/one LEARNINGS line; mark cmd /c rmdir junction step Windows-only; replace cat -A CRLF check with grep -c $'\r' | .claude/agents/builder.md, .claude/agents/gemini-builder.md | T-1019 | by: gemini (fold into T-1020 PR if still open)
+- 2026-12-09 | T-1016 #1293 -> ci (sweep expands sidebar More; Gemini first try)
+- 2026-12-09 | MERGED T-1020 #1294 into chore/agent-team-loop: agy command grants whitelist single plain commands (self-test 17 allowed / 39 blocked PASS)
