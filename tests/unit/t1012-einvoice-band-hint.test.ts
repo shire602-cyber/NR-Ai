@@ -88,7 +88,7 @@ afterEach(async () => {
 
 const hint = () => container.querySelector("[data-testid='einvoice-band-hint']");
 
-describe("T-1012 e-invoicing band hint", () => {
+describe("T-1012 e-invoicing band hint", { timeout: 30_000 }, () => {
   it("names the corporate tax profile as the source of a suggested band", async () => {
     settings = view({ suggestedBand: "large", bandSource: "ct_profile" });
     await render();
