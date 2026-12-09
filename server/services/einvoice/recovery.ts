@@ -51,7 +51,12 @@ export async function linkEInvoiceToProviderDocument(args: {
   assertOperatorRecoverySupported(document);
   // Strict proof: the provider answer itself names this id with a recognised, non-failed status.
   const looked = provider.verifyDocument
-    ? await provider.verifyDocument(id).catch(() => null)
+    ? await provider
+        .verifyDocument(id, {
+          invoiceNumber: documentSubmissionMetadata(document)?.invoiceNumber ?? invoice.number,
+          uuid: invoice.einvoiceUuid,
+        })
+        .catch(() => null)
     : null;
   if (!looked || looked.providerMessageId !== id) {
     throw new DomainError("EINVOICE_LINK_NOT_VERIFIED", 422);

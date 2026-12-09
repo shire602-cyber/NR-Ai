@@ -18,6 +18,48 @@ import {
 import { einvoiceStatusKey } from "../../client/src/components/einvoice/use-einvoice";
 
 // F15 N2/N3: the invoice header strip shows the rejection reason and the FTA chip label.
+const indicatorText = (html: string, id: string) => {
+  const host = document.createElement("div");
+  host.innerHTML = html;
+  return host.querySelector(`[data-testid="einvoice-indicator-${id}"]`)?.textContent ?? "";
+};
+
+describe("e-invoice list indicator matrix", () => {
+  const cell = (id: string, pill: Record<string, unknown>, doc?: Record<string, unknown>): string =>
+    renderToStaticMarkup(
+      createElement(EInvoiceListCell, {
+        invoice: { id },
+        evidence: {
+          pill: {
+            invoiceId: id,
+            reportBy: null,
+            overdue: false,
+            reportingRequired: true,
+            reportingObligationKnown: true,
+            delivery: "delivered",
+            reporting: "pending",
+            ...pill,
+          },
+          doc,
+        } as never,
+      })
+    );
+  it("a required FTA report pending with no deadline is a warning FTA label, not delivery", async () => {
+    await loadNamespace("en", "einvoicing");
+    const html = cell("pending-no-deadline", {});
+    expect(indicatorText(html, "pending-no-deadline")).toBe("FTA: pending");
+    expect(html).not.toContain("Delivered");
+  });
+  it("a pending report with provider confirmation unavailable and a deadline says so in the title", async () => {
+    await loadNamespace("en", "einvoicing");
+    const html = cell("pending-unconfirmed", {
+      reportBy: "2026-12-30",
+      deliveryConfirmationUnavailable: true,
+    });
+    expect(html).toMatch(/title="[^"]*Confirmation unavailable"/);
+  });
+});
+
 describe("e-invoice header strip", () => {
   it.each([
     ["en", "Not required"],
@@ -102,7 +144,8 @@ describe("e-invoice header strip", () => {
       expect(html).toContain("Delivery unconfirmed");
       expect(html).not.toContain("Delivered");
       expect(html).not.toContain("Delivery failed");
-      expect(html).toContain('title="Reporting requirement unknown"');
+      // The visible indicator (not only the title) carries the unknown obligation.
+      expect(indicatorText(html, "historical-acube")).toBe("Reporting requirement unknown");
       expect(html).not.toContain("FTA reporting: Pending");
     }
   );
@@ -174,7 +217,7 @@ describe("e-invoice header strip", () => {
               })
             );
           });
-          expect(node.textContent).toContain(`${reportingRequired ? failure : chip} · ${sandbox}`);
+          expect(node.textContent).toContain(`${chip} · ${sandbox}`);
         }
         await act(async () => {
           root.render(

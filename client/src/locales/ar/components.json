@@ -298,6 +298,9 @@
   "components.srv.notification.taskDue.message": "هناك مهمة مستحقة[ بتاريخ {dueDate}].",
   "components.srv.notification.invoiceOverdue.title": "الفاتورة {number} متأخرة السداد",
   "components.srv.notification.invoiceOverdue.message": "كان استحقاق الفاتورة {number} للعميل {customer} بتاريخ {dueDate}.",
+  "components.srv.notification.dunningReminder.title": "التذكير {level} بالفاتورة {number}",
+  "components.srv.notification.dunningReminder.message": "حان موعد إرسال التذكير بالدفع {level} للفاتورة {number} إلى العميل {customer}.",
+  "components.srv.notification.dunningNoContact.message": "لا توجد جهة اتصال للعميل في الفاتورة {number}، لذلك لا يمكن تذكيره.",
   "components.srv.notification.vatReturnDue.title": "إقرار ضريبة القيمة المضافة مستحق {dueDate}",
   "components.srv.notification.vatReturnDue.message": "إقرار ضريبة القيمة المضافة للفترة المنتهية في {periodEnd} مستحق بتاريخ {dueDate}.",
   "components.srv.notification.newSignIn.title": "تسجيل دخول جديد إلى حسابك",
@@ -1080,5 +1083,6 @@
   "components.vwAmountInvalid": "تعذّرت قراءة مبلغ أو أكثر. أدخل رقمًا أو مجموعًا بسيطًا مثل 7800+1850.",
   "components.vwPasteBadAmounts": "تعذّرت قراءة مبلغ في الصف/الصفوف {rows}. لن يُستورد شيء حتى تصحّح المبلغ.",
   "components.vwPasteUnknownCategory": "الفئة غير معروفة في الصف/الصفوف {rows}. لن يُستورد شيء حتى تصحّح نص الفئة أو تختار فئة افتراضية (تُستخدم عندما لا يحتوي النص الملصق على عمود للفئة).",
-  "components.vwReadOnlyLink": "منحت هذه الشركة مكتبكم صلاحية العرض فقط، لذا فإن ورقة العمل هذه للقراءة فقط. اطلب من العميل رفع مستوى الصلاحية للتحضير أو التقديم."
+  "components.vwReadOnlyLink": "منحت هذه الشركة مكتبكم صلاحية العرض فقط، لذا فإن ورقة العمل هذه للقراءة فقط. اطلب من العميل رفع مستوى الصلاحية للتحضير أو التقديم.",
+  "components.vwLinkLacksPermission": "مستوى صلاحية هذا العميل لا يمنح دورك إذن تنفيذ هذا الإجراء. اطلب من العميل رفع مستوى الصلاحية."
 }

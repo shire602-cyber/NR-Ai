@@ -502,6 +502,15 @@ export async function getCloseChecklist(
   const list = broken
     .map((t) => `${t.accountCode ?? t.key.toUpperCase()} (${t.difference.toFixed(2)})`)
     .join(", ");
+  // T-771: informational debit-note VAT drift (engine vs 1050 lines); never changes the status.
+  const driftNotes = (ties.find((t) => t.key === "vat")?.sourceDrift ?? []).map(
+    (d) => d.reference ?? d.sourceId
+  );
+  const driftNote = driftNotes.length
+    ? `. VAT engine vs GL differ on debit note(s): ${driftNotes.slice(0, 10).join(", ")}${
+        driftNotes.length > 10 ? ` and ${driftNotes.length - 10} more` : ""
+      }`
+    : "";
   checklist.push({
     id: 11,
     key: "control_accounts",
@@ -511,10 +520,10 @@ export async function getCloseChecklist(
     status: broken.length === 0 ? "complete" : "incomplete",
     details:
       applicable.length === 0
-        ? "No control-account activity in this period"
+        ? `No control-account activity in this period${driftNote}`
         : broken.length === 0
-          ? `${applicable.length} control account(s) tie to their sub-ledgers`
-          : `${broken.length} control account(s) differ from their sub-ledger: ${list}`,
+          ? `${applicable.length} control account(s) tie to their sub-ledgers${driftNote}`
+          : `${broken.length} control account(s) differ from their sub-ledger: ${list}${driftNote}`,
     actionHref: "/reports",
     ties,
   });

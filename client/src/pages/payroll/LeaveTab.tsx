@@ -8,6 +8,14 @@ import { LoadErrorState } from "@/components/ui/load-error-state";
 import { Check, Plus, X } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -80,6 +88,7 @@ export function LeaveTab({ companyId }: { companyId: string }) {
     error: requestsError,
     refetch: refetchRequests,
   } = useQuery<LeaveRequest[]>({ queryKey: reqKey });
+  const [createOpen, setCreateOpen] = useState(false);
   const [employeeId, setEmployeeId] = useState("");
   const [leaveTypeId, setLeaveTypeId] = useState("");
   const [startDate, setStartDate] = useState("");
@@ -89,6 +98,7 @@ export function LeaveTab({ companyId }: { companyId: string }) {
     queryKey: [`/api/employees/${employeeId}/leave-balances`],
     enabled: !!employeeId,
   });
+  const selectedEmployee = employees.find((e) => e.id === employeeId);
   const name = (en: string, ar: string | null) => (locale === "ar" && ar ? ar : en);
   const fail = (err: unknown) =>
     toast({ title: errorHeading(err), description: errorMessage(err), variant: "destructive" });
@@ -108,6 +118,7 @@ export function LeaveTab({ companyId }: { companyId: string }) {
       setStartDate("");
       setEndDate("");
       setDays("");
+      setCreateOpen(false);
     },
     onError: fail,
   });
@@ -128,112 +139,40 @@ export function LeaveTab({ companyId }: { companyId: string }) {
     onError: fail,
   });
 
+  const renderBalanceCards = (columnsClassName: string) => (
+    <div className={columnsClassName}>
+      {balances.map((b) => (
+        <div key={b.leaveTypeId} className="space-y-1 rounded-lg border p-3">
+          <div className="text-sm font-medium text-muted-foreground">
+            {name(b.nameEn, b.nameAr)}
+          </div>
+          <div className="text-lg font-semibold tabular-nums text-foreground">
+            {tx("hr.daysRemaining", { days: b.balanceDays })}
+          </div>
+          <div className="text-xs tabular-nums text-muted-foreground">
+            {tx("hr.balanceDetails", {
+              accrued: b.accruedDays,
+              taken: b.takenDays,
+              pending: b.pendingDays,
+            })}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+
   return (
     <div className="space-y-4">
       <Card>
-        <CardHeader>
-          <CardTitle>{tx("hr.newLeaveRequest")}</CardTitle>
-          <CardDescription>{tx("hr.leaveHint")}</CardDescription>
-        </CardHeader>
-        <CardContent className="grid grid-cols-1 gap-3 md:grid-cols-3">
-          <div className="space-y-1">
-            <Label>{tx("hr.employee")}</Label>
-            <Select value={employeeId || undefined} onValueChange={setEmployeeId}>
-              <SelectTrigger>
-                <SelectValue placeholder={tx("hr.select")} />
-              </SelectTrigger>
-              <SelectContent>
-                {employees
-                  .filter((e) => e.status !== "terminated")
-                  .map((e) => (
-                    <SelectItem key={e.id} value={e.id}>
-                      {e.full_name}
-                    </SelectItem>
-                  ))}
-              </SelectContent>
-            </Select>
+        <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
+          <div>
+            <CardTitle>{tx("hr.leaveRequests")}</CardTitle>
+            <CardDescription>{tx("hr.leaveHint")}</CardDescription>
           </div>
-          <div className="space-y-1">
-            <Label>{tx("hr.leaveType")}</Label>
-            <Select value={leaveTypeId || undefined} onValueChange={setLeaveTypeId}>
-              <SelectTrigger>
-                <SelectValue placeholder={tx("hr.select")} />
-              </SelectTrigger>
-              <SelectContent>
-                {types.map((t) => (
-                  <SelectItem key={t.id} value={t.id}>
-                    {name(t.name_en, t.name_ar)} · {tx(t.is_paid ? "hr.paid" : "hr.unpaid")}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="space-y-1">
-            <Label htmlFor="leave-days">{tx("hr.leaveDaysOptional")}</Label>
-            <Input
-              id="leave-days"
-              inputMode="decimal"
-              value={days}
-              onChange={(e) => setDays(e.target.value)}
-            />
-          </div>
-          <div className="space-y-1">
-            <Label htmlFor="leave-start">{tx("hr.startDate")}</Label>
-            <DatePicker
-              id="leave-start"
-              value={startDate}
-              onChange={(value) => setStartDate(value)}
-            />
-          </div>
-          <div className="space-y-1">
-            <Label htmlFor="leave-end">{tx("hr.endDate")}</Label>
-            <DatePicker id="leave-end" value={endDate} onChange={(value) => setEndDate(value)} />
-          </div>
-          <div className="flex items-end">
-            <Button
-              onClick={() => create.mutate()}
-              disabled={
-                readOnly ||
-                !employeeId ||
-                !leaveTypeId ||
-                !startDate ||
-                !endDate ||
-                create.isPending
-              }
-            >
-              <Plus className="me-2 h-4 w-4" />
-              {tx("hr.requestLeave")}
-            </Button>
-          </div>
-        </CardContent>
-      </Card>
-
-      {employeeId && balances.length > 0 && (
-        <Card>
-          <CardHeader>
-            <CardTitle>{tx("hr.leaveBalances")}</CardTitle>
-          </CardHeader>
-          <CardContent className="grid grid-cols-1 gap-3 md:grid-cols-3">
-            {balances.map((b) => (
-              <div key={b.leaveTypeId} className="rounded border p-3">
-                <div className="font-medium">{name(b.nameEn, b.nameAr)}</div>
-                <div className="text-sm text-muted-foreground">
-                  {tx("hr.balanceLine", {
-                    accrued: b.accruedDays,
-                    taken: b.takenDays,
-                    pending: b.pendingDays,
-                    balance: b.balanceDays,
-                  })}
-                </div>
-              </div>
-            ))}
-          </CardContent>
-        </Card>
-      )}
-
-      <Card>
-        <CardHeader>
-          <CardTitle>{tx("hr.leaveRequests")}</CardTitle>
+          <Button onClick={() => setCreateOpen(true)} data-testid="button-new-leave-request">
+            <Plus className="me-2 h-4 w-4" aria-hidden />
+            {tx("hr.newLeaveRequest")}
+          </Button>
         </CardHeader>
         <CardContent className="overflow-x-auto">
           {requestsRefreshFailed && (
@@ -317,6 +256,113 @@ export function LeaveTab({ companyId }: { companyId: string }) {
           )}
         </CardContent>
       </Card>
+
+      {!createOpen && employeeId && balances.length > 0 && (
+        <Card>
+          <CardHeader>
+            <CardTitle>{tx("hr.leaveBalances")}</CardTitle>
+            {selectedEmployee && <CardDescription>{selectedEmployee.full_name}</CardDescription>}
+          </CardHeader>
+          <CardContent>{renderBalanceCards("grid grid-cols-1 gap-3 md:grid-cols-3")}</CardContent>
+        </Card>
+      )}
+
+      <Dialog open={createOpen} onOpenChange={setCreateOpen}>
+        <DialogContent size="md" data-testid="dialog-leave-request-form">
+          <DialogHeader>
+            <DialogTitle>{tx("hr.newLeaveRequest")}</DialogTitle>
+            <DialogDescription>{tx("hr.leaveHint")}</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="space-y-1">
+                <Label htmlFor="leave-employee">{tx("hr.employee")}</Label>
+                <Select value={employeeId || undefined} onValueChange={setEmployeeId}>
+                  <SelectTrigger id="leave-employee">
+                    <SelectValue placeholder={tx("hr.select")} />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {employees
+                      .filter((e) => e.status !== "terminated")
+                      .map((e) => (
+                        <SelectItem key={e.id} value={e.id}>
+                          {e.full_name}
+                        </SelectItem>
+                      ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="leave-type">{tx("hr.leaveType")}</Label>
+                <Select value={leaveTypeId || undefined} onValueChange={setLeaveTypeId}>
+                  <SelectTrigger id="leave-type">
+                    <SelectValue placeholder={tx("hr.select")} />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {types.map((t) => (
+                      <SelectItem key={t.id} value={t.id}>
+                        {name(t.name_en, t.name_ar)} · {tx(t.is_paid ? "hr.paid" : "hr.unpaid")}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="leave-start">{tx("hr.startDate")}</Label>
+                <DatePicker
+                  id="leave-start"
+                  value={startDate}
+                  onChange={(value) => setStartDate(value)}
+                />
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="leave-end">{tx("hr.endDate")}</Label>
+                <DatePicker
+                  id="leave-end"
+                  value={endDate}
+                  onChange={(value) => setEndDate(value)}
+                />
+              </div>
+              <div className="space-y-1 sm:col-span-2">
+                <Label htmlFor="leave-days">{tx("hr.leaveDaysOptional")}</Label>
+                <Input
+                  id="leave-days"
+                  inputMode="decimal"
+                  value={days}
+                  onChange={(e) => setDays(e.target.value)}
+                />
+              </div>
+            </div>
+
+            {employeeId && balances.length > 0 && (
+              <div className="space-y-2 border-t pt-4">
+                <h3 className="text-sm font-medium text-foreground">{tx("hr.leaveBalances")}</h3>
+                {renderBalanceCards("grid grid-cols-1 gap-3 sm:grid-cols-2")}
+              </div>
+            )}
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setCreateOpen(false)}>
+              {tx("hr.cancel")}
+            </Button>
+            <Button
+              type="button"
+              onClick={() => create.mutate()}
+              disabled={
+                readOnly ||
+                !employeeId ||
+                !leaveTypeId ||
+                !startDate ||
+                !endDate ||
+                create.isPending
+              }
+            >
+              <Plus className="me-2 h-4 w-4" aria-hidden />
+              {tx("hr.requestLeave")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

@@ -4,6 +4,7 @@
   "corporateTax.adviserConfirmedBy": "Adviser review confirmed by",
   "corporateTax.adviserNamePlaceholder": "Tax adviser name",
   "corporateTax.adviserPendingBody": "The corporate tax rules (QFZP, interest limitation, transfer pricing, Small Business Relief) apply published thresholds. Ask your tax adviser to review this company's set-up, then record the confirmation here.",
+  "corporateTax.adviserGoToProfile": "Review on the Profile tab",
   "corporateTax.adviserPendingTitle": "Adviser review pending",
   "corporateTax.amend": "Amend (creates a new version)",
   "corporateTax.amendDefaultReason": "Amendment opened from the corporate tax page",
@@ -144,5 +145,7 @@
   "corporateTax.adjResultTaxPayable": "Tax payable (server)",
   "corporateTax.adjResultAddBacks": "Add-backs (server)",
   "corporateTax.adjResultDeductions": "Deductions (server)",
-  "corporateTax.adjUnsaved": "Unsaved changes: the figures below do not include them yet."
+  "corporateTax.adjUnsaved": "Unsaved changes: the figures below do not include them yet.",
+  "corporateTax.tabReturnsCalculator": "Returns & calculator",
+  "corporateTax.tabProfileYearEnd": "Profile & year-end"
 }

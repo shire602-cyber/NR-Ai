@@ -1,11 +1,11 @@
 /**
- * E1: e-invoice cell for the invoice list (two-track badges; opens the status sheet) and the
- * "E-invoice" origin tag for bills that arrived as structured e-invoices. The list passes
+ * E1: e-invoice cell for the invoice list (single compact indicator; opens the status sheet) and
+ * the "E-invoice" origin tag for bills that arrived as structured e-invoices. The list passes
  * each row's evidence from its page query.
  */
 import { useState } from "react";
 import { FileCode } from "lucide-react";
-import { StatusBadge } from "@/components/ui/status-badge";
+import { StatusBadge, type StatusTone } from "@/components/ui/status-badge";
 import { formatMessage, useTranslation } from "@/lib/i18n";
 import { formatDate } from "@/lib/format-date";
 import {
@@ -16,6 +16,7 @@ import {
   recipientAcknowledgement,
   reportByMessageKey,
   reportingLabelKey,
+  reportingObligationUnknown,
   reportingOutcomeConfirmed,
   trackOutcomeLabel,
   type DeliveryStatus,
@@ -23,7 +24,7 @@ import {
   type ReportingStatus,
 } from "./einvoice-meta";
 import { EInvoiceSheet } from "./EInvoiceSheet";
-import { EInvoiceTrackBadges } from "./EInvoiceTrackBadges";
+import "./einvoice-theme.css";
 
 export function EInvoiceListCell({
   invoice,
@@ -68,74 +69,110 @@ export function EInvoiceListCell({
   const reporting = confirmationUnavailable ? "pending" : storedReporting;
   const obligationKnown = pill?.reportingObligationKnown ?? doc?.reportingObligationKnown ?? false;
   const deadline = reporting === "pending" ? pill?.reportBy : null;
+
+  const deliveryText =
+    delivery === "validated"
+      ? t["einvoicing.delivery_validated_short"]
+      : deliveryOutcomeLabel(t, delivery, {
+          queuedForSubmission,
+          acknowledgement,
+          confirmationUnavailable: deliveryConfirmationUnavailable,
+          environment: doc?.environment,
+        });
+  const deliveryTone: StatusTone = deliveryConfirmationUnavailable
+    ? "neutral"
+    : acknowledgement === "received"
+      ? "info"
+      : DELIVERY_TONE[delivery];
+  const reportingText =
+    showPills && pill && deadline
+      ? formatMessage(t[reportByMessageKey(pill, true)], {
+          date: formatDate(deadline, locale),
+        })
+      : trackOutcomeLabel(
+          t,
+          reportingLabelKey(reporting, confirmationUnavailable, obligationKnown),
+          reportingOutcomeConfirmed(reporting, confirmationUnavailable),
+          doc?.environment
+        );
+  const reportingUnknown = reportingObligationUnknown(reporting, obligationKnown);
+  const reportingTone: StatusTone =
+    showPills && pill?.overdue && deadline
+      ? "danger"
+      : deadline
+        ? REPORTING_TONE[reporting]
+        : confirmationUnavailable || reportingUnknown
+          ? "neutral"
+          : REPORTING_TONE[reporting];
+
+  // Names the FTA track ("FTA: pending") when the indicator shows a reporting state.
+  const ftaTrackText =
+    reportingUnknown || confirmationUnavailable
+      ? reportingText
+      : trackOutcomeLabel(
+          t,
+          `einvoicing.ftaChip_${reporting}`,
+          reportingOutcomeConfirmed(reporting, false),
+          doc?.environment
+        );
+
+  let indicatorLabel = deliveryText;
+  let indicatorTone: StatusTone = deliveryTone;
+  if (delivery === "rejected" || delivery === "delivery_failed") {
+    indicatorLabel = deliveryText;
+    indicatorTone = "danger";
+  } else if (reporting === "report_failed") {
+    indicatorLabel = ftaTrackText;
+    indicatorTone = "danger";
+  } else if (showPills && pill?.overdue && deadline) {
+    indicatorLabel = reportingText;
+    indicatorTone = "danger";
+  } else if (delivery === "needs_link") {
+    indicatorLabel = deliveryText;
+    indicatorTone = "warning";
+  } else if (showPills && pill && deadline) {
+    indicatorLabel = reportingText;
+    indicatorTone = reportingTone;
+  } else if (reportingUnknown || (delivery === "delivered" && confirmationUnavailable)) {
+    // An unknown obligation or unconfirmed report stays visible, not only in the title.
+    indicatorLabel = reportingText;
+    indicatorTone = reportingTone;
+  } else if (showPills && reporting === "pending") {
+    // Required report still pending with no deadline: never fall through to a green delivery label.
+    indicatorLabel = ftaTrackText;
+    indicatorTone = "warning";
+  } else if (delivery === "delivered" && reporting === "reported" && showPills) {
+    indicatorLabel = ftaTrackText;
+    indicatorTone = reportingTone;
+  }
+
+  const summaryTitle = [
+    `${t["einvoicing.trackDelivery"]}: ${deliveryText} · ${t["einvoicing.trackReporting"]}: ${reportingText}`,
+    deadline && (deliveryConfirmationUnavailable || confirmationUnavailable)
+      ? t["einvoicing.reportingUnconfirmed"]
+      : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
   return (
     <>
       <button
         type="button"
         onClick={() => setOpen(true)}
+        title={summaryTitle}
         className="ms-1.5 inline-flex min-w-0 max-w-full items-center rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         data-testid={`einvoice-cell-${invoice.id}`}
       >
         <span className="sr-only">{t["einvoicing.statusAction"]}: </span>
-        {showPills && pill ? (
-          <span
-            className="inline-flex min-w-0 max-w-full flex-wrap items-center gap-1"
-            data-testid={`einvoice-compliance-${invoice.id}`}
-          >
-            <StatusBadge
-              className="einvoice-status-badge"
-              tone={pill.overdue && deadline ? "danger" : REPORTING_TONE[reporting]}
-              data-testid={`einvoice-reportby-${invoice.id}`}
-            >
-              {deadline
-                ? formatMessage(t[reportByMessageKey(pill, true)], {
-                    date: formatDate(deadline, locale),
-                  })
-                : trackOutcomeLabel(
-                    t,
-                    reportingLabelKey(reporting, confirmationUnavailable, obligationKnown),
-                    reportingOutcomeConfirmed(reporting, confirmationUnavailable),
-                    doc?.environment
-                  )}
-            </StatusBadge>
-            {deadline && confirmationUnavailable && (
-              <StatusBadge className="einvoice-status-badge" tone="neutral">
-                {t["einvoicing.reportingUnconfirmed"]}
-              </StatusBadge>
-            )}
-            <StatusBadge
-              className="einvoice-status-badge"
-              tone={
-                deliveryConfirmationUnavailable
-                  ? "neutral"
-                  : acknowledgement === "received"
-                    ? "info"
-                    : DELIVERY_TONE[delivery]
-              }
-              data-testid={`einvoice-delivery-${invoice.id}`}
-            >
-              {delivery === "validated"
-                ? t["einvoicing.delivery_validated_short"]
-                : deliveryOutcomeLabel(t, delivery, {
-                    queuedForSubmission,
-                    acknowledgement,
-                    confirmationUnavailable: deliveryConfirmationUnavailable,
-                    environment: doc?.environment,
-                  })}
-            </StatusBadge>
-          </span>
-        ) : (
-          <EInvoiceTrackBadges
-            delivery={delivery}
-            reporting={reporting}
-            queuedForSubmission={queuedForSubmission}
-            acknowledgement={acknowledgement}
-            deliveryConfirmationUnavailable={deliveryConfirmationUnavailable}
-            confirmationUnavailable={confirmationUnavailable}
-            obligationKnown={obligationKnown}
-            environment={doc?.environment}
-          />
-        )}
+        <StatusBadge
+          className="einvoice-status-badge gap-1"
+          tone={indicatorTone}
+          data-testid={`einvoice-indicator-${invoice.id}`}
+        >
+          <FileCode aria-hidden className="h-3 w-3 shrink-0" />
+          <span>{indicatorLabel}</span>
+        </StatusBadge>
       </button>
       {open && (
         <EInvoiceSheet

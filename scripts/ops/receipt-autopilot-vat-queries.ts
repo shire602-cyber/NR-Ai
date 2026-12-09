@@ -33,6 +33,8 @@ export interface AutopilotReceiptCandidate {
     exchangeRate: unknown;
     lines: unknown;
     baseCurrency: string;
+    supplierTrn?: string | null;
+    reverseCharge?: boolean | null;
   };
   periodLocked: boolean;
   /** Declared VAT returns (submitted/filed/paid/accepted/amended) whose period contains the receipt date. */
@@ -74,6 +76,8 @@ export interface AutopilotVatAudit {
   rows: AutopilotVatAuditRow[];
   /** Candidates where both the ledger and the VAT 201 equal today's rules (not listed in rows). */
   unchanged: number;
+  /** Candidates the VAT 201 does not count as plain input VAT (see skipReasonOn201); not audited. */
+  skipped: { intraGroup: number; notReportable: number; beforeRegistration: number };
   /** Sum of the VAT 201 overstatement over the listed rows, per company (base currency fils). */
   vat201OverstatementFilsByCompany: Record<string, number>;
 }
@@ -152,7 +156,7 @@ export async function findCandidates(
     ?.t;
   const { rows } = await q.query(
     `SELECT r.id, r.company_id, r.merchant, r.currency, je.id AS entry_id, je.source AS entry_source,
-            r.vat_amount, r.exchange_rate, r.lines,
+            r.vat_amount, r.exchange_rate, r.lines, r.supplier_trn, r.reverse_charge,
             COALESCE(NULLIF(UPPER(TRIM(co.base_currency)), ''), 'AED') AS base_cur,
             to_char(COALESCE(r.date, r.created_at)::date, 'YYYY-MM-DD') AS d,
             COALESCE((SELECT SUM(jl.debit - jl.credit)
@@ -201,6 +205,8 @@ export async function findCandidates(
       exchangeRate: r.exchange_rate,
       lines: r.lines,
       baseCurrency: r.base_cur,
+      supplierTrn: r.supplier_trn ?? null,
+      reverseCharge: r.reverse_charge ?? null,
     },
     periodLocked: !!r.period_locked,
     vatReturnIds: (r.return_ids as string[]) ?? [],
@@ -278,6 +284,33 @@ export async function vat201RecoverableOf(c: AutopilotReceiptCandidate): Promise
 }
 
 /**
+ * Why the VAT 201 does not count this receipt's input VAT at all, or null when it does. Same rules
+ * as server/tax/vat-engine.ts collectReceipts: a counterparty TRN eliminated by the VAT group
+ * (isEliminatedTrn); a receipt purchaseKindFor calls not_reportable (no VAT); and, outside a group,
+ * a receipt dated before the VAT registration date (T-555). Reverse-charge receipts are kept: the
+ * engine still recovers their VAT (Box 10), the same recoverable figure compared here.
+ */
+export async function skipReasonOn201(
+  c: AutopilotReceiptCandidate,
+  scope: { eliminateTrns: ReadonlySet<string>; registrationDate?: string | null }
+): Promise<"intraGroup" | "notReportable" | "beforeRegistration" | null> {
+  const [{ isEliminatedTrn }, { purchaseKindFor }] = await Promise.all([
+    import("../../server/tax/vat-engine"),
+    import("../../server/tax/vat-boxes"),
+  ]);
+  if (isEliminatedTrn(c.raw.supplierTrn, scope.eliminateTrns)) return "intraGroup";
+  if (scope.registrationDate && c.date && c.date < scope.registrationDate) {
+    return "beforeRegistration";
+  }
+  const kind = purchaseKindFor({
+    supplyType: "standard_rated",
+    vatFils: await vat201RecoverableOf(c),
+    reverseCharge: c.raw.reverseCharge,
+  });
+  return kind === "not_reportable" ? "notReportable" : null;
+}
+
+/**
  * The audit. Phase 1 reads the candidates in a READ ONLY transaction; phase 2 plans each receipt in
  * its own READ ONLY transaction that is rolled back. Nothing is written.
  */
@@ -298,7 +331,20 @@ export async function auditReceiptAutopilotVat(
   const rows: AutopilotVatAuditRow[] = [];
   const byCompany: Record<string, number> = {};
   let unchanged = 0;
+  const skipped = { intraGroup: 0, notReportable: 0, beforeRegistration: 0 };
+  const { loadVatAuditScope } = await import("../../server/tax/vat-engine");
+  const scopes = new Map<string, Awaited<ReturnType<typeof loadVatAuditScope>>>();
   for (const c of candidates) {
+    let scope = scopes.get(c.companyId);
+    if (!scope) {
+      scope = await loadVatAuditScope(c.companyId);
+      scopes.set(c.companyId, scope);
+    }
+    const skip = await skipReasonOn201(c, scope);
+    if (skip) {
+      skipped[skip] += 1;
+      continue;
+    }
     c.vat201RecoverableFils = await vat201RecoverableOf(c);
     const row = classifyCandidate(c, await planner(c));
     if (row.differenceFils === 0 && row.ledgerDifferenceFils === 0) {
@@ -308,5 +354,5 @@ export async function auditReceiptAutopilotVat(
       byCompany[c.companyId] = (byCompany[c.companyId] ?? 0) + (row.differenceFils ?? 0);
     }
   }
-  return { rows, unchanged, vat201OverstatementFilsByCompany: byCompany };
+  return { rows, unchanged, skipped, vat201OverstatementFilsByCompany: byCompany };
 }

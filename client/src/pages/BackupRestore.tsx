@@ -80,7 +80,6 @@ interface RestorePreview {
   mode: "merge" | "replace";
   tables: TableDiff[];
   totals: { insert: number; update: number; delete: number };
-  warning: string;
 }
 interface BackupSchedule {
   frequency: "daily" | "weekly" | "monthly" | "off";

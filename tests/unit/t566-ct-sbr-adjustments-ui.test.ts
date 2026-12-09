@@ -456,9 +456,7 @@ describe("T-566 CT SBR election and adjustments", () => {
     );
     await flush();
     calls.length = 0;
-    await act(async () =>
-      (document.querySelector("#workpaperPeriodEnd") as HTMLButtonElement).click()
-    );
+    await act(async () => (document.querySelector("#periodEnd") as HTMLButtonElement).click());
     const day = [...document.querySelectorAll('.rdp button[name="day"]')].find(
       (b) => b.getAttribute("aria-selected") !== "true" && !(b as HTMLButtonElement).disabled
     ) as HTMLButtonElement;

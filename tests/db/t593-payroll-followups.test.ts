@@ -7,8 +7,10 @@
  *   deleted when its employee left before the period (d). (c) is the settlement provision read
  *   moving under the payroll lock (covered by every settlement test running with a one-connection
  *   pool, where a pool read inside the transaction would deadlock).
+ * - T-762: the lock itself is asserted below: a settlement waits behind a held payroll lock.
  */
-import { describe, expect, it } from "vitest";
+import pg from "pg";
+import { describe, expect, it, vi } from "vitest";
 import { useHarness, type Tenant } from "./harness";
 
 const h = useHarness();
@@ -215,5 +217,77 @@ describe("T-599 rebuild fields, overtime basis, left-the-period items", () => {
     expect(await itemRow(jan, leaver)).toBeUndefined();
     expect(await itemRow(jan, stays)).toBeDefined();
     expect((await approve(t, jan)).status).toBe(200);
+  });
+});
+
+describe("T-762 settlement waits on the payroll advisory lock (T-599c)", () => {
+  it("does not complete while another session holds the lock, and completes once it is released", async (ctx) => {
+    ctx.skip(!h.concurrencySupported);
+    const t = await h.createTenant({ name: "T762Lock" });
+    const employeeId = await longService(t, "Settles Under Lock");
+
+    const holder = new pg.Client({ connectionString: h.databaseUrl });
+    let settlement: ReturnType<Tenant["as"]["post"]> | undefined;
+    let released = false;
+    try {
+      await holder.connect();
+      // Same key as postSettlement's pg_advisory_xact_lock, taken at session level.
+      const { rows } = await holder.query<{ pid: number }>(
+        `SELECT pg_backend_pid() AS pid,
+                pg_advisory_lock(hashtext('payroll-run:' || $1::text))`,
+        [t.company.id]
+      );
+      const holderPid = rows[0].pid;
+
+      let done = false;
+      settlement = t.as.post(`/api/companies/${t.company.id}/payroll/settlements`, {
+        employeeId,
+        terminationDate: "2026-01-15",
+        reason: "Resignation",
+        noticeDaysInLieu: 0,
+        leaveEncashmentDays: 0,
+      });
+      void settlement.then(
+        () => (done = true),
+        () => (done = true)
+      );
+
+      // It is waiting: some backend is blocked by the holder's pid ...
+      await vi.waitFor(
+        async () => {
+          const blocked = await h.sql(
+            `SELECT 1 FROM pg_stat_activity WHERE datname = current_database()
+              AND $1::int = ANY(pg_blocking_pids(pid))`,
+            [holderPid]
+          );
+          expect(blocked).toHaveLength(1);
+        },
+        { timeout: 8_000, interval: 25 }
+      );
+      // ... and the request has not completed, nor written a settlement.
+      await new Promise((r) => setTimeout(r, 300));
+      expect(done).toBe(false);
+      const during = await h.sql<{ n: string }>(
+        `SELECT count(*) AS n FROM payroll_settlements WHERE company_id = $1`,
+        [t.company.id]
+      );
+      expect(Number(during[0].n)).toBe(0);
+
+      await holder.query(`SELECT pg_advisory_unlock(hashtext('payroll-run:' || $1::text))`, [
+        t.company.id,
+      ]);
+      released = true;
+    } finally {
+      if (!released) await holder.end().catch(() => undefined);
+    }
+
+    const result = await settlement!;
+    expect(result.status, result.text).toBe(201);
+    const after = await h.sql<{ n: string }>(
+      `SELECT count(*) AS n FROM payroll_settlements WHERE company_id = $1`,
+      [t.company.id]
+    );
+    expect(Number(after[0].n)).toBe(1);
+    await holder.end().catch(() => undefined);
   });
 });

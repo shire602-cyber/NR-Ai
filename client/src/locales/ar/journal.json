@@ -59,6 +59,7 @@
   "journal.memo.salesInvoice": "فاتورة مبيعات {ref} - {party}",
   "journal.memo.debitNote": "إشعار مدين {ref} - {party}",
   "journal.memo.paymentReceived": "دفعة مستلمة للفاتورة {ref} - {method}",
+  "journal.memo.paymentReceivedNote": "دفعة مستلمة للفاتورة {ref} - {method}: {note}",
   "journal.memo.cogs": "تكلفة البضاعة المباعة - الفاتورة {ref}",
   "journal.memo.vendorBill": "فاتورة مورد {ref} - {party}",
   "journal.memo.billPayment": "دفعة - فاتورة مورد {ref} - {party}",

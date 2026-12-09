@@ -1209,11 +1209,13 @@ export default function BillPay() {
     setLineMode(d.line_items.length > 1 ? "lines" : "summary");
   };
 
-  /** Confidence pill next to a form label, after a capture. */
-  const conf = (field: BillCaptureField) =>
-    capture ? (
-      <ConfidenceBadge band={capture.confidence[field]} testId={`field-confidence-${field}`} />
+  /** Confidence pill next to a form label, after a capture (Check / Low only). */
+  const conf = (field: BillCaptureField) => {
+    const band = capture?.confidence[field];
+    return band && band !== "high" ? (
+      <ConfidenceBadge band={band} testId={`field-confidence-${field}`} />
     ) : null;
+  };
 
   // ===========================
   // Render

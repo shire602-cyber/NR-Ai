@@ -146,6 +146,8 @@
   "hr.leaveRequested": "Leave requested",
   "hr.leaveBalances": "Leave balances",
   "hr.balanceLine": "Accrued {accrued} · taken {taken} · pending {pending} · balance {balance}",
+  "hr.daysRemaining": "{days, plural, one {# day remaining} other {# days remaining}}",
+  "hr.balanceDetails": "Accrued {accrued} · taken {taken} · pending {pending}",
   "hr.leaveRequests": "Leave requests",
   "hr.noLeaveRequests": "No leave requests.",
   "hr.dates": "Dates",
