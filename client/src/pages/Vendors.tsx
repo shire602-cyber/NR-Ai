@@ -50,7 +50,7 @@ const NewVendorDialog = lazyWithReload(() => import("@/components/vendors/NewVen
 const COPY = {
   en: {
     title: "Suppliers",
-    subtitle: "Supplier master: TRN, payment terms, bank details, statements and aging",
+    subtitle: "Your suppliers, their payment details and what you owe them.",
     newVendor: "New supplier",
     name: "Name",
     email: "Email",
@@ -81,7 +81,7 @@ const COPY = {
   },
   ar: {
     title: "الموردون",
-    subtitle: "سجل الموردين: الرقم الضريبي وشروط الدفع والبيانات البنكية والكشوف والأعمار",
+    subtitle: "مورّدوك وبيانات الدفع الخاصة بهم وما تدين به لهم.",
     newVendor: "مورد جديد",
     name: "الاسم",
     email: "البريد الإلكتروني",
@@ -438,22 +438,18 @@ export default function Vendors() {
             }
             footer={
               aging && agingVerified ? (
-                <>
-                  <span>
-                    {c.unappliedCredits}: <Money amount={aging.unappliedCredits} />
-                  </span>
-                  <span
-                    className={aging.reconciliation.isReconciled ? "text-success" : "text-warning"}
-                  >
-                    {aging.reconciliation.isReconciled ? (
-                      c.reconciled
-                    ) : (
-                      <>
-                        {c.notReconciled}: <Money amount={aging.reconciliation.difference} />
-                      </>
-                    )}
-                  </span>
-                </>
+                <span
+                  className={aging.reconciliation.isReconciled ? "text-success" : "text-warning"}
+                >
+                  {c.unappliedCredits}: <Money amount={aging.unappliedCredits} />.{" "}
+                  {aging.reconciliation.isReconciled ? (
+                    `${c.reconciled}.`
+                  ) : (
+                    <>
+                      {c.notReconciled}: <Money amount={aging.reconciliation.difference} />.
+                    </>
+                  )}
+                </span>
               ) : undefined
             }
           >
