@@ -768,15 +768,10 @@ describe("report discoverability", () => {
     expect(vatRoutesSource).toContain("deleteVatWorkpaperRow");
     expect(vatRoutesSource).toContain("postVatWorkpaperRowToLedger");
     expect(vatRoutesSource).toContain("generateVatReturnFromWorkpaper");
+    // T-825: the deadlines table duplicated the period list and is gone from the Periods tab.
+    // T-825: due dates are a single "next return due" line, not a second table.
     expect(vatAutopilotSource).toContain("due-dates?companyId=");
-    expect(vatAutopilotSource).toContain("d.companyId === companyId");
-    // The sentence now lives in the catalog (F12); the page reads it through a key.
-    expect(vatAutopilotSource).toContain("compliance.autopilotDeadlinesHint");
-    expect(
-      JSON.parse(readFileSync("client/src/locales/en/compliance.json", "utf8"))[
-        "compliance.autopilotDeadlinesHint"
-      ]
-    ).toBe("VAT 201 due dates for the active company file.");
+    expect(vatAutopilotSource).toContain("vat-next-return-due");
     expect(vatAutopilotSource).not.toContain(
       "VAT 201 due dates across companies you have access to"
     );

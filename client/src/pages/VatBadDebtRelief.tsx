@@ -14,6 +14,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { DatePicker } from "@/components/ui/date-picker";
 import { Money } from "@/components/ui/money";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import {
   Select,
   SelectContent,
@@ -255,12 +256,10 @@ export default function VatBadDebtRelief() {
                   <TableRow>
                     <TableHead>{t["vatBadDebtRelief.colInvoice"]}</TableHead>
                     <TableHead>{t["vatBadDebtRelief.colCustomer"]}</TableHead>
-                    <TableHead data-numeric>{t["vatBadDebtRelief.colWrittenOff"]}</TableHead>
                     <TableHead data-numeric>{t["vatBadDebtRelief.colRelief"]}</TableHead>
                     <TableHead>{t["vatBadDebtRelief.colClaimDate"]}</TableHead>
                     <TableHead>{t["vatBadDebtRelief.colPeriod"]}</TableHead>
                     <TableHead>{t["vatBadDebtRelief.colStatus"]}</TableHead>
-                    <TableHead>{t["vatBadDebtRelief.colReversal"]}</TableHead>
                     <TableHead>{t["vatBadDebtRelief.colActions"]}</TableHead>
                   </TableRow>
                 </TableHeader>
@@ -292,9 +291,6 @@ export default function VatBadDebtRelief() {
                           <bdi>{claim.customerName ?? "—"}</bdi>
                         </TableCell>
                         <TableCell data-numeric>
-                          <Money amount={Number(claim.outstandingAmount)} />
-                        </TableCell>
-                        <TableCell data-numeric>
                           <Money amount={Number(claim.vatAmount)} />
                         </TableCell>
                         <TableCell>{formatDate(claim.claimDate, locale)}</TableCell>
@@ -309,87 +305,119 @@ export default function VatBadDebtRelief() {
                           </Badge>
                         </TableCell>
                         <TableCell>
-                          {claim.reversedAt ? (
-                            <div className="space-y-1 text-small">
-                              <p>
-                                {formatMessage(t["vatBadDebtRelief.reversalLine"], {
-                                  date: formatDate(claim.reversedAt, locale),
-                                })}
-                              </p>
-                              {claim.reversalReturns?.length ? (
-                                <div
-                                  className="text-muted-foreground"
-                                  data-testid={`relief-reversal-period-${claim.id}`}
-                                >
-                                  {isNetNil(claim.reversalReturns) ? (
-                                    <p>{t["vatBadDebtRelief.netNilLead"]}</p>
-                                  ) : claim.reversalReason === PAYMENT_CLOSURE_REASON ? (
-                                    <p>{t["vatBadDebtRelief.reversalRecoveredLead"]}</p>
-                                  ) : null}
-                                  {claim.reversalReturns.map((period) => (
-                                    <p key={`${period.from}:${period.to}`}>
-                                      {periodLabel(claim.reversedAt as string, period)}
-                                      {addBackText(period)}
-                                    </p>
-                                  ))}
-                                </div>
-                              ) : (
-                                <p
-                                  className="text-muted-foreground"
-                                  data-testid={`relief-reversal-period-${claim.id}`}
-                                >
-                                  {claim.reversalReason === PAYMENT_CLOSURE_REASON
-                                    ? // Closed by customer payments and no attribution available: the
-                                      // add-backs were posted on each payment date.
-                                      t["vatBadDebtRelief.reversalPeriodRecovered"]
-                                    : periodLabel(claim.reversedAt)}
-                                </p>
-                              )}
-                              {claim.reversalReason ? (
-                                <p className="text-muted-foreground">
-                                  {formatMessage(t["vatBadDebtRelief.reversalReason"], {
-                                    reason:
-                                      claim.reversalReason === PAYMENT_CLOSURE_REASON
-                                        ? t["vatBadDebtRelief.reasonPayment"]
-                                        : claim.reversalReason,
+                          <div className="flex flex-wrap items-center gap-2">
+                            <Popover>
+                              <PopoverTrigger asChild>
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  aria-label={formatMessage(t["vatBadDebtRelief.detailsFor"], {
+                                    invoice:
+                                      claim.invoiceNumber || t["vatBadDebtRelief.unknownInvoice"],
                                   })}
-                                </p>
-                              ) : null}
-                            </div>
-                          ) : claim.reversalReturns?.length ? (
-                            // Part-paid and still claimed: the add-backs already reported.
-                            <div
-                              className="space-y-1 text-small text-muted-foreground"
-                              data-testid={`relief-reversal-period-${claim.id}`}
-                            >
-                              <p>
-                                {!isNetNil(claim.reversalReturns)
-                                  ? t["vatBadDebtRelief.partialRecoveredLead"]
-                                  : t["vatBadDebtRelief.netNilLead"]}
-                              </p>
-                              {claim.reversalReturns.map((period) => (
-                                <p key={`${period.from}:${period.to}`}>
-                                  {periodLabel(claim.claimDate, period)}
-                                  {addBackText(period)}
-                                </p>
-                              ))}
-                            </div>
-                          ) : (
-                            "—"
-                          )}
-                        </TableCell>
-                        <TableCell>
-                          {claimed ? (
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              onClick={() => setReversing(claim)}
-                              data-testid={`button-reverse-${claim.id}`}
-                              {...gate("ledger.post")}
-                            >
-                              {t["vatBadDebtRelief.reverse"]}
-                            </Button>
-                          ) : null}
+                                  data-testid={`button-relief-details-${claim.id}`}
+                                >
+                                  {t["vatBadDebtRelief.details"]}
+                                </Button>
+                              </PopoverTrigger>
+                              <PopoverContent
+                                align="end"
+                                className="w-96 max-w-[90vw] space-y-3 text-start"
+                                data-testid={`relief-details-${claim.id}`}
+                              >
+                                <div className="flex items-center justify-between gap-3 text-small">
+                                  <span className="text-muted-foreground">
+                                    {t["vatBadDebtRelief.colWrittenOff"]}
+                                  </span>
+                                  <Money amount={Number(claim.outstandingAmount)} />
+                                </div>
+                                {claim.reversedAt || claim.reversalReturns?.length ? (
+                                  <div className="space-y-1 border-t border-border pt-3">
+                                    <p className="text-small font-medium">
+                                      {t["vatBadDebtRelief.colReversal"]}
+                                    </p>
+                                    {claim.reversedAt ? (
+                                      <div className="space-y-1 text-small">
+                                        <p>
+                                          {formatMessage(t["vatBadDebtRelief.reversalLine"], {
+                                            date: formatDate(claim.reversedAt, locale),
+                                          })}
+                                        </p>
+                                        {claim.reversalReturns?.length ? (
+                                          <div
+                                            className="text-muted-foreground"
+                                            data-testid={`relief-reversal-period-${claim.id}`}
+                                          >
+                                            {isNetNil(claim.reversalReturns) ? (
+                                              <p>{t["vatBadDebtRelief.netNilLead"]}</p>
+                                            ) : claim.reversalReason === PAYMENT_CLOSURE_REASON ? (
+                                              <p>{t["vatBadDebtRelief.reversalRecoveredLead"]}</p>
+                                            ) : null}
+                                            {claim.reversalReturns.map((period) => (
+                                              <p key={`${period.from}:${period.to}`}>
+                                                {periodLabel(claim.reversedAt as string, period)}
+                                                {addBackText(period)}
+                                              </p>
+                                            ))}
+                                          </div>
+                                        ) : (
+                                          <p
+                                            className="text-muted-foreground"
+                                            data-testid={`relief-reversal-period-${claim.id}`}
+                                          >
+                                            {claim.reversalReason === PAYMENT_CLOSURE_REASON
+                                              ? // Closed by customer payments and no attribution available: the
+                                                // add-backs were posted on each payment date.
+                                                t["vatBadDebtRelief.reversalPeriodRecovered"]
+                                              : periodLabel(claim.reversedAt)}
+                                          </p>
+                                        )}
+                                        {claim.reversalReason ? (
+                                          <p className="text-muted-foreground">
+                                            {formatMessage(t["vatBadDebtRelief.reversalReason"], {
+                                              reason:
+                                                claim.reversalReason === PAYMENT_CLOSURE_REASON
+                                                  ? t["vatBadDebtRelief.reasonPayment"]
+                                                  : claim.reversalReason,
+                                            })}
+                                          </p>
+                                        ) : null}
+                                      </div>
+                                    ) : claim.reversalReturns?.length ? (
+                                      // Part-paid and still claimed: the add-backs already reported.
+                                      <div
+                                        className="space-y-1 text-small text-muted-foreground"
+                                        data-testid={`relief-reversal-period-${claim.id}`}
+                                      >
+                                        <p>
+                                          {!isNetNil(claim.reversalReturns)
+                                            ? t["vatBadDebtRelief.partialRecoveredLead"]
+                                            : t["vatBadDebtRelief.netNilLead"]}
+                                        </p>
+                                        {claim.reversalReturns.map((period) => (
+                                          <p key={`${period.from}:${period.to}`}>
+                                            {periodLabel(claim.claimDate, period)}
+                                            {addBackText(period)}
+                                          </p>
+                                        ))}
+                                      </div>
+                                    ) : null}
+                                  </div>
+                                ) : null}
+                              </PopoverContent>
+                            </Popover>
+                            {claimed ? (
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                onClick={() => setReversing(claim)}
+                                data-testid={`button-reverse-${claim.id}`}
+                                {...gate("ledger.post")}
+                              >
+                                {t["vatBadDebtRelief.reverse"]}
+                              </Button>
+                            ) : null}
+                          </div>
                         </TableCell>
                       </TableRow>
                     );
@@ -634,10 +662,12 @@ function CreateClaimDialog({
             />
             <Label htmlFor="relief-notified">{t["vatBadDebtRelief.createNotified"]}</Label>
           </div>
-          <div className="space-y-2">
-            <Label htmlFor="relief-notified-at">{t["vatBadDebtRelief.createNotifiedAt"]}</Label>
-            <DatePicker id="relief-notified-at" value={notifiedAt} onChange={setNotifiedAt} />
-          </div>
+          {customerNotified ? (
+            <div className="space-y-2">
+              <Label htmlFor="relief-notified-at">{t["vatBadDebtRelief.createNotifiedAt"]}</Label>
+              <DatePicker id="relief-notified-at" value={notifiedAt} onChange={setNotifiedAt} />
+            </div>
+          ) : null}
           <div className="space-y-2">
             <Label htmlFor="relief-notes">{t["vatBadDebtRelief.createNotes"]}</Label>
             <Textarea

@@ -3,7 +3,6 @@ import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@/lib/zod-resolver";
 import { z } from "zod";
-import { Link } from "wouter";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -25,7 +24,6 @@ import {
   AuthAlert,
   AuthBackToSignIn,
   AuthHeader,
-  AuthSwitch,
 } from "@/components/auth/AuthBlocks";
 import { UPGRADE_CONTACT_EMAIL } from "@shared/trial";
 import { formatMessage, useTranslation } from "@/lib/i18n";
@@ -83,7 +81,7 @@ export default function ForgotPassword() {
   };
 
   return (
-    <AuthLayout variant="forgot">
+    <AuthLayout variant="forgot" hidePitch>
       <AuthBackToSignIn>
         <T k="pages.backToSignIn" />
       </AuthBackToSignIn>
@@ -165,12 +163,6 @@ export default function ForgotPassword() {
           </form>
         </Form>
       )}
-      <AuthSwitch>
-        {t["marketing.forgotRemembered"]}{" "}
-        <Link href="/login" className="font-medium text-accent hover:underline">
-          {t["marketing.authSignIn"]}
-        </Link>
-      </AuthSwitch>
     </AuthLayout>
   );
 }

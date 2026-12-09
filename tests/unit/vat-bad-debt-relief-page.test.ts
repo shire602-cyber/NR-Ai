@@ -117,6 +117,8 @@ const REVERSED = claim({
 });
 const todayIso = () => uaeToday();
 const text = () => document.body.textContent ?? "";
+/** Written off and the reversal attribution live in the row's details popover. */
+const openDetails = (id: string) => click(byTestId(`button-relief-details-${id}`));
 
 function serverError(code: string, status = 422) {
   return new ApiError(
@@ -163,12 +165,14 @@ describe("VAT bad-debt relief screen", () => {
       "/invoices/22222222-2222-4222-8222-222222222222"
     );
     const reversed = byTestId("relief-row-55555555-5555-4555-8555-555555555555")!;
-    expect(reversed.textContent).toContain("Customer paid");
+    await openDetails("55555555-5555-4555-8555-555555555555");
+    const details = byTestId("relief-details-55555555-5555-4555-8555-555555555555")!;
+    expect(details.textContent).toContain("Customer paid");
     // neutral wording naming the date; the server, not the screen, decides the return
     expect(byTestId("relief-period-11111111-1111-4111-8111-111111111111")!.textContent).toBe(
       "Reported in the VAT return for the period containing 15 Mar 2026"
     );
-    expect(reversed.textContent).toContain(
+    expect(details.textContent).toContain(
       "Reported in the VAT return for the period containing 2 May 2026"
     );
     expect(reversed.textContent).toContain(enCompliance["vatBadDebtRelief.statusReversed"]);
@@ -205,6 +209,7 @@ describe("VAT bad-debt relief screen", () => {
       [ELIGIBLE_URL]: ELIGIBLE,
     });
     await renderPage(VatBadDebtRelief);
+    await openDetails(REVERSED_ID);
     expect(byTestId(`relief-period-${CLAIM_ID}`)!.textContent).toBe(
       "VAT return 1 Jul 2026–30 Sep 2026 (filed)"
     );
@@ -238,6 +243,7 @@ describe("VAT bad-debt relief screen", () => {
       [ELIGIBLE_URL]: ELIGIBLE,
     });
     await renderPage(VatBadDebtRelief);
+    await openDetails(CLAIM_ID);
     expect(byTestId(`relief-period-${CLAIM_ID}`)!.textContent).toBe(
       "VAT return 1 Jul 2026–30 Sep 2026 (forecast, no return recorded yet)"
     );
@@ -273,6 +279,7 @@ describe("VAT bad-debt relief screen", () => {
       [ELIGIBLE_URL]: ELIGIBLE,
     });
     await renderPage(VatBadDebtRelief);
+    await openDetails(REVERSED_ID);
     const claimed = byTestId(`relief-period-${CLAIM_ID}`)!.textContent!;
     expect(claimed).toContain("إقرار ضريبة القيمة المضافة");
     expect(claimed).toContain(arCompliance["vatBadDebtRelief.periodStatus.amendment"]);
@@ -306,6 +313,7 @@ describe("VAT bad-debt relief screen", () => {
           [ELIGIBLE_URL]: ELIGIBLE,
         });
         await renderPage(VatBadDebtRelief);
+        await openDetails(CLAIM_ID);
         const period = byTestId(`relief-period-${CLAIM_ID}`)!.textContent!;
         expect(period).toContain(cat["vatBadDebtRelief.periodStatus.submitted"]);
         expect(period).not.toContain(cat["vatBadDebtRelief.periodStatus.filed"] + ")");
@@ -340,6 +348,7 @@ describe("VAT bad-debt relief screen", () => {
         [ELIGIBLE_URL]: ELIGIBLE,
       });
       await renderPage(VatBadDebtRelief);
+      await openDetails(CLAIM_ID);
       const cell = byTestId(`relief-reversal-period-${CLAIM_ID}`)!.textContent!;
       // Net nil: no "recovered" lead, and the negative return says the relief is claimed again.
       expect(cell).toContain(cat["vatBadDebtRelief.netNilLead"]);
@@ -362,6 +371,45 @@ describe("VAT bad-debt relief screen", () => {
       // A fathatan sits on the letter before the alif, never after it.
       expect(value).not.toMatch(/اً/);
     }
+  });
+
+  it("keeps seven columns, with Written off and the reversal in the row details popover", async () => {
+    await renderPage(VatBadDebtRelief);
+    const heads = [...document.querySelectorAll("thead th")].map((th) => th.textContent);
+    expect(heads).toEqual([
+      "Invoice",
+      "Customer",
+      "VAT relief",
+      "Claim date",
+      "VAT return",
+      "Status",
+      "Actions",
+    ]);
+    const row = byTestId(`relief-row-${REVERSED_ID}`)!;
+    expect(row.querySelectorAll("td")).toHaveLength(7);
+    expect(row.textContent).not.toContain("Customer paid");
+    expect(byTestId(`relief-details-${REVERSED_ID}`)).toBeNull();
+    await openDetails(REVERSED_ID);
+    const details = byTestId(`relief-details-${REVERSED_ID}`)!.textContent!;
+    expect(details).toContain(enCompliance["vatBadDebtRelief.colWrittenOff"]);
+    expect(details).toContain("1,050.00");
+    expect(details).toContain("Reversed on 2 May 2026");
+    // The Status cell keeps the short badge; the reversal prose is not repeated there.
+    expect(row.textContent).toContain(enCompliance["vatBadDebtRelief.statusReversed"]);
+    // Reverse stays in the row, behind the same gate, for claimed rows only.
+    expect(byTestId(`button-reverse-${CLAIM_ID}`)).not.toBeNull();
+    expect(byTestId(`button-reverse-${REVERSED_ID}`)).toBeNull();
+  });
+
+  it("shows the notification date only once the customer-notified box is ticked", async () => {
+    await renderPage(VatBadDebtRelief);
+    await click(byTestId("button-claim-relief"));
+    expect(document.getElementById("relief-notified-at")).toBeNull();
+    expect(text()).not.toContain("The server checks each rule");
+    await click(byTestId("check-notified"));
+    expect(document.getElementById("relief-notified-at")).not.toBeNull();
+    await click(byTestId("check-notified"));
+    expect(document.getElementById("relief-notified-at")).toBeNull();
   });
 
   it("shows the empty state", async () => {
@@ -469,6 +517,7 @@ describe("VAT bad-debt relief screen", () => {
       [ELIGIBLE_URL]: ELIGIBLE,
     });
     await renderPage(VatBadDebtRelief);
+    await openDetails(CLAIM_ID);
     expect(text()).toContain(enCompliance["vatBadDebtRelief.reversalPeriodRecovered"]);
   });
 
@@ -493,6 +542,7 @@ describe("VAT bad-debt relief screen", () => {
       [ELIGIBLE_URL]: ELIGIBLE,
     });
     await renderPage(VatBadDebtRelief);
+    await openDetails(CLAIM_ID);
     expect(text()).toContain(arCompliance["vatBadDebtRelief.reasonPayment"]);
     expect(text()).not.toContain("Payment received after");
   });

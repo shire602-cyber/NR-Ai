@@ -72,7 +72,11 @@ export default function Payroll() {
   if (!canRead("payroll.manage") && !canRead("payroll.approve")) {
     return (
       <div className="space-y-6">
-        <PageHeader eyebrow="HR & Payroll" title={tx("hr.title")} description={tx("hr.subtitle")} />
+        <PageHeader
+          eyebrow={tx("hr.eyebrow")}
+          title={tx("hr.title")}
+          description={tx("hr.subtitle")}
+        />
         <div
           role="note"
           data-testid="payroll-no-access"
@@ -87,7 +91,11 @@ export default function Payroll() {
 
   return (
     <div className="space-y-6">
-      <PageHeader eyebrow="HR & Payroll" title={tx("hr.title")} description={tx("hr.subtitle")} />
+      <PageHeader
+        eyebrow={tx("hr.eyebrow")}
+        title={tx("hr.title")}
+        description={tx("hr.subtitle")}
+      />
       <Tabs
         value={activeTab}
         onValueChange={(value) => setActiveTab(value as PayrollTab)}

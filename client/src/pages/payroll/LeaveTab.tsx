@@ -182,6 +182,43 @@ export function LeaveTab({ companyId }: { companyId: string }) {
     <LeaveBalanceCards balances={balances} columnsClassName={columnsClassName} />
   );
 
+  /** Approve/reject/cancel controls: shared by the phone cards and the desktop table. */
+  const leaveActions = (r: LeaveRequest) => (
+    <>
+      {r.status === "pending" && (
+        <>
+          <Button
+            size="sm"
+            disabled={readOnly || decide.isPending}
+            onClick={() => decide.mutate({ id: r.id, decision: "approve" })}
+          >
+            <Check className="me-1 h-4 w-4" aria-hidden />
+            {tx("hr.approve")}
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={readOnly || decide.isPending}
+            onClick={() => decide.mutate({ id: r.id, decision: "reject" })}
+          >
+            <X className="me-1 h-4 w-4" aria-hidden />
+            {tx("hr.reject")}
+          </Button>
+        </>
+      )}
+      {r.status === "approved" && (
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={readOnly || decide.isPending}
+          onClick={() => decide.mutate({ id: r.id, decision: "cancel" })}
+        >
+          {tx("hr.cancelLeave")}
+        </Button>
+      )}
+    </>
+  );
+
   return (
     <div className="space-y-4">
       <Card>
@@ -195,7 +232,7 @@ export function LeaveTab({ companyId }: { companyId: string }) {
             {tx("hr.newLeaveRequest")}
           </Button>
         </CardHeader>
-        <CardContent className="overflow-x-auto">
+        <CardContent>
           {requestsRefreshFailed && (
             <p role="alert" className="mb-3 text-sm text-muted-foreground">
               {tx("hr.refreshFailed")}
@@ -214,66 +251,71 @@ export function LeaveTab({ companyId }: { companyId: string }) {
           ) : requests.length === 0 ? (
             <EmptyState size="sm" title={tx("hr.noLeaveRequests")} />
           ) : (
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>{tx("hr.employee")}</TableHead>
-                  <TableHead>{tx("hr.leaveType")}</TableHead>
-                  <TableHead>{tx("hr.dates")}</TableHead>
-                  <TableHead>{tx("hr.days")}</TableHead>
-                  <TableHead>{tx("hr.statusLabel")}</TableHead>
-                  <TableHead data-numeric>{tx("hr.actions")}</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
+            <>
+              {/* Below 768px: stacked row-cards (line 1 employee + status, line 2 type, dates & days, actions). */}
+              <ul className="divide-hairline md:hidden" data-testid="mobile-leave-list">
                 {requests.map((r) => (
-                  <TableRow key={r.id}>
-                    <TableCell>{r.employee_name}</TableCell>
-                    <TableCell>{name(r.leave_name_en, r.leave_name_ar)}</TableCell>
-                    <TableCell>
-                      {dayOnly(r.start_date)} → {dayOnly(r.end_date)}
-                    </TableCell>
-                    <TableCell>{r.days}</TableCell>
-                    <TableCell>
-                      <StatusBadge status={r.status} />
-                    </TableCell>
-                    <TableCell className="text-end space-x-1 rtl:space-x-reverse">
-                      {r.status === "pending" && (
-                        <>
-                          <Button
-                            size="sm"
-                            disabled={readOnly || decide.isPending}
-                            onClick={() => decide.mutate({ id: r.id, decision: "approve" })}
-                          >
-                            <Check className="me-1 h-4 w-4" />
-                            {tx("hr.approve")}
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            disabled={readOnly || decide.isPending}
-                            onClick={() => decide.mutate({ id: r.id, decision: "reject" })}
-                          >
-                            <X className="me-1 h-4 w-4" />
-                            {tx("hr.reject")}
-                          </Button>
-                        </>
-                      )}
-                      {r.status === "approved" && (
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          disabled={readOnly || decide.isPending}
-                          onClick={() => decide.mutate({ id: r.id, decision: "cancel" })}
-                        >
-                          {tx("hr.cancelLeave")}
-                        </Button>
-                      )}
-                    </TableCell>
-                  </TableRow>
+                  <li key={r.id} className="space-y-2 py-3 first:pt-0 last:pb-0">
+                    <div className="flex items-baseline justify-between gap-3">
+                      <p className="min-w-0 truncate text-sm font-medium text-foreground">
+                        {r.employee_name}
+                      </p>
+                      <div className="shrink-0">
+                        <StatusBadge status={r.status} />
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-caption text-muted-foreground">
+                      <span>{name(r.leave_name_en, r.leave_name_ar)}</span>
+                      <span aria-hidden>·</span>
+                      <span dir="ltr" className="tabular-nums">
+                        {dayOnly(r.start_date)} → {dayOnly(r.end_date)}
+                      </span>
+                      <span aria-hidden>·</span>
+                      <span>
+                        {tx("hr.days")}: <span className="tabular-nums">{r.days}</span>
+                      </span>
+                    </div>
+                    {(r.status === "pending" || r.status === "approved") && (
+                      <div className="flex flex-wrap items-center justify-end gap-2">
+                        {leaveActions(r)}
+                      </div>
+                    )}
+                  </li>
                 ))}
-              </TableBody>
-            </Table>
+              </ul>
+              <div className="hidden overflow-x-auto md:block">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>{tx("hr.employee")}</TableHead>
+                      <TableHead>{tx("hr.leaveType")}</TableHead>
+                      <TableHead>{tx("hr.dates")}</TableHead>
+                      <TableHead>{tx("hr.days")}</TableHead>
+                      <TableHead>{tx("hr.statusLabel")}</TableHead>
+                      <TableHead data-numeric>{tx("hr.actions")}</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {requests.map((r) => (
+                      <TableRow key={r.id}>
+                        <TableCell>{r.employee_name}</TableCell>
+                        <TableCell>{name(r.leave_name_en, r.leave_name_ar)}</TableCell>
+                        <TableCell>
+                          {dayOnly(r.start_date)} → {dayOnly(r.end_date)}
+                        </TableCell>
+                        <TableCell>{r.days}</TableCell>
+                        <TableCell>
+                          <StatusBadge status={r.status} />
+                        </TableCell>
+                        <TableCell className="text-end space-x-1 rtl:space-x-reverse">
+                          {leaveActions(r)}
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </div>
+            </>
           )}
         </CardContent>
       </Card>

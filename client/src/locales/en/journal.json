@@ -541,5 +541,12 @@
   "journal.imbalanceDifference": "Debits and credits differ by",
   "journal.createdBy": "Created by",
   "journal.viewSourceDocument": "View source document",
-  "journal.viewAuditTrail": "View audit trail"
+  "journal.viewAuditTrail": "View audit trail",
+  "journal.colLines": "Lines",
+  "journal.colEntry": "Entry",
+  "journal.colDate": "Date",
+  "journal.colStatus": "Status",
+  "journal.colAmount": "Amount",
+  "journal.showLines": "Show lines",
+  "journal.hideLines": "Hide lines"
 }

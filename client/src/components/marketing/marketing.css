@@ -985,6 +985,11 @@
     grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr);
   }
 }
+@media (min-width: 1024px) {
+  .mk-auth.mk-auth--single {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 .mk-auth__panel {
   display: none;
   position: relative;

@@ -263,6 +263,11 @@ const ROW_PROBES: Record<string, string> = {
   CorporateTax: "button-ct-paid-ct000000-0000-4000-8000-000000000004",
 };
 
+/** Row menus mount only when opened, so open them before probing (Radix opens on Enter). */
+const ROW_MENUS: Record<string, string> = {
+  Journal: `button-more-journal-${JE}`,
+};
+
 const PAGES = [
   "Invoices",
   "BillPay",
@@ -286,6 +291,17 @@ describe("[E3][J4-r3] a read-only viewer is offered no enabled write control", (
       `${page}: every write control is disabled with the role reason`,
       async () => {
         await renderAs("viewer", page, PAGE_FIXTURES[page]);
+        const menu = ROW_MENUS[page];
+        if (menu) {
+          const trigger = document.querySelector(`[data-testid="${menu}"]`);
+          expect(trigger, menu).not.toBeNull();
+          await act(async () => {
+            trigger!.dispatchEvent(
+              new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })
+            );
+          });
+          await flush(5);
+        }
         const probe = ROW_PROBES[page];
         if (probe) expect(document.querySelector(`[data-testid="${probe}"]`), probe).not.toBeNull();
         expect(JSON.stringify(enabledWriteControls()), page).toBe("[]");
@@ -329,5 +345,20 @@ describe("[E3][J4-r3] a read-only viewer is offered no enabled write control", (
     await unmountPage();
     await renderAs("owner", "Journal");
     expect(enabledWriteControls().length).toBeGreaterThan(0);
+    await act(async () => {
+      document
+        .querySelector(`[data-testid="button-more-journal-${JE}"]`)!
+        .dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })
+        );
+    });
+    await flush(5);
+    const voidItem = document.querySelector<HTMLElement>(
+      `[data-testid="button-void-journal-${JE}"]`
+    );
+    expect(voidItem).not.toBeNull();
+    expect(voidItem!.getAttribute("data-permission-denied")).not.toBe("true");
+    expect(voidItem!.getAttribute("aria-disabled")).not.toBe("true");
+    expect(voidItem!.hasAttribute("data-disabled")).toBe(false);
   }, 30_000);
 });

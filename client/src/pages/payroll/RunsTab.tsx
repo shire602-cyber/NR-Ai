@@ -112,14 +112,21 @@ export function RunsTab({ companyId }: { companyId: string }) {
   const { data: payrollSettings } = useQuery<{ selfApprovalAllowed?: boolean }>({
     queryKey: [`/api/companies/${companyId}/payroll/settings`],
   });
+  const isSodBlocked = (r: PayrollRun): boolean => {
+    const preparer = r.calculated_by ?? r.created_by;
+    return Boolean(me?.id && preparer === me.id && !payrollSettings?.selfApprovalAllowed);
+  };
   const approveBlockedReason = (r: PayrollRun): string | null => {
     if (access && !canPerform(access, "payroll.approve")) return tx("hr.approveNeedsPermission");
-    const preparer = r.calculated_by ?? r.created_by;
-    if (me?.id && preparer === me.id && !payrollSettings?.selfApprovalAllowed) {
-      return tx("hr.approveNeedsSecondPerson");
-    }
+    if (isSodBlocked(r)) return tx("hr.approveNeedsSecondPerson");
     return null;
   };
+  const showSodHint = runs.some(
+    (r) =>
+      r.status === "calculated" &&
+      !(access && !canPerform(access, "payroll.approve")) &&
+      isSodBlocked(r)
+  );
   const [viewing, setViewing] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [month, setMonth] = useState(String(Number(uaeToday().slice(5, 7))));
@@ -455,7 +462,9 @@ export function RunsTab({ companyId }: { companyId: string }) {
             </div>
           </>
         )}
-        <p className="mt-3 text-xs text-muted-foreground">{tx("hr.approvalSodHint")}</p>
+        {showSodHint && (
+          <p className="mt-3 text-xs text-muted-foreground">{tx("hr.approvalSodHint")}</p>
+        )}
       </CardContent>
 
       <Dialog open={createOpen} onOpenChange={setCreateOpen}>

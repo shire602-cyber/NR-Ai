@@ -5,11 +5,33 @@
  */
 import { useQuery } from "@tanstack/react-query";
 import { CheckCircle2, AlertTriangle, Info } from "lucide-react";
+import { canAccessNraCenter, type NraAccessUser } from "@shared/access";
 import { StatusBadge, type StatusTone } from "@/components/ui/status-badge";
 import { Money } from "@/components/ui/money";
+import { currentUserQueryKey } from "@/hooks/useCurrentUser";
+import { companyAccessQueryKey, type CompanyAccess } from "@/lib/auth";
 import { formatMessage, useTranslation } from "@/lib/i18n";
 import { apiRequest } from "@/lib/queryClient";
 import { tiesState, type TiesState } from "@/lib/ties-to-gl";
+
+const ACCOUNTANT_COMPANY_ROLES = new Set(["accountant", "bookkeeper"]);
+
+/** Control-account codes (GL 1040 / 2010) are shown only on a mismatch or for accountant/firm users. */
+function shouldShowControlAccountDetail({
+  state,
+  companyRole,
+  viaFirmAccess,
+  isFirmUser,
+}: {
+  state: TiesState;
+  companyRole?: string | null;
+  viaFirmAccess?: boolean;
+  isFirmUser?: boolean;
+}): boolean {
+  if (state === "differs" || state === "explained") return true;
+  if (viaFirmAccess || isFirmUser) return true;
+  return !!companyRole && ACCOUNTANT_COMPANY_ROLES.has(companyRole.trim().toLowerCase());
+}
 
 const TONE: Record<TiesState, StatusTone> = {
   ties: "success",
@@ -111,6 +133,14 @@ interface AgingResponse {
   };
 }
 
+interface CompanySummary {
+  id: string;
+  myRole?: string | null;
+  companyType?: string | null;
+}
+
+type CurrentUserSummary = NraAccessUser & { userType?: string | null };
+
 /** Badge for the A/R or A/P aging report from the canonical aged-* endpoint. */
 export function AgingTiesToGl({
   companyId,
@@ -126,18 +156,42 @@ export function AgingTiesToGl({
     enabled: !!companyId,
     retry: false,
   });
+  const { data: currentUser } = useQuery<CurrentUserSummary | null>({
+    queryKey: currentUserQueryKey,
+    enabled: false,
+  });
+  const { data: companies } = useQuery<CompanySummary[]>({
+    queryKey: ["/api/companies"],
+    enabled: false,
+  });
+  const { data: access } = useQuery<CompanyAccess>({
+    queryKey: companyAccessQueryKey(companyId),
+    enabled: false,
+  });
   if (isError || !data?.reconciliation) return null;
   const r = data.reconciliation;
   const state = tiesState({
     differenceFils: Math.round(Math.abs(r.difference) * 100),
     comparable: r.controlAccountCode !== null,
   });
-  const detail = r.controlAccountCode
-    ? formatMessage(t["launchProof.controlAccount"], {
-        code: r.controlAccountCode,
-        balance: r.glBalance.toFixed(2),
-      })
-    : null;
+  const activeCompany = companies?.find((company) => company.id === companyId);
+  const showControlAccount = shouldShowControlAccountDetail({
+    state,
+    companyRole: access?.role ?? activeCompany?.myRole,
+    viaFirmAccess:
+      access?.viaFirmAccess === true ||
+      (activeCompany?.companyType === "client" &&
+        activeCompany.myRole == null &&
+        currentUser?.userType !== "client"),
+    isFirmUser: canAccessNraCenter(currentUser),
+  });
+  const detail =
+    showControlAccount && r.controlAccountCode
+      ? formatMessage(t["launchProof.controlAccount"], {
+          code: r.controlAccountCode,
+          balance: r.glBalance.toFixed(2),
+        })
+      : null;
   return (
     <TiesToGlProof
       state={state}

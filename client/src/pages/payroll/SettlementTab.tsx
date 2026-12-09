@@ -252,6 +252,44 @@ export function SettlementTab({ companyId }: { companyId: string }) {
     </div>
   );
 
+  const hasSettlementActions = (s: SettlementRow) => s.status === "posted" || s.status === "paid";
+
+  /** Reverse and record-payment controls: shared by the phone cards and the desktop table. */
+  const settlementActions = (s: SettlementRow, testIdPrefix = "") => (
+    <>
+      {(s.status === "posted" || s.status === "paid") && (
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={readOnly || reverse.isPending}
+          {...gate("payroll.approve")}
+          data-testid={`${testIdPrefix}settlement-reverse-${s.id}`}
+          onClick={() => setReversing(s)}
+        >
+          <Undo2 className="me-1.5 h-4 w-4" aria-hidden />
+          {tx("hr.reverseSettlement")}
+        </Button>
+      )}
+      {s.status === "posted" && Number(s.net_amount) > 0 && (
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={readOnly}
+          {...gate("payroll.approve")}
+          data-testid={`${testIdPrefix}settlement-pay-${s.id}`}
+          onClick={() => {
+            setPaying(s);
+            setPayAccount("");
+            setPayDate(uaeToday());
+          }}
+        >
+          <Wallet className="me-1.5 h-4 w-4" aria-hidden />
+          {tx("hr.recordPayment")}
+        </Button>
+      )}
+    </>
+  );
+
   return (
     <div className="space-y-4">
       <Card>
@@ -269,7 +307,7 @@ export function SettlementTab({ companyId }: { companyId: string }) {
             {tx("hr.newSettlement")}
           </Button>
         </CardHeader>
-        <CardContent className="overflow-x-auto">
+        <CardContent>
           {settlementsRefreshFailed && (
             <p role="alert" className="mb-3 text-sm text-muted-foreground">
               {tx("hr.refreshFailed")}
@@ -288,69 +326,77 @@ export function SettlementTab({ companyId }: { companyId: string }) {
           ) : settlements.length === 0 ? (
             <EmptyState size="sm" title={tx("hr.noSettlements")} />
           ) : (
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>{tx("hr.employee")}</TableHead>
-                  <TableHead>{tx("hr.terminationDate")}</TableHead>
-                  <TableHead data-numeric>{tx("hr.gratuity")}</TableHead>
-                  <TableHead data-numeric>{tx("hr.net")}</TableHead>
-                  <TableHead>{tx("hr.statusLabel")}</TableHead>
-                  <TableHead>
-                    <span className="sr-only">{tx("hr.actions")}</span>
-                  </TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
+            <>
+              {/* Below 768px: stacked row-cards (line 1 employee + net, line 2 date, gratuity & status, actions). */}
+              <ul className="divide-hairline md:hidden" data-testid="mobile-settlement-list">
                 {settlements.map((s) => (
-                  <TableRow key={s.id}>
-                    <TableCell>{s.employee_name}</TableCell>
-                    <TableCell>{dayOnly(s.termination_date)}</TableCell>
-                    <TableCell data-numeric>
-                      <Money amount={Number(s.gratuity_amount)} currency="AED" />
-                    </TableCell>
-                    <TableCell data-numeric>
-                      <Money amount={Number(s.net_amount)} currency="AED" />
-                    </TableCell>
-                    <TableCell>
+                  <li key={s.id} className="space-y-2 py-3 first:pt-0 last:pb-0">
+                    <div className="flex items-baseline justify-between gap-3">
+                      <p className="min-w-0 truncate text-sm font-medium text-foreground">
+                        {s.employee_name}
+                      </p>
+                      <Money
+                        amount={Number(s.net_amount)}
+                        currency="AED"
+                        className="shrink-0 text-sm font-semibold text-foreground"
+                      />
+                    </div>
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-caption text-muted-foreground">
+                      <span dir="ltr" className="tabular-nums">
+                        {dayOnly(s.termination_date)}
+                      </span>
+                      <span aria-hidden>·</span>
+                      <span>
+                        {tx("hr.gratuity")}:{" "}
+                        <Money amount={Number(s.gratuity_amount)} currency="AED" />
+                      </span>
                       <StatusBadge status={s.status} />
-                    </TableCell>
-                    <TableCell className="space-x-2 rtl:space-x-reverse">
-                      {(s.status === "posted" || s.status === "paid") && (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          disabled={readOnly || reverse.isPending}
-                          {...gate("payroll.approve")}
-                          data-testid={`settlement-reverse-${s.id}`}
-                          onClick={() => setReversing(s)}
-                        >
-                          <Undo2 className="me-1.5 h-4 w-4" aria-hidden />
-                          {tx("hr.reverseSettlement")}
-                        </Button>
-                      )}
-                      {s.status === "posted" && Number(s.net_amount) > 0 && (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          disabled={readOnly}
-                          {...gate("payroll.approve")}
-                          data-testid={`settlement-pay-${s.id}`}
-                          onClick={() => {
-                            setPaying(s);
-                            setPayAccount("");
-                            setPayDate(uaeToday());
-                          }}
-                        >
-                          <Wallet className="me-1.5 h-4 w-4" aria-hidden />
-                          {tx("hr.recordPayment")}
-                        </Button>
-                      )}
-                    </TableCell>
-                  </TableRow>
+                    </div>
+                    {hasSettlementActions(s) && (
+                      <div className="flex flex-wrap items-center justify-end gap-2">
+                        {settlementActions(s, "mobile-")}
+                      </div>
+                    )}
+                  </li>
                 ))}
-              </TableBody>
-            </Table>
+              </ul>
+              <div className="hidden overflow-x-auto md:block">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>{tx("hr.employee")}</TableHead>
+                      <TableHead>{tx("hr.terminationDate")}</TableHead>
+                      <TableHead data-numeric>{tx("hr.gratuity")}</TableHead>
+                      <TableHead data-numeric>{tx("hr.net")}</TableHead>
+                      <TableHead>{tx("hr.statusLabel")}</TableHead>
+                      <TableHead>
+                        <span className="sr-only">{tx("hr.actions")}</span>
+                      </TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {settlements.map((s) => (
+                      <TableRow key={s.id}>
+                        <TableCell>{s.employee_name}</TableCell>
+                        <TableCell>{dayOnly(s.termination_date)}</TableCell>
+                        <TableCell data-numeric>
+                          <Money amount={Number(s.gratuity_amount)} currency="AED" />
+                        </TableCell>
+                        <TableCell data-numeric>
+                          <Money amount={Number(s.net_amount)} currency="AED" />
+                        </TableCell>
+                        <TableCell>
+                          <StatusBadge status={s.status} />
+                        </TableCell>
+                        <TableCell className="space-x-2 rtl:space-x-reverse">
+                          {settlementActions(s)}
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </div>
+            </>
           )}
         </CardContent>
       </Card>
