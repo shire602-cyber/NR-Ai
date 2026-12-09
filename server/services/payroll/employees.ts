@@ -5,6 +5,7 @@
  */
 import { DomainError } from "../../errors";
 import { withLedgerTx } from "../../ledger";
+import { findPgError } from "../../ledger/tx";
 import { createLogger } from "../../config/logger";
 import { fromFils, sumFils, toFils } from "../../../shared/money";
 import type { EmployeeCreateBody, EmployeePatchBody } from "../../../shared/validators/payroll";
@@ -355,6 +356,9 @@ export async function employeeHasPayrollHistory(
   return !!row;
 }
 
+/** The payroll_items / payroll_settlements / leave_requests FKs onto employees (migration 0098). */
+const EMPLOYEE_HISTORY_FK = /^(payroll_items|payroll_settlements|leave_requests)_employee_id_/;
+
 const HAS_HISTORY_ERROR = () =>
   new DomainError(
     "EMPLOYEE_HAS_PAYROLL_HISTORY",
@@ -385,7 +389,11 @@ export async function deleteEmployee(companyId: string, employeeId: string): Pro
       );
       if (!emp) throw new DomainError("EMPLOYEE_NOT_FOUND", 404, undefined, "Employee not found");
       if (await employeeHasPayrollHistory(employeeId, tx)) throw HAS_HISTORY_ERROR();
-      await q(`DELETE FROM leave_requests WHERE employee_id = $1`, [employeeId], tx);
+      await q(
+        `DELETE FROM leave_requests WHERE employee_id = $1 AND status <> 'approved'`,
+        [employeeId],
+        tx
+      );
       await q(
         `DELETE FROM employees WHERE id = $1 AND company_id = $2`,
         [employeeId, companyId],
@@ -393,8 +401,8 @@ export async function deleteEmployee(companyId: string, employeeId: string): Pro
       );
     });
   } catch (err) {
-    const e = err as { code?: string; cause?: { code?: string } } | null;
-    if (e?.code === "23503" || e?.cause?.code === "23503") throw HAS_HISTORY_ERROR();
+    const fk = findPgError(err, "23503");
+    if (fk?.constraint && EMPLOYEE_HISTORY_FK.test(fk.constraint)) throw HAS_HISTORY_ERROR();
     throw err;
   }
 }
