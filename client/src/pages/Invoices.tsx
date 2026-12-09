@@ -104,6 +104,7 @@ import { useEInvoiceListEvidence } from "@/components/einvoice/use-einvoice";
 import { InvoiceCurrencyFields } from "@/components/invoices/InvoiceCurrencyFields";
 import { LineItemPicker } from "@/components/invoices/LineItemPicker";
 import { LineIncomeAccountPicker } from "@/components/invoices/LineIncomeAccountPicker";
+import { lineIncomeAccounts } from "@/components/invoices/lineIncomeAccounts";
 import { LineCostCentrePicker } from "@/components/invoices/LineCostCentrePicker";
 import { Disclosure } from "@/components/ui/disclosure";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -1332,7 +1333,7 @@ export default function Invoices() {
   });
   const attachmentCount = savedAttachments.length + pendingAttachments.length;
   const hasAttachments = attachmentCount > 0;
-  const hasIncomeAccountOptions = accounts.length > 0;
+  const hasIncomeAccountOptions = lineIncomeAccounts(accounts).length > 0;
   const einvoiceValidation = useQuery<EInvoiceValidation>({
     queryKey: ["einvoice-validate", validateId],
     queryFn: ({ signal }) =>
@@ -2315,7 +2316,8 @@ export default function Invoices() {
                               triggerClassName="py-2 text-small"
                               contentClassName="space-y-4 py-3"
                               defaultOpen={hasLineMoreOverrides}
-                              forceOpen={hasLineMoreOverrides || hasLineMoreError}
+                              latchOpen={hasLineMoreOverrides}
+                              forceOpen={hasLineMoreError}
                               data-testid={`line-more-disclosure-${index}`}
                               title={
                                 <span className="inline-flex flex-wrap items-center gap-2">

@@ -154,7 +154,8 @@ export function InvoiceTermsFields<T extends TermsFormShape>({
         className="mt-4"
         title={t["invoices.notes.label"]}
         defaultOpen={hasNotes}
-        forceOpen={hasNotes || hasNotesError}
+        latchOpen={hasNotes}
+        forceOpen={hasNotesError}
         data-testid="disclosure-invoice-notes"
       >
         <FormField
