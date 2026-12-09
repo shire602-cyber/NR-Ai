@@ -76,6 +76,13 @@ Rules for findings: only report issues you verified by reading code; cite the ex
 Output only the structured JSON.`;
 }
 
+// Shorter retry prompt: the diff only, no instruction to read callers.
+export function shortPrompt(full, diffFile) {
+  const head = full.split("\n").slice(0, 7).join("\n");
+  return `${head}
+Read only the diff file ${diffFile} and review it. Report only issues visible in the diff itself (correctness, money/ledger/tax/FX, tenancy 404 rule, RBAC, missing tests). Do not edit files. Output only the structured JSON.`;
+}
+
 const sh = (cmd, args, opts = {}) =>
   spawnSync(cmd, args, { encoding: "utf8", maxBuffer: 256 << 20, ...opts });
 const git = (...args) => sh("git", ["-C", REPO, ...args]);
@@ -208,7 +215,8 @@ async function main() {
     let envelope = tryJson(res.stdout);
     let review = parse(envelope);
     if (!review) {
-      res = await runAgy(agy, prompt, wt, "accept-edits"); // plan mode rejected or empty: retry once
+      // Plan mode returned nothing: retry once, still in plan mode (never an editing mode), shorter prompt.
+      res = await runAgy(agy, shortPrompt(prompt, diffFile), wt, "plan");
       envelope = tryJson(res.stdout);
       review = parse(envelope);
     }
@@ -219,14 +227,17 @@ async function main() {
       "--porcelain",
       "--untracked-files=all",
     ]).stdout.trim();
+    const editedFiles = dirty ? dirty.split(/\r?\n/).map((l) => l.slice(3)) : [];
+    const status = editedFiles.length ? "edited-files" : review ? "ok" : "no-output";
     const doc = {
+      status,
       pr: opts.pr,
       head,
       base: opts.base,
       duration_seconds: Math.round((Date.now() - started) / 1000),
       quota_before: quota,
       usage: envelope?.usage ?? null,
-      edited_files: dirty ? dirty.split(/\r?\n/).map((l) => l.slice(3)) : [],
+      edited_files: editedFiles,
       ...(review ?? {
         verdict: null,
         findings: [],
@@ -237,9 +248,9 @@ async function main() {
       }),
     };
     writeFileSync(outFile, JSON.stringify(doc, null, 2));
-    exit = review ? 0 : 1;
+    exit = status === "ok" ? 0 : 1;
     console.log(
-      `pr=${opts.pr} verdict=${doc.verdict} findings=${doc.findings.length} duration=${doc.duration_seconds}s out=${outFile}`
+      `pr=${opts.pr} status=${status} verdict=${doc.verdict} findings=${doc.findings.length} duration=${doc.duration_seconds}s out=${outFile}`
     );
   } catch (e) {
     console.error(e.message);

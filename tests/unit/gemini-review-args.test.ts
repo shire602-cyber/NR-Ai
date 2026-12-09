@@ -1,7 +1,12 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 // @ts-expect-error plain ESM script without types
-import { buildPrompt, DEFAULT_BASE, parseArgs } from "../../scripts/agents/gemini-review.mjs";
+import {
+  buildPrompt,
+  DEFAULT_BASE,
+  parseArgs,
+  shortPrompt,
+} from "../../scripts/agents/gemini-review.mjs";
 
 describe("gemini-review parseArgs", () => {
   it("applies defaults and parses all flags", () => {
@@ -60,5 +65,29 @@ describe("gemini-review prompt and schema", () => {
     expect(f.required).toEqual(
       expect.arrayContaining(["file", "line", "issue", "failure_scenario", "fix"])
     );
+  });
+});
+
+describe("gemini-review retry prompt", () => {
+  it("shortens the retry prompt and never asks for edits", () => {
+    const full = buildPrompt({
+      pr: 5,
+      title: "T",
+      body: "b",
+      focus: "",
+      diffFile: "/tmp/d.diff",
+      base: "origin/x",
+      head: "abc",
+    });
+    const short = shortPrompt(full, "/tmp/d.diff");
+    expect(short.length).toBeLessThan(full.length);
+    expect(short).toContain("/tmp/d.diff");
+    expect(short).toContain("Do not edit files");
+  });
+
+  it("source never selects an editing mode", () => {
+    // Source inspection: the mode is a spawn argument that a unit test cannot observe without agy.
+    const src = readFileSync("scripts/agents/gemini-review.mjs", "utf8");
+    expect(src).not.toMatch(/accept-edits|auto-edit|dangerously/);
   });
 });
