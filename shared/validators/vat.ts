@@ -67,7 +67,15 @@ const rowFields = {
 };
 
 export const vatWorkpaperRowBody = z.object(rowFields).strict();
-export const vatWorkpaperRowPatchBody = z.object(rowFields).partial().strict();
+// PATCH echoes the stored sourceMethod of a pulled row; the service refuses "generated" on any
+// row that is not already generated (T-2010). Create and bulk bodies never accept it.
+export const vatWorkpaperRowPatchBody = z
+  .object({
+    ...rowFields,
+    sourceMethod: z.enum(["manual", "ocr", "import", "generated"]).optional(),
+  })
+  .partial()
+  .strict();
 export const vatWorkpaperBulkRowsBody = z
   .object({ rows: z.array(vatWorkpaperRowBody).min(1).max(2000) })
   .strict();

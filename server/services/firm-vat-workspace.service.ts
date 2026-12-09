@@ -464,13 +464,9 @@ export function calculateVatWorkpaperTotals(
  * the imbalance as a warning the preparer can resolve. Returns null when the
  * legs match (within a fil) or there is no reverse-charge activity.
  */
-export function reverseChargeImbalanceWarning(
-  totals: Vat201Totals,
-  /** T-2010: import-recovery VAT sits in Box 10 but is not a Box 3 reverse-charge leg. */
-  importRecoveryVat = 0
-): string | null {
+export function reverseChargeImbalanceWarning(totals: Vat201Totals): string | null {
   const output = toMoney(totals.box3ReverseChargeVat ?? 0);
-  const input = toMoney((totals.box10ReverseChargeVat ?? 0) - importRecoveryVat);
+  const input = toMoney(totals.box10ReverseChargeVat ?? 0);
   if (output === 0 && input === 0) return null;
   if (Math.abs(output - input) <= 0.01) return null;
   return (
@@ -1001,7 +997,7 @@ export async function updateVatWorkpaperRow(
           "documentDate" in input ? input.documentDate : (existing.documentDate as Date | null),
         vatOverrideReason: patchedReason,
       },
-      { storedGenerated: existing.sourceMethod === "generated" || rateFieldsUnchanged }
+      { storedGenerated: rateFieldsUnchanged }
     );
     // T-750: generated rows pair by (category, source document); changing those fields through
     // PATCH would bypass the delete guard, so they are frozen on generated rows.
@@ -1431,15 +1427,39 @@ export async function recalculateVatWorkpaper(workpaperId: string) {
  * (Box 7) VAT in the same workpaper. Throws 422, which rolls the write back.
  */
 export function assertImportRecoveryWithinImportVat(
-  rows: Array<Pick<VatWorkpaperRow, "rowCategory" | "status" | "vatAmount">>
+  rows: Array<
+    Pick<VatWorkpaperRow, "rowCategory" | "status" | "vatAmount"> & {
+      sourceMethod?: string | null;
+      sourceDocumentId?: string | null;
+      vatOverrideReason?: string | null;
+    }
+  >
 ): void {
+  // A pulled import whose generated recovery partner (same source document) exists is already
+  // recovered by that row, so its VAT is not headroom for a manual recovery.
+  const pairedDocs = new Set<string>();
+  for (const row of rows) {
+    if (
+      row.sourceMethod === "generated" &&
+      row.sourceDocumentId &&
+      (row.rowCategory === "reverse_charge_input" || row.rowCategory === "import_recovery")
+    )
+      pairedDocs.add(row.sourceDocumentId);
+  }
   let recovery = 0;
   let importVat = 0;
   for (const row of rows) {
     if (row.status !== "approved") continue;
-    if (row.rowCategory === "import_recovery") recovery += toWorkpaperFils(row.vatAmount);
-    else if (row.rowCategory === "import" || row.rowCategory === "import_adjustment")
+    if (isImportRecoveryRow(row)) recovery += toWorkpaperFils(row.vatAmount);
+    else if (row.rowCategory === "import" || row.rowCategory === "import_adjustment") {
+      if (
+        row.sourceMethod === "generated" &&
+        row.sourceDocumentId &&
+        pairedDocs.has(row.sourceDocumentId)
+      )
+        continue;
       importVat += toWorkpaperFils(row.vatAmount);
+    }
   }
   if (recovery > importVat) {
     throw new DomainError(
@@ -1447,7 +1467,7 @@ export function assertImportRecoveryWithinImportVat(
       422,
       { recoveryVat: recovery / 100, importVat: importVat / 100 },
       `Approved import recovery VAT (${(recovery / 100).toFixed(2)}) exceeds the approved import ` +
-        `VAT in Box 6 and Box 7 (${(importVat / 100).toFixed(2)}).`
+        `VAT in Box 6 and Box 7 not already recovered (${(importVat / 100).toFixed(2)}).`
     );
   }
 }

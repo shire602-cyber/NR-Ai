@@ -395,6 +395,7 @@ function classifyVatCategorySlug(normalized: string): VatRowCategory | null {
     "input",
     "import",
     "recovery",
+    "recoverie",
     "adjust",
     "adjustment",
     "reverse",
@@ -427,7 +428,7 @@ function classifyVatCategorySlug(normalized: string): VatRowCategory | null {
   if (saleSide && purchaseSide) return null;
   if (words.has("zero")) return "zero_rated_sale";
   if (words.has("exempt")) return "exempt_sale";
-  if (words.has("import") && words.has("recovery")) return "import_recovery";
+  if (words.has("import") && has("recovery", "recoverie")) return "import_recovery";
   if (words.has("import") && has("adjust", "adjustment")) return "import_adjustment";
   if (words.has("import")) return "import";
   if (has("sale", "output")) return "standard_sale";

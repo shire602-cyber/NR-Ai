@@ -4,7 +4,6 @@ import {
   assertImportRecoveryWithinImportVat,
   calculateVatWorkpaperTotals,
   isImportRecoveryRow,
-  reverseChargeImbalanceWarning,
   validateVatWorkpaperRow,
 } from "../../server/services/firm-vat-workspace.service";
 
@@ -95,10 +94,30 @@ describe("T-2010 import recovery category", () => {
     expect(() => assertImportRecoveryWithinImportVat([{ ...rec, status: "draft" }])).not.toThrow();
   });
 
-  it("imbalance warning ignores import-recovery VAT", () => {
-    const totals = { box3ReverseChargeVat: 100, box10ReverseChargeVat: 400 };
-    expect(reverseChargeImbalanceWarning(totals)).not.toBeNull();
-    expect(reverseChargeImbalanceWarning(totals, 300)).toBeNull();
+  it("a pulled import already recovered by its generated partner is no headroom; legacy tag counts", () => {
+    const doc = "11111111-1111-4111-8111-111111111111";
+    const pulled = {
+      ...importRow,
+      sourceMethod: "generated",
+      sourceDocumentId: doc,
+      vatAmount: "500",
+    };
+    const partner = {
+      ...base,
+      rowCategory: "reverse_charge_input",
+      vatAmount: "500",
+      sourceMethod: "generated",
+      sourceDocumentId: doc,
+    };
+    const manual = { ...base, rowCategory: "import_recovery", vatAmount: "500" };
+    expect(() => assertImportRecoveryWithinImportVat([pulled, partner, manual] as never)).toThrow();
+    const legacy = {
+      ...base,
+      rowCategory: "reverse_charge_input",
+      vatAmount: "600",
+      vatOverrideReason: IMPORT_RECOVERY_REASON,
+    };
+    expect(() => assertImportRecoveryWithinImportVat([importRow, legacy] as never)).toThrow();
   });
 });
 

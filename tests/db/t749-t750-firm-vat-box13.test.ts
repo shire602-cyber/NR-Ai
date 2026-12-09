@@ -169,6 +169,27 @@ describe("T-749 Box 13 import mirror", () => {
     expect(reRate.status, reRate.text).toBe(422);
   });
 
+  it("T-2010: PATCH of a generated row's amounts is rate checked; echoing sourceMethod is fine", async () => {
+    const { t, wpId, base } = await setup();
+    const id = await insertRow(t, wpId, {
+      category: "standard_expense",
+      box: "box9ExpensesAmount",
+      taxable: 100,
+      vat: 5,
+      method: "generated",
+      docId: randomUUID(),
+      status: "draft",
+    });
+    const echo = await t.as.patch(`${base}/rows/${id}`, {
+      sourceMethod: "generated",
+      notes: "reviewed",
+      vatAmount: 5,
+    });
+    expect(echo.status, echo.text).toBe(200);
+    const bad = await t.as.patch(`${base}/rows/${id}`, { vatAmount: 5000 });
+    expect(bad.status, bad.text).toBe(422);
+  });
+
   it("T-2010: import_recovery is accepted by the row API as a partial share, not 5% checked", async () => {
     const { t, base } = await setup();
     const created = await t.as.post(`${base}/rows`, {
