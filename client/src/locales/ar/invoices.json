@@ -624,5 +624,7 @@
   "invoices.paymentsNeedingReview.reviewFailed": "تعذّر تعليم هذه الدفعة كمراجَعة.",
   "invoices.paymentsNeedingReview.amountLink": "مبلغ رابط الدفع:",
   "invoices.paymentsNeedingReview.showing": "عرض {shown} من {total}",
-  "invoices.paymentsNeedingReview.loadMore": "عرض المزيد"
+  "invoices.paymentsNeedingReview.loadMore": "عرض المزيد",
+  "invoices.line.more": "المزيد",
+  "invoices.line.moreCustom": "مخصّص"
 }

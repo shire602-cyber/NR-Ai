@@ -1,3 +1,4 @@
+import { useId } from "react";
 import {
   Select,
   SelectContent,
@@ -6,6 +7,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { useTranslation } from "@/lib/i18n";
+import { cn } from "@/lib/utils";
 
 export interface CostCentreOption {
   id: string;
@@ -26,32 +28,41 @@ export function LineCostCentrePicker({
   value,
   onChange,
   index,
+  className,
 }: {
   options: CostCentreOption[];
   value: string | undefined;
   onChange: (costCenterId: string | undefined) => void;
   index: number;
+  className?: string;
 }) {
   const { t, locale } = useTranslation();
+  const triggerId = useId();
   if (options.length === 0) return null;
   return (
-    <Select value={value || NONE} onValueChange={(id) => onChange(id === NONE ? undefined : id)}>
-      <SelectTrigger
-        className="ms-7 min-w-0 flex-1 sm:ms-0 sm:w-40 sm:flex-none sm:shrink-0"
-        aria-label={t["invoices.costCentre.label"]}
-        title={t["invoices.costCentre.label"]}
-        data-testid={`select-line-cost-centre-${index}`}
-      >
-        <SelectValue placeholder={t["invoices.costCentre.none"]} />
-      </SelectTrigger>
-      <SelectContent>
-        <SelectItem value={NONE}>{t["invoices.costCentre.none"]}</SelectItem>
-        {options.map((c) => (
-          <SelectItem key={c.id} value={c.id}>
-            {c.code} · {(locale === "ar" && c.nameAr) || c.name}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
+    <div className={cn("min-w-0 space-y-1.5", className)}>
+      <label htmlFor={triggerId} className="block text-caption text-muted-foreground">
+        {t["invoices.costCentre.label"]}
+      </label>
+      <Select value={value || NONE} onValueChange={(id) => onChange(id === NONE ? undefined : id)}>
+        <SelectTrigger
+          id={triggerId}
+          className="w-full"
+          aria-label={t["invoices.costCentre.label"]}
+          title={t["invoices.costCentre.label"]}
+          data-testid={`select-line-cost-centre-${index}`}
+        >
+          <SelectValue placeholder={t["invoices.costCentre.none"]} />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value={NONE}>{t["invoices.costCentre.none"]}</SelectItem>
+          {options.map((c) => (
+            <SelectItem key={c.id} value={c.id}>
+              {c.code} · {(locale === "ar" && c.nameAr) || c.name}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </div>
   );
 }

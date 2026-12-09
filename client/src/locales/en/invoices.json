@@ -624,5 +624,7 @@
   "invoices.paymentsNeedingReview.reviewFailed": "Could not mark this payment as reviewed.",
   "invoices.paymentsNeedingReview.amountLink": "Payment link amount:",
   "invoices.paymentsNeedingReview.showing": "Showing {shown} of {total}",
-  "invoices.paymentsNeedingReview.loadMore": "Load more"
+  "invoices.paymentsNeedingReview.loadMore": "Load more",
+  "invoices.line.more": "More",
+  "invoices.line.moreCustom": "Custom"
 }
