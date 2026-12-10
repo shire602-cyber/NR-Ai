@@ -238,3 +238,4 @@ practical, non-obvious things that rules don't say.
 - 2026-12-10: Before fixing an e-invoice provider hazard, check which providers production can resolve (only A-Cube) and its capabilities. A new 409 from refreshAndPersist silently drops webhook events.
 - 2026-12-10: requireFeature() and the central plan policy gate writes only; on a GET, requireCustomer adds only the userType check.
 - 2026-12-10: An equality test whose "old" side calls refactored code proves only the wrapper. Copy the base function into the test or pin figures.
+- 2026-12-10: einvoice_documents.updated_at is written on every successful provider refresh, so it works as a last-polled time; failed refreshes do not write it.
