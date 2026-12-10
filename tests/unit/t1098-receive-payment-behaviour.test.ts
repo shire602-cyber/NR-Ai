@@ -67,6 +67,7 @@ describe("Receive payment: unconfirmed saves", () => {
   let container: HTMLDivElement;
   let root: Root;
   let posts: number;
+  let postKeys: string[];
   let openInvoiceFetches: number;
   let openBalance: number;
   let onPost: () => Response | Promise<Response>;
@@ -114,6 +115,7 @@ describe("Receive payment: unconfirmed saves", () => {
   beforeEach(() => {
     toast.mockClear();
     posts = 0;
+    postKeys = [];
     openInvoiceFetches = 0;
     openBalance = 1000;
     onPost = () => json({ customerCredit: "0" }, 201);
@@ -127,6 +129,7 @@ describe("Receive payment: unconfirmed saves", () => {
         if (u.includes("/api/csrf-token")) return json({ csrfToken: "t" });
         if (init?.method === "POST" && u.endsWith("/receive-payments")) {
           posts++;
+          postKeys.push(new Headers(init.headers).get("Idempotency-Key") ?? "");
           return onPost();
         }
         if (u.includes("/receive-payments/open-invoices")) {
@@ -234,6 +237,44 @@ describe("Receive payment: unconfirmed saves", () => {
       act(() => root.unmount());
       root = createRoot(container);
     }
+  });
+
+  // T-1099: one Idempotency-Key per form attempt.
+  it("keeps one key through a lost answer and an edit, and starts a new one on a reopened form", async () => {
+    onPost = () => Promise.reject(new TypeError("Failed to fetch"));
+    await readyToSend();
+    await click("button-record-receipt");
+    await waitFor(() => notice() !== null);
+    // Edit the amount, tick the notice, send again: still the same key.
+    await type("input-receive-amount", "80");
+    await click("button-auto-apply");
+    onPost = () => json({ customerCredit: "0" }, 201);
+    await click("checkbox-unconfirmed-save");
+    await click("button-record-receipt");
+    expect(posts).toBe(2);
+    expect(postKeys[0]).toMatch(/^req-/);
+    expect(postKeys[1]).toBe(postKeys[0]);
+
+    // The save is confirmed; a reopened form is a new attempt with a new key.
+    act(() => root.unmount());
+    root = createRoot(container);
+    clearUnconfirmedSave("invoice-payment:receive:c1:ct1");
+    await readyToSend();
+    await click("button-record-receipt");
+    expect(posts).toBe(3);
+    expect(postKeys[2]).toMatch(/^req-/);
+    expect(postKeys[2]).not.toBe(postKeys[0]);
+  });
+
+  it("keeps the key after a clear refusal, so a corrected retry is the same attempt", async () => {
+    onPost = () => json({ message: "nope", code: "SOME_CODE" }, 400);
+    await readyToSend();
+    await click("button-record-receipt");
+    await waitFor(() => failedToasts().length === 1);
+    onPost = () => json({ customerCredit: "0" }, 201);
+    await click("button-record-receipt");
+    expect(posts).toBe(2);
+    expect(postKeys[1]).toBe(postKeys[0]);
   });
 
   it("refuses a write while offline instead of queueing it for later", async () => {

@@ -100,7 +100,7 @@ async function findRow(q: Queryable, scope: RequestKeyScope): Promise<RequestKey
       "REQUEST_KEY_REUSED",
       409,
       undefined,
-      "This save key was already used for a different request."
+      "An earlier save from this form already went through. Check the list before saving again. To save something new, close and reopen the form."
     );
   }
   return row.result ?? {};
@@ -150,7 +150,7 @@ export function requestResultGone(): DomainError {
     "REQUEST_RESULT_GONE",
     409,
     undefined,
-    "An earlier save with this key went through but was since voided or deleted."
+    "An earlier save from this form went through but was since voided or deleted. Check the list before saving again. To save something new, close and reopen the form."
   );
 }
 

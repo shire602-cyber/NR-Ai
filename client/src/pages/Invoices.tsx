@@ -82,6 +82,8 @@ import { useSubmitGate } from "@/hooks/use-submit-gate";
 import { useUnconfirmedSave } from "@/hooks/use-unconfirmed-save";
 import { UnconfirmedSaveNotice } from "@/components/UnconfirmedSaveNotice";
 import { clearUnconfirmedSave, isNoAnswerError, markUnconfirmedSave } from "@/lib/submit-guard";
+import { releaseRequestKey, requestKeyHeaders } from "@/lib/request-key";
+import { useRequestKeyScope } from "@/hooks/use-request-key-scope";
 import { ToastAction } from "@/components/ui/toast";
 import { formatMessage, useTranslation, translateNow } from "@/lib/i18n";
 import { missingBuyerFields } from "@shared/tax-invoice-buyer-fields";
@@ -956,6 +958,16 @@ export default function Invoices() {
     paymentDialogOpen && invoiceForPayment ? `invoice-payment:${invoiceForPayment.id}` : ""
   );
 
+  // One key per payment form attempt: kept through retries and edits, new when the form is reopened.
+  useRequestKeyScope(
+    addPaymentDialogOpen && invoiceForPaymentDetail
+      ? `invoice-payment:${invoiceForPaymentDetail.id}`
+      : ""
+  );
+  useRequestKeyScope(
+    paymentDialogOpen && invoiceForPayment ? `invoice-payment:${invoiceForPayment.id}` : ""
+  );
+
   const addPaymentMutation = useMutation({
     // A write offline is refused by apiRequest, never paused and sent when the connection returns.
     networkMode: "always",
@@ -963,10 +975,12 @@ export default function Invoices() {
       apiRequest(
         "POST",
         `/api/companies/${selectedCompanyId}/invoices/${invoiceId}/payments`,
-        data
+        data,
+        requestKeyHeaders(`invoice-payment:${invoiceId}`)
       ),
     onMutate: () => ({ companyId: selectedCompanyId }),
     onSuccess: (result, vars, ctx) => {
+      releaseRequestKey(`invoice-payment:${vars.invoiceId}`);
       clearUnconfirmedSave(`invoice-payment:${vars.invoiceId}`);
       if (invoiceForPaymentDetail?.id === vars.invoiceId) addPaymentUnconfirmed.settled();
       if (invoiceForPayment?.id === vars.invoiceId) markPaidUnconfirmed.settled();

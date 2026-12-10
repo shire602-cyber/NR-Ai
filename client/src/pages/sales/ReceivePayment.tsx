@@ -30,6 +30,8 @@ import { useSubmitGate } from "@/hooks/use-submit-gate";
 import { useUnconfirmedSave } from "@/hooks/use-unconfirmed-save";
 import { UnconfirmedSaveNotice } from "@/components/UnconfirmedSaveNotice";
 import { isNoAnswerError } from "@/lib/submit-guard";
+import { releaseRequestKey, requestKeyHeaders } from "@/lib/request-key";
+import { useRequestKeyScope } from "@/hooks/use-request-key-scope";
 import { useDefaultCompany } from "@/hooks/useDefaultCompany";
 import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { formatMessage, useTranslation } from "@/lib/i18n";
@@ -218,21 +220,31 @@ export default function ReceivePayment() {
     `invoice-payment:receive:${companyId ?? "default"}:${contactId || "none"}`
   );
 
+  // One key per form attempt: kept through retries and edits, new when the form is reopened.
+  const requestScope = `receive-payment:${companyId ?? "default"}`;
+  useRequestKeyScope(requestScope);
+
   const record = useMutation({
     networkMode: "always",
     mutationFn: () =>
-      apiRequest("POST", `/api/companies/${companyId}/receive-payments`, {
-        contactId,
-        paymentAccountId: accountId,
-        date,
-        amount: fromFils(amountFils),
-        ...(feeFils > 0 ? { bankFee: fromFils(feeFils) } : {}),
-        ...(foreign && enteredRate ? { exchangeRate: enteredRate } : {}),
-        ...(reference.trim() ? { reference: reference.trim() } : {}),
-        allocations,
-      }),
+      apiRequest(
+        "POST",
+        `/api/companies/${companyId}/receive-payments`,
+        {
+          contactId,
+          paymentAccountId: accountId,
+          date,
+          amount: fromFils(amountFils),
+          ...(feeFils > 0 ? { bankFee: fromFils(feeFils) } : {}),
+          ...(foreign && enteredRate ? { exchangeRate: enteredRate } : {}),
+          ...(reference.trim() ? { reference: reference.trim() } : {}),
+          allocations,
+        },
+        requestKeyHeaders(requestScope)
+      ),
     onMutate: () => ({ companyId }),
     onSuccess: (r: { customerCredit: string }, _vars, ctx) => {
+      releaseRequestKey(requestScope);
       unconfirmed.settled();
       void queryClient.invalidateQueries({ queryKey: ["/api/companies", companyId, "invoices"] });
       void queryClient.invalidateQueries({

@@ -72,6 +72,8 @@ import { useSubmitGate } from "@/hooks/use-submit-gate";
 import { useUnconfirmedSave } from "@/hooks/use-unconfirmed-save";
 import { UnconfirmedSaveNotice } from "@/components/UnconfirmedSaveNotice";
 import { clearUnconfirmedSave, isNoAnswerError, markUnconfirmedSave } from "@/lib/submit-guard";
+import { releaseRequestKey, requestKeyHeaders } from "@/lib/request-key";
+import { useRequestKeyScope } from "@/hooks/use-request-key-scope";
 import { useDisabledFeatures } from "@/hooks/useDisabledFeatures";
 import { formatMessage, useTranslation, translateNow } from "@/lib/i18n";
 import { Link, useLocation, useSearch } from "wouter";
@@ -831,6 +833,9 @@ export default function BillPay() {
     paymentDialogOpen && payingBillId ? `bill-payment:${payingBillId}` : ""
   );
 
+  // One key per payment form attempt: kept through retries and edits, new when the form is reopened.
+  useRequestKeyScope(paymentDialogOpen && payingBillId ? `bill-payment:${payingBillId}` : "");
+
   const recordPaymentMutation = useMutation({
     networkMode: "always",
     mutationFn: ({ billId, data }: { billId: string; data: PaymentFormData; currency: string }) => {
@@ -843,10 +848,16 @@ export default function BillPay() {
         reference: data.reference || null,
         notes: data.notes || null,
       };
-      return apiRequest("POST", `/api/bills/${billId}/payments`, payload);
+      return apiRequest(
+        "POST",
+        `/api/bills/${billId}/payments`,
+        payload,
+        requestKeyHeaders(`bill-payment:${billId}`)
+      );
     },
     onMutate: () => ({ companyId }),
     onSuccess: (result: any, { billId, currency }, ctx) => {
+      releaseRequestKey(`bill-payment:${billId}`);
       clearUnconfirmedSave(`bill-payment:${billId}`);
       if (payingBillId === billId) paymentUnconfirmed.settled();
       invalidateBills();

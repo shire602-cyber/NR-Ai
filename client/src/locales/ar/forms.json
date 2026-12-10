@@ -454,6 +454,8 @@
   "forms.serverErrors.INVOICE_NOT_ISSUED": "هذه الفاتورة ما زالت مسودة. أصدرها أولًا.",
   "forms.serverErrors.INVOICE_NOT_OPEN": "لا يوجد رصيد مفتوح على هذه الفاتورة.",
   "forms.serverErrors.INVOICE_TERMINAL": "هذه الفاتورة ملغاة أو باطلة ولا تقبل دفعات.",
+  "forms.serverErrors.REQUEST_KEY_REUSED": "تم حفظ هذا النموذج من قبل بالفعل. راجع القائمة قبل الحفظ مرة أخرى. لحفظ عملية جديدة، أغلق النموذج ثم افتحه من جديد.",
+  "forms.serverErrors.REQUEST_RESULT_GONE": "تم حفظ هذا النموذج من قبل ثم أُلغي أو حُذف. راجع القائمة قبل الحفظ مرة أخرى. لحفظ عملية جديدة، أغلق النموذج ثم افتحه من جديد.",
   "forms.serverErrors.INVOICE_HAS_CREDITS": "لهذه الفاتورة إشعارات دائنة. أبطلها أولًا.",
   "forms.serverErrors.PAID_INVOICE_CANNOT_VOID": "لا يمكن إبطال فاتورة مدفوعة. اعكس الدفعة أو أصدر إشعارًا دائنًا.",
   "forms.serverErrors.INVOICE_STATE_CHANGED": "تغيّرت الفاتورة أثناء عملك. أعد تحميلها وحاول مرة أخرى.",

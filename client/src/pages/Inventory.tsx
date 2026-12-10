@@ -96,6 +96,8 @@ import { useSubmitGate } from "@/hooks/use-submit-gate";
 import { useUnconfirmedSave } from "@/hooks/use-unconfirmed-save";
 import { UnconfirmedSaveNotice } from "@/components/UnconfirmedSaveNotice";
 import { clearUnconfirmedSave, isNoAnswerError, markUnconfirmedSave } from "@/lib/submit-guard";
+import { releaseRequestKey, requestKeyHeaders } from "@/lib/request-key";
+import { useRequestKeyScope } from "@/hooks/use-request-key-scope";
 import { useDefaultCompany } from "@/hooks/useDefaultCompany";
 import { apiRequest, queryClient, refreshAfterWrite } from "@/lib/queryClient";
 import { formatCurrency, formatDate } from "@/lib/format";
@@ -324,18 +326,27 @@ export default function Inventory() {
     addStockDialogOpen && stockProduct ? `stock-movement:${stockProduct.id}` : ""
   );
 
+  // One key per stock-movement form attempt: kept through retries and edits, new when reopened.
+  useRequestKeyScope(addStockDialogOpen && stockProduct ? `stock-movement:${stockProduct.id}` : "");
+
   const addMovementMutation = useMutation({
     networkMode: "always",
     mutationFn: ({ productId, data }: { productId: string; data: MovementFormData }) =>
-      apiRequest("POST", `/api/products/${productId}/movements`, {
-        type: data.type,
-        quantity: data.quantity,
-        unitCost: data.unitCost || null,
-        date: data.date || undefined,
-        notes: data.notes || null,
-        ...(data.type === "purchase" ? { counterAccountId: data.counterAccountId } : {}),
-      }),
+      apiRequest(
+        "POST",
+        `/api/products/${productId}/movements`,
+        {
+          type: data.type,
+          quantity: data.quantity,
+          unitCost: data.unitCost || null,
+          date: data.date || undefined,
+          notes: data.notes || null,
+          ...(data.type === "purchase" ? { counterAccountId: data.counterAccountId } : {}),
+        },
+        requestKeyHeaders(`stock-movement:${productId}`)
+      ),
     onSuccess: (res: { warnings?: string[] }, { productId }) => {
+      releaseRequestKey(`stock-movement:${productId}`);
       clearUnconfirmedSave(`stock-movement:${productId}`);
       if (stockProduct?.id === productId) movementUnconfirmed.settled();
       refreshAfterWrite([`/api/companies/${companyId}/products`]);

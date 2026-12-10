@@ -454,6 +454,8 @@
   "forms.serverErrors.INVOICE_NOT_ISSUED": "This invoice is still a draft. Issue it first.",
   "forms.serverErrors.INVOICE_NOT_OPEN": "This invoice has no open balance.",
   "forms.serverErrors.INVOICE_TERMINAL": "This invoice is void or cancelled and cannot take payments.",
+  "forms.serverErrors.REQUEST_KEY_REUSED": "An earlier save from this form already went through. Check the list before saving again. To save something new, close and reopen the form.",
+  "forms.serverErrors.REQUEST_RESULT_GONE": "An earlier save from this form went through but was since voided or deleted. Check the list before saving again. To save something new, close and reopen the form.",
   "forms.serverErrors.INVOICE_HAS_CREDITS": "This invoice has credit notes. Void them first.",
   "forms.serverErrors.PAID_INVOICE_CANNOT_VOID": "A paid invoice cannot be voided. Reverse the payment or issue a credit note.",
   "forms.serverErrors.INVOICE_STATE_CHANGED": "The invoice changed while you were working. Reload it and try again.",

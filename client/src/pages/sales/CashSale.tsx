@@ -24,6 +24,8 @@ import { useSubmitGate } from "@/hooks/use-submit-gate";
 import { useUnconfirmedSave } from "@/hooks/use-unconfirmed-save";
 import { UnconfirmedSaveNotice } from "@/components/UnconfirmedSaveNotice";
 import { isNoAnswerError } from "@/lib/submit-guard";
+import { releaseRequestKey, requestKeyHeaders } from "@/lib/request-key";
+import { useRequestKeyScope } from "@/hooks/use-request-key-scope";
 import { useDefaultCompany } from "@/hooks/useDefaultCompany";
 import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { formatMessage, useTranslation } from "@/lib/i18n";
@@ -145,29 +147,37 @@ export default function CashSale() {
 
   const submitGate = useSubmitGate();
   const unconfirmed = useUnconfirmedSave(`cash-sale:${companyId ?? "default"}`);
+  const requestScope = `cash-sale:${companyId ?? "default"}`;
+  useRequestKeyScope(requestScope);
 
   const record = useMutation({
     networkMode: "always",
     mutationFn: () =>
-      apiRequest("POST", `/api/companies/${companyId}/cash-sales`, {
-        ...(contactId !== NO_CONTACT
-          ? { contactId }
-          : { customerName: customerName.trim() || t["invoices.cashSale.cashCustomer"] }),
-        date,
-        ...(buyerType === "unknown" ? {} : { buyerType }),
-        paymentAccountId: accountId,
-        ...(emirate ? { placeOfSupplyEmirate: emirate } : {}),
-        ...(notes.trim() ? { notes: notes.trim() } : {}),
-        ...(reference.trim() ? { reference: reference.trim() } : {}),
-        lines: lines.map((l) => ({
-          description: l.description.trim(),
-          quantity: Number(l.quantity),
-          unitPrice: Math.round(Number(l.unitPrice) * 100) / 100,
-          vatRate: lineVatRate(l.vatSupplyType, standardRate),
-          vatSupplyType: l.vatSupplyType,
-        })),
-      }),
+      apiRequest(
+        "POST",
+        `/api/companies/${companyId}/cash-sales`,
+        {
+          ...(contactId !== NO_CONTACT
+            ? { contactId }
+            : { customerName: customerName.trim() || t["invoices.cashSale.cashCustomer"] }),
+          date,
+          ...(buyerType === "unknown" ? {} : { buyerType }),
+          paymentAccountId: accountId,
+          ...(emirate ? { placeOfSupplyEmirate: emirate } : {}),
+          ...(notes.trim() ? { notes: notes.trim() } : {}),
+          ...(reference.trim() ? { reference: reference.trim() } : {}),
+          lines: lines.map((l) => ({
+            description: l.description.trim(),
+            quantity: Number(l.quantity),
+            unitPrice: Math.round(Number(l.unitPrice) * 100) / 100,
+            vatRate: lineVatRate(l.vatSupplyType, standardRate),
+            vatSupplyType: l.vatSupplyType,
+          })),
+        },
+        requestKeyHeaders(requestScope)
+      ),
     onSuccess: (inv: { number: string }) => {
+      releaseRequestKey(requestScope);
       unconfirmed.settled();
       void queryClient.invalidateQueries({ queryKey: ["/api/companies", companyId, "invoices"] });
       void queryClient.invalidateQueries({ queryKey: numberingKey });

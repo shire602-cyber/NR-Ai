@@ -62,6 +62,8 @@ import { useSubmitGate } from "@/hooks/use-submit-gate";
 import { useUnconfirmedSave } from "@/hooks/use-unconfirmed-save";
 import { UnconfirmedSaveNotice } from "@/components/UnconfirmedSaveNotice";
 import { clearUnconfirmedSave, isNoAnswerError, markUnconfirmedSave } from "@/lib/submit-guard";
+import { releaseRequestKey, requestKeyHeaders } from "@/lib/request-key";
+import { useRequestKeyScope } from "@/hooks/use-request-key-scope";
 import { formatMessage, useTranslation, translateNow } from "@/lib/i18n";
 import { isolateLtrText } from "@/lib/format-bidi";
 import { useDefaultCompany } from "@/hooks/useDefaultCompany";
@@ -231,20 +233,29 @@ export default function CreditNotes() {
   const submitGate = useSubmitGate();
   const unconfirmedKey = `credit-note:${selectedCompanyId ?? "draft"}`;
   const createUnconfirmed = useUnconfirmedSave(editorOpen || editor ? unconfirmedKey : "");
+  // One key per credit-note form attempt: kept through retries and edits, new when reopened.
+  const requestScope = `credit-note:${selectedCompanyId ?? "draft"}`;
+  useRequestKeyScope(editorOpen || editor ? requestScope : "");
 
   const createMutation = useMutation({
     networkMode: "always",
     // R03-21: standalone credit notes are created as drafts against an issued
     // invoice (strict contract: no number / companyId / customer fields).
     mutationFn: (data: CreditNoteFormData) =>
-      apiRequest("POST", `/api/companies/${selectedCompanyId}/credit-notes`, {
-        invoiceId: data.invoiceId,
-        reason: data.reason,
-        restock: data.restock !== false,
-        date: format(data.date, "yyyy-MM-dd"),
-        lines: data.lines.map((l) => creditLinePayload(l, creditLineVat(l))),
-      }),
+      apiRequest(
+        "POST",
+        `/api/companies/${selectedCompanyId}/credit-notes`,
+        {
+          invoiceId: data.invoiceId,
+          reason: data.reason,
+          restock: data.restock !== false,
+          date: format(data.date, "yyyy-MM-dd"),
+          lines: data.lines.map((l) => creditLinePayload(l, creditLineVat(l))),
+        },
+        requestKeyHeaders(requestScope)
+      ),
     onSuccess: () => {
+      releaseRequestKey(requestScope);
       clearUnconfirmedSave(unconfirmedKey);
       createUnconfirmed.settled();
       queryClient.invalidateQueries({
