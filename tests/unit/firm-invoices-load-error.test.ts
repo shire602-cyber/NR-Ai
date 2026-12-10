@@ -37,6 +37,16 @@ vi.mock("../../client/src/hooks/useSubscription", () => ({
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 beforeAll(async () => {
+  window.matchMedia ??= ((query: string) => ({
+    matches: false,
+    media: query,
+    onchange: null,
+    addEventListener() {},
+    removeEventListener() {},
+    addListener() {},
+    removeListener() {},
+    dispatchEvent: () => false,
+  })) as unknown as typeof window.matchMedia;
   await Promise.all([loadLocale("en"), loadLocale("ar")]);
 });
 beforeEach(() => {
@@ -110,7 +120,7 @@ describe("invoice list load failure", () => {
       await act(async () => onlineManager.setOnline(true));
       await flush();
       expect(state("invoices-waiting")).toBeNull();
-      expect(state("mobile-invoice-list")?.textContent).toContain("Palm Co");
+      expect(state("invoice-row-i-1")?.textContent).toContain("Palm Co");
 
       await act(async () => {
         onlineManager.setOnline(false);
@@ -118,7 +128,7 @@ describe("invoice list load failure", () => {
       });
       await flush();
       expect(state("invoices-paused-cached")?.textContent).toBe(t.en["banking.query.pausedCached"]);
-      expect(state("mobile-invoice-list")?.textContent).toContain("Palm Co");
+      expect(state("invoice-row-i-1")?.textContent).toContain("Palm Co");
     } finally {
       await act(async () => onlineManager.setOnline(wasOnline));
     }

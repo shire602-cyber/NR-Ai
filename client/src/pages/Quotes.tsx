@@ -158,12 +158,13 @@ export default function Quotes() {
 
   // WQ1 (7.5): the quote being emailed.
   const [quoteToSend, setQuoteToSend] = useState<Quote | null>(null);
-  const { data: contacts = [] } = useQuery<
+  const { data: contacts = [], isPending: contactsPending } = useQuery<
     Array<{ id: string; name: string; trnNumber?: string | null; email?: string | null }>
   >({
     queryKey: ["/api/companies", selectedCompanyId, "customer-contacts"],
-    enabled: !!selectedCompanyId,
+    enabled: !!selectedCompanyId && (editorOpen || !!quoteToSend),
   });
+  const contactsLoading = !!selectedCompanyId && (editorOpen || !!editor) && contactsPending;
 
   const form = useForm<QuoteFormData>({
     resolver: zodResolver(quoteSchema),
@@ -548,8 +549,10 @@ export default function Quotes() {
                   <FormItem>
                     <FormLabel required>{t["invoices.contact"]}</FormLabel>
                     <Select
-                      value={field.value || ""}
+                      disabled={contactsLoading}
+                      value={contactsLoading ? "" : field.value || ""}
                       onValueChange={(id) => {
+                        if (!id) return;
                         field.onChange(id);
                         const c = contacts.find((x) => x.id === id);
                         if (c) {
@@ -560,7 +563,11 @@ export default function Quotes() {
                     >
                       <FormControl>
                         <SelectTrigger data-testid="select-quote-contact">
-                          <SelectValue placeholder={t["invoices.chooseCustomer"]} />
+                          <SelectValue
+                            placeholder={
+                              contactsLoading ? t["invoices.loading"] : t["invoices.chooseCustomer"]
+                            }
+                          />
                         </SelectTrigger>
                       </FormControl>
                       <SelectContent>
@@ -939,17 +946,21 @@ export default function Quotes() {
           </TableBody>
         </Table>
       </DocumentListTable>
-      {quoteToSend && (
-        <Suspense fallback={null}>
-          <SendQuoteDialog
-            key={quoteToSend.id}
-            quote={quoteToSend}
-            companyId={selectedCompanyId}
-            defaultEmail={contacts.find((c) => c.id === quoteToSend.contactId)?.email ?? null}
-            onClose={() => setQuoteToSend(null)}
-          />
-        </Suspense>
-      )}
+      {quoteToSend &&
+        (() => {
+          const defaultEmail = contacts.find((c) => c.id === quoteToSend.contactId)?.email ?? null;
+          return (
+            <Suspense fallback={null}>
+              <SendQuoteDialog
+                key={`${quoteToSend.id}:${defaultEmail ?? ""}`}
+                quote={quoteToSend}
+                companyId={selectedCompanyId}
+                defaultEmail={defaultEmail}
+                onClose={() => setQuoteToSend(null)}
+              />
+            </Suspense>
+          );
+        })()}
       {confirmDialog}
     </div>
   );
