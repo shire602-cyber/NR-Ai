@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Run from the repository root after building the release (see DEPLOY-RUNBOOK.md).
+# PG_CLIENT_MAJOR (default 17): the disposable cluster must be this major, and pg_dump, pg_restore and psql must be at least that major.
 set -uo pipefail
 umask 077
 export LC_ALL=C
@@ -45,6 +46,16 @@ OUT=$(cd "$OUT" && pwd) || exit 1
 export PGPASSFILE="$OUT/empty.env"
 : > "$PGPASSFILE" || exit 1
 verify_cluster
+PG_CLIENT_MAJOR=${PG_CLIENT_MAJOR:-17}
+matches "$PG_CLIENT_MAJOR" '[0-9]+' || die "PG_CLIENT_MAJOR must be whole digits, the PostgreSQL major (default 17)"
+SERVER_NUM=$(psqlq "$PGURL/postgres" -Atc "SHOW server_version_num") || die "Cannot read the cluster version"
+SERVER_MAJOR=$((SERVER_NUM / 10000))
+[ "$SERVER_MAJOR" = "$PG_CLIENT_MAJOR" ] ||
+  die "cluster is PostgreSQL $SERVER_MAJOR but PG_CLIENT_MAJOR is $PG_CLIENT_MAJOR; start the disposable cluster at that major or set PG_CLIENT_MAJOR"
+for tool in pg_dump pg_restore psql; do
+  TOOL_MAJOR=$("$tool" --version | sed -E 's/[^0-9]*([0-9]+).*/\1/') || die "$tool is not installed"
+  [ "$TOOL_MAJOR" -ge "$SERVER_MAJOR" ] || die "$tool is version $TOOL_MAJOR, older than the cluster ($SERVER_MAJOR); install the matching client"
+done
 matches "${REHEARSAL_REDIS_URL:-}" 'redis://127\.0\.0\.1:[1-9][0-9]{0,4}' ||
   die "REHEARSAL_REDIS_URL must be redis://127.0.0.1:PORT for a disposable Redis instance"
 [ "${REHEARSAL_REDIS_URL##*:}" -le 65535 ] || die "Invalid Redis port"
