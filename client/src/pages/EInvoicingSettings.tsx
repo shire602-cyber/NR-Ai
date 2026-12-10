@@ -293,6 +293,7 @@ interface DocumentRow {
   attempts: number;
   nextRetryAt: string | null;
   lastError: string | null;
+  xmlHash?: string | null;
   validation: {
     valid: boolean;
     xsd: LayerSummary;
@@ -756,17 +757,13 @@ function CompanyEInvoicingSettings({
                     <TableRow>
                       <TableHead>{s.invoice}</TableHead>
                       <TableHead>{s.status}</TableHead>
-                      <TableHead>{s.attempts}</TableHead>
-                      <TableHead>{s.nextRetry}</TableHead>
-                      <TableHead>{s.xsd}</TableHead>
-                      <TableHead>{s.schematron}</TableHead>
-                      <TableHead>{s.rules}</TableHead>
+                      <TableHead>{s.validationTitle}</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
                     {documents.isError ? (
                       <TableRow>
-                        <TableCell colSpan={7} className="text-muted-foreground" role="alert">
+                        <TableCell colSpan={3} className="text-muted-foreground" role="alert">
                           {s.loadFailed}{" "}
                           <Button
                             variant="link"
@@ -780,13 +777,13 @@ function CompanyEInvoicingSettings({
                       </TableRow>
                     ) : documents.isLoading ? (
                       <TableRow>
-                        <TableCell colSpan={7} className="text-muted-foreground" role="status">
+                        <TableCell colSpan={3} className="text-muted-foreground" role="status">
                           {s.loading}
                         </TableCell>
                       </TableRow>
                     ) : (documents.data?.items ?? []).length === 0 ? (
                       <TableRow>
-                        <TableCell colSpan={7} className="text-muted-foreground">
+                        <TableCell colSpan={3} className="text-muted-foreground">
                           {s.none}
                         </TableCell>
                       </TableRow>
@@ -798,8 +795,22 @@ function CompanyEInvoicingSettings({
                               href="/invoices"
                               className="inline-flex min-h-11 min-w-11 items-center"
                             >
-                              <bdi>{d.invoiceNumber ?? d.invoiceId.slice(0, 8)}</bdi>
+                              <bdi>{d.invoiceNumber ?? d.invoiceId}</bdi>
                             </Link>
+                            <Disclosure
+                              title={t["settingsPages.eInvoiceTechnicalDetails"]}
+                              data-testid="einvoice-doc-technical-details"
+                              triggerClassName="min-h-11 sm:min-h-control text-sm"
+                            >
+                              <dl className="grid gap-2">
+                                <div>
+                                  <dt className="text-xs text-muted-foreground">{s.hash}</dt>
+                                  <dd dir="ltr" className="break-all font-mono text-xs">
+                                    {d.xmlHash ?? "—"}
+                                  </dd>
+                                </div>
+                              </dl>
+                            </Disclosure>
                           </TableCell>
                           <TableCell>
                             <Badge
@@ -816,25 +827,36 @@ function CompanyEInvoicingSettings({
                                 {s.problemReported}
                               </div>
                             ) : null}
+                            {d.attempts > 0 ? (
+                              <div className="text-xs text-muted-foreground">
+                                {s.attempts}: {d.attempts}
+                              </div>
+                            ) : null}
+                            {d.nextRetryAt || d.status === "failed" ? (
+                              <div className="text-xs text-muted-foreground">
+                                {s.nextRetry}:{" "}
+                                {d.nextRetryAt ? formatDate(d.nextRetryAt, locale) : "—"}
+                              </div>
+                            ) : null}
                           </TableCell>
-                          <TableCell>{d.attempts}</TableCell>
                           <TableCell>
-                            {d.nextRetryAt ? formatDate(d.nextRetryAt, locale) : "—"}
-                          </TableCell>
-                          <TableCell>{layerText(d.validation?.xsd, s)}</TableCell>
-                          <TableCell
-                            title={d.validation?.schematron.errors
-                              .map((e) => `${e.id}: ${e.message}`)
-                              .join("\n")}
-                          >
-                            {layerText(d.validation?.schematron, s)}
-                          </TableCell>
-                          <TableCell
-                            title={d.validation?.rules.errors
-                              .map((e) => `${e.id}: ${e.message}`)
-                              .join("\n")}
-                          >
-                            {layerText(d.validation?.rules, s)}
+                            <div>
+                              {s.xsd}: {layerText(d.validation?.xsd, s)}
+                            </div>
+                            <div
+                              title={d.validation?.schematron.errors
+                                .map((e) => `${e.id}: ${e.message}`)
+                                .join("\n")}
+                            >
+                              {s.schematron}: {layerText(d.validation?.schematron, s)}
+                            </div>
+                            <div
+                              title={d.validation?.rules.errors
+                                .map((e) => `${e.id}: ${e.message}`)
+                                .join("\n")}
+                            >
+                              {s.rules}: {layerText(d.validation?.rules, s)}
+                            </div>
                           </TableCell>
                         </TableRow>
                       ))
