@@ -304,6 +304,16 @@ ${DATA_BLOCK_INSTRUCTION}`,
   };
 }
 
+/**
+ * Model confidence as stored in `ai_confidence` (a nullable real): a finite number, clamped to
+ * 0-1, or null. A bad value such as "high" must not fail the whole batch insert.
+ */
+function toStoredConfidence(value: unknown): number | null {
+  const parsed = typeof value === "string" && value.trim() !== "" ? Number(value) : value;
+  if (typeof parsed !== "number" || !Number.isFinite(parsed)) return null;
+  return Math.max(0, Math.min(1, parsed));
+}
+
 /** POST /api/ai/batch-categorize */
 export function handlePostAiBatchCategorize({ getAI }: Pick<AiHandlerContext, "getAI">) {
   return async (req: Request, res: Response) => {
@@ -504,7 +514,7 @@ ${DATA_BLOCK_INSTRUCTION}`,
               merchant: t.merchant,
               amount: t.amount,
               suggestedCategory: classification.category,
-              aiConfidence: classification.confidence,
+              aiConfidence: toStoredConfidence(classification.confidence),
               aiReason: classification.reason,
               classifierMethod: "openai",
             });

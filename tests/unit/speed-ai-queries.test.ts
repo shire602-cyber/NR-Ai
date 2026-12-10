@@ -312,6 +312,43 @@ describe("ai-05: POST /api/ai/batch-categorize & /api/ai/categorize", () => {
     ).toBeLessThan(create.mock.invocationCallOrder[0]);
   });
 
+  it("stores a non-numeric model confidence as null and keeps the rest of the batch", async () => {
+    const aiContent = JSON.stringify({
+      classifications: [
+        {
+          index: 0,
+          accountName: "Utilities",
+          category: "Utilities",
+          confidence: "high",
+          reason: "a",
+        },
+        { index: 1, accountName: "Travel", category: "Travel", confidence: 0.7, reason: "b" },
+      ],
+    });
+    const { res } = await invoke(
+      handlePostAiBatchCategorize,
+      {
+        companyId: COMPANY,
+        transactions: [
+          { description: "DEWA", merchant: "DEWA", amount: 100 },
+          { description: "Careem trip", merchant: "Careem", amount: 45 },
+        ],
+      },
+      aiContent
+    );
+
+    expect(res.statusCode).toBe(200);
+    expect(storageMock.createTransactionClassifications).toHaveBeenCalledTimes(1);
+    const rows = storageMock.createTransactionClassifications.mock.calls[0][0] as Array<{
+      description: string;
+      aiConfidence: number | null;
+    }>;
+    expect(rows.map((r) => [r.description, r.aiConfidence])).toEqual([
+      ["DEWA", null],
+      ["Careem trip", 0.7],
+    ]);
+  });
+
   it("fetches accounts once and passes prefetched.accounts in /api/ai/categorize", async () => {
     classifyOcrReceipt.mockResolvedValue(internalHit);
     const { res } = await invoke(handlePostAiCategorize, {
