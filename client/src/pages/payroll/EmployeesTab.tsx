@@ -287,6 +287,21 @@ export function ExpiringDocumentsBanner({ companyId }: { companyId: string }) {
 }
 
 const EMPTY_SERVER_ERRORS: FieldMessages = {};
+/** A paused or hung refetch must not keep Add/Edit locked for good. */
+const REFETCH_LOCK_MAX_MS = 10_000;
+const LOCKED_BUTTON_CLASS = "aria-disabled:cursor-not-allowed aria-disabled:opacity-50";
+
+/** Resolves when the promise settles (either way) or after `ms`, whichever comes first. */
+function settleWithin(promise: Promise<unknown>, ms: number): Promise<void> {
+  return new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    const done = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    promise.then(done, done);
+  });
+}
 
 interface SaveVariables {
   form: FormState;
@@ -619,6 +634,10 @@ export function EmployeesTab({ companyId }: { companyId: string }) {
   const [editing, setEditing] = useState<Employee | null>(null);
   const [dialogOpenFor, setDialogOpenFor] = useState<string | null>(null);
   const [dialogSession, setDialogSession] = useState(0);
+  // Saves per company that are still in flight or waiting for the list to refetch. While one is
+  // pending, Add and Edit stay shut so no dialog can open on stale values and undo it.
+  const [pendingSaves, setPendingSaves] = useState<Record<string, number>>({});
+  const saveLocked = (pendingSaves[companyId] ?? 0) > 0;
   const [terminating, setTerminating] = useState<Employee | null>(null);
   // Archive / delete confirmation: one state, one close handler for every close path.
   const [confirming, setConfirming] = useState<{
@@ -679,7 +698,7 @@ export function EmployeesTab({ companyId }: { companyId: string }) {
         : apiRequest("POST", `/api/companies/${targetCompanyId}/employees`, body);
     },
     onSuccess: (_data, variables) => {
-      queryClient.invalidateQueries({
+      const refetched = queryClient.invalidateQueries({
         queryKey: [`/api/companies/${variables.companyId}/employees`],
       });
       const live = liveDialogRef.current;
@@ -692,6 +711,8 @@ export function EmployeesTab({ companyId }: { companyId: string }) {
         setServerErrors({});
       }
       toast({ title: tx(variables.editing ? "hr.employeeUpdated" : "hr.employeeCreated") });
+      // The save counts as pending until the list shows the new data (bounded).
+      return settleWithin(refetched, REFETCH_LOCK_MAX_MS);
     },
     onError: (err: unknown, variables) => {
       const fields = apiFieldErrors(err, (code, field) =>
@@ -708,13 +729,25 @@ export function EmployeesTab({ companyId }: { companyId: string }) {
       const names = Object.keys(fields)
         .map((k) => (FIELD_BY_KEY.get(k) ? tx(FIELD_BY_KEY.get(k)!.label) : k))
         .join(", ");
+      const who = variables.editing?.full_name || variables.form.fullName;
+      const detail = names ? tx("hr.fixFields", { fields: names }) : errorMessage(err);
       toast({
         title: names ? translateNow("common.errorHeading.fields") : errorHeading(err),
-        description: names ? tx("hr.fixFields", { fields: names }) : errorMessage(err),
+        description: who ? `${who}: ${detail}` : detail,
         variant: "destructive",
       });
     },
   });
+
+  const runSave = async (form: FormState) => {
+    const target = companyId;
+    setPendingSaves((p) => ({ ...p, [target]: (p[target] ?? 0) + 1 }));
+    try {
+      return await save.mutateAsync({ form, session: dialogSession, companyId: target, editing });
+    } finally {
+      setPendingSaves((p) => ({ ...p, [target]: Math.max(0, (p[target] ?? 1) - 1) }));
+    }
+  };
 
   const remove = useMutation({
     mutationFn: (id: string) => apiRequest("DELETE", `/api/employees/${id}`),
@@ -760,7 +793,10 @@ export function EmployeesTab({ companyId }: { companyId: string }) {
         data-testid={`${prefix}-edit-${e.id}`}
         disabled={readOnly || e.status === "terminated"}
         {...gate("payroll.manage")}
+        aria-disabled={saveLocked || undefined}
+        className={LOCKED_BUTTON_CLASS}
         onClick={() => {
+          if (saveLocked) return;
           setEditing(e);
           setServerErrors({});
           setDialogSession((s) => s + 1);
@@ -832,7 +868,10 @@ export function EmployeesTab({ companyId }: { companyId: string }) {
           <CardDescription>{tx("hr.employeesHint")}</CardDescription>
         </div>
         <Button
+          aria-disabled={saveLocked || undefined}
+          className={LOCKED_BUTTON_CLASS}
           onClick={() => {
+            if (saveLocked) return;
             setEditing(null);
             setServerErrors({});
             setDialogSession((s) => s + 1);
@@ -952,7 +991,7 @@ export function EmployeesTab({ companyId }: { companyId: string }) {
         serverErrors={open ? serverErrors : EMPTY_SERVER_ERRORS}
         clearServerError={clearServerError}
         onOpenChange={handleDialogOpenChange}
-        onSubmit={(form) => save.mutateAsync({ form, session: dialogSession, companyId, editing })}
+        onSubmit={runSave}
         isSaving={
           save.isPending &&
           save.variables?.session === dialogSession &&

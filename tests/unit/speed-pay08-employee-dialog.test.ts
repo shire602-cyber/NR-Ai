@@ -378,7 +378,7 @@ describe("SP-PAY08 employee dialog form state", () => {
     expect(inputById("emp-fullName")!.value).toBe("");
   });
 
-  it("a late successful save for employee A does not close or overwrite employee B's open dialog", async () => {
+  it("a late successful save for employee A does not close or overwrite a later dialog", async () => {
     await mountTab();
 
     await click(byTestId(`employee-edit-${EMP_A}`));
@@ -389,32 +389,25 @@ describe("SP-PAY08 employee dialog form state", () => {
     vi.mocked(apiRequest).mockImplementationOnce(() => saveA.promise);
 
     await submit(buttonByText(/^Save$/, byTestId("dialog-employee-form")!));
-    expect(
-      (buttonByText(/^Save$/, byTestId("dialog-employee-form")!) as HTMLButtonElement).disabled
-    ).toBe(true);
-
     await click(buttonByText(/^Cancel$/, byTestId("dialog-employee-form")!));
-    await click(byTestId(`employee-edit-${EMP_B}`));
-    expect(byTestId("dialog-employee-form")).not.toBeNull();
-    expect(
-      (buttonByText(/^Save$/, byTestId("dialog-employee-form")!) as HTMLButtonElement).disabled
-    ).toBe(false);
-    await type(inputById("emp-fullName"), "Omar Draft Edit");
+    expect(byTestId("dialog-employee-form")).toBeNull();
 
+    setFixtures(makeFixtures([employeeA({ full_name: "Sara Slow Save" }), employeeB()]));
     await act(async () => {
       saveA.resolve({ id: EMP_A });
     });
     await flush(5);
 
+    await click(byTestId(`employee-edit-${EMP_B}`));
+    await type(inputById("emp-fullName"), "Omar Draft Edit");
     expect(byTestId("dialog-employee-form")).not.toBeNull();
     expect(inputById("emp-fullName")!.value).toBe("Omar Draft Edit");
-    expect(document.getElementById("emp-iban-error")).toBeNull();
     expect(
       (buttonByText(/^Save$/, byTestId("dialog-employee-form")!) as HTMLButtonElement).disabled
     ).toBe(false);
   });
 
-  it("a late failed save with field errors does not leak errors into or re-enable another open dialog", async () => {
+  it("a late failed save names the employee and does not leak field errors", async () => {
     await mountTab();
 
     await click(byTestId(`employee-edit-${EMP_A}`));
@@ -422,23 +415,9 @@ describe("SP-PAY08 employee dialog form state", () => {
 
     const { apiRequest } = await import("../../client/src/lib/queryClient");
     const saveA = deferred();
-    const saveB = deferred();
     vi.mocked(apiRequest).mockImplementationOnce(() => saveA.promise);
-
     await submit(buttonByText(/^Save$/, byTestId("dialog-employee-form")!));
-
     await click(buttonByText(/^Cancel$/, byTestId("dialog-employee-form")!));
-    await click(byTestId(`employee-edit-${EMP_B}`));
-    await type(inputById("emp-fullName"), "Omar Draft");
-    expect(
-      (buttonByText(/^Save$/, byTestId("dialog-employee-form")!) as HTMLButtonElement).disabled
-    ).toBe(false);
-
-    vi.mocked(apiRequest).mockImplementationOnce(() => saveB.promise);
-    await submit(buttonByText(/^Save$/, byTestId("dialog-employee-form")!));
-    expect(
-      (buttonByText(/^Save$/, byTestId("dialog-employee-form")!) as HTMLButtonElement).disabled
-    ).toBe(true);
 
     const err = await makeValidationError({ iban: ["IBAN check digits are invalid"] });
     await act(async () => {
@@ -446,18 +425,128 @@ describe("SP-PAY08 employee dialog form state", () => {
     });
     await flush(5);
 
-    expect(byTestId("dialog-employee-form")).not.toBeNull();
-    expect(inputById("emp-fullName")!.value).toBe("Omar Draft");
+    expect(byTestId("dialog-employee-form")).toBeNull();
     expect(document.getElementById("emp-iban-error")).toBeNull();
-    expect(
-      (buttonByText(/^Save$/, byTestId("dialog-employee-form")!) as HTMLButtonElement).disabled
-    ).toBe(true);
+    await click(byTestId(`employee-edit-${EMP_B}`));
+    expect(document.getElementById("emp-iban-error")).toBeNull();
+  });
+
+  it("while a save is pending, Edit and Add cannot open a second dialog (one PATCH), and reopening after the refetch shows the new value", async () => {
+    await mountTab();
+    const { apiRequest } = await import("../../client/src/lib/queryClient");
+    await click(byTestId(`employee-edit-${EMP_A}`));
+    await type(inputById("emp-fullName"), "Sara Renamed");
+    const saveA = deferred();
+    const before = vi.mocked(apiRequest).mock.calls.length;
+    vi.mocked(apiRequest).mockImplementationOnce(() => saveA.promise);
+    await submit(buttonByText(/^Save$/, byTestId("dialog-employee-form")!));
+    await click(buttonByText(/^Cancel$/, byTestId("dialog-employee-form")!));
+
+    const editA = byTestId(`employee-edit-${EMP_A}`)!;
+    expect(editA.getAttribute("aria-disabled")).toBe("true");
+    expect(byTestId("button-add-employee")!.getAttribute("aria-disabled")).toBe("true");
+    await click(editA);
+    await click(byTestId("button-add-employee"));
+    expect(byTestId("dialog-employee-form")).toBeNull();
+
+    setFixtures(makeFixtures([employeeA({ full_name: "Sara Renamed" }), employeeB()]));
+    await act(async () => {
+      saveA.resolve({ id: EMP_A });
+    });
+    await flush(8);
+
+    await click(byTestId(`employee-edit-${EMP_A}`));
+    expect(inputById("emp-fullName")!.value).toBe("Sara Renamed");
+    const calls = vi.mocked(apiRequest).mock.calls.slice(before);
+    expect(calls.filter((c) => c[0] === "PATCH")).toHaveLength(1);
+  });
+
+  it("Add, Cancel, Add mid-save sends one POST", async () => {
+    await mountTab();
+    const { apiRequest } = await import("../../client/src/lib/queryClient");
+    await click(byTestId("button-add-employee"));
+    await type(inputById("emp-fullName"), "New Hire");
+    const save = deferred();
+    const before = vi.mocked(apiRequest).mock.calls.length;
+    vi.mocked(apiRequest).mockImplementationOnce(() => save.promise);
+    await submit(buttonByText(/^Save$/, byTestId("dialog-employee-form")!));
+    await click(buttonByText(/^Cancel$/, byTestId("dialog-employee-form")!));
+    await click(byTestId("button-add-employee"));
+    expect(byTestId("dialog-employee-form")).toBeNull();
 
     await act(async () => {
-      saveB.resolve({ id: EMP_B });
+      save.resolve({ id: "new" });
+    });
+    await flush(8);
+    await click(byTestId("button-add-employee"));
+    expect(inputById("emp-fullName")!.value).toBe("");
+    const calls = vi.mocked(apiRequest).mock.calls.slice(before);
+    expect(calls.filter((c) => c[0] === "POST")).toHaveLength(1);
+  });
+
+  it("a failed save unlocks Add and Edit", async () => {
+    await mountTab();
+    const { apiRequest } = await import("../../client/src/lib/queryClient");
+    await click(byTestId(`employee-edit-${EMP_A}`));
+    await type(inputById("emp-fullName"), "Sara Fail");
+    const save = deferred();
+    vi.mocked(apiRequest).mockImplementationOnce(() => save.promise);
+    await submit(buttonByText(/^Save$/, byTestId("dialog-employee-form")!));
+    await click(buttonByText(/^Cancel$/, byTestId("dialog-employee-form")!));
+    expect(byTestId("button-add-employee")!.getAttribute("aria-disabled")).toBe("true");
+    await act(async () => {
+      save.reject(new Error("boom"));
+    });
+    await flush(8);
+    expect(byTestId("button-add-employee")!.getAttribute("aria-disabled")).toBeNull();
+    await click(byTestId(`employee-edit-${EMP_A}`));
+    expect(byTestId("dialog-employee-form")).not.toBeNull();
+  });
+
+  it("a failed refetch after a successful save unlocks Add and Edit", async () => {
+    await mountTab();
+    const { apiRequest } = await import("../../client/src/lib/queryClient");
+    await click(byTestId(`employee-edit-${EMP_A}`));
+    await type(inputById("emp-fullName"), "Sara Ok");
+    const save = deferred();
+    vi.mocked(apiRequest).mockImplementationOnce(() => save.promise);
+    await submit(buttonByText(/^Save$/, byTestId("dialog-employee-form")!));
+    await click(buttonByText(/^Cancel$/, byTestId("dialog-employee-form")!));
+    const down = makeFixtures();
+    Object.defineProperty(down, `${C}/employees`, {
+      enumerable: true,
+      get() {
+        throw new Error("refetch down");
+      },
+    });
+    setFixtures(down);
+    await act(async () => {
+      save.resolve({ id: EMP_A });
+    });
+    await flush(8);
+    expect(byTestId("button-add-employee")!.getAttribute("aria-disabled")).toBeNull();
+  });
+
+  it("a pending save in company A does not lock company B", async () => {
+    const EmployeesTab = await mountTab();
+    const { apiRequest } = await import("../../client/src/lib/queryClient");
+    await click(byTestId(`employee-edit-${EMP_A}`));
+    await type(inputById("emp-fullName"), "Sara Pending");
+    const save = deferred();
+    vi.mocked(apiRequest).mockImplementationOnce(() => save.promise);
+    await submit(buttonByText(/^Save$/, byTestId("dialog-employee-form")!));
+
+    setWorkspaceCompany({ ...COMPANY, id: OTHER_COMPANY_ID });
+    await rerenderPage(EmployeesTab, { companyId: OTHER_COMPANY_ID });
+    await flush(5);
+    expect(byTestId("button-add-employee")!.getAttribute("aria-disabled")).toBeNull();
+    await click(byTestId("button-add-employee"));
+    expect(byTestId("dialog-employee-form")).not.toBeNull();
+
+    await act(async () => {
+      save.resolve({ id: EMP_A });
     });
     await flush(5);
-    expect(byTestId("dialog-employee-form")).toBeNull();
   });
 
   it("switching company A to B and back to A keeps the dialog closed", async () => {
