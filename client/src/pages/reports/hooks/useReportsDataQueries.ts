@@ -1,5 +1,6 @@
 // Report periods and every report data query (statements, tax, comparisons, consolidation, documents, payroll, assets, inventory).
 // Stage of the Reports page state; useReportsPage composes the stages in order (R20-09).
+import { trialBalanceQueryKey, trialBalanceQueryPath } from "@/lib/trialBalanceQuery";
 import { packSourcesWantedOnLanding } from "../model/exportGuards";
 import { isCtNotAedError } from "@/lib/ct-non-aed";
 import {
@@ -730,12 +731,8 @@ export function useReportsDataQueries({
     error: tbError,
     refetch: tbRefetch,
   } = useQuery<TrialBalanceReport>({
-    queryKey: ["/api/companies", selectedCompanyId, "reports", "trial-balance", trialBalanceParams],
-    queryFn: () =>
-      apiRequest(
-        "GET",
-        `/api/companies/${selectedCompanyId}/reports/trial-balance${trialBalanceParams}`
-      ),
+    queryKey: trialBalanceQueryKey(selectedCompanyId, trialBalanceParams),
+    queryFn: () => apiRequest("GET", trialBalanceQueryPath(selectedCompanyId, trialBalanceParams)),
     ...reportQueryOptions,
     enabled: shouldLoadPackData("trial-balance"),
   });
