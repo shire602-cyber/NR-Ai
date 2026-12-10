@@ -7,6 +7,7 @@ import { apiRequest, queryClient } from "@/lib/queryClient";
 import { setAuthHint, clearAuthHint } from "@/lib/authHint";
 import { SessionEndedDialog } from "@/components/SessionEndedDialog";
 import { toast } from "@/hooks/use-toast";
+import { establishAuthenticatedSession } from "@/lib/authSession";
 import { resetSessionEndedForTests, sessionEndedJustAnnounced } from "@/lib/session-ended";
 
 vi.mock("@/lib/csrf", () => ({
@@ -137,6 +138,41 @@ describe("session ended under an open form (simple)", () => {
     await save();
     expect(reload).toHaveBeenCalledTimes(1); // the flag was kept through the failed check
     expect(calls("/api/invoices")).toBe(1);
+  });
+
+  it("an in-page sign-in as someone else forgets the flag (their save is not reloaded)", async () => {
+    await mount();
+    await save();
+    Object.defineProperty(navigator, "serviceWorker", {
+      configurable: true,
+      value: { controller: null },
+    });
+    me = () => json(200, { id: "u2" });
+    await establishAuthenticatedSession({ id: "u2" });
+    saveOk = true;
+    expect(await save()).toEqual({ ok: true });
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  it("nobody at first: one refresh, then asks again before showing the dialog", async () => {
+    await mount();
+    await save();
+    const refreshesBefore = calls("/api/auth/refresh");
+    let asked = 0;
+    me = () => (++asked === 1 ? json(401, {}) : json(200, { id: "u1" }));
+    fetchMock.mockImplementation(async (url: string) => {
+      const u = String(url);
+      if (u.endsWith("/api/auth/refresh")) return json(200, {});
+      if (u.endsWith("/api/auth/me")) return me();
+      return json(200, { ok: true });
+    });
+    expect(await save()).toEqual({ ok: true });
+    expect(calls("/api/auth/refresh") - refreshesBefore).toBe(1);
+  });
+
+  it("without a mounted dialog the caller's toast is kept", async () => {
+    await save();
+    expect(sessionEndedJustAnnounced()).toBe(false);
   });
 
   it("no dialog for reads, auth endpoints, public pages, visitors, background saves or portal accounts", async () => {

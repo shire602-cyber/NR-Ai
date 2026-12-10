@@ -352,6 +352,8 @@ async function checkFlaggedSession(): Promise<void> {
   let who: { id?: string } | null;
   try {
     who = await whoIsSignedIn();
+    // Nobody: try the refresh once (another tab may have signed in) and ask again.
+    if (!who && (await refreshSession())) who = await whoIsSignedIn();
   } catch {
     throw new ApiError(offlineWriteMessage(), 0);
   }

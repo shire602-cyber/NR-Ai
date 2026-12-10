@@ -33,6 +33,9 @@ if (typeof window !== "undefined") {
   };
   window.addEventListener("auth:logout", forget);
   window.addEventListener("auth:login", forget);
+  // A real sign-in in this tab (login, sign-up, OAuth) fires this one (setStoredUser). It is a
+  // same-window event, so another tab's sign-in cannot fire it here.
+  window.addEventListener("auth:user-updated", forget);
 }
 
 export function registerSessionEndedOpener(fn: () => void): () => void {
@@ -65,8 +68,9 @@ export function isSessionEndedCandidate(input: {
 export function announceSessionEnded(userId: string | null): void {
   flagged = true;
   flaggedUserId = userId;
+  if (!opener) return; // no dialog mounted: nothing explains the refusal, so keep the caller's toast
   lastAnnouncedAt = Date.now();
-  opener?.();
+  opener();
 }
 
 export function isSessionFlagged(): boolean {
