@@ -496,6 +496,8 @@ export function VatWorkspaceView({
     setEditingRowId(null);
     setRowForm((form) => blankRowForm(form));
     setPastedVatRows("");
+    setEvidenceFile(null);
+    setEvidenceInputKey((key) => key + 1);
     if (clientChanged) setChosenNewRowEmirate(null);
   } else if (selectedWorkpaperId !== null && scope.workpaperId === null) {
     setScope({ clientId: client.id, workpaperId: selectedWorkpaperId });
@@ -757,11 +759,14 @@ export function VatWorkspaceView({
         }),
       });
     },
-    onSuccess: () => {
+    onMutate: () => scopeVersionRef.current,
+    onSuccess: (_data, _vars, started) => {
       invalidateWorkspace();
-      resetRowForm();
-      setEvidenceFile(null);
-      setEvidenceInputKey((key) => key + 1);
+      if (sameScope(started)) {
+        resetRowForm();
+        setEvidenceFile(null);
+        setEvidenceInputKey((key) => key + 1);
+      }
       toast({ title: translateNow("toasts.ocrDraftRowLoggedForReview") });
     },
     onError: (e: any) =>
@@ -901,7 +906,9 @@ export function VatWorkspaceView({
           (loadedForm as Record<string, unknown>)[field]
       )
     : TEXT_FIELDS.some((field) => rowForm[field] !== "");
-  const leaveGuard = useUnsavedChangesGuard(rowFormDirty || pastedVatRows.trim() !== "");
+  const leaveGuard = useUnsavedChangesGuard(
+    rowFormDirty || pastedVatRows.trim() !== "" || evidenceFile !== null
+  );
   // Edit and Clear touch only the row form, so pasted rows alone never make them ask.
   const guardRowForm = (action: () => void) => (rowFormDirty ? leaveGuard.guard(action) : action());
   const selectedSummary = workpapers.find((workpaper) => workpaper.id === selectedWorkpaperId);
