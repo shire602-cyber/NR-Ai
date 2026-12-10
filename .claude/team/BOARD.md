@@ -707,6 +707,7 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - T-1061 | parked (worth doing only if production email uses Resend; SMTP has no idempotency keys) | P3 | platform | If the app stops while sending an email, the outbox resends it, so it can arrive twice; pass a stable idempotency key per email where the provider supports it (keep resending otherwise) | server/outbox/ | - | by: builder | fable
 - T-1062 | done locally on PC2, ab75227ca (never run; push alone after #1357 merges) | P3 | platform | Two books e2e error tests never trigger the failure they check; fix the URLs and assert the error state | tests/e2e/books-pages-flow.mjs | #1357 | by: gemini | -
 - T-1063 | building | P1 | firm | LAUNCH BLOCKER: client profile keeps unsaved edits when switching clients, so one client's details can overwrite another's | client/src/pages/firm/ClientProfile.tsx, client/src/App.tsx | - | by: gemini | fable
+- T-1064 | building | P1 | reporting | LAUNCH BLOCKER: Reports 'Revenue by customer' includes VAT and ignores credit notes, so it disagrees with the P&L | client/src/pages/reports/hooks/useReportsDerivedReports.ts | - | by: gemini | fable
 
 ## PR pipeline
 
@@ -3168,3 +3169,4 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - 2026-12-10 | #1334 new head c87155491: three small fixes, read by chief, pinned SHA verified; ready for the next train
 - 2026-12-10 | OWNER: run at max capacity at all times; wants a launch status and finish date. Started: 7 Sonnet PM launch audits, 12 Gemini audits here, 17 on PC2, Train 14 builder (26 PRs)
 - 2026-12-10 | Launch audits back: ledger, ai, tax: no blockers (tax: e-invoicing cannot send live until A-Cube production). firm: #1364, #1369, #1372 and new T-1063
+- 2026-12-10 | Launch audits: platform NOT READY (owner setup: email, Stripe test payment, Turnstile, TOKEN_ENCRYPTION_KEY, backups, Railway pre-deploy); reporting: T-1064 new
