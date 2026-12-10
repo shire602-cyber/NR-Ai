@@ -106,7 +106,7 @@ describe("T-555 VAT 201 honours the VAT registration date", () => {
     expect(w.severity).toBe("warning");
     expect(w.message).toContain("2 document(s)");
     expect(w.message).toContain("output VAT 50.00");
-    expect(w.message).toContain("input VAT 0.00");
+    expect(w.message).toContain("input VAT up to 0.00");
     expect(w.message).toContain("input_correction");
   });
 
@@ -132,7 +132,7 @@ describe("T-555 VAT 201 honours the VAT registration date", () => {
     expect(v.boxes.box9ExpensesAmount).toBe(200);
     expect(v.boxes.box9ExpensesVat).toBe(10);
     const w = v.issues.find((i: { code: string }) => i.code === "VAT_PRE_REGISTRATION_EXCLUDED");
-    expect(w.message).toContain("input VAT 20.00");
+    expect(w.message).toContain("input VAT up to 20.00");
   });
 
   it("registration on the last day of the range keeps only that day", async () => {
@@ -192,7 +192,7 @@ describe("T-555 VAT 201 honours the VAT registration date", () => {
     expect(v.boxes.box1bDubaiAmount).toBe(0);
     const w = v.issues.find((i: { code: string }) => i.code === "VAT_PRE_REGISTRATION_EXCLUDED");
     expect(w.message).toContain("output VAT 10.00");
-    expect(w.message).toContain("input VAT 0.00");
+    expect(w.message).toContain("input VAT up to 0.00");
   });
 
   it("warns when the only pre-registration VAT is a manual output-VAT journal", async () => {

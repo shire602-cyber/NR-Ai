@@ -398,7 +398,7 @@ export async function computeVat201(
       single.issues.push({
         code: "VAT_PRE_REGISTRATION_EXCLUDED",
         severity: "warning",
-        message: `${docs} document(s) dated before the VAT registration date ${reg} are not on this return (output VAT ${aed(outputFils)}, input VAT ${aed(inputFils)}). Eligible pre-registration input tax can be claimed with an input_correction return adjustment (Box 9 adjustment).`,
+        message: `${docs} document(s) dated before the VAT registration date ${reg} are not on this return (output VAT ${aed(outputFils)}, input VAT up to ${aed(inputFils)}). Eligible pre-registration input tax can be claimed with an input_correction return adjustment (Box 9 adjustment).`,
       });
     }
   }
@@ -1196,6 +1196,9 @@ async function columnExists(table: string, column: string, tx?: LedgerTx): Promi
  * VAT registered). A fully blocked registered bill also stores 0 but keeps its 2020 line, so only
  * the journal tells them apart. One company-scoped read, only for candidate bills, on the bill's
  * current entry (never a reversal or a reversed one); VAT accounts as `loadVatAccounts` finds them.
+ * Only the return passes use this set. The T-555 information pass (`informationOnly`) deliberately
+ * skips the rule: it reports the most that might be claimable on bills that are off this return,
+ * so the warning words its input VAT as "up to".
  */
 async function rcBillsWithoutPostedVat(
   companyId: string,

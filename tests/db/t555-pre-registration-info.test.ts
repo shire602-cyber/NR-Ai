@@ -55,7 +55,7 @@ describe("T-555 pre-registration warning reads bills for information only", () =
       { description: "Supplies B", quantity: 1, unit_price: 100, vat_rate: 5 },
     ]);
     const quarter = await compute(t, "from=2026-10-01&to=2026-12-31");
-    expect(warning(quarter)?.message).toContain("input VAT 20.00");
+    expect(warning(quarter)?.message).toContain("input VAT up to 20.00");
     for (const k of ["box9ExpensesVat", "box10ReverseChargeVat", "box13RecoverableTax"]) {
       expect(quarter.boxes[k], k).toBe(0);
     }
@@ -87,7 +87,7 @@ describe("T-555 pre-registration warning reads bills for information only", () =
       { description: "Imported service", quantity: 1, unit_price: 100, vat_rate: 5 },
     ]);
     const v = await compute(t, "from=2026-10-01&to=2026-12-31");
-    expect(warning(v)?.message).toContain("input VAT 20.00");
+    expect(warning(v)?.message).toContain("input VAT up to 20.00");
     expect(v.boxes.box9ExpensesVat).toBe(0);
     expect(v.boxes.box13RecoverableTax).toBe(0);
   });

@@ -350,7 +350,7 @@ describe("T-1091: mixed reverse-charge and supplier-VAT bill posted before regis
     const w = r.body.issues.find(
       (i: { code: string }) => i.code === "VAT_PRE_REGISTRATION_EXCLUDED"
     );
-    expect(w?.message).toContain("input VAT 120.00");
+    expect(w?.message).toContain("input VAT up to 120.00");
   });
 
   it("a mixed bill revised after registration re-posts and the boxes tie to the ledger", async () => {
