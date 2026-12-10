@@ -699,7 +699,7 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - T-1054 | building (builder, PC2) | P1 | reporting | A report pack sent late covers the wrong month: the period comes from scan time, not the due date (Fable, from code; prove first) | server/services/report-delivery-scheduler.service.ts | #1361 | by: builder | fable
 - T-1055 | ready | P1 | reporting | Overlapping scans may send the same report pack twice: no unique run per subscription and due date. Migration with a safe plan for existing duplicate rows, claim before send (also covers a retry racing a scan, from #1363; add a real-database test of its latest-run query); prove with a concurrency test first | shared/schema/report-delivery.ts, migrations/, server/storage/report-delivery.ts | #1361 T-1054 | by: builder | fable
 
-- T-1056 | ci PR #1364 (Fable approved; after #1322) | P1 | firm | VAT workpaper: a data reload during a row edit can reset the emirate to the client default, so saving stores the wrong emirate; also warn before switching period or row drops unsaved edits (prove first) | client/src/pages/firm/portfolio/VatWorkspace.tsx | #1322 | by: builder | fable
+- T-1056 | building (PC2) PR #1364 (Neon: evidence file may carry over to another client; then Fable) | P1 | firm | VAT workpaper: a data reload during a row edit can reset the emirate to the client default, so saving stores the wrong emirate; also warn before switching period or row drops unsaved edits (prove first) | client/src/pages/firm/portfolio/VatWorkspace.tsx | #1322 | by: builder | fable
 - T-1057 | building (builder, PC2) | P1 | reporting | Retrying a failed report pack later uses today, so it covers the wrong month; use the original due date (prove first) | server/routes/report-delivery.routes.ts | #1362 | by: builder | fable
 - T-1058 | building (PC2) | P2 | tax | A VAT row save that finishes after switching workpapers leaves old rows cached for 60 seconds, so a row can be added twice; refresh the saved workpaper | VAT workpaper client | #1364 | by: gemini | fable
 
@@ -3150,3 +3150,4 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - 2026-12-10 | Neon: #1353 #1355 #1356 #1359 #1360 pass; #1354 and #1363 back to PC2 (#1363: a retry can skip the next month's report pack). #1357 still in review
 - 2026-12-10 | Closed T-1043 (small gain). PC2 fixed #1354 (5b48864fa)
 - 2026-12-10 | #1363 fixed (145b76b8d), Fable approved. T-1055 widened: retry racing a scan. All Neon reviews done; #1357 passed. New, after #1357: journal and account ledger error tests never trigger the failure (books-pages-flow.mjs:739, :806)
+- 2026-12-10 | Neon: #1364 blocking, back to PC2; #1365 approve, test notes to PC2
