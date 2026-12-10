@@ -230,3 +230,4 @@ practical, non-obvious things that rules don't say.
 - 2026-12-10: A route that starts redirecting needs customer-launch-crawl PUBLIC_REDIRECTS and arabic-runtime-crawl BARE_MARKETING_ROUTES updated in the same PR.
 - 2026-12-10: gemini-audit ids (area-NN) are reused across runs; dedupe against BOARD by file+problem content, not id.
 - 2026-12-10: Void is always dated on the original entry and fails on a locked period; only an undated Reverse falls back to today. Copy about the two must not share date wording. Both originals stay posted.
+- 2026-12-10: A restart wipes background gate runs, and a shell started with & inside one Bash call dies when it returns. Use run_in_background, and check for the EXIT line before trusting a gate.
