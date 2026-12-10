@@ -254,6 +254,25 @@ export type NewUserInput = Omit<InsertUser, "password"> & {
 export type AnomalyScanInvoice = Pick<Invoice, "id" | "number" | "customerName" | "total" | "date">;
 export type AnomalyScanReceipt = Pick<Receipt, "id" | "merchant" | "amount" | "date" | "category">;
 
+/** Narrow row shapes of the AI reconcile scan: never image data, OCR text or e-invoice XML. */
+export type ReconcileScanInvoice = Pick<
+  Invoice,
+  "id" | "customerName" | "total" | "date" | "number"
+>;
+export type ReconcileScanReceipt = Pick<Receipt, "id" | "merchant" | "amount" | "date">;
+
+/** Narrow row shape of accepted AI classification learning examples. */
+export type AcceptedClassificationExample = Pick<
+  TransactionClassification,
+  "description" | "suggestedCategory"
+>;
+
+/** Aggregated expense-account line usage for a merchant's linked receipts. */
+export interface MerchantExpenseAccountUsage {
+  receiptCount: number;
+  accounts: Array<{ accountId: string; count: number }>;
+}
+
 export interface IStorage {
   // Users
   getUser(id: string): Promise<User | undefined>;
@@ -401,6 +420,7 @@ export interface IStorage {
   // Invoices
   getInvoice(id: string, companyId: string): Promise<Invoice | undefined>;
   getInvoicesByCompanyId(companyId: string): Promise<Invoice[]>;
+  getInvoicesForReconcileScan(companyId: string): Promise<ReconcileScanInvoice[]>;
   getInvoicesSummaryByCompanyId(
     companyId: string,
     opts?: { limit?: number; offset?: number }
@@ -442,6 +462,12 @@ export interface IStorage {
       }
   >;
   getReceiptsByCompanyId(companyId: string): Promise<Receipt[]>;
+  getUnpostedReceiptsForReconcileScan(companyId: string): Promise<ReconcileScanReceipt[]>;
+  getMerchantExpenseAccountUsage(
+    companyId: string,
+    merchant: string,
+    limit?: number
+  ): Promise<MerchantExpenseAccountUsage>;
   updateReceipt(id: string, companyId: string, data: Partial<InsertReceipt>): Promise<Receipt>;
   updateReceiptIfUnposted(
     id: string,
@@ -555,8 +581,15 @@ export interface IStorage {
   createTransactionClassification(
     classification: InsertTransactionClassification
   ): Promise<TransactionClassification>;
+  createTransactionClassifications(
+    classifications: InsertTransactionClassification[]
+  ): Promise<TransactionClassification[]>;
   getTransactionClassification(id: string): Promise<TransactionClassification | undefined>;
   getTransactionClassificationsByCompanyId(companyId: string): Promise<TransactionClassification[]>;
+  getRecentAcceptedClassificationExamples(
+    companyId: string,
+    limit?: number
+  ): Promise<AcceptedClassificationExample[]>;
   updateTransactionClassification(
     id: string,
     companyId: string,
