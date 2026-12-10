@@ -765,7 +765,14 @@ export default function Subscription() {
                 {t["pages.subscriptionChooseAPlan"]}
               </h2>
               <p className="text-small text-muted-foreground">
-                <WhenPriced fallback={null}>
+                <WhenPriced
+                  fallback={
+                    <span
+                      aria-busy="true"
+                      className="inline-block min-h-[1.5rem] w-48 align-middle rounded bg-muted/40 animate-pulse motion-reduce:animate-none md:min-h-[1.25rem]"
+                    />
+                  }
+                >
                   {() =>
                     yearlySavePercent() > 0
                       ? formatMessage(t["marketing.prYearlyNote"], { percent: yearlySavePercent() })

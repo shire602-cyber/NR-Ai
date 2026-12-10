@@ -142,7 +142,7 @@ export function RegisterForm({
       if (!response.ok) {
         onCaptchaReset?.();
         const error = await response.json().catch(() => ({}));
-        throw new Error(serverErrorMessage(error, translateNow("shell.toastPleaseTryAgain")));
+        throw new Error(await serverErrorMessage(error, translateNow("shell.toastPleaseTryAgain")));
       }
       const registered = await response.json().catch(() => null);
       // Platform-level flag: with no email provider no confirmation email exists to check.
@@ -215,7 +215,14 @@ export function RegisterForm({
             </span>
             <strong className="font-semibold text-foreground">{t[planNameKey(plan.planId)]}</strong>{" "}
             <span aria-hidden="true">·</span>{" "}
-            <WhenPriced fallback={null}>
+            <WhenPriced
+              fallback={
+                <span
+                  aria-busy="true"
+                  className="inline-block min-h-[1.25rem] w-24 align-middle rounded bg-muted/40 animate-pulse motion-reduce:animate-none"
+                />
+              }
+            >
               {() => (
                 <span className="text-muted-foreground">
                   {formatMessage(

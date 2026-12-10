@@ -212,7 +212,15 @@ function FeatureMatrixView({ locale, cycle = "monthly", open, onOpenChange }: Fe
 
 /** Prices come from the live price book: until it loads the unavailable state shows instead. */
 export function FeatureMatrix(props: FeatureMatrixProps) {
-  return <WhenPriced>{() => <FeatureMatrixView {...props} />}</WhenPriced>;
+  return (
+    <WhenPriced
+      placeholderClassName={
+        props.open ? "min-h-[96rem] md:min-h-[88rem]" : "min-h-[7rem] md:min-h-[11rem]"
+      }
+    >
+      {() => <FeatureMatrixView {...props} />}
+    </WhenPriced>
+  );
 }
 
 const CYCLE_LABEL: Record<BillingCycle, string> = {
@@ -264,7 +272,14 @@ export function PricingPage({ base, locale, tr }: LegacySectionProps) {
               options={BILLING_CYCLES.map((c) => ({ value: c, label: t[CYCLE_LABEL[c]] }))}
             />
             <p className="mz-price-note" data-testid="billing-cycle-note">
-              <WhenPriced fallback={null}>
+              <WhenPriced
+                fallback={
+                  <span
+                    aria-busy="true"
+                    className="inline-block min-h-[1.5rem] w-48 align-middle rounded bg-muted/40 animate-pulse motion-reduce:animate-none md:min-h-[1.75rem]"
+                  />
+                }
+              >
                 {() =>
                   yearlySavePercent() > 0
                     ? formatMessage(t["marketing.prYearlyNote"], { percent: yearlySavePercent() })

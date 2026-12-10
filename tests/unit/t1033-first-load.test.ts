@@ -19,6 +19,7 @@ describe("T-1032 / T-1033 first-load price status and on-demand serverErrors", (
   beforeEach(() => {
     clearPriceBook();
     vi.resetModules();
+    window.localStorage.clear();
     container = document.createElement("div");
     document.body.appendChild(container);
     root = createRoot(container);
@@ -121,5 +122,80 @@ describe("T-1032 / T-1033 first-load price status and on-demand serverErrors", (
     expect(i18n.t.en["serverErrors.ACCOUNT_NOT_FOUND"]).toBeUndefined();
     await i18n.loadNamespaces("en", SERVER_ERROR_NAMESPACES);
     expect(i18n.t.en["serverErrors.ACCOUNT_NOT_FOUND"]).toBeTruthy();
+  });
+
+  it("returns the Arabic fallback without English text when serverErrors is not loaded", async () => {
+    vi.doMock("../../client/src/lib/i18n", async (importOriginal) => {
+      const actual = await importOriginal<typeof import("../../client/src/lib/i18n")>();
+      return {
+        ...actual,
+        loadNamespaces: async (locale: "en" | "ar", namespaces: readonly string[]) => {
+          const allowed = namespaces.filter((ns) => ns !== "serverErrors");
+          if (allowed.length) await actual.loadNamespaces(locale, allowed);
+          if (namespaces.includes("serverErrors")) {
+            throw new Error("serverErrors chunk failed");
+          }
+        },
+      };
+    });
+    try {
+      const i18n = await import("../../client/src/lib/i18n");
+      i18n.useI18n.setState({ locale: "ar" });
+      const { serverErrorMessage } = await import("../../client/src/lib/validation-messages");
+      const ARABIC_FALLBACK = "تعذّر تسجيل الدخول. حاول مرة أخرى.";
+      const message = await serverErrorMessage(
+        { code: "INVALID_CREDENTIALS", message: "Invalid email or password" },
+        ARABIC_FALLBACK
+      );
+      expect(i18n.t.ar["serverErrors.INVALID_CREDENTIALS"]).toBeUndefined();
+      expect(message).toBe(ARABIC_FALLBACK);
+      expect(message).not.toMatch(/[A-Za-z]/);
+    } finally {
+      vi.doUnmock("../../client/src/lib/i18n");
+    }
+  });
+
+  it("returns the Arabic catalog copy after ensureServerErrorCopy loads serverErrors", async () => {
+    const i18n = await import("../../client/src/lib/i18n");
+    i18n.useI18n.setState({ locale: "ar" });
+    const { ensureServerErrorCopy, serverErrorMessage } =
+      await import("../../client/src/lib/validation-messages");
+    const ARABIC_FALLBACK = "تعذّر تسجيل الدخول. حاول مرة أخرى.";
+    await ensureServerErrorCopy();
+    const message = await serverErrorMessage(
+      { code: "INVALID_CREDENTIALS", message: "Invalid email or password" },
+      ARABIC_FALLBACK
+    );
+    expect(message).toMatch(/[\u0600-\u06FF]/);
+    expect(message).not.toBe(ARABIC_FALLBACK);
+    expect(message).not.toMatch(/[A-Za-z]/);
+  });
+
+  it("returns the Arabic 5xx status sentence from failedResponseMessage when serverErrors is not loaded", async () => {
+    vi.doMock("../../client/src/lib/i18n", async (importOriginal) => {
+      const actual = await importOriginal<typeof import("../../client/src/lib/i18n")>();
+      return {
+        ...actual,
+        loadNamespaces: async (locale: "en" | "ar", namespaces: readonly string[]) => {
+          const allowed = namespaces.filter((ns) => ns !== "serverErrors");
+          if (allowed.length) await actual.loadNamespaces(locale, allowed);
+          if (namespaces.includes("serverErrors")) {
+            throw new Error("serverErrors chunk failed");
+          }
+        },
+      };
+    });
+    try {
+      const i18n = await import("../../client/src/lib/i18n");
+      i18n.useI18n.setState({ locale: "ar" });
+      const { failedResponseMessage } = await import("../../client/src/lib/validation-messages");
+      const message = await failedResponseMessage(500, undefined, "English server text");
+      expect(i18n.t.ar["serverErrors.INVALID_CREDENTIALS"]).toBeUndefined();
+      expect(message).toMatch(/[\u0600-\u06FF]/);
+      expect(message).not.toBe("English server text");
+      expect(message).not.toMatch(/[A-Za-z]/);
+    } finally {
+      vi.doUnmock("../../client/src/lib/i18n");
+    }
   });
 });

@@ -112,7 +112,7 @@ export function LoginForm({ onSuccess, notice }: LoginFormProps) {
         const failure = new Error(
           error?.code === "INVALID_CREDENTIALS"
             ? t["components.authInvalidCredentials"]
-            : serverErrorMessage(error, t["components.authLoginFailed"])
+            : await serverErrorMessage(error, t["components.authLoginFailed"])
         );
         throw failure;
       }

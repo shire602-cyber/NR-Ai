@@ -118,7 +118,13 @@ export function PlanCard(props: PlanCardProps) {
     return status === "failed" ? (
       <PricesUnavailable className={props.className} />
     ) : (
-      <PricesPending className={props.className} />
+      <PricesPending
+        className={cn(
+          "rounded-2xl",
+          props.compact ? "min-h-[14rem] md:min-h-[15rem]" : "min-h-[32rem] md:min-h-[36rem]",
+          props.className
+        )}
+      />
     );
   }
   return <PlanCardView {...props} />;
@@ -324,7 +330,13 @@ export function EInvoicePackageCard(props: EInvoicePackageCardProps) {
   return status === "failed" ? (
     <PricesUnavailable className={props.className} />
   ) : (
-    <PricesPending className={props.className} />
+    <PricesPending
+      className={cn(
+        "rounded-2xl",
+        props.compact ? "min-h-[14rem] md:min-h-[15rem]" : "min-h-[30rem] md:min-h-[34rem]",
+        props.className
+      )}
+    />
   );
 }
 

@@ -2,13 +2,29 @@ import type { ReactNode } from "react";
 import { metaText } from "@/components/marketing/phase/meta-text";
 import { useI18n } from "@/lib/i18n";
 import { usePriceBookStatus } from "@/lib/usePriceBook";
+import { cn } from "@/lib/utils";
+
+const DEFAULT_PLACEHOLDER_CLASS =
+  "min-h-40 w-full rounded-xl bg-muted/40 animate-pulse motion-reduce:animate-none";
 
 /**
  * Neutral placeholder while the live price book is loading. Shows no text, zero, default figure,
  * or "unavailable" message before a fetch has actually failed.
  */
-export function PricesPending({ className }: { className?: string }) {
-  return <div aria-busy="true" data-testid="prices-loading" className={className} />;
+export function PricesPending({
+  className,
+  placeholderClassName = DEFAULT_PLACEHOLDER_CLASS,
+}: {
+  className?: string;
+  placeholderClassName?: string;
+}) {
+  return (
+    <div
+      aria-busy="true"
+      data-testid="prices-loading"
+      className={cn(placeholderClassName, className)}
+    />
+  );
 }
 
 /**
@@ -31,14 +47,18 @@ export function PricesUnavailable({ className }: { className?: string }) {
 export function WhenPriced({
   children,
   fallback,
+  placeholderClassName,
 }: {
   children: () => ReactNode;
   fallback?: ReactNode;
+  placeholderClassName?: string;
 }) {
   const status = usePriceBookStatus();
   if (status === "ready") return <>{children()}</>;
   if (status === "failed") {
     return <>{fallback === undefined ? <PricesUnavailable /> : fallback}</>;
   }
-  return <>{fallback === undefined ? <PricesPending /> : fallback}</>;
+  return (
+    <>{fallback === undefined ? <PricesPending className={placeholderClassName} /> : fallback}</>
+  );
 }

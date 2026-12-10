@@ -44,7 +44,7 @@ import { useDefaultCompany } from "@/hooks/useDefaultCompany";
 import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { ApiError, apiRequest, getQueryFn } from "@/lib/queryClient";
 import { classifyLoadError } from "@/lib/loadError";
-import { localizeApiError } from "@/lib/validation-messages";
+import { localizeApiError, SERVER_ERROR_NAMESPACES } from "@/lib/validation-messages";
 import { formatDate } from "@/lib/format-date";
 import { formatCurrency } from "@/lib/format";
 import { uaeToday } from "@shared/uae-date";
@@ -97,7 +97,7 @@ function errorText(error: unknown, fallback: string): string {
 }
 
 export default function VatBadDebtRelief() {
-  const { t, locale } = useTranslation();
+  const { t, locale } = useTranslation(SERVER_ERROR_NAMESPACES);
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const { companyId, error: companyError, isLoading: isLoadingCompany } = useDefaultCompany();
