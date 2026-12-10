@@ -733,7 +733,7 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - T-1087 | train 16 pc2/t1087-tb-foreign-bank (caa28a3b2, Fable approved) | P1 | ledger | LAUNCH if approved by Mon 14 Dec noon: imported opening balance on a foreign-currency bank blocks its reconciliation | server/services/migration-import | T-1071 | by: pc2 | fable
 - T-1088 | fixing agent/t1088-sandbox-emaratax (991e1a669) | P0 | tax | LAUNCH BLOCKER: on sandbox the app tells users to appoint A-Cube in the real EmaraTax; hide it | client/src/components/einvoice/AcubeConnectCard.tsx | - | by: gemini | fable
 - T-1089 | train 17 pc2/t1089-vat-period-switch (1056d8048, Fable approved; small) | P1 | firm | firm VAT page: draft row or evidence file carries to another period after switching | VatWorkspace.tsx:1099 | - | by: pc2 | fable
-- T-1090 | building | P1 | platform | zero-pay employee blocks the whole WPS file; leave out with a warning | server/services/payroll/wps.ts | T-1067 | by: builder | fable
+- T-1090 | fable_review agent/t1090-sif-zero-net (73d4b8ad0) | P1 | platform | zero-pay employee blocks the whole WPS file; leave out with a warning | server/services/payroll/wps.ts | T-1067 | by: builder | fable
 
 ## PR pipeline
 
