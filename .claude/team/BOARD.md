@@ -3233,3 +3233,4 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - 2026-12-10 | Train 16 boot failure fixed (dd90c41a5); CI rerunning
 - 2026-12-10 | Train 16 dd90c41a5 CI: DB shards 2,3,4 failed: lock-order test fixed locally (1c698300a), T-555 pre-registration warning lost by T-1069 (real, builder), C6 group partial-exemption test out of date (builder). Push once after review
 - 2026-12-10 | Train 16 fixes combined locally (T-555 warning awaiting Fable; unit, bundle baseline, 5 DB tests). After launch: asset bill with a supplier debit note can be neither voided nor revised (DEBIT_NOTE_ASSET_RECOSTED never clears); 24 chunks have no bundle limit
+- 2026-12-10 | Fable approved the VAT warning fix; ca42d7fc5 pushed to train/16. After launch: T-1069 mixed reverse-charge + supplier-VAT pre-registration bill can be over-claimed if registration is backdated (bill-posting.service.ts:777); pre-registration warning is an upper bound
