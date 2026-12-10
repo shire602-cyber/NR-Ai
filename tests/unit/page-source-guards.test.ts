@@ -145,7 +145,7 @@ describe("Mobile launch UX guards", () => {
     expect(source).toContain('data-testid="mobile-invoice-list"');
     expect(source).toContain("mobile-select-status");
     expect(source).toContain("mobile-button-edit-invoice");
-    expect(source).toContain('className="hidden md:block"');
+    expect(source).toContain("useIsMobile()");
   });
 
   it("keeps bank reconciliation usable on narrow screens", () => {
