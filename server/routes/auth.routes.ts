@@ -774,7 +774,7 @@ export function registerAuthRoutes(app: Express): void {
   // 429 and are not counted, so retrying never extends the lockout.
   router.post(
     "/auth/login",
-    // Sign-in is JSON only: a cross-site HTML form (urlencoded or multipart) cannot start a session.
+    // Sign-in is JSON only: form-encoded requests are refused.
     (req: Request, res: Response, next: NextFunction) => {
       if (req.is("application/json")) return next();
       return res.status(415).json({

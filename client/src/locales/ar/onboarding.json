@@ -2,6 +2,7 @@
   "onboarding.closeTour": "إغلاق الجولة",
   "onboarding.completedCount": "اكتمل {done} من {total}",
   "onboarding.gettingStarted": "البدء",
+  "onboarding.inviteNeedsVerification": "لم تُرسل الدعوة لأن بريدك الإلكتروني لم يُتحقق منه بعد. تحقق من بريدك الإلكتروني ثم ادعُ المحاسب من صفحة الفريق.",
   "onboarding.progress": "التقدم",
   "onboarding.skip": "تخطَّ الآن",
   "onboarding.step.accounts.action": "عرض الحسابات",

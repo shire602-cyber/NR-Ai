@@ -54,10 +54,10 @@ async function enrolMfa(t: T) {
   expect(confirmed.status, confirmed.text).toBe(200);
 }
 
-/** Everything a pre-registered row could have set up. */
-async function plant(t: T) {
+/** Everything an account may have set up before its email was verified. */
+async function seed(t: T) {
   const key = await t.as.post(`/api/companies/${t.company.id}/api-keys`, {
-    name: "Planted",
+    name: "Seeded",
     scopes: ["read:accounts"],
   });
   expect(key.status, key.text).toBe(201);
@@ -69,35 +69,35 @@ async function plant(t: T) {
   );
   await h.sql(
     `INSERT INTO company_report_delivery_subscriptions (company_id, subscription_id, enabled, created_by)
-     VALUES ($1, 'planted-sub', true, $2)`,
+     VALUES ($1, 'seeded-sub', true, $2)`,
     [t.company.id, t.user.id]
   );
   await h.sql(
     `INSERT INTO company_invitations (company_id, email, role, token_hash, invited_by, status, expires_at)
-     VALUES ($1, 'planted@harness.test', 'employee', $2, $3, 'pending', now() + interval '7 days')`,
+     VALUES ($1, 'seeded@harness.test', 'employee', $2, $3, 'pending', now() + interval '7 days')`,
     [t.company.id, `hash-${t.user.id}`, t.user.id]
   );
   await h.sql(
     `INSERT INTO invitations (email, company_id, token, invited_by, status, expires_at)
-     VALUES ('planted-admin@harness.test', $1, $2, $3, 'pending', now() + interval '7 days')`,
+     VALUES ('seeded-admin@harness.test', $1, $2, $3, 'pending', now() + interval '7 days')`,
     [t.company.id, `admin-tok-${t.user.id}`, t.user.id]
   );
   const [contact] = await h.sql(
-    `INSERT INTO customer_contacts (company_id, name) VALUES ($1, 'Planted contact') RETURNING id`,
+    `INSERT INTO customer_contacts (company_id, name) VALUES ($1, 'Seeded contact') RETURNING id`,
     [t.company.id]
   );
   await h.sql(
     `INSERT INTO customer_portal_invitations (company_id, contact_id, email, token_hash, status, expires_at, invited_by)
-     VALUES ($1, $2, 'planted-portal@harness.test', $3, 'pending', now() + interval '7 days', $4)`,
+     VALUES ($1, $2, 'seeded-portal@harness.test', $3, 'pending', now() + interval '7 days', $4)`,
     [t.company.id, contact.id, `portal-${t.user.id}`, t.user.id]
   );
   const [firm] = await h.sql(
-    `INSERT INTO firms (name, slug) VALUES ('Planted firm', $1) RETURNING id`,
-    [`planted-${t.user.id}`]
+    `INSERT INTO firms (name, slug) VALUES ('Seeded firm', $1) RETURNING id`,
+    [`seeded-${t.user.id}`]
   );
   await h.sql(
     `INSERT INTO firm_member_invitations (firm_id, invitee_email, role, status, invited_by, expires_at)
-     VALUES ($1, 'planted-firm@harness.test', 'staff', 'invited', $2, now() + interval '7 days')`,
+     VALUES ($1, 'seeded-firm@harness.test', 'staff', 'invited', $2, now() + interval '7 days')`,
     [firm.id, t.user.id]
   );
   // A mailbox that is not this account's, and one that is.
@@ -107,7 +107,7 @@ async function plant(t: T) {
             ($1, 'microsoft', 'https://login.microsoftonline.com/x/v2.0', $3, $4, true)`,
     [t.user.id, `foreign-${t.user.id}`, `own-${t.user.id}`, t.email]
   );
-  const guest = await h.createTenant({ name: "Planted Guest" });
+  const guest = await h.createTenant({ name: "Seeded Guest" });
   await h.sql(`INSERT INTO company_users (company_id, user_id, role) VALUES ($1, $2, 'owner')`, [
     t.company.id,
     guest.user.id,
@@ -131,7 +131,7 @@ describe("T-1068 password reset on an unverified account", () => {
     const login = await h.anon.post("/api/auth/login", { email: t.email, password: t.password });
     expect(login.status).toBe(200);
     const { token, refreshToken } = login.body as { token: string; refreshToken: string };
-    const { guest } = await plant(t);
+    const { guest } = await seed(t);
 
     const reset = await h.anon.post("/api/auth/reset-password", {
       token: await resetToken(t.email),
@@ -266,7 +266,7 @@ describe("T-1068 password reset on an unverified account", () => {
 
   it("keeps everything when the account was already verified", async () => {
     const t = await h.createTenant({ name: "Recovery Verified", emailVerified: true });
-    const { guest } = await plant(t);
+    const { guest } = await seed(t);
     const reset = await h.anon.post("/api/auth/reset-password", {
       token: await resetToken(t.email),
       password: FAKE_PASSWORD,
@@ -311,7 +311,7 @@ describe("T-1068 the owner is told when integrations were paused", () => {
 
   it("sends one bilingual notice only when something was suspended", async () => {
     const t = await h.createTenant({ name: "Notice Suspended" });
-    await plant(t); // before the provider exists: these are gated afterwards
+    await seed(t); // before the provider exists: these are gated afterwards
     const token = await resetToken(t.email); // the dev link exists only without a provider
     const quiet = await h.createTenant({ name: "Notice Nothing" });
     const quietToken = await resetToken(quiet.email);
