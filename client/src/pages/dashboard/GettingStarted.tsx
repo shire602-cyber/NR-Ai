@@ -1,4 +1,4 @@
-import { useId, useMemo } from "react";
+import { useEffect, useId, useMemo, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Check, ChevronRight } from "lucide-react";
 import { Link } from "wouter";
@@ -10,7 +10,11 @@ import { cn } from "@/lib/utils";
 import { useReadOnlyPlanCta } from "@/hooks/useReadOnlyPlanCta";
 import { useEInvoiceReadiness } from "@/components/einvoice/use-einvoice";
 import type { DashboardModel } from "./useCustomerDashboardModel";
-import { useGettingStartedState, type GettingStartedState } from "./gettingStartedState";
+import {
+  focusPageHeading,
+  useGettingStartedState,
+  type GettingStartedState,
+} from "./gettingStartedState";
 
 /** The card stays until this many steps are done (spec 3.4). */
 const DONE_THRESHOLD = 3;
@@ -58,7 +62,7 @@ const FIRST_TASK_STEP: Record<string, StepId> = {
  * real records, so a tick can never be claimed before the work exists. It replaces the old
  * first-invoice banner, keeps that banner's test id and deep link, collapses to one line once
  * the company has activity, and hides itself once three steps are done (with e-invoicing
- * complete) or the owner dismisses it.
+ * not outstanding; counted from known data while collapsed) or the owner dismisses it.
  */
 export function GettingStarted({
   m,
@@ -76,7 +80,7 @@ export function GettingStarted({
   const listId = useId();
   const expanded = alwaysShow ? true : gs.expanded;
   const canCollapse = !alwaysShow && gs.hasActivity;
-  const canDismiss = !alwaysShow && gs.canDismiss;
+  const canDismiss = !alwaysShow;
 
   const enabled = Boolean(companyId);
   const queryEnabled = enabled && expanded;
@@ -206,12 +210,31 @@ export function GettingStarted({
   const retryFailed = () => {
     for (const q of failedSources) void q.refetch();
   };
-  if (
-    !alwaysShow &&
-    (gs.dismissed || (progressKnown && doneCount >= DONE_THRESHOLD && !einvoiceTodo))
-  ) {
-    return null;
-  }
+  // Collapsed, the four reads do not run, so count what the dashboard model already knows: an
+  // invoice means the invoice and customer steps are done, plus VAT when a TRN is set.
+  const hasInvoice = (recentInvoices?.length ?? 0) > 0;
+  const knownDone = (hasInvoice ? 2 : 0) + (company?.trnVatNumber?.trim() ? 1 : 0);
+  const einvoiceSettled = !einvoice.isLoading;
+  const meetsThreshold =
+    (progressKnown ? doneCount : knownDone) >= DONE_THRESHOLD && !einvoiceTodo && einvoiceSettled;
+  // A user who chose Expand in this visit keeps the card open until they collapse or dismiss.
+  const autoHidden = gs.choice !== true && meetsThreshold;
+  const unknownActivity = gs.activity === "unknown";
+  const hidden = !alwaysShow && (gs.dismissed || unknownActivity || autoHidden);
+
+  // If the card disappears right after the user collapsed it, focus moves to the page heading.
+  const wasShown = useRef(false);
+  useEffect(() => {
+    if (!hidden) {
+      wasShown.current = true;
+      return;
+    }
+    if (wasShown.current && (!document.activeElement || document.activeElement === document.body)) {
+      focusPageHeading();
+    }
+    wasShown.current = false;
+  }, [hidden]);
+  if (hidden) return null;
 
   return (
     <Card className="overflow-hidden" data-testid="card-first-invoice-guide">

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useEInvoiceAttention } from "@/components/einvoice/einvoice-attention";
 import { saveOnboardingProgress, useOnboardingProgress } from "../onboarding/first-task";
-import { hasCompanyActivity } from "./emptyCompany";
+import { companyActivity, isEmptyCompany } from "./emptyCompany";
 import type { DashboardModel } from "./useCustomerDashboardModel";
 
 export const gettingStartedDismissKey = (companyId: string) =>
@@ -15,14 +15,23 @@ function readStorage(key: string): string | null {
   }
 }
 
+/** Move focus to the page heading when the control that had it is about to disappear. */
+export function focusPageHeading() {
+  const heading = document.querySelector<HTMLElement>("h1");
+  if (!heading) return;
+  if (!heading.hasAttribute("tabindex")) heading.tabIndex = -1;
+  heading.focus();
+}
+
 /**
  * Shared state for Getting started and the Needs-you e-invoicing chip: collapse/expand choice,
- * per-company dismissal (localStorage + onboarding progress), VAT TRN dismiss guard, and
+ * per-company dismissal (localStorage + onboarding progress), and
  * whether the duplicate Needs-you e-invoicing chip should yield to the expanded checklist.
  */
 export function useGettingStartedState(m: DashboardModel) {
   const companyId = m.selectedCompanyId;
-  const hasActivity = hasCompanyActivity(m);
+  const activity = companyActivity(m);
+  const hasActivity = activity === "active";
   const progress = useOnboardingProgress(companyId);
   const readiness = useEInvoiceAttention(companyId);
 
@@ -32,7 +41,8 @@ export function useGettingStartedState(m: DashboardModel) {
     value: boolean | null;
   }>({ companyId, value: null });
   const choice: boolean | null = choiceState.companyId === companyId ? choiceState.value : null;
-  const expanded = hasActivity ? choice === true : true;
+  // While activity is unknown (loading) the card is not shown, so nothing is expanded or fetched.
+  const expanded = activity === "unknown" ? false : hasActivity ? choice === true : true;
 
   const setExpanded = (next: boolean) => {
     setChoiceState({ companyId, value: next });
@@ -51,15 +61,8 @@ export function useGettingStartedState(m: DashboardModel) {
   // Dismissal is saved on the server too, so it holds on every device.
   const dismissed = dismissedLocal || progress.data?.dismissedGettingStarted === true;
 
-  // VAT TRN has no other surface and is required on tax invoices; an unloaded company counts as unfinished.
-  const canDismiss = Boolean(m.company?.trnVatNumber?.trim());
-
   const dismiss = () => {
-    const heading = document.querySelector<HTMLElement>("h1");
-    if (heading) {
-      if (!heading.hasAttribute("tabindex")) heading.tabIndex = -1;
-      heading.focus();
-    }
+    focusPageHeading();
     try {
       if (companyId) window.localStorage.setItem(gettingStartedDismissKey(companyId), "1");
     } catch {
@@ -73,18 +76,24 @@ export function useGettingStartedState(m: DashboardModel) {
     }
   };
 
-  // Hide the Needs-you e-invoicing chip only while the checklist step is visible and readiness loaded.
-  const einvoiceChipHidden =
-    !dismissed && (!hasActivity || expanded) && readiness.attention !== null && !readiness.failed;
+  // Hide the Needs-you e-invoicing chip only while the card visibly shows that step: an empty
+  // company always shows it (even if dismissed); otherwise the card needs a company, a known
+  // activity state, no dismissal and the expanded checklist. Readiness must have loaded without
+  // failing (attention != null means the mandate applies and the step is todo, so the card's
+  // auto-hide, which needs the e-invoicing step not todo, cannot apply either).
+  const cardShowsStep = isEmptyCompany(m)
+    ? true
+    : Boolean(companyId) && !dismissed && activity !== "unknown" && expanded;
+  const einvoiceChipHidden = cardShowsStep && readiness.attention !== null && !readiness.failed;
 
   return {
+    activity,
     hasActivity,
     choice,
     expanded,
     setExpanded,
     toggleExpanded,
     dismissed,
-    canDismiss,
     dismiss,
     einvoiceChipHidden,
     firstTask: progress.data?.firstTask ?? null,

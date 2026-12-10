@@ -1,8 +1,7 @@
 // @vitest-environment jsdom
 /**
  * T-844: Getting started collapses to one line once the company has activity, defers the four
- * checklist requests until expanded, removes minute pills, restricts dismiss while VAT TRN is
- * unfinished, persists dismiss per company, and hides the Needs-you e-invoicing chip only while
+ * checklist requests until expanded, removes minute pills, offers dismiss always, persists dismiss per company, and hides the Needs-you e-invoicing chip only while
  * the checklist step is visible and readiness succeeded.
  */
 import { act, createElement, Fragment, type ComponentType } from "react";
@@ -460,7 +459,7 @@ describe("T-844 Getting started collapse, dismiss and e-invoice chip", () => {
     expect(tid("card-first-invoice-guide")).not.toBeNull();
   });
 
-  it("e. dismiss is not offered while VAT TRN is unfinished (missing trnVatNumber or unloaded company)", async () => {
+  it("e. dismiss is always offered (no TRN, unloaded company, collapsed and expanded), not on the empty-company card", async () => {
     const NoTrnHost: ComponentType = () => {
       const { t } = useTranslation();
       const m = makeModel(t as Record<string, string>, {
@@ -470,17 +469,13 @@ describe("T-844 Getting started collapse, dismiss and e-invoice chip", () => {
       return createElement(GettingStarted, { m });
     };
     await mountHost(NoTrnHost);
-    expect(tid("card-first-invoice-guide")).not.toBeNull();
-    expect(tid("button-hide-getting-started")).toBeNull();
-
-    // Also absent when expanded.
+    expect(tid("button-hide-getting-started")).not.toBeNull();
     await act(async () => {
       (tid("button-toggle-getting-started") as HTMLButtonElement).click();
     });
     await settle();
-    expect(tid("button-hide-getting-started")).toBeNull();
+    expect(tid("button-hide-getting-started")).not.toBeNull();
 
-    // Unloaded company (company: null) also counts as unfinished.
     await act(async () => root!.unmount());
     node!.remove();
     root = null;
@@ -491,7 +486,138 @@ describe("T-844 Getting started collapse, dismiss and e-invoice chip", () => {
       return createElement(GettingStarted, { m });
     };
     await mountHost(UnloadedHost);
+    expect(tid("button-hide-getting-started")).not.toBeNull();
+
+    await act(async () => root!.unmount());
+    node!.remove();
+    root = null;
+    node = null;
+    const EmptyHost: ComponentType = () => {
+      const { t } = useTranslation();
+      const m = makeModel(t as Record<string, string>, { stats: ZERO_STATS });
+      return createElement(GettingStarted, { m, alwaysShow: true });
+    };
+    await mountHost(EmptyHost);
     expect(tid("button-hide-getting-started")).toBeNull();
+  });
+
+  it("e2. activity still loading: no checklist requests, no card, e-invoicing chip stays visible", async () => {
+    mockState.einvoice = { ...mockState.einvoice, data: INCOMPLETE_EINVOICE };
+    const Host: ComponentType = () => {
+      const { t } = useTranslation();
+      const m = makeModel(t as Record<string, string>, { stats: undefined, statsLoading: true });
+      const gs = useGettingStartedState(m);
+      return createElement(
+        Fragment,
+        null,
+        createElement(NeedsYouStrip, {
+          companyId: m.selectedCompanyId,
+          invoices: m.recentInvoices,
+          compliance: null,
+          hideEinvoiceChip: gs.einvoiceChipHidden,
+        }),
+        createElement(GettingStarted, { m, state: gs })
+      );
+    };
+    const { fetchedPaths } = await mountHost(Host);
+    expect(checklistPaths(fetchedPaths)).toEqual([]);
+    expect(tid("card-first-invoice-guide")).toBeNull();
+    expect(tid("needs-you-einvoice-readiness")).not.toBeNull();
+  });
+
+  it("e3. mature company collapsed hides from known data (invoice + TRN) without requests", async () => {
+    const Host: ComponentType = () => {
+      const { t } = useTranslation();
+      const m = makeModel(t as Record<string, string>, {
+        stats: ACTIVE_STATS,
+        recentInvoices: [{ id: "inv-1" }],
+      });
+      return createElement(GettingStarted, { m });
+    };
+    const { fetchedPaths } = await mountHost(Host);
+    expect(tid("card-first-invoice-guide")).toBeNull();
+    expect(checklistPaths(fetchedPaths)).toEqual([]);
+  });
+
+  it("e4. mature company with outstanding e-invoicing step keeps the collapsed strip", async () => {
+    mockState.einvoice = { ...mockState.einvoice, data: INCOMPLETE_EINVOICE };
+    const Host: ComponentType = () => {
+      const { t } = useTranslation();
+      const m = makeModel(t as Record<string, string>, {
+        stats: ACTIVE_STATS,
+        recentInvoices: [{ id: "inv-1" }],
+      });
+      return createElement(GettingStarted, { m });
+    };
+    await mountHost(Host);
+    expect(tid("button-toggle-getting-started")?.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("e5. once the user expands, the card never auto-hides; after collapse it may hide and focus moves to the heading", async () => {
+    const Host: ComponentType = () => {
+      const { t } = useTranslation();
+      const m = makeModel(t as Record<string, string>, {
+        stats: ACTIVE_STATS,
+        recentInvoices: [{ id: "inv-1" }],
+        company: { trnVatNumber: null, baseCurrency: "AED" },
+      });
+      return createElement(
+        Fragment,
+        null,
+        createElement("h1", { tabIndex: -1 }, "Overview"),
+        createElement(GettingStarted, { m })
+      );
+    };
+    // Known data: invoice + customer done = 2 (no TRN), so the strip shows collapsed.
+    await mountHost(Host, {
+      queryResponder: (path) =>
+        path.includes("customer-contacts") || path.includes("bank-transactions")
+          ? [{ id: "x" }]
+          : [],
+    });
+    const toggle = tid("button-toggle-getting-started") as HTMLButtonElement;
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+
+    await act(async () => {
+      toggle.focus();
+      toggle.click();
+    });
+    await settle();
+    // Invoice, customer, bank are now done (3 of 5): still open because the user expanded it.
+    expect(tid("card-first-invoice-guide")).not.toBeNull();
+    expect(tid("button-toggle-getting-started")?.getAttribute("aria-expanded")).toBe("true");
+    expect(node!.textContent).toContain("3 of 5 done");
+
+    await act(async () => {
+      (tid("button-toggle-getting-started") as HTMLButtonElement).click();
+    });
+    await settle();
+    expect(tid("card-first-invoice-guide")).toBeNull();
+    expect(document.activeElement).toBe(node!.querySelector("h1"));
+  });
+
+  it("e6. chip stays visible when the card is dismissed", async () => {
+    mockState.einvoice = { ...mockState.einvoice, data: INCOMPLETE_EINVOICE };
+    window.localStorage.setItem(gettingStartedDismissKey("c1"), "1");
+    const Host: ComponentType = () => {
+      const { t } = useTranslation();
+      const m = makeModel(t as Record<string, string>, { stats: ACTIVE_STATS });
+      const gs = useGettingStartedState(m);
+      return createElement(
+        Fragment,
+        null,
+        createElement(NeedsYouStrip, {
+          companyId: m.selectedCompanyId,
+          invoices: m.recentInvoices,
+          compliance: null,
+          hideEinvoiceChip: gs.einvoiceChipHidden,
+        }),
+        createElement(GettingStarted, { m, state: gs })
+      );
+    };
+    await mountHost(Host);
+    expect(tid("card-first-invoice-guide")).toBeNull();
+    expect(tid("needs-you-einvoice-readiness")).not.toBeNull();
   });
 
   it("f. NeedsYouStrip hides EInvoiceAttentionChip only when hideEinvoiceChip is true and readiness did not fail", async () => {

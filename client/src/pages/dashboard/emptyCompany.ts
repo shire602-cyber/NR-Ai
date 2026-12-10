@@ -18,21 +18,30 @@ export function isEmptyCompany(m: DashboardModel): boolean {
   );
 }
 
+export type CompanyActivity = "unknown" | "active" | "none";
+
 /**
- * True only when stats have loaded and the company has recorded activity (invoices, journal
- * entries, or any non-zero core figure). Unknown, loading or failed loads return false so
- * Getting started stays open rather than collapsing on missing data.
+ * Tri-state activity: `active` once stats loaded and has invoices, journal entries or any
+ * non-zero core figure; `unknown` while stats or invoices are still loading (nothing decided
+ * yet); `none` for a loaded company without activity, or a failed stats load.
  */
+export function companyActivity(m: DashboardModel): CompanyActivity {
+  const { stats, statsLoading, statsError, invoicesLoading, recentInvoices, journalEntries } = m;
+  if (stats && !statsLoading && !statsError) {
+    const active =
+      (recentInvoices?.length ?? 0) > 0 ||
+      (journalEntries?.length ?? 0) > 0 ||
+      (stats.revenue ?? 0) !== 0 ||
+      (stats.expenses ?? 0) !== 0 ||
+      (stats.cashPosition ?? 0) !== 0 ||
+      (stats.outstanding ?? 0) !== 0 ||
+      (stats.outstandingPayables ?? 0) !== 0;
+    if (active) return "active";
+  }
+  return statsLoading || invoicesLoading ? "unknown" : "none";
+}
+
+/** True only when the company is known to have recorded activity. */
 export function hasCompanyActivity(m: DashboardModel): boolean {
-  const { stats, statsLoading, statsError, recentInvoices, journalEntries } = m;
-  if (statsLoading || statsError || !stats) return false;
-  return (
-    (recentInvoices?.length ?? 0) > 0 ||
-    (journalEntries?.length ?? 0) > 0 ||
-    (stats.revenue ?? 0) !== 0 ||
-    (stats.expenses ?? 0) !== 0 ||
-    (stats.cashPosition ?? 0) !== 0 ||
-    (stats.outstanding ?? 0) !== 0 ||
-    (stats.outstandingPayables ?? 0) !== 0
-  );
+  return companyActivity(m) === "active";
 }
