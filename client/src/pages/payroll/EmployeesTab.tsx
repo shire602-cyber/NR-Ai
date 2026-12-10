@@ -3,7 +3,7 @@ import { COUNTRIES, resolveCountryCode } from "@shared/countries";
 import { errorHeading } from "@/lib/error-heading";
 import { formatDate } from "@/lib/format-date";
 import { translateNow } from "@/lib/i18n";
-import { useCallback, useContext, useMemo, useState } from "react";
+import { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { TrialReadOnlyContext } from "@/lib/trial-access";
 import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -288,13 +288,20 @@ export function ExpiringDocumentsBanner({ companyId }: { companyId: string }) {
 
 const EMPTY_SERVER_ERRORS: FieldMessages = {};
 
+interface SaveVariables {
+  form: FormState;
+  session: number;
+  companyId: string;
+  editing: Employee | null;
+}
+
 interface EmployeeFormDialogProps {
   open: boolean;
   editing: Employee | null;
   serverErrors: FieldMessages;
   clearServerError: (field: string) => void;
   onOpenChange: (open: boolean) => void;
-  onSubmit: (form: FormState) => void;
+  onSubmit: (form: FormState) => Promise<unknown>;
   isSaving: boolean;
 }
 
@@ -312,6 +319,7 @@ function EmployeeFormDialog({
   const { gate, can } = useCompanyPermission();
   const { tx, locale } = useHr();
   const [form, setForm] = useState<FormState>(() => toForm(editing));
+  const submittingRef = useRef(false);
   const formGate = useFormGate([
     { id: "emp-fullName", label: tx("hr.field.fullName"), invalid: !form.fullName },
   ]);
@@ -528,8 +536,19 @@ function EmployeeFormDialog({
           className="space-y-6"
           onSubmit={(e) => {
             e.preventDefault();
-            if (isSaving || !can("payroll.manage") || !formGate.attempt()) return;
-            onSubmit(form);
+            if (
+              submittingRef.current ||
+              isSaving ||
+              !can("payroll.manage") ||
+              !formGate.attempt()
+            ) {
+              return;
+            }
+            submittingRef.current = true;
+            const clearSubmitting = () => {
+              submittingRef.current = false;
+            };
+            void onSubmit(form).then(clearSubmitting, clearSubmitting);
           }}
         >
           <ErrorSummary items={formGate.summary} />
@@ -596,10 +615,10 @@ export function EmployeesTab({ companyId }: { companyId: string }) {
     error: loadError,
     refetch,
   } = useQuery<Employee[]>({ queryKey: key });
+  const [seenCompanyId, setSeenCompanyId] = useState(companyId);
   const [editing, setEditing] = useState<Employee | null>(null);
   const [dialogOpenFor, setDialogOpenFor] = useState<string | null>(null);
   const [dialogSession, setDialogSession] = useState(0);
-  const open = dialogOpenFor === companyId;
   const [terminating, setTerminating] = useState<Employee | null>(null);
   // Archive / delete confirmation: one state, one close handler for every close path.
   const [confirming, setConfirming] = useState<{
@@ -611,6 +630,19 @@ export function EmployeesTab({ companyId }: { companyId: string }) {
   const [termDate, setTermDate] = useState("");
   const [termReason, setTermReason] = useState("");
   const [search, setSearch] = useState("");
+
+  if (seenCompanyId !== companyId) {
+    setSeenCompanyId(companyId);
+    setDialogOpenFor(null);
+    setEditing(null);
+    setServerErrors({});
+  }
+
+  const open = dialogOpenFor === companyId;
+  const liveDialogRef = useRef({ session: dialogSession, companyId, open });
+  useLayoutEffect(() => {
+    liveDialogRef.current = { session: dialogSession, companyId, open };
+  }, [dialogSession, companyId, open]);
 
   const clearServerError = useCallback((field: string) => {
     setServerErrors((prev) => {
@@ -632,27 +664,47 @@ export function EmployeesTab({ companyId }: { companyId: string }) {
     toast({ title: errorHeading(err), description: errorMessage(err), variant: "destructive" });
 
   const save = useMutation({
-    mutationFn: async (f: FormState) => {
+    mutationFn: async ({
+      form,
+      companyId: targetCompanyId,
+      editing: targetEditing,
+    }: SaveVariables) => {
       const body: Record<string, string> = {};
-      for (const [k, v] of Object.entries(f)) {
+      for (const [k, v] of Object.entries(form)) {
         // Create: omit blanks. Update: "" clears the field.
-        if (v !== "" || editing) body[k] = v;
+        if (v !== "" || targetEditing) body[k] = v;
       }
-      return editing
-        ? apiRequest("PATCH", `/api/employees/${editing.id}`, body)
-        : apiRequest("POST", `/api/companies/${companyId}/employees`, body);
+      return targetEditing
+        ? apiRequest("PATCH", `/api/employees/${targetEditing.id}`, body)
+        : apiRequest("POST", `/api/companies/${targetCompanyId}/employees`, body);
     },
-    onSuccess: () => {
-      refresh();
-      setDialogOpenFor(null);
-      setServerErrors({});
-      toast({ title: tx(editing ? "hr.employeeUpdated" : "hr.employeeCreated") });
+    onSuccess: (_data, variables) => {
+      queryClient.invalidateQueries({
+        queryKey: [`/api/companies/${variables.companyId}/employees`],
+      });
+      const live = liveDialogRef.current;
+      if (
+        live.open &&
+        live.session === variables.session &&
+        live.companyId === variables.companyId
+      ) {
+        setDialogOpenFor(null);
+        setServerErrors({});
+      }
+      toast({ title: tx(variables.editing ? "hr.employeeUpdated" : "hr.employeeCreated") });
     },
-    onError: (err: unknown) => {
+    onError: (err: unknown, variables) => {
       const fields = apiFieldErrors(err, (code, field) =>
         code === "EMPLOYEE_DUPLICATE" ? tx(`hr.duplicate.${field}`) : undefined
       );
-      setServerErrors(fields);
+      const live = liveDialogRef.current;
+      if (
+        live.open &&
+        live.session === variables.session &&
+        live.companyId === variables.companyId
+      ) {
+        setServerErrors(fields);
+      }
       const names = Object.keys(fields)
         .map((k) => (FIELD_BY_KEY.get(k) ? tx(FIELD_BY_KEY.get(k)!.label) : k))
         .join(", ");
@@ -900,8 +952,12 @@ export function EmployeesTab({ companyId }: { companyId: string }) {
         serverErrors={open ? serverErrors : EMPTY_SERVER_ERRORS}
         clearServerError={clearServerError}
         onOpenChange={handleDialogOpenChange}
-        onSubmit={(f) => save.mutate(f)}
-        isSaving={save.isPending}
+        onSubmit={(form) => save.mutateAsync({ form, session: dialogSession, companyId, editing })}
+        isSaving={
+          save.isPending &&
+          save.variables?.session === dialogSession &&
+          save.variables?.companyId === companyId
+        }
       />
 
       <AlertDialog open={!!confirming} onOpenChange={(o) => !o && setConfirming(null)}>
