@@ -46,6 +46,7 @@ const FIRM_FILE = /firm/i;
 /** Codes in customer files that only machines see (inbound webhooks, provider callbacks, feeds). */
 const MACHINE_ONLY = new Set([
   "ASP", // e-invoicing provider diagnostic label, not an HTTP error
+  "EINVOICE_BACKLOG", // label on the operator alert email, never an API code
   "EINVOICE_INBOUND_BAD_SIGNATURE", // inbound provider webhook
   "EINVOICE_INBOUND_DISABLED",
   "EINVOICE_INBOUND_INVALID",
