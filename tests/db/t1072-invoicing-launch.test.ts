@@ -230,3 +230,22 @@ describe("T-1072 item 2: credit note lines keep the invoice line's treatment", (
     expect(await stock(productId)).toBe(3);
   });
 });
+
+describe("T-1072 item 4: credit note numbers", () => {
+  it("moves on to a free number when an invoice already holds the next credit note number", async () => {
+    const t = await h.createTenant();
+    const c = await contact(t);
+    const inv = await issued(t, { contactId: c.id });
+    // Same prefix and padding as invoices: the first credit note number is the invoice's number.
+    const m = /^(.*)-\d{4}-(\d+)$/.exec(inv.number)!;
+    await h.sql(
+      `INSERT INTO document_numbering_settings (company_id, doc_type, prefix, padding, yearly_reset)
+       VALUES ($1, 'credit_note', $2, $3, true)
+       ON CONFLICT (company_id, doc_type) DO UPDATE SET prefix = $2, padding = $3, yearly_reset = true`,
+      [t.company.id, m[1], m[2].length]
+    );
+    const cn = await t.as.post(`${base(t)}/credit-notes`, { invoiceId: inv.id, reason: "Return" });
+    expect(cn.status, cn.text).toBe(201);
+    expect(cn.body.number).not.toBe(inv.number);
+  });
+});
