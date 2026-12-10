@@ -25,8 +25,9 @@
 #                                            or a mounted volume). The region declaration still has to be set.
 # Optional:
 #   BACKUP_PREFIX           object prefix (default muhasib/db)
-#   BACKUP_RETENTION_DAYS   prune window (default 30). A bucket lifecycle rule on the same prefix is the
-#                           primary retention control; this prune is the backstop.
+#   BACKUP_RETENTION_DAYS   prune window (default 30; the Railway workflow sets 14). This prune is the normal
+#                           retention control. A bucket lifecycle expiry on the same prefix (30 days in R2) is
+#                           the backstop, for when the job stops running.
 #   BACKUP_MAX_TOTAL_BYTES  optional size cap (whole number of bytes; unset = no cap). Counts EVERY object in
 #                           the target, not just the prefix. Before upload, if the existing objects plus the new
 #                           dump and its checksum would exceed the cap, the oldest backup pairs under the prefix
@@ -79,7 +80,7 @@ if [ -n "$LOCAL_TARGET" ]; then
   mkdir -p "$LOCAL_TARGET/$BACKUP_PREFIX"
 else
   MODE=s3
-  : "${BACKUP_S3_BUCKET:?set BACKUP_S3_BUCKET (UAE-region bucket) or use --local-dir}"
+  : "${BACKUP_S3_BUCKET:?set BACKUP_S3_BUCKET (the bucket name) or use --local-dir}"
   : "${BACKUP_S3_ENDPOINT:?set BACKUP_S3_ENDPOINT}"
   command -v aws >/dev/null || fail "aws CLI is not installed"
   # r2 must point at Cloudflare R2 itself. Checked before any network call or upload. The endpoint value is
@@ -216,7 +217,7 @@ else
   DEST="s3://$BACKUP_S3_BUCKET/$KEY"
   CUTOFF=$(date -u -d "$BACKUP_RETENTION_DAYS days ago" +%Y-%m-%dT%H:%M:%SZ)
   # The backup above already succeeded: a failed prune (list or delete, e.g. a key without delete rights)
-  # is a warning, never a failure. The bucket lifecycle rule is the primary retention.
+  # is a warning, never a failure. The bucket lifecycle expiry is the backstop retention.
   if OLD=$(aws s3api list-objects-v2 --endpoint-url "$BACKUP_S3_ENDPOINT" --bucket "$BACKUP_S3_BUCKET" --prefix "$BACKUP_PREFIX/" \
     --query "Contents[?LastModified<='$CUTOFF'].Key" --output text 2>/dev/null); then
     for old in $OLD; do

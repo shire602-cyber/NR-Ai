@@ -217,16 +217,19 @@ and the region is `auto`. Do not paste the token into issues, chat or commits.
 versioning. The workflow's token can therefore delete the backups it wrote, so
 protect them with **R2 bucket lock rules** instead:
 
-- A lifecycle expiry rule on the prefix `muhasib/db/` after **14 days**.
+- A lifecycle expiry rule on the prefix `muhasib/db/` after **30 days**. This is the
+  backstop: if the nightly job silently stops, the last backups are not all expired
+  after two weeks.
 - A lock rule on the prefix `muhasib/db/` with a retention of **7 days**.
 
 The lock must be shorter than the expiry, so an object can be expired only after
 its lock has ended. Both rules are set by the owner in the dashboard for the
-bucket; record them in the drill log. The workflow sets `BACKUP_RETENTION_DAYS=14`
-for its own prune (the script's default stays 30). If a delete fails, it is skipped with a
-`::warning::` (expected, the run still succeeds) and the lifecycle expiry is the
-retention. A leaked token can still write or delete objects that are not locked,
-so rotate the token if it leaks.
+bucket; record them in the drill log. The bucket is `ticked-db-backups`, created
+2026-12-10, private. The workflow sets `BACKUP_RETENTION_DAYS=14`, so the script's own
+prune is the normal control (the script's default stays 30). If a delete fails, it is
+skipped with a `::warning::` (expected, the run still succeeds) and the lifecycle
+expiry is the backstop. A leaked token can still write or delete objects that are not
+locked, so rotate the token if it leaks.
 
 **Size cap (R2 free tier, 10 GB).** The Railway workflow sets
 `BACKUP_MAX_TOTAL_BYTES=8000000000` (8 GB), because the owner never wants to exceed
