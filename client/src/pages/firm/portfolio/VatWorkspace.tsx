@@ -447,7 +447,7 @@ export function VatWorkspaceView({
     setPeriodStart(inputDate(ops?.vat.periodStart) || uaeMonthBounds().start);
     setPeriodEnd(inputDate(ops?.vat.periodEnd) || uaeMonthBounds().end);
     setDueDate(inputDate(ops?.vat.dueDate));
-  }, [client, ops?.vat.dueDate, ops?.vat.periodEnd, ops?.vat.periodStart]);
+  }, [client.id, ops?.vat.dueDate, ops?.vat.periodEnd, ops?.vat.periodStart]);
 
   const clientEmirate = client.emirate ?? "dubai";
   const newRowEmirate = chosenNewRowEmirate ?? clientEmirate;
@@ -497,6 +497,13 @@ export function VatWorkspaceView({
   useEffect(() => {
     clientIdRef.current = client.id;
   }, [client.id]);
+  const clearUnsavedWork = () => {
+    setEditingRowId(null);
+    setRowForm((form) => blankRowForm(form));
+    setPastedVatRows("");
+    setEvidenceFile(null);
+    setEvidenceInputKey((key) => key + 1);
+  };
   const clientChanged = scope.clientId !== client.id;
   const workpaperChanged =
     !clientChanged &&
@@ -506,11 +513,7 @@ export function VatWorkspaceView({
   if (clientChanged || workpaperChanged) {
     setScope({ clientId: client.id, workpaperId: clientChanged ? null : selectedWorkpaperId });
     setScopeVersion((v) => v + 1);
-    setEditingRowId(null);
-    setRowForm((form) => blankRowForm(form));
-    setPastedVatRows("");
-    setEvidenceFile(null);
-    setEvidenceInputKey((key) => key + 1);
+    clearUnsavedWork();
     if (clientChanged) setChosenNewRowEmirate(null);
   } else if (selectedWorkpaperId !== null && scope.workpaperId === null) {
     setScope({ clientId: client.id, workpaperId: selectedWorkpaperId });
@@ -528,6 +531,9 @@ export function VatWorkspaceView({
     workpaperId: selectedWorkpaperId,
     clientId: client.id,
   });
+  // A request that finishes after the workpaper or client changed must not touch the new form.
+  const sameScope = (saved: SavedScope | undefined) =>
+    saved !== undefined && saved.scope === scopeVersionRef.current;
 
   const refreshSavedWorkpaper = (saved: SavedScope | undefined) => {
     queryClient.invalidateQueries({ queryKey: ["/api/firm/vat-workpapers"] });
@@ -557,10 +563,10 @@ export function VatWorkspaceView({
         periodEnd,
         dueDate: dueDate || null,
       }),
-    onMutate: () => ({ clientId: client.id }),
+    onMutate: captureScope,
     onSuccess: (workpaper: VatWorkpaperSummary, _vars, saved) => {
       const clientId = saved?.clientId ?? clientIdRef.current;
-      if (clientId === clientIdRef.current) {
+      if (sameScope(saved) && clientId === clientIdRef.current) {
         setCreatedWorkpaperId(workpaper.id);
         setSelectedWorkpaperId(workpaper.id);
       }
@@ -623,9 +629,6 @@ export function VatWorkspaceView({
     setEditingRowId(null);
     setRowForm((form) => blankRowForm(form));
   };
-  // A request that finishes after the workpaper or client changed must not touch the new form.
-  const sameScope = (saved: SavedScope | undefined) =>
-    saved !== undefined && saved.scope === scopeVersionRef.current;
 
   const formFromRow = (row: VatWorkpaperRow) => ({
     rowCategory: row.rowCategory,
@@ -1234,7 +1237,16 @@ export function VatWorkspaceView({
               </Label>
               <Select
                 value={selectedWorkpaperId ?? ""}
-                onValueChange={(id) => leaveGuard.guard(() => setSelectedWorkpaperId(id))}
+                onValueChange={(id) => {
+                  if (!id || id === selectedWorkpaperId) return;
+                  const switchingFromOpen = selectedWorkpaperId !== null;
+                  const apply = () => {
+                    if (switchingFromOpen) clearUnsavedWork();
+                    setSelectedWorkpaperId(id);
+                  };
+                  if (switchingFromOpen) leaveGuard.guard(apply);
+                  else apply();
+                }}
               >
                 <SelectTrigger>
                   <SelectValue placeholder={vx("Select workpaper")} />
