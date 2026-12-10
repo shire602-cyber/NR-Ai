@@ -17,12 +17,15 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/co
 import { useTranslation } from "@/lib/i18n";
 import { useNavGroups } from "@/components/layout/useNavGroups";
 import {
+  CLIENT_PORTAL_COMPLIANCE_ITEMS,
+  CLIENT_PORTAL_DOCUMENT_ITEMS,
+  SETTINGS_GROUP,
   itemIsActive,
   splitNavItems,
+  type ClientPortalItem,
   type NavGroup,
   type NavSubItem,
 } from "@/components/layout/nav-config";
-import { isCustomerOnlyRoute } from "@/lib/route-config";
 
 interface NavItem {
   label: string;
@@ -124,6 +127,48 @@ function buildMoreSections(
   return { core, specialist };
 }
 
+function clientItemToMoreRow(item: ClientPortalItem, label: (key: string) => string): MoreRow {
+  return {
+    key: item.url,
+    label: label(item.titleKey),
+    href: item.url,
+    icon: item.icon,
+    testId: `mobile-more-${item.titleKey}`,
+  };
+}
+
+function buildClientMoreSections(
+  complianceHeading: string,
+  label: (key: string) => string
+): MoreSection[] {
+  return [
+    {
+      key: "documents",
+      heading: label("shell.sidebarDocuments"),
+      rows: CLIENT_PORTAL_DOCUMENT_ITEMS.map((item) => clientItemToMoreRow(item, label)),
+    },
+    {
+      key: "compliance",
+      heading: complianceHeading,
+      rows: CLIENT_PORTAL_COMPLIANCE_ITEMS.map((item) => clientItemToMoreRow(item, label)),
+    },
+    {
+      key: "workspace",
+      heading: label("shell.sidebarWorkspace"),
+      rows: [
+        {
+          key: SETTINGS_GROUP.key,
+          label: label(SETTINGS_GROUP.titleKey),
+          href: SETTINGS_GROUP.url!,
+          icon: SETTINGS_GROUP.icon,
+          testId: `mobile-more-${SETTINGS_GROUP.key}`,
+          matches: SETTINGS_GROUP.matches,
+        },
+      ],
+    },
+  ];
+}
+
 /**
  * Mobile Bottom Navigation Bar
  *
@@ -143,14 +188,13 @@ function MobileNavBar() {
   const { t } = useTranslation();
   const { allGroups, userType } = useNavGroups();
   const label = (key: string) => (t as Record<string, string>)[key] ?? key;
-  // Client-portal users only see the shared (non customer-only) destinations.
-  const groups =
+  const { core, specialist } =
     userType === "client"
-      ? allGroups
-          .filter((g) => !g.url || !isCustomerOnlyRoute(g.url))
-          .map((g) => ({ ...g, items: g.items.filter((i) => !isCustomerOnlyRoute(i.url)) }))
-      : allGroups;
-  const { core, specialist } = buildMoreSections(groups, label);
+      ? {
+          core: buildClientMoreSections(t.compliance ?? "Compliance", label),
+          specialist: [] as MoreSection[],
+        }
+      : buildMoreSections(allGroups, label);
   const specialistHasActive = specialist.some((section) =>
     section.rows.some((row) => itemIsActive(location, { url: row.href, matches: row.matches }))
   );

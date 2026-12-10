@@ -20,13 +20,17 @@ import {
   FileMinus,
   FileSearch,
   FileSignature,
+  FileStack,
   FileText,
+  FolderArchive,
   FolderOpen,
   Gauge,
   History,
   Inbox,
   Landmark,
   Layers,
+  LayoutDashboard,
+  ListTodo,
   MailPlus,
   MessagesSquare,
   Package,
@@ -425,6 +429,38 @@ export const ALL_NAV_GROUPS: NavGroup[] = [
   NRA_GROUP,
   ADMIN_GROUP,
   SETTINGS_GROUP,
+];
+
+export interface ClientPortalItem {
+  titleKey: string;
+  icon: LucideIcon;
+  url: string;
+}
+
+export const CLIENT_PORTAL_HOME_ITEM: ClientPortalItem = {
+  titleKey: "dashboard",
+  icon: LayoutDashboard,
+  url: "/dashboard",
+};
+
+export const CLIENT_PORTAL_INSIGHTS_ITEM: ClientPortalItem = {
+  titleKey: "reports",
+  icon: BarChart3,
+  url: "/reports",
+};
+
+// Client portal flat items (no collapsible — spec: "don't change this")
+export const CLIENT_PORTAL_DOCUMENT_ITEMS: ClientPortalItem[] = [
+  { titleKey: "documentVault", icon: FolderArchive, url: "/document-vault" },
+];
+
+export const CLIENT_PORTAL_COMPLIANCE_ITEMS: ClientPortalItem[] = [
+  { titleKey: "vatFiling", icon: ClipboardList, url: "/vat-filing" },
+  { titleKey: "corporateTax", icon: FileStack, url: "/corporate-tax" },
+  { titleKey: "complianceCalendar", icon: CalendarDays, url: "/compliance-calendar" },
+  { titleKey: "taxReturnArchive", icon: FileStack, url: "/tax-return-archive" },
+  // The task centre became the calendar's List view (WP-D); /task-center only redirects.
+  { titleKey: "taskCenter", icon: ListTodo, url: "/compliance-calendar?view=list" },
 ];
 
 export function routeMatchesItem(location: string, itemUrl: string): boolean {
