@@ -32,7 +32,11 @@ describe("markCompanyFiguresStale", () => {
     ] as const;
     const prefixCollisionKey = ["/api/companies/co-10/dashboard/stats"] as const;
     const invoicesKey = ["/api/companies", "co-1", "invoices"] as const;
-    const billsKey = ["/api/companies", "co-1", "bills"] as const;
+    const billsAgingKey = ["/api/companies", "co-1", "bills", "aging"] as const;
+    const cashFlowForecastKey = ["cashflow-forecast", "co-1", 90] as const;
+    const financialStatementsKey = [
+      "/api/companies/co-1/financial-statements/profit-loss?startDate=2026-01-01",
+    ] as const;
     const companiesListKey = ["/api/companies"] as const;
 
     const seededFigures = [
@@ -43,13 +47,15 @@ describe("markCompanyFiguresStale", () => {
       { key: apiReportsKey, data: { rows: [] } },
       { key: stringCashFlowKey, data: { closingCash: 9500 } },
       { key: stringApiReportsKey, data: { total: 4200 } },
+      { key: billsAgingKey, data: { total: 3100 } },
+      { key: cashFlowForecastKey, data: { days: [] } },
+      { key: financialStatementsKey, data: { netIncome: 4100 } },
     ] as const;
 
     const untouchedKeys = [
       { key: otherCompanyDashboardKey, data: { revenue: 88000 } },
       { key: prefixCollisionKey, data: { revenue: 77000 } },
       { key: invoicesKey, data: [{ id: "inv-1" }] },
-      { key: billsKey, data: [{ id: "bill-1" }] },
       { key: companiesListKey, data: [{ id: "co-1" }, { id: "co-2" }] },
     ] as const;
 
