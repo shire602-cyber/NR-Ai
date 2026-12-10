@@ -1890,6 +1890,47 @@ export async function applyPrepayment(args: {
 const VAT_CAP_ROUNDING_FILS = 5;
 
 /**
+ * T-1073: a stock line on a linked note returns at most what the bill billed of that product less
+ * what earlier live notes on the bill already returned (voided notes free their quantity). Runs
+ * under the bill's row lock, so two concurrent notes cannot both pass it.
+ */
+async function assertReturnWithinBilled(
+  tx: LedgerTx,
+  companyId: string,
+  billId: string,
+  lines: ReadonlyArray<{ product_id?: string | null; quantity?: number }>
+): Promise<void> {
+  const wanted = new Map<string, number>();
+  for (const l of lines) {
+    if (!l.product_id) continue;
+    wanted.set(l.product_id, (wanted.get(l.product_id) ?? 0) + Math.abs(Number(l.quantity ?? 1)));
+  }
+  for (const [productId, qty] of wanted) {
+    const r = await txRows<{ billed: string; returned: string }>(
+      tx,
+      `SELECT COALESCE((SELECT SUM(quantity) FROM bill_line_items
+                         WHERE bill_id = $1 AND product_id = $3), 0)::text AS billed,
+              COALESCE((SELECT SUM(ABS(m.quantity)) FROM inventory_movements m
+                          JOIN vendor_debit_notes n ON n.id::text = m.source_id::text
+                         WHERE m.company_id = $2 AND m.source_type = 'vendor_debit_note'
+                           AND m.product_id = $3 AND m.type = 'purchase_return'
+                           AND m.reversed_by_movement_id IS NULL AND m.reverses_movement_id IS NULL
+                           AND n.bill_id = $1 AND n.company_id = $2 AND n.status <> 'void'), 0)::text AS returned`,
+      [billId, companyId, productId]
+    );
+    const remaining = Math.max(0, Number(r[0]?.billed ?? 0) - Number(r[0]?.returned ?? 0));
+    if (qty > remaining) {
+      throw new DomainError(
+        "DEBIT_NOTE_QUANTITY_EXCEEDS_BILLED",
+        409,
+        { productId, remaining },
+        `Only ${remaining} unit(s) of this item can still be returned against this bill`
+      );
+    }
+  }
+}
+
+/**
  * Issue a debit note (vendor credit): Dr A/P total, Cr expense lines, Cr Input VAT (R04-18).
  * It reduces A/P immediately; applying it to a bill settles that bill's open balance.
  */
@@ -2180,6 +2221,7 @@ export async function createDebitNote(args: {
         });
       }
     }
+    if (input.bill_id) await assertReturnWithinBilled(tx, companyId, input.bill_id, lineCalcs);
     if (vatCapError) throw vatCapError;
     const number =
       input.debit_note_number ??

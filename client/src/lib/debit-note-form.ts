@@ -25,7 +25,12 @@ export interface DebitNoteDraftLine {
   accountId: string;
   /** A returned stock item (leaves inventory at cost on the server). */
   productId: string | null;
+  /** Units returned to the supplier (a stock line only), 1 to `billedQuantity`. */
   quantity: number;
+  /** Units the bill line billed (the most this line can return). */
+  billedQuantity: number;
+  /** The bill line's net amount in fils, so the credit follows the quantity returned. */
+  billedAmountFils: number;
 }
 
 // A UI preview: plain integer fils (shared/money would pull decimal.js into the page chunk).
@@ -58,6 +63,39 @@ export function linesFromBill(
     accountId: l.account_id ?? "",
     productId: l.product_id ?? null,
     quantity: Math.max(1, Math.round(Number(l.quantity) || 1)),
+    billedQuantity: Math.max(1, Math.round(Number(l.quantity) || 1)),
+    billedAmountFils: filsOrZero(l.amount),
+  }));
+}
+
+/**
+ * T-1073: the user names how many units go back. The credit follows the quantity pro rata (the
+ * user may still edit it), so a part return never takes the whole line's amount. Stock lines only.
+ */
+export function withReturnQuantity(line: DebitNoteDraftLine, raw: string): DebitNoteDraftLine {
+  if (!line.productId) return line;
+  const n = Math.floor(Number(raw));
+  const quantity = Number.isFinite(n) ? Math.min(Math.max(n, 1), line.billedQuantity) : 1;
+  const amountFils = Math.round((line.billedAmountFils * quantity) / line.billedQuantity);
+  return { ...line, quantity, amount: fromFils(amountFils) };
+}
+
+/** A stock line returns a whole number of units, 1 to what the bill billed. */
+export function returnQuantityValid(line: DebitNoteDraftLine): boolean {
+  return (
+    !line.productId ||
+    (Number.isInteger(line.quantity) && line.quantity >= 1 && line.quantity <= line.billedQuantity)
+  );
+}
+
+/** The request lines: a stock line sends its product and the quantity the user chose. */
+export function debitNoteRequestLines(lines: readonly DebitNoteDraftLine[]) {
+  return lines.map((l) => ({
+    description: l.description.trim(),
+    amount: l.amount,
+    vat_rate: l.vatRate,
+    account_id: l.accountId || null,
+    ...(l.productId ? { product_id: l.productId, quantity: l.quantity } : {}),
   }));
 }
 

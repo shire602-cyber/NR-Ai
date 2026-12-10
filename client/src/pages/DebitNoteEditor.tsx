@@ -30,8 +30,11 @@ import { formatMessage, useTranslation } from "@/lib/i18n";
 import { withoutControlAccounts } from "@/lib/control-account-options";
 import { uaeToday as uaeTodayIso } from "@shared/uae-date";
 import {
+  debitNoteRequestLines,
   debitNoteTotals,
   linesFromBill,
+  returnQuantityValid,
+  withReturnQuantity,
   PAYABLE_BILL_STATUSES,
   type DebitNoteBill,
   type DebitNoteDraftLine,
@@ -61,6 +64,8 @@ const blankLine = (): DebitNoteDraftLine => ({
   accountId: "",
   productId: null,
   quantity: 1,
+  billedQuantity: 1,
+  billedAmountFils: 0,
 });
 
 export default function DebitNoteEditor() {
@@ -143,13 +148,7 @@ export default function DebitNoteEditor() {
         debit_note_number: number.trim() || null,
         currency: bill?.currency,
         reason: reason.trim(),
-        lines: lines.map((l) => ({
-          description: l.description.trim(),
-          amount: l.amount,
-          vat_rate: l.vatRate,
-          account_id: l.accountId || null,
-          ...(l.productId ? { product_id: l.productId, quantity: l.quantity } : {}),
-        })),
+        lines: debitNoteRequestLines(lines),
       });
       if (applyNow && billId && bill && PAYABLE_BILL_STATUSES.includes(bill.status)) {
         // Checked in submit() before anything posts; re-resolved here from the same lists.
@@ -218,6 +217,7 @@ export default function DebitNoteEditor() {
     if (!reason.trim()) return setError(t["purchases.debitNote.reasonRequired"]);
     if (lines.some((l) => !l.description.trim() || !(Number(l.amount) > 0)))
       return setError(t["purchases.debitNote.lineRequired"]);
+    if (!lines.every(returnQuantityValid)) return setError(t["purchases.debitNote.quantityInvalid"]);
     if (applyNow && billId && bill && PAYABLE_BILL_STATUSES.includes(bill.status)) {
       const listed = bills.find((b) => b.id === billId);
       if (!listed) return block(t["purchases.debitNote.billNotInList"]);
@@ -414,6 +414,24 @@ export default function DebitNoteEditor() {
                   onChange={(e) => setLine(i, { description: e.target.value })}
                 />
               </div>
+              {l.productId && (
+                <div className="space-y-1.5 sm:col-span-6">
+                  <Label htmlFor={`dn-qty-${i}`}>{t["purchases.debitNote.returnQuantity"]}</Label>
+                  <Input
+                    id={`dn-qty-${i}`}
+                    ltr
+                    inputMode="numeric"
+                    value={String(l.quantity)}
+                    onChange={(e) => setLine(i, withReturnQuantity(l, e.target.value))}
+                    data-testid={`debit-note-quantity-${i}`}
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    {formatMessage(t["purchases.debitNote.returnQuantityHint"], {
+                      n: l.billedQuantity,
+                    })}
+                  </p>
+                </div>
+              )}
               <div className="space-y-1.5 sm:col-span-3">
                 <Label>{t["forms.col.account"]}</Label>
                 <Select
