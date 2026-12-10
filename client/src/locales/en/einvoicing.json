@@ -318,6 +318,7 @@
   "einvoicing.approverPending": "Waiting for {email} to approve.",
   "einvoicing.reservationExpires": "The reservation lasts until {date}; reserving again renews it.",
   "einvoicing.delinkedBody": "A-Cube was removed as the company's provider in EmaraTax. Sending is blocked until it is linked again.",
+  "einvoicing.delinkedBody_neutral": "The link to A-Cube was removed for this company. Sending is blocked until you finish connecting it in Settings > E-invoicing.",
   "einvoicing.checkStatus": "Check status",
   "einvoicing.peppolAddress": "E-invoicing address",
   "einvoicing.publishedOnPeppol": "Published on the Peppol network",

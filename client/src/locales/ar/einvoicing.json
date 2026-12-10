@@ -318,6 +318,7 @@
   "einvoicing.approverPending": "بانتظار اعتماد {email}.",
   "einvoicing.reservationExpires": "يسري الحجز حتى {date}؛ وإعادة الحجز تجدّده.",
   "einvoicing.delinkedBody": "أُزيل A-Cube كمزود خدمة للشركة في إمارات تاكس. الإرسال متوقف حتى تتم إعادة الربط.",
+  "einvoicing.delinkedBody_neutral": "أُلغي ربط هذه الشركة بـ A-Cube. يتوقف الإرسال حتى تُكمل ربطها من الإعدادات > الفوترة الإلكترونية.",
   "einvoicing.checkStatus": "التحقق من الحالة",
   "einvoicing.peppolAddress": "عنوان الفوترة الإلكترونية",
   "einvoicing.publishedOnPeppol": "منشور على شبكة Peppol",

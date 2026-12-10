@@ -234,3 +234,17 @@ describe("partner card: appoint step and self-confirmation by environment", () =
     });
   }
 });
+
+describe("A-Cube connect card: removed link copy by environment", () => {
+  it("sandbox (en): a removed link names no EmaraTax action", async () => {
+    const view = acubeView("sandbox");
+    mocks.acube = { ...view, legalEntity: { ...view.legalEntity, status: "inactive" } };
+    const { AcubeConnectCard } =
+      await import("../../client/src/components/einvoice/AcubeConnectCard");
+    const { root, text } = await render(AcubeConnectCard, "en");
+    expect(text()).toContain("The link to A-Cube was removed for this company.");
+    expect(text()).not.toContain("Sign in to EmaraTax");
+    expect(container?.innerHTML).toContain('data-testid="acube-sync"');
+    await act(async () => root.unmount());
+  });
+});

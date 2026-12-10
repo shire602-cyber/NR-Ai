@@ -207,7 +207,11 @@ export function AcubeConnectCard({ companyId }: { companyId: string }) {
                           {t[`einvoicing.stepState_${step.state}`]}
                         </span>
                       </div>
-                      <p className="text-small text-muted-foreground">{stepCopy[step.key].body}</p>
+                      {stepCopy[step.key].body && (
+                        <p className="text-small text-muted-foreground">
+                          {stepCopy[step.key].body}
+                        </p>
+                      )}
 
                       {step.key === "reserve" && !le && (
                         <div className="space-y-3 pt-1">
@@ -312,7 +316,13 @@ export function AcubeConnectCard({ companyId }: { companyId: string }) {
                           )}
                           {le.status === "inactive" && (
                             <p className="text-small text-danger-subtle-foreground">
-                              {t["einvoicing.delinkedBody"]}
+                              {
+                                t[
+                                  mode === "production"
+                                    ? "einvoicing.delinkedBody"
+                                    : "einvoicing.delinkedBody_neutral"
+                                ]
+                              }
                             </p>
                           )}
                           <Button
