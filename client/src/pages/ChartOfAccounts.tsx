@@ -446,7 +446,10 @@ export default function ChartOfAccounts() {
                             // P2: an overdrawn cash or bank account keeps its sign and says so.
                             <CashBalanceCell
                               amount={figures.balance}
-                              className={isHeader ? "font-semibold" : "font-medium"}
+                              className={cn(
+                                isHeader ? "font-semibold" : "font-medium",
+                                "max-md:me-1"
+                              )}
                               data-cell="amount"
                             />
                           ) : (
@@ -454,12 +457,16 @@ export default function ChartOfAccounts() {
                               amount={Math.abs(figures.balance)}
                               className={cn(
                                 isHeader ? "font-semibold" : "font-medium",
-                                figures.balance < 0 && "text-negative"
+                                figures.balance < 0 && "text-negative",
+                                "max-md:me-1"
                               )}
                               data-cell="amount"
                             />
                           )}
-                          <TableCell data-cell="actions" className="w-px">
+                          <TableCell
+                            data-cell="actions"
+                            className="md:w-px max-md:w-auto max-md:!me-0"
+                          >
                             <RowActions>
                               <RowActionButton
                                 label={t["journal.coaEditAccount"]}
