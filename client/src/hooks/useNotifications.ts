@@ -37,14 +37,19 @@ export function useNotifications(): UseNotificationsReturn {
   const [isConnected, setIsConnected] = useState(false);
   const socketRef = useRef<Socket | null>(null);
 
-  const fetchNotifications = useCallback(async () => {
+  const identity = user
+    ? JSON.stringify([user.id, user.companyId, user.role, user.userType, user.permissions])
+    : null;
+
+  const fetchNotifications = useCallback(async (isCurrent: () => boolean) => {
     try {
       const res = await fetch(apiUrl("/api/notifications"), {
         headers: getAuthHeaders(),
         credentials: "include",
       });
-      if (!res.ok) return;
+      if (!res.ok || !isCurrent()) return;
       const data = await res.json();
+      if (!isCurrent()) return;
       setNotifications(data.notifications ?? []);
       setUnreadCount(data.unreadCount ?? 0);
     } catch {
@@ -53,14 +58,15 @@ export function useNotifications(): UseNotificationsReturn {
   }, []);
 
   useEffect(() => {
-    if (!user) return;
+    if (identity === null) return;
+
+    let cancelled = false;
 
     // Initial load for the subscription; state is only set after the response resolves.
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    void fetchNotifications();
+    void fetchNotifications(() => !cancelled);
 
     // socket.io-client (15 KB) is fetched after the page is interactive, not with the shell.
-    let cancelled = false;
     void import("socket.io-client").then(({ io }) => {
       if (cancelled) return;
       const socket = io(API_BASE_URL || window.location.origin, {
@@ -77,13 +83,15 @@ export function useNotifications(): UseNotificationsReturn {
       let retried = false;
       let refreshedForError = false;
       socket.on("connect", () => {
+        if (cancelled) return;
         retried = false;
         refreshedForError = false;
         setIsConnected(true);
       });
       socket.on("disconnect", (reason) => {
+        if (cancelled) return;
         setIsConnected(false);
-        if (reason === "io server disconnect" && !retried && !cancelled) {
+        if (reason === "io server disconnect" && !retried) {
           retried = true;
           // No refresh here; an expired token surfaces as connect_error (handled below).
           setTimeout(() => {
@@ -95,8 +103,9 @@ export function useNotifications(): UseNotificationsReturn {
       // An expired access token fails the handshake with connect_error. Refresh once per burst
       // (refreshSession is cross-tab safe) and reconnect; the flag resets after a good connect.
       socket.on("connect_error", (err: Error) => {
+        if (cancelled) return;
         setIsConnected(false);
-        if (refreshedForError || cancelled) return;
+        if (refreshedForError) return;
         if (!/invalid token|authentication required/i.test(err?.message ?? "")) return;
         refreshedForError = true;
         setTimeout(() => {
@@ -113,6 +122,7 @@ export function useNotifications(): UseNotificationsReturn {
       });
 
       socket.on("notification:new", (notification: AppNotification) => {
+        if (cancelled) return;
         setNotifications((prev) => [notification, ...prev]);
         setUnreadCount((prev) => prev + 1);
       });
@@ -122,8 +132,11 @@ export function useNotifications(): UseNotificationsReturn {
       cancelled = true;
       socketRef.current?.disconnect();
       socketRef.current = null;
+      setNotifications([]);
+      setUnreadCount(0);
+      setIsConnected(false);
     };
-  }, [fetchNotifications, user]);
+  }, [fetchNotifications, identity]);
 
   const markAsRead = useCallback(async (id: string) => {
     try {

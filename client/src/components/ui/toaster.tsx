@@ -1,5 +1,5 @@
 import { CheckCircle2, AlertTriangle, AlertCircle, Info } from "lucide-react";
-import { useToast } from "@/hooks/use-toast";
+import { useToastState } from "@/hooks/use-toast";
 import {
   Toast,
   ToastClose,
@@ -28,7 +28,7 @@ const VARIANT_ICON_COLOR = {
 type ToastVariant = keyof typeof VARIANT_ICON;
 
 export function Toaster() {
-  const { toasts } = useToast();
+  const { toasts } = useToastState();
   const { t } = useTranslation();
 
   return (
