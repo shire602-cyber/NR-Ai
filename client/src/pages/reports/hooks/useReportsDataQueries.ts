@@ -44,6 +44,9 @@ import {
   reportText,
   startOfReportMonth,
 } from "../shared";
+import type { CashFlowData } from "@/components/reports/cashFlowExport";
+import { fiscalYearToDate } from "@/lib/fiscal-year";
+import { uaeTodayAsLocalDate } from "@/lib/uae-calendar";
 import type { Company } from "@shared/schema";
 import { apiRequest } from "@/lib/queryClient";
 import { format } from "date-fns";
@@ -63,6 +66,7 @@ type UseReportsDataQueriesDeps = Pick<
   ReportsWorkspaceStateState,
   | "accessibleCompanies"
   | "activeReportWorkspaceTab"
+  | "activeTab"
   | "balanceSheetAsOf"
   | "balanceSheetAsOfChoice"
   | "dateRange"
@@ -77,6 +81,7 @@ type UseReportsDataQueriesDeps = Pick<
 export function useReportsDataQueries({
   accessibleCompanies,
   activeReportWorkspaceTab,
+  activeTab,
   balanceSheetAsOf,
   balanceSheetAsOfChoice,
   dateRange,
@@ -147,6 +152,27 @@ export function useReportsDataQueries({
     () => accessibleReportCompanies.find((company) => company.id === selectedCompanyId) ?? null,
     [accessibleReportCompanies, selectedCompanyId]
   );
+  const fyStartMonth = (
+    selectedCompany as { fiscalYearStartMonth?: number | null } | null | undefined
+  )?.fiscalYearStartMonth;
+  const cashFlowDefaultDates = useMemo(
+    () => fiscalYearToDate(fyStartMonth, uaeTodayAsLocalDate()),
+    [fyStartMonth]
+  );
+  const cashFlowStartDate =
+    dateRange.from && dateRange.to
+      ? format(dateRange.from, "yyyy-MM-dd")
+      : cashFlowDefaultDates.startDate;
+  const cashFlowEndDate =
+    dateRange.from && dateRange.to
+      ? format(dateRange.to, "yyyy-MM-dd")
+      : cashFlowDefaultDates.endDate;
+  const cashFlowParams = `?startDate=${cashFlowStartDate}&endDate=${cashFlowEndDate}`;
+  const shouldLoadCashFlowTab =
+    Boolean(selectedCompanyId) &&
+    activeReportWorkspaceTab === "reports" &&
+    hasFocusedReportSelection &&
+    activeTab === "cf";
   const consolidatedCompanyIds = useMemo(
     () => accessibleReportCompanies.map((company) => company.id).sort(),
     [accessibleReportCompanies]
@@ -206,6 +232,28 @@ export function useReportsDataQueries({
     queryKey: ["/api/companies", selectedCompanyId, "reports", "balance-sheet", balanceSheetParams],
     ...reportQueryOptions,
     enabled: shouldLoadPackData("balance-sheet"),
+  });
+  const {
+    data: cashFlowReport,
+    isLoading: cfLoading,
+    fetchStatus: cfFetchStatus,
+    error: cfError,
+    refetch: cfRefetch,
+  } = useQuery<CashFlowData>({
+    queryKey: [
+      "/api/companies",
+      selectedCompanyId,
+      "financial-statements",
+      "cash-flow",
+      cashFlowParams,
+    ],
+    queryFn: () =>
+      apiRequest(
+        "GET",
+        `/api/companies/${selectedCompanyId}/financial-statements/cash-flow${cashFlowParams}`
+      ),
+    ...reportQueryOptions,
+    enabled: shouldLoadCashFlowTab,
   });
   const {
     data: vatSummary,
@@ -895,11 +943,17 @@ export function useReportsDataQueries({
     plLoading,
     plFetchStatus,
     bsFetchStatus,
+    cashFlowReport,
+    cashFlowStartDate,
+    cashFlowEndDate,
+    cfLoading,
+    cfFetchStatus,
     vatFetchStatus,
     /** A failed statement fetch is shown as an error, never as an all-zero statement. */
     reportLoadErrors: {
       pl: plError ? { error: plError, retry: () => void plRefetch() } : null,
       bs: bsError ? { error: bsError, retry: () => void bsRefetch() } : null,
+      cf: cfError ? { error: cfError, retry: () => void cfRefetch() } : null,
       vat: vatError ? { error: vatError, retry: () => void vatRefetch() } : null,
       tb: tbError ? { error: tbError, retry: () => void tbRefetch() } : null,
     },

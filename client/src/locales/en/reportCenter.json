@@ -1008,5 +1008,6 @@
   "reportCenter.deliveryActionPause": "Pause",
   "reportCenter.deliveryActionResume": "Resume",
   "reportCenter.deliveryRunHistoryToggle": "{count, plural, one {# run} other {# runs}}",
-  "reportCenter.deliveryNoSubscriptions": "No delivery subscriptions match the current filters."
+  "reportCenter.deliveryNoSubscriptions": "No delivery subscriptions match the current filters.",
+  "reportCenter.noCashFlowActivityForPeriod": "No cash flow activity found for this period."
 }

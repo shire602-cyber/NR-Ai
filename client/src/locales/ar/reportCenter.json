@@ -1008,5 +1008,6 @@
   "reportCenter.deliveryActionPause": "إيقاف مؤقت",
   "reportCenter.deliveryActionResume": "استئناف",
   "reportCenter.deliveryRunHistoryToggle": "{count, plural, zero {لا تشغيلات} one {تشغيل واحد} two {تشغيلان} few {# تشغيلات} many {# تشغيلًا} other {# تشغيل}}",
-  "reportCenter.deliveryNoSubscriptions": "لا توجد اشتراكات تسليم تطابق عوامل التصفية الحالية."
+  "reportCenter.deliveryNoSubscriptions": "لا توجد اشتراكات تسليم تطابق عوامل التصفية الحالية.",
+  "reportCenter.noCashFlowActivityForPeriod": "لا توجد أنشطة تدفق نقدي في هذه الفترة."
 }
