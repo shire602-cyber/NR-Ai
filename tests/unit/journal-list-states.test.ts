@@ -20,6 +20,7 @@ import {
   renderPage,
   resetHarness,
   setFixtures,
+  setGetHandler,
   setWorkspaceCompany,
   type,
   unmountPage,
@@ -44,7 +45,7 @@ vi.mock("../../client/src/hooks/useSubscription", () => ({
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const KEY = ["/api/companies", COMPANY_ID, "journal"];
+const KEY = ["/api/companies", COMPANY_ID, "journal", "paged"];
 const ROW = { id: "j1", status: "posted", lifecycleStatus: "posted", lines: [] };
 const fixtureKey = `/api/companies/${COMPANY_ID}/journal`;
 const fetchStatusOf = () => queryClient.getQueryState(KEY)?.fetchStatus;
@@ -76,7 +77,8 @@ beforeEach(() => {
 afterEach(async () => {
   // Unmount first so resetting the online state cannot update a mounted tree.
   await unmountPage();
-  // Drop the per-key failing queryFn so later tests use the harness fixtures.
+  // Drop any per-test handler so later tests use the harness fixtures.
+  setGetHandler(null);
   queryClient.setQueryDefaults(KEY, {});
   onlineManager.setOnline(true);
   window.history.replaceState({}, "", "/");
@@ -85,12 +87,11 @@ afterEach(async () => {
 describe("journal list", { timeout: 60_000 }, () => {
   it("shows a retryable error, not the empty state, then recovers when Retry is clicked", async () => {
     let calls = 0;
-    queryClient.setQueryDefaults(KEY, {
-      queryFn: async () => {
-        calls += 1;
-        if (calls === 1) throw new Error("Failed to fetch");
-        return [ROW];
-      },
+    setGetHandler((url) => {
+      if (!url.startsWith(fixtureKey)) return [];
+      calls += 1;
+      if (calls === 1) throw new Error("Failed to fetch");
+      return [ROW];
     });
     const { default: Journal } = await import("../../client/src/pages/Journal");
     await renderPage(Journal);
@@ -134,12 +135,11 @@ describe("journal list", { timeout: 60_000 }, () => {
 
   it("keeps cached rows visible, with a non-blocking refresh error, when a refresh fails", async () => {
     let calls = 0;
-    queryClient.setQueryDefaults(KEY, {
-      queryFn: async () => {
-        calls += 1;
-        if (calls === 1) return [ROW];
-        throw new Error("Failed to fetch");
-      },
+    setGetHandler((url) => {
+      if (!url.startsWith(fixtureKey)) return [];
+      calls += 1;
+      if (calls === 1) return [ROW];
+      throw new Error("Failed to fetch");
     });
     const { default: Journal } = await import("../../client/src/pages/Journal");
     await renderPage(Journal);
@@ -175,12 +175,11 @@ describe("journal list", { timeout: 60_000 }, () => {
     "reports a failed refresh of $name without claiming it is empty, and Retry recovers",
     async ({ rows, url, emptyTitle }) => {
       let calls = 0;
-      queryClient.setQueryDefaults(KEY, {
-        queryFn: async () => {
-          calls += 1;
-          if (calls === 2) throw new Error("Failed to fetch");
-          return rows;
-        },
+      setGetHandler((reqUrl) => {
+        if (!reqUrl.startsWith(fixtureKey)) return [];
+        calls += 1;
+        if (calls === 2) throw new Error("Failed to fetch");
+        return rows;
       });
       window.history.replaceState({}, "", url);
       const { default: Journal } = await import("../../client/src/pages/Journal");
@@ -234,7 +233,9 @@ describe("journal list", { timeout: 60_000 }, () => {
     expect(byTestId("journal-load-error")).toBeFalsy();
     expect(byTestId("journal-refresh-error")).toBeFalsy();
     // The journal query is disabled, so it stays idle (nothing loading, paused or failed).
-    expect(queryClient.getQueryState(["/api/companies", "", "journal"])?.fetchStatus).toBe("idle");
+    expect(queryClient.getQueryState(["/api/companies", "", "journal", "paged"])?.fetchStatus).toBe(
+      "idle"
+    );
   });
 
   it("uses draft-specific empty copy when the drafts filter matches nothing", async () => {

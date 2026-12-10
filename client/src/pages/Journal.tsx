@@ -9,8 +9,8 @@ import {
   FormSection,
   lineLabelClass,
 } from "@/components/ui/form-layout";
-import { useState, useEffect } from "react";
-import { useQuery, useMutation, useQueries } from "@tanstack/react-query";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { useInfiniteQuery, useMutation, useQueries, useQuery } from "@tanstack/react-query";
 import { useForm, useFieldArray } from "react-hook-form";
 import { Link, useLocation, useSearch } from "wouter";
 import { zodResolver } from "@/lib/zod-resolver";
@@ -57,7 +57,7 @@ import { useToast } from "@/hooks/use-toast";
 import { formatMessage, useTranslation, translateNow } from "@/lib/i18n";
 import { useDefaultCompany } from "@/hooks/useDefaultCompany";
 import { useCompanyPermission } from "@/hooks/useCompanyPermission";
-import { formatDate, formatNumber } from "@/lib/format";
+import { formatDate, formatInteger, formatNumber } from "@/lib/format";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { evidenceSourceHref } from "@/lib/evidenceLinks";
 import {
@@ -153,6 +153,40 @@ interface JournalPayload {
   controlAdjustment?: { reason: string };
 }
 
+const JOURNAL_PAGE_SIZE = 50;
+
+interface JournalListPage {
+  entries: any[];
+  nextCursor: string | undefined;
+}
+
+async function fetchJournalListPage(
+  companyId: string,
+  cursor: string | undefined,
+  signal?: AbortSignal
+): Promise<JournalListPage> {
+  const params = new URLSearchParams({ limit: String(JOURNAL_PAGE_SIZE) });
+  if (cursor) params.set("cursor", cursor);
+  let nextCursor: string | undefined;
+  const body = await apiRequest(
+    "GET",
+    `/api/companies/${companyId}/journal?${params.toString()}`,
+    undefined,
+    undefined,
+    {
+      signal,
+      onResponseHeaders: (headers) => {
+        const raw = headers.get("X-Next-Cursor");
+        nextCursor = raw || undefined;
+      },
+    }
+  );
+  return {
+    entries: Array.isArray(body) ? body : [],
+    nextCursor,
+  };
+}
+
 export default function Journal() {
   const { t, locale } = useTranslation();
   const { toast } = useToast();
@@ -169,26 +203,30 @@ export default function Journal() {
   const [controlReason, setControlReason] = useState("");
   const [expandedRows, setExpandedRows] = useState<Set<string>>(new Set());
   const [rowDialog, setRowDialog] = useState<{ kind: RowDialogKind; id: string } | null>(null);
-  const toggleRow = (id: string) =>
+  const toggleRow = useCallback((id: string) => {
     setExpandedRows((prev) => {
       const next = new Set(prev);
       if (next.has(id)) next.delete(id);
       else next.add(id);
       return next;
     });
+  }, []);
   // One close path: a controlled dialog's onOpenChange does not fire on a programmatic close.
-  const resetReverseFields = () => {
+  const resetReverseFields = useCallback(() => {
     setReverseDate("");
     setReverseReason("");
-  };
-  const closeRowDialog = () => {
+  }, []);
+  const closeRowDialog = useCallback(() => {
     setRowDialog(null);
     resetReverseFields();
-  };
-  const openRowDialog = (kind: RowDialogKind, id: string) => {
-    resetReverseFields();
-    setRowDialog({ kind, id });
-  };
+  }, [resetReverseFields]);
+  const openRowDialog = useCallback(
+    (kind: RowDialogKind, id: string) => {
+      resetReverseFields();
+      setRowDialog({ kind, id });
+    },
+    [resetReverseFields]
+  );
   const onRowDialogOpenChange = (open: boolean) => {
     if (!open) closeRowDialog();
   };
@@ -214,7 +252,7 @@ export default function Journal() {
   });
 
   const {
-    data: allEntries,
+    data: entryPages,
     isLoading,
     isError,
     isLoadingError,
@@ -222,20 +260,64 @@ export default function Journal() {
     fetchStatus: entriesFetchStatus,
     error: entriesError,
     refetch: refetchEntries,
-  } = useQuery<any[]>({
-    queryKey: ["/api/companies", selectedCompanyId, "journal"],
+    hasNextPage,
+    isFetchingNextPage,
+    isFetchNextPageError,
+    fetchNextPage,
+  } = useInfiniteQuery({
+    queryKey: ["/api/companies", selectedCompanyId, "journal", "paged"],
+    queryFn: ({ pageParam, signal }) => fetchJournalListPage(selectedCompanyId!, pageParam, signal),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (lastPage) => lastPage.nextCursor,
     enabled: !!selectedCompanyId,
   });
+  const allEntries = useMemo(
+    () => (entryPages ? entryPages.pages.flatMap((page) => page.entries) : undefined),
+    [entryPages]
+  );
   // STEP1 F3: the AI-drafts notice (and the legacy /journal-entries?status=draft link) opens the
   // journal filtered to drafts.
   const [, navigateJournal] = useLocation();
   const draftsOnly = new URLSearchParams(useSearch()).get("status") === "draft";
-  const entries = draftsOnly
-    ? allEntries?.filter((e) => (e.lifecycleStatus ?? e.status) === "draft")
-    : allEntries;
+  const entries = useMemo(
+    () =>
+      draftsOnly
+        ? allEntries?.filter((e) => (e.lifecycleStatus ?? e.status) === "draft")
+        : allEntries,
+    [allEntries, draftsOnly]
+  );
 
   // A paused query (network or focus) is neither loading nor failed; do not guess the cause.
   const entriesPaused = entriesFetchStatus === "paused";
+  // Server paging has no status filter: in drafts view drain every remaining page before showing
+  // any rows or the drafts empty state.
+  const draftsIncomplete = draftsOnly && hasNextPage;
+  const draftsLoadingMore =
+    draftsIncomplete &&
+    !entriesPaused &&
+    (isFetchingNextPage || (!isError && !isFetchNextPageError));
+  const draftsBlockingError = draftsIncomplete && isFetchNextPageError && !isFetchingNextPage;
+
+  useEffect(() => {
+    if (
+      draftsOnly &&
+      hasNextPage &&
+      !isFetchingNextPage &&
+      !isFetchNextPageError &&
+      !isError &&
+      !entriesPaused
+    ) {
+      void fetchNextPage();
+    }
+  }, [
+    draftsOnly,
+    hasNextPage,
+    isFetchingNextPage,
+    isFetchNextPageError,
+    isError,
+    entriesPaused,
+    fetchNextPage,
+  ]);
 
   const form = useForm<JournalFormData>({
     resolver: zodResolver(journalSchema),
@@ -397,35 +479,47 @@ export default function Journal() {
     },
   });
 
-  const handleEditEntry = async (entry: any) => {
-    try {
-      const fullEntry = await apiRequest("GET", `/api/journal/${entry.id}`);
-      setEditingEntry(fullEntry);
-      form.reset({
-        companyId: fullEntry.companyId,
-        date: parseCalendarDate(fullEntry.date),
-        memo: fullEntry.memo || "",
-        // WQ3: the derived VAT legs (systemVat) are re-derived on save, never edited.
-        lines: (fullEntry.lines?.length
-          ? fromStoredLines(fullEntry.lines, baseCurrency)
-          : null) || [blankGridLine(), blankGridLine()],
-      });
-      setOpenDetails(
-        new Set(
-          fromStoredLines(fullEntry.lines ?? [], baseCurrency)
-            .map((l, i) => (hasDetails(l) ? i : -1))
-            .filter((i) => i >= 0)
-        )
-      );
-      setDialogOpen(true);
-    } catch (error: any) {
-      toast({
-        variant: "destructive",
-        title: translateNow("toasts.error"),
-        description: error?.message || translateNow("toasts.failedToLoadJournalEntryDetails"),
-      });
-    }
-  };
+  const postEntry = postMutation.mutate;
+  const handlePostEntry = useCallback(
+    (id: string) => {
+      postEntry(id);
+    },
+    [postEntry]
+  );
+
+  const resetForm = form.reset;
+  const handleEditEntry = useCallback(
+    async (entry: any) => {
+      try {
+        const fullEntry = await apiRequest("GET", `/api/journal/${entry.id}`);
+        setEditingEntry(fullEntry);
+        resetForm({
+          companyId: fullEntry.companyId,
+          date: parseCalendarDate(fullEntry.date),
+          memo: fullEntry.memo || "",
+          // WQ3: the derived VAT legs (systemVat) are re-derived on save, never edited.
+          lines: (fullEntry.lines?.length
+            ? fromStoredLines(fullEntry.lines, baseCurrency)
+            : null) || [blankGridLine(), blankGridLine()],
+        });
+        setOpenDetails(
+          new Set(
+            fromStoredLines(fullEntry.lines ?? [], baseCurrency)
+              .map((l, i) => (hasDetails(l) ? i : -1))
+              .filter((i) => i >= 0)
+          )
+        );
+        setDialogOpen(true);
+      } catch (error: any) {
+        toast({
+          variant: "destructive",
+          title: translateNow("toasts.error"),
+          description: error?.message || translateNow("toasts.failedToLoadJournalEntryDetails"),
+        });
+      }
+    },
+    [baseCurrency, resetForm, toast]
+  );
 
   const onSubmit = (data: JournalFormData) => {
     if (!selectedCompanyId) {
@@ -952,7 +1046,7 @@ export default function Journal() {
       )}
 
       {/* A failed refresh keeps the cached result: say so without replacing the list. */}
-      {isError && !isLoadingError && !entriesPaused && (
+      {isError && !isLoadingError && !draftsBlockingError && !entriesPaused && (
         <div
           className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-surface-sunken px-3 py-2 text-small"
           data-testid="journal-refresh-error"
@@ -963,7 +1057,7 @@ export default function Journal() {
           <Button
             variant="outline"
             size="sm"
-            onClick={() => void refetchEntries()}
+            onClick={() => void (isFetchNextPageError ? fetchNextPage() : refetchEntries())}
             data-testid="button-retry-journal-refresh"
           >
             {t["firm.retry"]}
@@ -980,52 +1074,72 @@ export default function Journal() {
             {t["journal.waitingForCompany"]}
           </CardContent>
         </Card>
-      ) : isLoading ? (
+      ) : isLoading || draftsLoadingMore ? (
         <CardListSkeleton count={4} />
-      ) : isLoadingError && !entriesPaused ? (
+      ) : (isLoadingError || draftsBlockingError) && !entriesPaused ? (
         <LoadErrorState
           error={entriesError}
-          onRetry={() => void refetchEntries()}
+          onRetry={() => void (draftsBlockingError ? fetchNextPage() : refetchEntries())}
           testId="journal-load-error"
         />
-      ) : entries && entries.length > 0 ? (
-        <Card>
-          <CardContent className="p-0">
-            <Table density="compact" className="mobile-fit" data-testid="journal-table">
-              <TableHeader>
-                <TableRow>
-                  <TableHead className="w-10">
-                    <span className="sr-only">{t["journal.colLines"]}</span>
-                  </TableHead>
-                  <TableHead>{t["journal.colEntry"]}</TableHead>
-                  <TableHead className="hidden sm:table-cell">{t["journal.colDate"]}</TableHead>
-                  <TableHead>{t["journal.colStatus"]}</TableHead>
-                  <TableHead data-numeric="" className="hidden sm:table-cell">
-                    {t["journal.colAmount"]}
-                  </TableHead>
-                  <TableHead className="w-24">
-                    <span className="sr-only">{t["pages.moreActions"]}</span>
-                  </TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {(entries as any[]).map((entry) => (
-                  <JournalRow
-                    key={entry.id}
-                    entry={entry}
-                    expanded={expandedRows.has(entry.id)}
-                    onToggle={toggleRow}
-                    onPost={(id) => postMutation.mutate(id)}
-                    postPending={postMutation.isPending}
-                    onEdit={handleEditEntry}
-                    onAction={openRowDialog}
-                  />
-                ))}
-              </TableBody>
-            </Table>
-          </CardContent>
-        </Card>
-      ) : entriesLoaded && entries?.length === 0 && !entriesPaused ? (
+      ) : !draftsIncomplete && entries && entries.length > 0 ? (
+        <div className="space-y-3">
+          <Card>
+            <CardContent className="p-0">
+              <Table density="compact" className="mobile-fit" data-testid="journal-table">
+                <TableHeader>
+                  <TableRow>
+                    <TableHead className="w-10">
+                      <span className="sr-only">{t["journal.colLines"]}</span>
+                    </TableHead>
+                    <TableHead>{t["journal.colEntry"]}</TableHead>
+                    <TableHead className="hidden sm:table-cell">{t["journal.colDate"]}</TableHead>
+                    <TableHead>{t["journal.colStatus"]}</TableHead>
+                    <TableHead data-numeric="" className="hidden sm:table-cell">
+                      {t["journal.colAmount"]}
+                    </TableHead>
+                    <TableHead className="w-24">
+                      <span className="sr-only">{t["pages.moreActions"]}</span>
+                    </TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {(entries as any[]).map((entry) => (
+                    <JournalRow
+                      key={entry.id}
+                      entry={entry}
+                      expanded={expandedRows.has(entry.id)}
+                      onToggle={toggleRow}
+                      onPost={handlePostEntry}
+                      postPending={postMutation.isPending}
+                      onEdit={handleEditEntry}
+                      onAction={openRowDialog}
+                    />
+                  ))}
+                </TableBody>
+              </Table>
+            </CardContent>
+          </Card>
+          {hasNextPage && (
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <p className="text-small text-muted-foreground" data-testid="journal-loaded-count">
+                {formatMessage(t["journal.loadedSoFar"], {
+                  count: formatInteger(entries.length, locale),
+                })}
+              </p>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => void fetchNextPage()}
+                disabled={isFetchingNextPage}
+                data-testid="button-journal-load-more"
+              >
+                {isFetchingNextPage ? t["journal.loadingMore"] : t["journal.loadMore"]}
+              </Button>
+            </div>
+          )}
+        </div>
+      ) : !draftsIncomplete && entriesLoaded && entries?.length === 0 && !entriesPaused ? (
         <Card>
           <CardContent className="p-0">
             <EmptyState
@@ -1142,7 +1256,7 @@ type RowDialogKind = "reverse" | "void" | "delete";
  * to show its lines. Reverse, void and delete confirmations are owned by the page (one dialog,
  * opened from the menu), so the menu items only report which action was chosen.
  */
-function JournalRow({
+const JournalRow = React.memo(function JournalRow({
   entry,
   expanded,
   onToggle,
@@ -1419,7 +1533,7 @@ function JournalRow({
       )}
     </>
   );
-}
+});
 
 /**
  * Journal voucher lines (D3a): a compact table with account code + name, debit and credit
