@@ -321,5 +321,7 @@
   "firmOps.intakeAdvanced": "Advanced",
   "firmOps.leadScore": "Score {score}",
   "firmOps.leadScoreTooltip": "Lead score.",
-  "firmOps.leadEditAria": "Edit lead {name}"
+  "firmOps.leadEditAria": "Edit lead {name}",
+  "firmOps.switchingBooks": "Switching...",
+  "firmOps.creatingClient": "Creating..."
 }
