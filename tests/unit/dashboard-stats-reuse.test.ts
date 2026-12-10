@@ -56,6 +56,17 @@ const { recordedUrls, statsFixture, apiRequestMock } = vi.hoisted(() => {
     if (url.includes("/dashboard/stats")) {
       return statsFixture;
     }
+    if (url.includes("/invoices/dashboard-summary")) {
+      return {
+        recent: [{ id: "inv-1", status: "sent" }],
+        totalCount: 5000,
+        draftCount: 2,
+        openCount: 7,
+        overdueCount: 3,
+        needsYouOverdueCount: 4,
+      };
+    }
+    if (url.includes("/journal/has-entries")) return { hasEntries: true };
     return [];
   });
 
@@ -147,5 +158,42 @@ describe("useCustomerDashboardModel stats reuse", () => {
     expect(model?.monthlyTrends).toEqual(statsFixture.monthlyTrends);
     expect(model?.expenseLoading).toBe(false);
     expect(model?.trendsLoading).toBe(false);
+  });
+
+  it("T-1052: loads the summary and journal presence, never the full lists", async () => {
+    let model: DashboardModel | undefined;
+    function Probe() {
+      model = useCustomerDashboardModel();
+      return null;
+    }
+    await act(async () => {
+      root.render(
+        createElement(QueryClientProvider, { client: queryClient }, createElement(Probe))
+      );
+    });
+    await vi.waitFor(
+      () => {
+        expect(model?.invoiceSummary).toBeDefined();
+        expect(model?.hasJournalEntries).toBe(true);
+      },
+      { timeout: 5000 }
+    );
+
+    expect(recordedUrls.some((u) => u.includes("all=true"))).toBe(false);
+    expect(recordedUrls.some((u) => /\/journal$/.test(u))).toBe(false);
+    expect(recordedUrls.some((u) => /\/invoices$/.test(u))).toBe(false);
+    expect(model?.recentInvoices).toEqual([{ id: "inv-1", status: "sent" }]);
+    expect(model?.invoiceSummary?.openCount).toBe(7);
+
+    // A save elsewhere invalidates the old list keys; the summary sits under them and refreshes.
+    const before = recordedUrls.filter((u) => u.includes("dashboard-summary")).length;
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: ["/api/companies", "co-1", "invoices"] });
+      await queryClient.invalidateQueries({ queryKey: ["/api/companies", "co-1", "journal"] });
+    });
+    await vi.waitFor(() => {
+      expect(recordedUrls.filter((u) => u.includes("dashboard-summary")).length).toBe(before + 1);
+      expect(recordedUrls.filter((u) => u.includes("has-entries")).length).toBe(2);
+    });
   });
 });

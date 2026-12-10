@@ -50,6 +50,8 @@ export function countOverdueInvoices(invoices: InvoiceLike[] | undefined, todayI
 export function buildNeedsYouChips(
   input: {
     invoices?: InvoiceLike[];
+    /** Server-counted overdue invoices (dashboard summary); wins over counting `invoices`. */
+    overdueInvoices?: number;
     bankReport?: BankReportLike | null;
     payrollRuns?: PayrollRunLike[];
     vatStatus?: VatStatusLike | null;
@@ -58,7 +60,7 @@ export function buildNeedsYouChips(
   tt: Record<string, string>
 ): NeedsYouChip[] {
   const chips: NeedsYouChip[] = [];
-  const overdue = countOverdueInvoices(input.invoices, input.todayIso);
+  const overdue = input.overdueInvoices ?? countOverdueInvoices(input.invoices, input.todayIso);
   if (overdue > 0) {
     chips.push({
       id: "overdue-invoices",

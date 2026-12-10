@@ -76,6 +76,7 @@ import { assertRetentionExpired } from "../services/retention.service";
 import { releaseQueueItemsForDeletedDraft } from "../services/autonomous-gl.service";
 import { inspectUpload } from "../services/upload-guard";
 import { deleteReceiptImage, readReceiptImage, saveReceiptFile } from "../services/fileStorage";
+import { companyHasJournalEntry } from "../services/dashboard-invoice-summary";
 import { buildManualJournalLines } from "../services/journal-lines.service";
 import { assertPeriodNotLocked } from "../services/period-lock.service";
 
@@ -369,6 +370,18 @@ export function registerJournalRoutes(app: Express) {
           })),
         }))
       );
+    })
+  );
+
+  // T-1052: the dashboard only needs to know whether any entry exists, not the entries.
+  app.get(
+    "/api/companies/:companyId/journal/has-entries",
+    authMiddleware,
+    requireCustomer,
+    asyncHandler(async (req: Request, res: Response) => {
+      const { companyId } = req.params;
+      await requireCompanyAccess(req, companyId);
+      res.json({ hasEntries: await companyHasJournalEntry(companyId) });
     })
   );
 
