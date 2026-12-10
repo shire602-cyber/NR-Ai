@@ -419,6 +419,9 @@ export interface InvoiceReportRow {
   currency: string;
   baseCurrencyAmount: number;
   total: number;
+  subtotal?: number | string | null;
+  vatAmount?: number | string | null;
+  exchangeRate?: number | string | null;
   status: string;
   reminderCount: number;
   lastReminderSentAt: string | null;
