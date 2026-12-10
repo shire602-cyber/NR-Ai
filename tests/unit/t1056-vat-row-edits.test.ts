@@ -18,6 +18,8 @@ type MockOpts = {
   lists?: Record<string, string[]>;
   owners?: Record<string, string>;
   rows?: Body[];
+  /** Holds every PATCH until the returned function is called. */
+  patchGate?: Promise<void>;
 };
 
 const CLIENT_ID = "client-1";
@@ -32,7 +34,12 @@ const PERIODS: Record<string, [string, string]> = {
 
 let container: HTMLDivElement;
 let root: Root;
-const spy = { detail: [] as string[], posts: [] as Body[], patches: [] as Body[] };
+const spy = {
+  detail: [] as string[],
+  posts: [] as Body[],
+  patches: [] as Body[],
+  bulk: [] as Body[],
+};
 
 const summary = (id: string, companyId = CLIENT_ID) => {
   const [periodStart, periodEnd] = PERIODS[id] ?? ["2026-01-01", "2026-03-31"];
@@ -75,8 +82,13 @@ function mockFetch(clients: MockClient[], options: MockOpts = {}) {
         if (parsed) spy.posts.push(parsed);
         return json(row("r-new", "manual", parsed));
       }
+      if (method === "POST" && /\/rows\/bulk$/.test(path)) {
+        if (parsed) spy.bulk.push(parsed);
+        return json({ created: 1 });
+      }
       if (method === "PATCH" && /^\/api\/firm\/vat-workpapers\/[^/]+\/rows\/[^/]+$/.test(path)) {
         if (parsed) spy.patches.push(parsed);
+        await options.patchGate;
         return json(row("r1", "manual", parsed));
       }
       if (path === "/api/firm/vat-workpapers") {
@@ -137,7 +149,7 @@ beforeAll(() => {
 });
 beforeEach(() => {
   queryClient.clear();
-  Object.assign(spy, { detail: [], posts: [], patches: [] });
+  Object.assign(spy, { detail: [], posts: [], patches: [], bulk: [] });
   container = document.createElement("div");
   document.body.appendChild(container);
   root = createRoot(container);
@@ -312,5 +324,119 @@ describe("T-1056 VAT workpaper row edits", () => {
     await settle();
     expect(q("dialog-leave-without-saving")).toBeNull();
     expect(spy.detail).toContain("wp-2");
+  }, 60_000);
+
+  async function typeInto(el: HTMLInputElement | HTMLTextAreaElement, value: string) {
+    const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement : HTMLInputElement;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(proto.prototype, "value")!.set!.call(el, value);
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  }
+  const pasteBox = () => q("textarea-vat-paste-rows") as HTMLTextAreaElement;
+  const emirateTrigger = () => entryFormRow()!.querySelectorAll('[role="combobox"]')[1];
+  const leaveToWp2 = async () => {
+    await pickOption(workpaperTrigger(), WP2);
+    await clickDialog("button-leave-without-saving");
+  };
+
+  it("clears the form on Leave and asks again for the next leave", async () => {
+    await mountDefault();
+    await typeInvoice("INV-999");
+    await leaveToWp2();
+    expect(invoiceInput().value).toBe("");
+    await typeInvoice("INV-1000");
+    await pickOption(workpaperTrigger(), WP1);
+    expect(q("dialog-leave-without-saving")).not.toBeNull();
+  }, 60_000);
+
+  it("cannot Add the old text to the new workpaper after Leave", async () => {
+    await mountDefault();
+    await typeInvoice("INV-999");
+    await leaveToWp2();
+    await clickEntry("Add");
+    expect(spy.posts.every((p) => !p.invoiceNumber)).toBe(true);
+  }, 60_000);
+
+  it("drops the row being edited on Leave so Save cannot patch it under the new workpaper", async () => {
+    await mountDefault();
+    await clickEditRow("INV-r1");
+    await typeInvoice("INV-EDIT");
+    await leaveToWp2();
+    expect(entryFormRow()?.textContent).toContain("new row");
+    expect(invoiceInput().value).toBe("");
+  }, 60_000);
+
+  it("ignores a save that finishes after the workpaper switch", async () => {
+    let release = () => {};
+    const patchGate = new Promise<void>((r) => (release = r));
+    mockFetch([{ id: CLIENT_ID, name: "Client LLC", emirate: "dubai" }], { patchGate });
+    await mountAt(PAGE);
+    await clickEditRow("INV-r1");
+    await typeInvoice("INV-EDIT");
+    await act(
+      async () =>
+        void (await Array.from(entryFormRow()!.querySelectorAll("button"))
+          .find((b) => b.textContent?.trim() === "Save")!
+          .click())
+    );
+    await leaveToWp2();
+    await typeInvoice("INV-NEW");
+    await act(async () => release());
+    await settle();
+    expect(invoiceInput().value).toBe("INV-NEW");
+    expect(entryFormRow()?.textContent).toContain("new row");
+  }, 60_000);
+
+  it("keeps the new-row emirate after Edit then Save and after Clear", async () => {
+    mockFetch([{ id: CLIENT_ID, name: "Client LLC", emirate: "dubai" }], {
+      rows: [row("r1", "manual", { emirate: "sharjah" })],
+    });
+    await mountAt(PAGE);
+    await pickOption(emirateTrigger(), "Abu Dhabi");
+    await clickEditRow("INV-r1");
+    expect(emirateTrigger().textContent).toContain("Sharjah");
+    await typeInvoice("INV-EDIT");
+    await clickEntry("Save");
+    expect(spy.patches[0].emirate).toBe("sharjah");
+    expect(emirateTrigger().textContent).toContain("Abu Dhabi");
+    await clickEditRow("INV-r1");
+    await typeInvoice("INV-EDIT2");
+    await clickEntry("Clear");
+    await clickDialog("button-leave-without-saving");
+    expect(emirateTrigger().textContent).toContain("Abu Dhabi");
+    await typeInvoice("INV-NEW");
+    await clickEntry("Add");
+    expect(spy.posts[0].emirate).toBe("abu_dhabi");
+  }, 60_000);
+
+  it("defaults pasted rows to the new-row emirate while a row is edited", async () => {
+    mockFetch([{ id: CLIENT_ID, name: "Client LLC", emirate: "dubai" }], {
+      rows: [row("r1", "manual", { emirate: "sharjah" })],
+    });
+    await mountAt(PAGE);
+    await clickEditRow("INV-r1");
+    await typeInto(pasteBox(), "standard_sale\tP-1\t2026-05-18\tCo\t\t\t100\t5\t105\t");
+    await clickBtn(document.body, "Add pasted rows");
+    expect(spy.bulk).toHaveLength(1);
+    expect(JSON.stringify(spy.bulk[0])).toContain("dubai");
+    expect(JSON.stringify(spy.bulk[0])).not.toContain("sharjah");
+  }, 60_000);
+
+  it("asks before Create/Open when text is typed", async () => {
+    await mountDefault();
+    await typeInvoice("INV-999");
+    await clickBtn(document.body, "Create/Open", 5);
+    expect(q("dialog-leave-without-saving")).not.toBeNull();
+  }, 60_000);
+
+  it("does not ask on Edit or Clear when only pasted rows exist", async () => {
+    await mountDefault();
+    await typeInto(pasteBox(), "standard_sale\tP-1\t2026-05-18\tCo\t\t\t100\t5\t105\t");
+    await clickEditRow("INV-r1");
+    expect(q("dialog-leave-without-saving")).toBeNull();
+    await clickEntry("Clear");
+    expect(q("dialog-leave-without-saving")).toBeNull();
+    expect(pasteBox().value).not.toBe("");
   }, 60_000);
 });
