@@ -1,4 +1,4 @@
-# Deploy runbook: integration branch `claude/eloquent-maxwell-kjxxjc` to `main` (migrations 0089 through 0183)
+# Deploy runbook: integration branch `claude/eloquent-maxwell-kjxxjc` to `main` (migrations 0089 through 0184)
 
 Hosting on your own server instead of Railway: see [SELF-HOSTING.md](SELF-HOSTING.md).
 
@@ -6,8 +6,8 @@ A Vercel and UAE PostgreSQL option is described in the [Vercel and UAE PostgreSQ
 
 Owner-run. The former branch `claude/eloquent-maxwell-kjxxjc` is now the integration branch: features merge into it,
 release PRs merge it into `main`, and `main` deploys. It reached `main` once already (#67, #285). The migration journal
-head on the integration branch is 0183 (`0183_speed_missing_indexes`, 183 journal entries in total; number 0163 is unused).
-The first production deploy applies 95 journal entries (0089 through 0183) that rewrite some production data
+head on the integration branch is 0184 (`0184_report_delivery_run_claim_key`, 184 journal entries in total; number 0163 is unused).
+The first production deploy applies 96 journal entries (0089 through 0184) that rewrite some production data
 (users, roles, FX rates, bank GL links and reconciliation rules, portal tokens, audit chain, subscriptions). Production
 deploy is still gated on sections 1 to 3 being complete and signed off. Doc-derived or external items
 (A-Cube, email, Stripe, WPS, GPSSA, FAF) are listed in section 9 and stay off until proven.
@@ -20,7 +20,7 @@ owner; Platform means whoever runs the Railway project. Sections 1 to 9 below ho
 Ready to verify (Platform unless stated):
 
 - [ ] Verified backup taken and restored to a scratch database: [section 1](#1-pre-deploy-verified-backup), [BACKUP_RESTORE_DRILL.md](../BACKUP_RESTORE_DRILL.md).
-- [ ] Migration rehearsal (0089 through 0183) passed on a restored snapshot and the findings are signed off by the Owner: [section 2](#2-migration-rehearsal-on-a-restored-production-snapshot), [MIGRATION-REHEARSAL.md](MIGRATION-REHEARSAL.md).
+- [ ] Migration rehearsal (0089 through 0184) passed on a restored snapshot and the findings are signed off by the Owner: [section 2](#2-migration-rehearsal-on-a-restored-production-snapshot), [MIGRATION-REHEARSAL.md](MIGRATION-REHEARSAL.md).
 - [ ] Production env set: [section 3](#3-environment-to-set-on-railway-before-the-deploy) (`TRUST_PROXY_HOPS`, `RBAC_ENFORCE=enforce`, `AUTO_MIGRATE_ON_BOOT=false`, `TOKEN_ENCRYPTION_KEY`, Redis, `FRONTEND_URL`, durable storage with `STORAGE_STRICT=true`). With PR #324 a missing `FRONTEND_URL`, or no Redis (`REDIS_URL`, or `UPSTASH_REDIS_REST_URL` plus `UPSTASH_REDIS_REST_TOKEN`), stops production boot (`server/config/env.ts`, `validateEnv`); a missing `AUTH_PUBLIC_URL` only logs a warning, but set it too.
 - [ ] Feature variables for unproven items (`EINVOICE_PROVIDER`, `ACUBE_*`, Stripe, email) are unset: section 9.
 - [ ] Release phase runs `node dist/migrate.js`: check Settings > Deploy against `deploy/railway-service-settings.json`.
@@ -430,6 +430,10 @@ sets `lock_timeout = '5s'`, so it fails fast and can simply be re-run. Post-migr
 #### Speed indexes (0183)
 
 `0183_speed_missing_indexes` (T-1049) adds eight indexes and changes nothing else: `journal_entries (company_id, entry_number text_pattern_ops)`, `audit_logs (chain_key) WHERE seq IS NULL AND chain_key IS NOT NULL`, `invoice_payments (journal_entry_id)`, `bank_transaction_matches (company_id, journal_entry_id)`, `inventory_cost_layers (movement_id)` and `(company_id)`, `payroll_items (payroll_run_id)`, `expense_claim_items (claim_id)`. The migration runner applies the pending files in one transaction, so these are plain `CREATE INDEX` (no `CONCURRENTLY`). Each build takes a SHARE lock (writes to that table wait, reads continue) and the locks last until the migration transaction commits, not only until each index is built. The file starts with `SET LOCAL lock_timeout = '5s'` and indexes tables in the order a posting writes them (`journal_entries` first); a lock timeout or deadlock abort rolls the whole run back and is safe to re-run. `DB_STATEMENT_TIMEOUT_MS` (default 30000) is the pool's `statement_timeout` (`server/db.ts`), which the migrator's connections use: if a single index build needs longer than 30s on a very large table, raise it for the release run. Run the deploy in the release window. `IF NOT EXISTS` makes a second run a no-op.
+
+#### Report delivery run claim key (0184)
+
+`0184_report_delivery_run_claim_key` (T-1055) adds the nullable `company_report_delivery_runs.claim_key` and the unique index `uq_company_report_delivery_runs_claim_key (company_id, claim_key)`, so the database refuses a second run for the same scheduler window or the same retry (a report pack is never emailed twice). Nothing is read, rewritten or deleted: existing rows keep `claim_key` NULL and NULLs never collide. A nullable column without a default is a metadata-only change (a brief ACCESS EXCLUSIVE lock) and the index is built over an all-NULL column; the file sets `lock_timeout = '5s'` and is safe to re-run (`IF NOT EXISTS`). Rolling release: the previous app version inserts runs without the key (NULL), so while old and new instances overlap the old one is not protected by the claim; run the release so old instances drain quickly, and expect at most the pre-fix behaviour from them.
 
 #### Skipped `uq_employees_*` unique indexes (0118)
 

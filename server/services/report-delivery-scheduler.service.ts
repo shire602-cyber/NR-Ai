@@ -16,7 +16,11 @@ import {
 } from "./report-delivery.service";
 import type { CompanyReportDeliveryRun } from "../../shared/schema";
 import type { ReportDeliveryRunSummary } from "../storage/types";
-import { executeReportDeliveryRun, setRunNotification } from "./report-render/delivery";
+import {
+  executeReportDeliveryRun,
+  recoverInterruptedReportDeliveryRuns,
+  setRunNotification,
+} from "./report-render/delivery";
 
 const log = createLogger("report-delivery-scheduler");
 
@@ -187,6 +191,23 @@ export function deliveryPeriodClock(
   return decision.skippedWindows ? decision.scheduledFor : now;
 }
 
+/**
+ * T-1055: the claim key of a scheduled run: the subscription plus the window it is for. The
+ * window is normalised to its start on the cadence grid, so two scans a minute apart (a
+ * first-ever run is queued with the scan time as its `scheduledFor`) still name the same key.
+ */
+export function scheduledRunClaim(
+  subscriptionId: string,
+  cadence: string,
+  scheduledFor: Date
+): { claimKey: string; windowStart: Date } {
+  const windowStart = latestReportDeliveryWindowStart(cadence, scheduledFor) ?? scheduledFor;
+  return {
+    claimKey: `scheduled:${subscriptionId}:${windowStart.toISOString()}`,
+    windowStart,
+  };
+}
+
 const MAX_RETRY_CHAIN = 25;
 
 /**
@@ -296,6 +317,14 @@ async function recordCompanySchedulerScan(
   }
 }
 
+async function recoverInterruptedReportDeliveries(companyId: string, now: Date) {
+  try {
+    await recoverInterruptedReportDeliveryRuns(companyId, now);
+  } catch (err) {
+    log.error({ err, companyId }, "Failed to recover interrupted report delivery runs");
+  }
+}
+
 export async function scanDueReportDeliveries(
   now = new Date()
 ): Promise<ReportDeliverySchedulerResult> {
@@ -311,6 +340,9 @@ export async function scanDueReportDeliveries(
     }
     const companyResult = emptyCompanyScanResult(now);
     try {
+      // A run cut off by a crash after it was claimed is made visible (failed) and so holds its
+      // subscription; it is never re-sent from here.
+      await recoverInterruptedReportDeliveries(company.id, now);
       const settings = await storage.getReportDeliverySubscriptionSettings(company.id);
       const plans = getReportDeliveryPlans({ now, settings });
       const recentRuns = await storage.getRecentReportDeliveryRunSummaries(company.id, {
@@ -358,16 +390,40 @@ export async function scanDueReportDeliveries(
 
         let createdRunId: string | null = null;
         const periodClock = deliveryPeriodClock(plan.cadence, decision, now);
+        const { claimKey, windowStart } = scheduledRunClaim(
+          plan.id,
+          plan.cadence,
+          decision.scheduledFor
+        );
         try {
-          const queuedRun = await storage.createReportDeliveryRun(
-            buildReportDeliveryRunInput({
-              companyId: company.id,
-              queuedBy: actorUserId,
-              plan,
-              scheduledFor: decision.scheduledFor,
-              periodClock,
-            })
-          );
+          // T-1055: claim the window (insert its run) before rendering or emailing anything. Only
+          // the scan that wins the claim sends; a scan on another instance, a retry that got in
+          // first or an earlier scan of the same window finds it taken and moves on.
+          const claim = await storage.claimReportDeliveryRun({
+            kind: "scheduled",
+            run: {
+              ...buildReportDeliveryRunInput({
+                companyId: company.id,
+                queuedBy: actorUserId,
+                plan,
+                scheduledFor: decision.scheduledFor,
+                periodClock,
+              }),
+              claimKey,
+            },
+            expectedLatestRunId: latestRun?.id ?? null,
+            // Newest first, so the first summary is the newest run the scan read.
+            newestRunSeenAt: recentRuns[0]?.createdAt ?? null,
+            windowStart,
+          });
+          if (claim.outcome !== "claimed") {
+            log.info(
+              { companyId: company.id, subscriptionId: plan.id, claimKey, outcome: claim.outcome },
+              "Scheduled report delivery already claimed; not sending again"
+            );
+            continue;
+          }
+          const queuedRun = claim.run;
           createdRunId = queuedRun.id;
 
           // W5-A (R12-01): render the pack and email it; the run records what happened.
@@ -412,17 +468,22 @@ export async function scanDueReportDeliveries(
             // The executor records its own failures on the run it was given; only a run
             // that was never created needs a failed row here.
             if (!createdRunId)
-              await storage.createReportDeliveryRun(
-                buildReportDeliveryRunInput({
-                  companyId: company.id,
-                  queuedBy: actorUserId,
-                  plan,
-                  status: "failed",
-                  errorMessage: message,
-                  scheduledFor: decision.scheduledFor,
-                  periodClock,
-                })
-              );
+              await storage.claimReportDeliveryRun({
+                kind: "scheduled",
+                run: {
+                  ...buildReportDeliveryRunInput({
+                    companyId: company.id,
+                    queuedBy: actorUserId,
+                    plan,
+                    status: "failed",
+                    errorMessage: message,
+                    scheduledFor: decision.scheduledFor,
+                    periodClock,
+                  }),
+                  claimKey,
+                },
+                windowStart,
+              });
           } catch (recordErr) {
             log.error(
               { err: recordErr, companyId: company.id, subscriptionId: plan.id },
