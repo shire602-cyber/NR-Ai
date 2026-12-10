@@ -702,6 +702,7 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - T-1056 | building (PC2) PR #1364 (Neon: evidence file may carry over to another client; then Fable) | P1 | firm | VAT workpaper: a data reload during a row edit can reset the emirate to the client default, so saving stores the wrong emirate; also warn before switching period or row drops unsaved edits (prove first) | client/src/pages/firm/portfolio/VatWorkspace.tsx | #1322 | by: builder | fable
 - T-1057 | building (builder, PC2) | P1 | reporting | Retrying a failed report pack later uses today, so it covers the wrong month; use the original due date (prove first) | server/routes/report-delivery.routes.ts | #1362 | by: builder | fable
 - T-1058 | building (PC2) PR #1369 (Fable approved, small fixes) | P2 | tax | A VAT row save that finishes after switching workpapers leaves old rows cached for 60 seconds, so a row can be added twice; refresh the saved workpaper | VAT workpaper client | #1364 | by: gemini | fable
+- T-1059 | building (PC2) | P1 | firm | HOTFIX to main (owner OK needed to merge): VAT evidence file stays attached when switching clients in the old VAT window | client PracticePlanTab.tsx, VatWorkspaceDialog | - | by: builder | fable
 
 ## PR pipeline
 
