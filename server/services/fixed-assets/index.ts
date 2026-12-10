@@ -53,6 +53,7 @@ import { defaultPaymentAccountId, isHeaderAccount } from "../payment-accounts.se
 import { normaliseEmirate } from "../../tax/vat-boxes";
 import { createDraftInvoice } from "../connectors/draft-documents";
 import { resolveBuyerSnapshot } from "./counterparty";
+import { assetFloor, monthFromIndex } from "./catch-up-window";
 import { issueInvoice, resolveSalesAccounts, voidInvoice } from "../invoice-posting.service";
 import {
   depreciationFor,
@@ -1416,6 +1417,32 @@ export async function disposeAsset(assetId: string, companyId: string, input: Di
   return withLedgerTx((tx) => disposeInTx(tx, assetId, companyId, input, null));
 }
 
+/**
+ * T-1078: the first month a disposal may catch up for an asset capitalised by an opening-balance
+ * register import (`YYYY-MM-01`), or null for any other asset. Same floor as the monthly run
+ * (`assetFloor`, opening flag): the later of the purchase month and the Dubai creation month.
+ */
+async function openingCatchUpFloor(tx: LedgerTx, a: AssetRow): Promise<string | null> {
+  if (!a.capitalization_entry_id) return null;
+  const rows = await q<{ created_idx: number; purchase_idx: number }>(
+    tx,
+    sql`SELECT (EXTRACT(YEAR FROM (fa.created_at AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Dubai') * 12
+                + EXTRACT(MONTH FROM (fa.created_at AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Dubai') - 1)::int AS created_idx,
+               (EXTRACT(YEAR FROM fa.purchase_date) * 12 + EXTRACT(MONTH FROM fa.purchase_date) - 1)::int AS purchase_idx
+          FROM fixed_assets fa JOIN journal_entries oe ON oe.id = fa.capitalization_entry_id
+         WHERE fa.id = ${a.id} AND oe.entry_kind = 'opening'`
+  );
+  if (!rows[0]) return null;
+  const idx = assetFloor({
+    createdIdx: rows[0].created_idx,
+    purchaseIdx: rows[0].purchase_idx,
+    lastEndedIdx: 0,
+    opening: true,
+  });
+  const { year, month } = monthFromIndex(idx);
+  return `${year}-${String(month).padStart(2, "0")}-01`;
+}
+
 async function disposeInTx(
   tx: LedgerTx,
   assetId: string,
@@ -1443,7 +1470,12 @@ async function disposeInTx(
     const endM = dm === 1 ? 12 : dm - 1;
     const catchUp: Array<{ year: number; month: number; amount: number; journalEntryId: string }> =
       [];
-    for (const pm of monthsThrough(a.purchase_iso, endY, endM)) {
+    // T-1078: an asset capitalised by an opening-balance import already carries the accumulated
+    // depreciation of every month before its creation month, so catch-up starts at the same floor
+    // the monthly run uses (catch-up-window.ts); ordinary assets still start at the purchase month.
+    const openingFloor = await openingCatchUpFloor(tx, a);
+    const catchUpStart = openingFloor ?? a.purchase_iso;
+    for (const pm of monthsThrough(catchUpStart, endY, endM)) {
       const r = await depreciateInTx(tx, a, pm.year, pm.month, input.actorId, { catchUp: true });
       if (!r.skipped && r.calc && r.journalEntryId) {
         catchUp.push({
@@ -1453,7 +1485,7 @@ async function disposeInTx(
         });
       }
     }
-    if (input.disposalDate.slice(0, 7) >= a.purchase_iso.slice(0, 7)) {
+    if (input.disposalDate.slice(0, 7) >= catchUpStart.slice(0, 7)) {
       const r = await depreciateInTx(tx, a, dy, dm, input.actorId, {
         catchUp: true,
         throughDate: input.disposalDate,
