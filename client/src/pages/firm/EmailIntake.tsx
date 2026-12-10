@@ -269,6 +269,16 @@ function SendersTab({
 
   const invalidate = () => refreshAfterWrite(["/api/firm/email-intake/sources"]);
 
+  // Switching from one client clears the sender typed for it; the first pick keeps what was typed.
+  const handleCompanyChange = (nextCompanyId: string) => {
+    if (!nextCompanyId || nextCompanyId === companyId) return;
+    if (companyId) {
+      setSenderEmail("");
+      setLabel("");
+    }
+    setCompanyId(nextCompanyId);
+  };
+
   const createMutation = useMutation({
     mutationFn: () =>
       apiRequest("POST", "/api/firm/email-intake/sources", {
@@ -326,7 +336,7 @@ function SendersTab({
               <Label>
                 <T k="pages.client" />
               </Label>
-              <Select value={companyId} onValueChange={setCompanyId}>
+              <Select value={companyId} onValueChange={handleCompanyChange}>
                 <SelectTrigger aria-label={t["pages.client"]} data-testid="select-client">
                   <SelectValue placeholder={t["bulkOperations.selectClient"]} />
                 </SelectTrigger>
