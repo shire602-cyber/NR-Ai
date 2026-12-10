@@ -183,6 +183,8 @@ more than one provider may stay.
 - `einvoicing.step(Reserve|Approve|Synced)*`
 - `einvoicing.approver*`
 - `einvoicing.leStatus_none`
+- `einvoicing.leStatus_reserved_neutral`
+- `einvoicing.delinkedBody_neutral`
 - `einvoicing.stepsTitle`
 - `einvoicing.tinLabel`
 - `einvoicing.tinMissing`

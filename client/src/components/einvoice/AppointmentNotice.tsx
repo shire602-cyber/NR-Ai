@@ -6,6 +6,8 @@ import { bidiIsolate } from "@/lib/customer-link";
 import { formatMessage, useTranslation } from "@/lib/i18n";
 import type { AppointmentMode } from "./appointment-environment";
 
+const NOTICE_NAMESPACES = ["einvoicing"];
+
 export function AppointmentNotice({
   mode,
   partner,
@@ -15,7 +17,7 @@ export function AppointmentNotice({
   partner: string;
   testId: string;
 }) {
-  const { t } = useTranslation();
+  const { t } = useTranslation(NOTICE_NAMESPACES);
   if (mode === "production") return null;
   const text =
     mode === "sandbox"
