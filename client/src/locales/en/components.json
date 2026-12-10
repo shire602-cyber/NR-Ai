@@ -1091,5 +1091,9 @@
   "components.vwPasteBadAmounts": "An amount could not be read on row(s) {rows}. Nothing is imported until you fix the amount.",
   "components.vwPasteUnknownCategory": "The category is not recognised on row(s) {rows}. Nothing is imported until you fix the category text or choose a default category (used when the paste has no category column).",
   "components.vwReadOnlyLink": "This client has given your firm view-only access, so this workpaper is read-only. Ask the client to raise your access level to prepare or file.",
-  "components.vwLinkLacksPermission": "This client's link level does not give your role permission for this action. Ask the client to raise your access level."
+  "components.vwLinkLacksPermission": "This client's link level does not give your role permission for this action. Ask the client to raise your access level.",
+  "components.sessionEnded.title": "Your session has ended",
+  "components.sessionEnded.description": "Your session has ended. What you've typed is still here. Sign in in a new tab, then come back and save again.",
+  "components.sessionEnded.signIn": "Sign in",
+  "components.sessionEnded.close": "Close"
 }

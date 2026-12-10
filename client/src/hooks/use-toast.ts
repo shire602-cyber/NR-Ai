@@ -2,6 +2,7 @@ import * as React from "react";
 
 import type { ToastActionElement, ToastProps } from "@/components/ui/toast";
 import { planLimitJustAnnounced } from "@/lib/plan-limit";
+import { sessionEndedJustAnnounced } from "@/lib/session-ended";
 
 const TOAST_LIMIT = 1;
 const TOAST_REMOVE_DELAY = 1000000;
@@ -138,7 +139,11 @@ type Toast = Omit<ToasterToast, "id">;
 function toast({ ...props }: Toast) {
   const id = genId();
   // F1: a plan refusal already opened the upgrade prompt; no second, red "Error" toast for it.
-  if (props.variant === "destructive" && planLimitJustAnnounced()) {
+  // The same for a save refused because the session ended: the sign-in dialog explains it.
+  if (
+    props.variant === "destructive" &&
+    (planLimitJustAnnounced() || sessionEndedJustAnnounced())
+  ) {
     return { id, dismiss: () => undefined, update: (_props: ToasterToast) => undefined };
   }
 

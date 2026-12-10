@@ -13,6 +13,7 @@ import { QueryClientProvider, useIsFetching } from "@tanstack/react-query";
 import { Toaster } from "@/components/ui/toaster";
 import { PeriodLockReasonDialog } from "@/components/PeriodLockReasonDialog";
 import { MfaStepUpDialog } from "@/components/MfaStepUpDialog";
+import { SessionEndedDialog } from "@/components/SessionEndedDialog";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { AppSidebar } from "@/components/layout/AppSidebar";
@@ -1027,6 +1028,7 @@ export default function App() {
               <Toaster />
               <PeriodLockReasonDialog />
               <MfaStepUpDialog />
+              <SessionEndedDialog />
             </TooltipProvider>
           </RTLProvider>
         </ActiveCompanyProvider>

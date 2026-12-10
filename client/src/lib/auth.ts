@@ -97,14 +97,26 @@ export function getAuthHeaders(): Record<string, string> {
 }
 
 let refreshInFlight: Promise<boolean> | null = null;
+/** True when the last refresh was refused (400/401/403: also what the server says with no cookie left). */
+let lastRefreshRefused = false;
+const isDefiniteRefusal = (status: number) => status === 400 || status === 401 || status === 403;
+
+/** A definite "your session is over", not a network error, timeout or 5xx. */
+export function lastRefreshWasRefusal(): boolean {
+  return lastRefreshRefused;
+}
 
 export async function refreshSession(): Promise<boolean> {
-  if (!hasAuthHint()) return false;
+  if (!hasAuthHint()) {
+    lastRefreshRefused = true;
+    return false;
+  }
   if (refreshInFlight) return refreshInFlight;
 
   // Rotation has reuse detection and no grace window: two tabs presenting the same refresh token
   // revoke the whole session. A Web Lock serialises the refresh across tabs; the tab that waits
   // probes first, and if another tab already rotated the cookies it skips the POST.
+  lastRefreshRefused = false;
   refreshInFlight = runRefresh().finally(() => {
     refreshInFlight = null;
   });
@@ -165,8 +177,10 @@ async function postRefresh(): Promise<boolean> {
         headers,
         signal: AbortSignal.timeout(REFRESH_TIMEOUT_MS),
       });
+      lastRefreshRefused = isDefiniteRefusal(retry.status);
       return retry.ok;
     }
+    lastRefreshRefused = isDefiniteRefusal(res.status);
     return res.ok;
   }
 }

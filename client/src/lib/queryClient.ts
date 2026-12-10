@@ -1,5 +1,5 @@
 import { QueryClient, QueryFunction } from "@tanstack/react-query";
-import { getAuthHeaders, hasAuthHint, refreshSession } from "./auth";
+import { getAuthHeaders, hasAuthHint, lastRefreshWasRefusal, refreshSession } from "./auth";
 import { apiUrl } from "./api";
 import { takeBootFetch } from "./bootFetch";
 import { withCsrfHeader, clearCsrfToken } from "./csrf";
@@ -27,6 +27,14 @@ import {
 } from "./period-lock-reason";
 
 import { askStepUp, isStepUpBody } from "./mfa-step-up";
+import {
+  announceSessionEnded,
+  clearSessionFlag,
+  flaggedUser,
+  isSessionEndedCandidate,
+  isSessionFlagged,
+  whoIsSignedIn,
+} from "./session-ended";
 
 /** Error that carries the HTTP status code — used to decide retry behaviour. */
 export class ApiError extends Error {
@@ -187,6 +195,8 @@ export function apiRequest(
     queueWhenOffline?: boolean;
     keepalive?: boolean;
     signal?: AbortSignal;
+    /** A save nobody watches (mark read, autosave): a 401 never opens the sign-in dialog. */
+    background?: boolean;
     /** Called with the final response headers before the body is parsed (e.g. `X-Next-Cursor`). */
     onResponseHeaders?: (headers: Headers) => void;
   }
@@ -205,6 +215,8 @@ async function requestWithHeaders(
     queueWhenOffline?: boolean;
     keepalive?: boolean;
     signal?: AbortSignal;
+    /** A save nobody watches (mark read, autosave): a 401 never opens the sign-in dialog. */
+    background?: boolean;
     /** Called with the final response headers before the body is parsed (e.g. `X-Next-Cursor`). */
     onResponseHeaders?: (headers: Headers) => void;
   }
@@ -212,6 +224,9 @@ async function requestWithHeaders(
   const withExtra = (h: Record<string, string>) => (extraHeaders ? { ...h, ...extraHeaders } : h);
   const upperMethod = method.toUpperCase();
   const isMutation = MUTATING_METHODS.has(upperMethod);
+  if (isMutation && isSessionFlagged() && sessionCandidate(url, upperMethod, options)) {
+    await checkFlaggedSession(); // throws unless it is still the same person
+  }
   const immediateOnly = isMutation && options?.queueWhenOffline === false;
   if (immediateOnly && !isOnline()) throw new ApiRequestNotSentError(offlineWriteMessage());
 
@@ -260,6 +275,9 @@ async function requestWithHeaders(
     if (refreshed) {
       headers = withExtra(await buildRequestHeaders(method, data, authHeaders));
       res = await send(headers);
+    } else if (lastRefreshWasRefusal() && sessionCandidate(url, upperMethod, options)) {
+      // The session ended under an open form: say so once (the save is not replayed).
+      announceSessionEnded(currentUser()?.id ?? null);
     }
   }
 
@@ -306,6 +324,45 @@ async function requestWithHeaders(
   );
   options?.onResponseHeaders?.(res.headers);
   return parseResponseBody(res);
+}
+
+const currentUser = () =>
+  queryClient.getQueryData<{ id?: string; userType?: string }>(["/api/auth/me"]);
+
+const sessionCandidate = (
+  url: string,
+  method: string,
+  options?: { keepalive?: boolean; background?: boolean }
+) =>
+  isSessionEndedCandidate({
+    url,
+    method,
+    keepalive: options?.keepalive,
+    background: options?.background,
+    user: currentUser(),
+    hasAuthHint: hasAuthHint(),
+  });
+
+/**
+ * After a session-ended refusal the next save asks who is signed in first: the same person sends
+ * normally (flag forgotten), someone else sends nothing and the tab restarts, still signed out
+ * shows the dialog again, a failed check is an ordinary error and keeps the flag.
+ */
+async function checkFlaggedSession(): Promise<void> {
+  let who: { id?: string } | null;
+  try {
+    who = await whoIsSignedIn();
+  } catch {
+    throw new ApiError(offlineWriteMessage(), 0);
+  }
+  if (!who) {
+    announceSessionEnded(flaggedUser());
+    throw new ApiError("Not signed in", 401);
+  }
+  if (flaggedUser() && who.id === flaggedUser()) return clearSessionFlag();
+  clearSessionFlag();
+  window.location.replace("/dashboard");
+  throw new ApiError("The signed-in account changed.", 401);
 }
 
 async function isStepUpResponse(res: Response): Promise<boolean> {
