@@ -1111,6 +1111,11 @@ function FilingTab({
   const selection: FilingSelection = { companyId, filingType, periodStart, periodEnd };
   // A pack is only shown for the selection it was loaded for: any selection change hides it.
   const pack = visiblePack(loaded, selection);
+  const handleCompanyChange = (nextCompanyId: string) => {
+    if (!nextCompanyId || nextCompanyId === companyId) return;
+    setCompanyId(nextCompanyId);
+    setReference("");
+  };
   const load = useMutation({
     mutationFn: async (sel: FilingSelection) =>
       (await apiRequest(
@@ -1121,17 +1126,22 @@ function FilingTab({
     onError: notify.fail,
   });
   const record = useMutation({
-    mutationFn: () =>
-      apiRequest("POST", `/api/firm/clients/${companyId}/filings`, {
-        filingType,
-        periodStart,
-        periodEnd,
-        filedOn,
-        referenceNumber: reference,
+    mutationFn: (vars: FilingSelection & { filedOn: string; referenceNumber: string }) =>
+      apiRequest("POST", `/api/firm/clients/${vars.companyId}/filings`, {
+        filingType: vars.filingType,
+        periodStart: vars.periodStart,
+        periodEnd: vars.periodEnd,
+        filedOn: vars.filedOn,
+        referenceNumber: vars.referenceNumber,
       }),
-    onSuccess: () => {
+    onSuccess: (_res, vars) => {
       notify.ok(t["firm.filingRecorded"]);
-      load.mutate(selection);
+      load.mutate({
+        companyId: vars.companyId,
+        filingType: vars.filingType,
+        periodStart: vars.periodStart,
+        periodEnd: vars.periodEnd,
+      });
     },
     onError: notify.fail,
   });
@@ -1143,7 +1153,7 @@ function FilingTab({
       </CardHeader>
       <CardContent className="space-y-4">
         <div className="flex flex-wrap items-end gap-3">
-          <ClientPicker clients={clients} value={companyId} onChange={setCompanyId} t={t} />
+          <ClientPicker clients={clients} value={companyId} onChange={handleCompanyChange} t={t} />
           <div className="space-y-1">
             <Label>{t["firm.filingType"]}</Label>
             <Select value={filingType} onValueChange={setFilingType}>
@@ -1228,7 +1238,19 @@ function FilingTab({
                     <Label>{t["firm.referenceNumber"]}</Label>
                     <Input value={reference} onChange={(e) => setReference(e.target.value)} />
                   </div>
-                  <Button onClick={() => record.mutate()} disabled={!reference || record.isPending}>
+                  <Button
+                    onClick={() =>
+                      record.mutate({
+                        companyId,
+                        filingType,
+                        periodStart,
+                        periodEnd,
+                        filedOn,
+                        referenceNumber: reference,
+                      })
+                    }
+                    disabled={!reference || record.isPending}
+                  >
                     {t["firm.recordFiling"]}
                   </Button>
                 </div>
