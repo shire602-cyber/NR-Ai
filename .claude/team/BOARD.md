@@ -709,6 +709,7 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - T-1063 | building | P1 | firm | LAUNCH BLOCKER: client profile keeps unsaved edits when switching clients, so one client's details can overwrite another's | client/src/pages/firm/ClientProfile.tsx, client/src/App.tsx | - | by: gemini | fable
 - T-1064 | building | P1 | reporting | LAUNCH BLOCKER: Reports 'Revenue by customer' includes VAT and ignores credit notes, so it disagrees with the P&L | client/src/pages/reports/hooks/useReportsDerivedReports.ts | - | by: gemini | fable
 - T-1065 | building | P1 | frontend | LAUNCH BLOCKER: public copy says e-invoices are sent live through an accredited provider; neutralise it (sandbox only today) | client/src/locales | - | by: gemini | -
+- T-1066 | ready | P1 | tax | LAUNCH BLOCKER (owner 2026-12-10: launch on the A-Cube sandbox): customers must see clearly, in both languages, that a sandbox e-invoice is a test and not legally sent | e-invoice screens (list from T-1065) | T-1065 | by: gemini | fable
 
 ## PR pipeline
 
@@ -3171,3 +3172,4 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - 2026-12-10 | OWNER: run at max capacity at all times; wants a launch status and finish date. Started: 7 Sonnet PM launch audits, 12 Gemini audits here, 17 on PC2, Train 14 builder (26 PRs)
 - 2026-12-10 | Launch audits back: ledger, ai, tax: no blockers (tax: e-invoicing cannot send live until A-Cube production). firm: #1364, #1369, #1372 and new T-1063
 - 2026-12-10 | Launch audits: platform NOT READY (owner setup: email, Stripe test payment, Turnstile, TOKEN_ENCRYPTION_KEY, backups, Railway pre-deploy); reporting: T-1064 new
+- 2026-12-10 | OWNER DECISION: e-invoicing stays on the A-Cube sandbox until they switch on production; not a launch blocker
