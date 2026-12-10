@@ -705,7 +705,7 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - T-1059 | owner OK needed: PR #1372 to main (Fable approved) | P1 | firm | HOTFIX to main (owner OK needed to merge): VAT evidence file stays attached when switching clients in the old VAT window | client PracticePlanTab.tsx, VatWorkspaceDialog | - | by: builder | fable
 - T-1060 | done locally on PC2, d404624fa (Fable approved; push when CI clears, after #1369) | P3 | tax | If a VAT row saves but its reply is lost, pressing Add again saves it twice; refresh the workpaper after an error too | VAT workpaper client | #1369 | by: gemini | fable
 - T-1061 | parked (worth doing only if production email uses Resend; SMTP has no idempotency keys) | P3 | platform | If the app stops while sending an email, the outbox resends it, so it can arrive twice; pass a stable idempotency key per email where the provider supports it (keep resending otherwise) | server/outbox/ | - | by: builder | fable
-- T-1062 | building (PC2, local) | P3 | platform | Two books e2e error tests never trigger the failure they check; fix the URLs and assert the error state | tests/e2e/books-pages-flow.mjs | #1357 | by: gemini | -
+- T-1062 | done locally on PC2, ab75227ca (never run; push alone after #1357 merges) | P3 | platform | Two books e2e error tests never trigger the failure they check; fix the URLs and assert the error state | tests/e2e/books-pages-flow.mjs | #1357 | by: gemini | -
 
 ## PR pipeline
 
