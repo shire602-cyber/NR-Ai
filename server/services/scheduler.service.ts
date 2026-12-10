@@ -277,10 +277,12 @@ async function dunCompany(companyId: string, now: Date, summary: DunningSummary)
   if (!invoices.length) return;
   summary.companies++;
   const today = uaeDate(now);
+  // Safe to narrow: `logged` is only read for keys built from these eligible invoices and enabled settings.
   const { rows: logRows } = await pool.query(
     `SELECT reminder_setting_id, related_entity_id, channel, level FROM reminder_logs
-      WHERE company_id = $1 AND reminder_setting_id IS NOT NULL AND level IS NOT NULL`,
-    [companyId]
+      WHERE company_id = $1 AND reminder_setting_id IS NOT NULL AND level IS NOT NULL
+        AND related_entity_id = ANY($2::uuid[]) AND reminder_setting_id = ANY($3::uuid[])`,
+    [companyId, invoices.map((i) => i.id), settings.map((s) => s.id)]
   );
   const logged = new Map<string, Set<number>>();
   for (const r of logRows) {

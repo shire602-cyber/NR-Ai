@@ -254,6 +254,19 @@ export type NewUserInput = Omit<InsertUser, "password"> & {
 export type AnomalyScanInvoice = Pick<Invoice, "id" | "number" | "customerName" | "total" | "date">;
 export type AnomalyScanReceipt = Pick<Receipt, "id" | "merchant" | "amount" | "date" | "category">;
 
+export type LatestReportDeliveryRun = Pick<
+  CompanyReportDeliveryRun,
+  | "id"
+  | "subscriptionId"
+  | "scheduledFor"
+  | "status"
+  | "readinessStatus"
+  | "errorMessage"
+  | "readyReportCount"
+  | "reportCount"
+  | "blockedReason"
+>;
+
 export interface IStorage {
   // Users
   getUser(id: string): Promise<User | undefined>;
@@ -319,6 +332,7 @@ export interface IStorage {
     companyId: string,
     options?: { subscriptionId?: string; limit?: number }
   ): Promise<CompanyReportDeliveryRun[]>;
+  getLatestReportDeliveryRunsBySubscription(companyId: string): Promise<LatestReportDeliveryRun[]>;
   getReportDeliveryRun(
     companyId: string,
     runId: string

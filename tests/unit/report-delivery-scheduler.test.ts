@@ -8,6 +8,7 @@ vi.mock("../../server/storage", () => ({
     getAllCompanies: vi.fn(async () => []),
     getReportDeliverySubscriptionSettings: vi.fn(async () => []),
     getReportDeliveryRuns: vi.fn(async () => []),
+    getLatestReportDeliveryRunsBySubscription: vi.fn(async () => []),
     resolveCompanyActorUserId: vi.fn(async () => userId),
     createReportDeliveryRun: vi.fn(async (run: any) => ({
       id: "run-1",
@@ -87,6 +88,9 @@ describe("report delivery scheduler", () => {
     ]);
     vi.mocked(storage.getReportDeliverySubscriptionSettings).mockResolvedValue([]);
     vi.mocked(storage.getReportDeliveryRuns).mockResolvedValue([]);
+    vi.mocked(storage.getReportDeliveryRuns).mockClear();
+    vi.mocked(storage.getLatestReportDeliveryRunsBySubscription).mockResolvedValue([]);
+    vi.mocked(storage.getLatestReportDeliveryRunsBySubscription).mockClear();
     vi.mocked(storage.resolveCompanyActorUserId).mockResolvedValue(userId);
     vi.mocked(storage.createReportDeliveryRun).mockClear();
     vi.mocked(storage.createReportDeliverySchedulerScan).mockClear();
@@ -246,7 +250,7 @@ describe("report delivery scheduler", () => {
   });
 
   it("resumes a subscription whose last run was blocked only by unverified email (T-361)", async () => {
-    vi.mocked(storage.getReportDeliveryRuns).mockResolvedValue([
+    vi.mocked(storage.getLatestReportDeliveryRunsBySubscription).mockResolvedValue([
       {
         id: "blocked-run-1",
         companyId,
@@ -270,7 +274,7 @@ describe("report delivery scheduler", () => {
         snapshot: {},
         createdAt: new Date("2026-06-15T09:00:00.000Z"),
         updatedAt: new Date("2026-06-15T09:00:00.000Z"),
-      },
+      } as any,
     ]);
 
     const result = await scanDueReportDeliveries(new Date("2026-06-22T09:00:00.000Z"));
@@ -282,7 +286,7 @@ describe("report delivery scheduler", () => {
   });
 
   it("skips due scheduled sends that need handoff acknowledgement", async () => {
-    vi.mocked(storage.getReportDeliveryRuns).mockResolvedValue([
+    vi.mocked(storage.getLatestReportDeliveryRunsBySubscription).mockResolvedValue([
       {
         id: "failed-run-1",
         companyId,
@@ -304,7 +308,7 @@ describe("report delivery scheduler", () => {
         snapshot: {},
         createdAt: new Date("2026-06-15T09:00:00.000Z"),
         updatedAt: new Date("2026-06-15T09:00:00.000Z"),
-      },
+      } as any,
     ]);
 
     const result = await scanDueReportDeliveries(new Date("2026-06-22T09:00:00.000Z"));
@@ -381,5 +385,132 @@ describe("report delivery scheduler", () => {
         message: "Email provider down",
       })
     );
+  });
+
+  it("queues nothing when the latest run is not due and never calls getReportDeliveryRuns", async () => {
+    // Sunday: only the daily accountant close subscription would be due without a recent run.
+    const sunday = new Date("2026-06-21T09:00:00.000Z");
+    vi.mocked(storage.getLatestReportDeliveryRunsBySubscription).mockResolvedValue([
+      {
+        id: "daily-run-today",
+        subscriptionId: "accountant-close-workpaper-delivery",
+        scheduledFor: new Date("2026-06-21T08:00:00.000Z"),
+        status: "sent",
+        readinessStatus: "ready",
+        errorMessage: null,
+        readyReportCount: 21,
+        reportCount: 21,
+        blockedReason: null,
+      },
+    ]);
+
+    const result = await scanDueReportDeliveries(sunday);
+
+    expect(result).toMatchObject({
+      scannedCompanies: 1,
+      scannedSubscriptions: 6,
+      queuedRuns: 0,
+      skippedNotDue: 6,
+      errors: 0,
+    });
+    expect(storage.createReportDeliveryRun).not.toHaveBeenCalled();
+    expect(storage.getLatestReportDeliveryRunsBySubscription).toHaveBeenCalledWith(companyId);
+    expect(storage.getReportDeliveryRuns).not.toHaveBeenCalled();
+  });
+
+  it("does not queue a duplicate when a subscription's latest run is older than 200 other runs", async () => {
+    const monday = new Date("2026-06-22T09:00:00.000Z");
+    // Simulate the old 200-row query returning only another subscription's runs so it would miss
+    // owner-weekly-executive-delivery and queue a duplicate.
+    vi.mocked(storage.getReportDeliveryRuns).mockResolvedValue(
+      Array.from({ length: 200 }, (_, i) => ({
+        id: `other-run-${i}`,
+        companyId,
+        subscriptionId: "accountant-close-workpaper-delivery",
+        scheduledFor: new Date("2026-06-22T08:00:00.000Z"),
+        status: "sent",
+        readinessStatus: "ready",
+        errorMessage: null,
+        readyReportCount: 21,
+        reportCount: 21,
+        blockedReason: null,
+      })) as any
+    );
+    vi.mocked(storage.getLatestReportDeliveryRunsBySubscription).mockResolvedValue([
+      {
+        id: "owner-run-this-window",
+        subscriptionId: "owner-weekly-executive-delivery",
+        scheduledFor: new Date("2026-06-22T08:00:00.000Z"),
+        status: "sent",
+        readinessStatus: "ready",
+        errorMessage: null,
+        readyReportCount: 14,
+        reportCount: 14,
+        blockedReason: null,
+      },
+      {
+        id: "accountant-run-this-window",
+        subscriptionId: "accountant-close-workpaper-delivery",
+        scheduledFor: new Date("2026-06-22T08:00:00.000Z"),
+        status: "sent",
+        readinessStatus: "ready",
+        errorMessage: null,
+        readyReportCount: 21,
+        reportCount: 21,
+        blockedReason: null,
+      },
+      {
+        id: "freelancer-run-this-window",
+        subscriptionId: "freelancer-client-chase-delivery",
+        scheduledFor: new Date("2026-06-22T08:00:00.000Z"),
+        status: "sent",
+        readinessStatus: "ready",
+        errorMessage: null,
+        readyReportCount: 10,
+        reportCount: 10,
+        blockedReason: null,
+      },
+    ]);
+
+    const result = await scanDueReportDeliveries(monday);
+
+    expect(result).toMatchObject({
+      scannedCompanies: 1,
+      scannedSubscriptions: 6,
+      queuedRuns: 0,
+      skippedNotDue: 6,
+      errors: 0,
+    });
+    expect(storage.createReportDeliveryRun).not.toHaveBeenCalled();
+    expect(storage.getReportDeliveryRuns).not.toHaveBeenCalled();
+  });
+
+  it("produces a handoff skip and queues nothing for a narrow failed latest run", async () => {
+    const sunday = new Date("2026-06-21T09:00:00.000Z");
+    vi.mocked(storage.getLatestReportDeliveryRunsBySubscription).mockResolvedValue([
+      {
+        id: "failed-narrow-run",
+        subscriptionId: "accountant-close-workpaper-delivery",
+        scheduledFor: new Date("2026-06-20T08:00:00.000Z"),
+        status: "failed",
+        readinessStatus: "ready",
+        errorMessage: "SMTP timeout",
+        readyReportCount: 21,
+        reportCount: 21,
+        blockedReason: null,
+      },
+    ]);
+
+    const result = await scanDueReportDeliveries(sunday);
+
+    expect(result).toMatchObject({
+      scannedCompanies: 1,
+      scannedSubscriptions: 6,
+      queuedRuns: 0,
+      skippedHandoff: 1,
+      errors: 0,
+    });
+    expect(storage.createReportDeliveryRun).not.toHaveBeenCalled();
+    expect(storage.getReportDeliveryRuns).not.toHaveBeenCalled();
   });
 });
