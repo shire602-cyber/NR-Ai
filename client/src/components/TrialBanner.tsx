@@ -4,7 +4,7 @@ import { Clock, Lock } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { formatMessage, useTranslation } from "@/lib/i18n";
 import { formatDate } from "@/lib/format-date";
-import { planCta, planPhase, planPhraseKey } from "@/lib/plan-state";
+import { isLapsedPlan, planCta, planPhase, planPhraseKey } from "@/lib/plan-state";
 import { useSubscription, type ChosenPlan } from "@/hooks/useSubscription";
 import type { TrialState } from "@shared/trial";
 import { TrialReadOnlyContext, TrialStatusManagedContext } from "@/lib/trial-access";
@@ -41,10 +41,11 @@ export function TrialBanner({
   const { t, locale } = useTranslation();
   const readOnly = useContext(TrialReadOnlyContext);
   const managedByShell = useContext(TrialStatusManagedContext);
-  const { trial: fetched, chosenPlan, activationRequestedAt } = useSubscription();
+  const { trial: fetched, chosenPlan, activationRequestedAt, subscription } = useSubscription();
   const trial = given === undefined ? fetched : given;
   const chosen = givenChosen === undefined ? chosenPlan : givenChosen;
   const requestedAt = givenRequested === undefined ? activationRequestedAt : givenRequested;
+  const lapsed = trial?.ended === true && isLapsedPlan(subscription?.status);
   if (readOnly || (managedByShell && given === undefined) || !trial || (endedOnly && !trial.ended))
     return null;
   const phase = planPhase({
@@ -68,10 +69,12 @@ export function TrialBanner({
   let detail: string | null = null;
   switch (phase.key) {
     case "ended-none":
-      text = t["marketing.trialEndedReadOnly"];
+      text = lapsed ? t["marketing.planEndedReadOnly"] : t["marketing.trialEndedReadOnly"];
       break;
     case "ended-chosen":
-      text = formatMessage(t["marketing.trialEndedChosen"], { date: endDate, plan });
+      text = lapsed
+        ? formatMessage(t["marketing.planEndedChosen"], { plan })
+        : formatMessage(t["marketing.trialEndedChosen"], { date: endDate, plan });
       break;
     case "ended-requested":
       text = requestedLine;

@@ -200,7 +200,9 @@ function AfterTrialBlock({
             {formatMessage(t["pages.subscriptionChosenTitle"], { plan: planName })}{" "}
             <span className="font-normal text-muted-foreground">
               {phase.key === "ended-chosen"
-                ? formatMessage(t["pages.subscriptionChosenEnded"], { date, plan: planName })
+                ? lapsed
+                  ? formatMessage(t["marketing.planEndedChosen"], { plan: planName })
+                  : formatMessage(t["pages.subscriptionChosenEnded"], { date, plan: planName })
                 : phase.key === "running-chosen"
                   ? formatMessage(t["pages.subscriptionChosenRunning"], { date })
                   : null}
