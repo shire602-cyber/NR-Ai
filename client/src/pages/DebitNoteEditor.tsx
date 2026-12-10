@@ -26,6 +26,7 @@ import { useDefaultCompany } from "@/hooks/useDefaultCompany";
 import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
+import { markCompanyFiguresStale } from "@/lib/company-figures";
 import { formatMessage, useTranslation } from "@/lib/i18n";
 import { withoutControlAccounts } from "@/lib/control-account-options";
 import { uaeToday as uaeTodayIso } from "@shared/uae-date";
@@ -172,14 +173,18 @@ export default function DebitNoteEditor() {
       }
       return note;
     },
-    onSuccess: () => {
+    onMutate: () => ({ companyId }),
+    onSuccess: (_n, _v, ctx) => {
       void queryClient.invalidateQueries({ queryKey: ["/api/companies", companyId] });
+      if (ctx?.companyId) markCompanyFiguresStale(queryClient, ctx.companyId);
       toast({ title: t["purchases.debitNote.saved"] });
       navigate("/debit-notes");
     },
-    onError: (e: Error) => {
+    onError: (e: Error, _v, ctx) => {
       if (e instanceof NoteSavedNotAppliedError) {
         void queryClient.invalidateQueries({ queryKey: ["/api/companies", companyId] });
+        // The note itself is posted even though applying it failed.
+        if (ctx?.companyId) markCompanyFiguresStale(queryClient, ctx.companyId);
         toast({
           title: t["purchases.debitNote.savedNotApplied"],
           description: e.message,
