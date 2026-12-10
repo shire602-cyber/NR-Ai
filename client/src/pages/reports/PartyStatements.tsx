@@ -141,9 +141,9 @@ export default function PartyStatements() {
   return (
     <div className="space-y-6">
       <PageHeader
-        eyebrow="Reports"
+        eyebrow={t["analytics.modeReports"]}
         backHref="/reports"
-        backLabel={t["reportCenter.backToReportCenter"]}
+        backLabel={t["reportCenter.backToReports"]}
         title={<T k="reportCenter.partyStatementsTitle" />}
         description={<T k="reportCenter.partyStatementsHint" />}
       />
