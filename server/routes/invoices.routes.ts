@@ -64,6 +64,7 @@ import {
   createCustomerDepositSchema,
 } from "../../shared/validators/payments";
 import { createCustomerDeposit, listCustomerDeposits } from "../services/customer-deposits.service";
+import { loadDraftFingerprint, fingerprintFor } from "../services/invoice-draft-fingerprint";
 import { fromFils, mulRate, toFils, tryToFils } from "../../shared/money";
 import { emitDomainEvent } from "../platform/domain-events";
 import { createAndEmitNotification } from "../services/socket.service";
@@ -494,6 +495,8 @@ export function registerInvoiceRoutes(app: Express) {
       res.json({
         ...invoice,
         lines,
+        // The draft editor sends this back on save (PUT); null once issued.
+        draftFingerprint: fingerprintFor(invoice, lines),
         settlement: {
           amountPaid: fromFils(s.paidFils),
           amountCredited: fromFils(s.creditedFils + s.appliedFils),
@@ -735,11 +738,22 @@ export function registerInvoiceRoutes(app: Express) {
       }
 
       // Draft: merge with the latest locked row and keep the close policy stable until commit.
-      const { draft, updated } = await db.transaction(async (tx: typeof db) => {
+      const { draft, updated, fingerprint } = await db.transaction(async (tx: typeof db) => {
         // Match issuance's lock order: invoice row, then shared period policy.
         const draft = await lockInvoice(tx, invoice.id, invoice.companyId);
         if (draft.status !== "draft")
           throw new DomainError("INVOICE_ISSUED_IMMUTABLE", 409, { hint: "Issued meanwhile" });
+        // Edit conflict: under the row lock, a save made on an older copy is refused, nothing written.
+        if (body.draftFingerprint !== undefined) {
+          const latest = await loadDraftFingerprint(tx, draft);
+          if (latest !== body.draftFingerprint)
+            throw new DomainError(
+              "DRAFT_CHANGED",
+              409,
+              { draftFingerprint: latest },
+              "This draft was changed elsewhere since you opened it."
+            );
+        }
         await lockPeriodPolicy(tx, draft.companyId, "shared");
         const currentDate = isoOf(draft.date)!;
         const dateIso = body.date ?? currentDate;
@@ -834,7 +848,7 @@ export function registerInvoiceRoutes(app: Express) {
           throw new DomainError("INVOICE_ISSUED_IMMUTABLE", 409, { hint: "Issued meanwhile" });
         await tx.delete(invoiceLinesTable).where(eq(invoiceLinesTable.invoiceId, draft.id));
         for (const r of doc.rows) await tx.insert(invoiceLinesTable).values(lineRow(draft.id, r));
-        return { draft, updated: row };
+        return { draft, updated: row, fingerprint: await loadDraftFingerprint(tx, row) };
       });
 
       await recordAudit({
@@ -859,7 +873,7 @@ export function registerInvoiceRoutes(app: Express) {
       });
       log.info({ id: invoice.id }, "Invoice updated");
       const lines = await storage.getInvoiceLinesByInvoiceId(invoice.id);
-      res.json({ ...updated, lines });
+      res.json({ ...updated, lines, draftFingerprint: fingerprint });
     })
   );
 
@@ -1613,7 +1627,7 @@ async function changedIssuedFields(invoice: Invoice, body: UpdateInvoiceInput): 
     templateId: invoice.templateId,
   };
   for (const [key, value] of Object.entries(body)) {
-    if (value === undefined || allowed.has(key)) continue;
+    if (value === undefined || allowed.has(key) || key === "draftFingerprint") continue;
     if (key === "lines") {
       const stored = await storage.getInvoiceLinesByInvoiceId(invoice.id);
       const sig = (l: {

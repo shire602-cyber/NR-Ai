@@ -673,5 +673,12 @@
   "invoices.recurring.runWarn.no_exchange_rate": "لم تصدر الفاتورة في آخر تشغيل لعدم وجود سعر صرف لليوم. أضف سعرًا وستتم المحاولة مرة أخرى.",
   "invoices.recurring.runWarn.issue_failed": "أُنشئت آخر فاتورة كمسودة لكن تعذّر إصدارها. راجعها في الفواتير.",
   "invoices.recurring.runWarn.issued_not_sent": "صدرت آخر فاتورة لكنها لم تُرسل بالبريد إلى العميل.",
-  "invoices.recurring.runWarn.other": "لم يكتمل آخر تشغيل. افتح القالب وراجعه."
+  "invoices.recurring.runWarn.other": "لم يكتمل آخر تشغيل. افتح القالب وراجعه.",
+  "invoices.draftChanged.title": "تم تغيير هذه المسودة من مكان آخر منذ أن فتحتها.",
+  "invoices.draftChanged.body": "حفظ شخص آخر أو تبويب آخر هذه المسودة بعد أن فتحتها. ما كتبته ما زال هنا. حمّل أحدث نسخة محفوظة، أو احفظ نسختك فوقها.",
+  "invoices.draftChanged.loadWarning": "سيؤدي تحميل أحدث نسخة إلى استبدال كل ما كتبته في هذه الشاشة بالمسودة المحفوظة، ولا يمكن التراجع عن ذلك.",
+  "invoices.draftChanged.loadLatest": "تحميل أحدث نسخة",
+  "invoices.draftChanged.confirmLoad": "استبدال ما كتبته",
+  "invoices.draftChanged.saveMine": "احفظ نسختي رغم ذلك",
+  "invoices.draftChanged.keepEditing": "متابعة التعديل"
 }

@@ -288,6 +288,12 @@ export const updateInvoiceSchema = z
     ...invoiceHeaderShape,
     date: zInvoiceDate.optional(),
     lines: invoiceLinesSchema.optional(),
+    /**
+     * Edit-conflict guard: the draft's fingerprint the editor loaded (GET /api/invoices/:id or the
+     * last save). If the stored draft no longer matches, the save is refused with 409 DRAFT_CHANGED.
+     * Omitted = no check (API callers).
+     */
+    draftFingerprint: z.string().trim().min(1).max(128).optional(),
   })
   .strict()
   .superRefine(discountRefine);

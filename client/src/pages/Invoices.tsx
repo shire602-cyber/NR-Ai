@@ -122,6 +122,7 @@ import { useUnsavedChangesGuard } from "@/hooks/useUnsavedChangesGuard";
 import { shouldOpenTaxReady } from "@/components/einvoice/use-tax-ready-prompt";
 import { taxReadyKey, type TaxReadyState } from "@/components/einvoice/tax-identity";
 import { uploadInvoiceAttachment } from "@/lib/invoice-documents";
+import { draftChangedFingerprint, isDraftChanged } from "@/lib/invoice-draft-conflict";
 import { blockingCount, einvoiceChecks, invoiceFormChecks } from "@/lib/invoice-checks";
 import { dueDateFromTerms, termsFromDays } from "@shared/sales-documents";
 import { rateToSend } from "@/lib/document-currency";
@@ -225,6 +226,11 @@ const InvoiceActivityLog = lazy(() =>
 const InvoiceChecksPanel = lazy(() =>
   import("@/components/invoices/InvoiceChecksPanel").then((m) => ({
     default: m.InvoiceChecksPanel,
+  }))
+);
+const DraftChangedDialog = lazy(() =>
+  import("@/components/invoices/DraftChangedDialog").then((m) => ({
+    default: m.DraftChangedDialog,
   }))
 );
 const LeaveWithoutSavingDialog = lazy(() =>
@@ -451,6 +457,14 @@ export default function Invoices() {
   const [editorOpen, setEditorOpen] = useState(false);
   const [depositsOpen, setDepositsOpen] = useState(false);
   const [editingInvoice, setEditingInvoice] = useState<Invoice | null>(null);
+  // Edit-conflict guard: the fingerprint of the draft exactly as loaded into the form (from the
+  // detail read, or from the 409 the person chose to save over). Never taken from the list.
+  const [draftFingerprint, setDraftFingerprint] = useState<string | null>(null);
+  const [draftConflict, setDraftConflict] = useState<{
+    latest: string;
+    data: Record<string, unknown>;
+    finalise: boolean;
+  } | null>(null);
   // R18-07: a freshly saved invoice is a draft; offer to issue it right away.
   const [draftNudge, setDraftNudge] = useState<{ id: string; number: string } | null>(null);
   const [paymentDialogOpen, setPaymentDialogOpen] = useState(false);
@@ -759,6 +773,8 @@ export default function Invoices() {
     setEditorOpen(false);
     stripNewInvoiceParam();
     setEditingInvoice(null);
+    setDraftFingerprint(null);
+    setDraftConflict(null);
     setDueDateTouched(false);
     setPendingAttachments([]);
     form.reset({
@@ -829,6 +845,7 @@ export default function Invoices() {
       });
       setEditorOpen(false);
       setEditingInvoice(null);
+      setDraftFingerprint(null);
       form.reset({
         companyId: selectedCompanyId,
         ...BLANK_HEADER,
@@ -838,6 +855,8 @@ export default function Invoices() {
       });
     },
     onError: (error: any) => {
+      // An edit conflict opens its own dialog (performInvoiceSave); it is not a failed save.
+      if (isDraftChanged(error)) return;
       toast({
         variant: "destructive",
         title: t["invoices.toastUpdateFailed"],
@@ -1180,6 +1199,10 @@ export default function Invoices() {
     try {
       const fullInvoice = await apiRequest("GET", `/api/invoices/${invoice.id}`);
       setEditingInvoice(fullInvoice);
+      setDraftFingerprint(
+        typeof fullInvoice.draftFingerprint === "string" ? fullInvoice.draftFingerprint : null
+      );
+      setDraftConflict(null);
       form.reset({
         companyId: fullInvoice.companyId,
         number: fullInvoice.number,
@@ -1299,6 +1322,7 @@ export default function Invoices() {
           data.documentLanguage === "en" || data.documentLanguage === "ar"
             ? data.documentLanguage
             : null,
+        ...(editingInvoice && draftFingerprint ? { draftFingerprint } : {}),
         currency: data.currency || baseCurrency,
         // Only a typed foreign rate is sent; otherwise the server resolves it for the date.
         ...(rateToSend(data.currency, baseCurrency, data.exchangeRate)
@@ -1336,7 +1360,13 @@ export default function Invoices() {
 
   const performInvoiceSave = async (invoiceData: any, editing: any, finalise = false) => {
     if (editing) {
-      await editMutation.mutateAsync({ id: editing.id, data: invoiceData });
+      try {
+        await editMutation.mutateAsync({ id: editing.id, data: invoiceData });
+      } catch (error) {
+        const latest = draftChangedFingerprint(error);
+        if (latest) setDraftConflict({ latest, data: invoiceData, finalise });
+        throw error;
+      }
       // E1 validate-on-save: the e-invoice status re-runs its checks on the saved data.
       refreshAfterWrite(["einvoice-status", editing.id]);
       refreshAfterWrite(["einvoice-validate", editing.id]);
@@ -1391,6 +1421,28 @@ export default function Invoices() {
     }
     setEditorOpen(false);
     resetForm();
+  };
+
+  // Conflict choices. What was typed stays in the form until one of these runs.
+  const saveMineAnyway = async () => {
+    const conflict = draftConflict;
+    if (!conflict || !editingInvoice) return;
+    setDraftConflict(null);
+    setDraftFingerprint(conflict.latest);
+    try {
+      await performInvoiceSave(
+        { ...conflict.data, draftFingerprint: conflict.latest },
+        editingInvoice,
+        conflict.finalise
+      );
+    } catch {
+      // Errors, including a third conflict, are handled by the mutation and the dialog.
+    }
+  };
+  const loadLatestDraft = async () => {
+    const id = editingInvoice?.id;
+    setDraftConflict(null);
+    if (id) await handleEditInvoice({ id } as Invoice);
   };
 
   // Calculate totals for preview
@@ -3567,6 +3619,18 @@ export default function Invoices() {
           </div>
         </DialogContent>
       </Dialog>
+
+      {draftConflict && (
+        <Suspense fallback={null}>
+          <DraftChangedDialog
+            open
+            busy={editMutation.isPending}
+            onLoadLatest={() => void loadLatestDraft()}
+            onSaveAnyway={() => void saveMineAnyway()}
+            onKeepEditing={() => setDraftConflict(null)}
+          />
+        </Suspense>
+      )}
 
       {invoiceToWriteOff && (
         <Suspense fallback={null}>

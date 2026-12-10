@@ -444,6 +444,7 @@
   "forms.invoice.viewTitle": "الفاتورة {number}",
   "forms.preview.footnoteIssued": "معاينة للفاتورة. يتبع ملف PDF الصادر هوية فواتيرك.",
   "forms.invoice.issuedDesc": "فاتورة صادرة. يمكنك تنزيلها أو مشاركتها أو تسجيل دفعة أو إصدار إشعار دائن.",
+  "forms.serverErrors.DRAFT_CHANGED": "تم تغيير هذه المسودة من مكان آخر منذ أن فتحتها.",
   "forms.serverErrors.INVOICE_ISSUED_IMMUTABLE": "هذه الفاتورة صادرة، لذلك يمكن تعديل الملاحظات وشروط الدفع وتاريخ الاستحقاق واللغة فقط. أصدر إشعارًا دائنًا لتصحيح أي شيء آخر.",
   "forms.serverErrors.INVOICE_HAS_POSTED_JE": "لهذه الفاتورة قيد مرحّل بالفعل، لذلك لا يمكن تعديلها أو حذفها. أبطلها أو أصدر إشعارًا دائنًا.",
   "forms.serverErrors.USE_PAYMENT_ENDPOINT": "سجّل الدفعة من إجراء تسجيل دفعة بدلًا من تغيير الحالة.",
