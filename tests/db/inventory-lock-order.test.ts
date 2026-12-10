@@ -176,7 +176,16 @@ describe("inventory product lock order", () => {
       bill_number: "DEMO-RETURN-1",
       bill_date: date,
       due_date: date,
-      line_items: [{ description: "Supplies", quantity: 1, unit_price: 40, vat_rate: 0 }],
+      // T-1073: only stock billed on this bill can be returned against it, so the line names the item.
+      line_items: [
+        {
+          description: "Supplies",
+          quantity: 1,
+          unit_price: 40,
+          vat_rate: 0,
+          product_id: productId,
+        },
+      ],
     });
     expect(bill.status, bill.text).toBe(200);
     const approved = await t.as.post(`/api/bills/${bill.body.id}/approve`, {});
@@ -191,7 +200,7 @@ describe("inventory product lock order", () => {
     });
     expect([200, 201], note.text).toContain(note.status);
 
-    // 10 stocked, 1 returned. Count 8 to ensure posting needs the same journal-number lock.
+    // 10 stocked, 1 billed, 1 returned. Count 8 to ensure posting needs the same journal-number lock.
     const stocktake = await t.as.post(`${base}/stocktakes`, {
       countDate: date,
       lines: [{ productId, countedQty: 8 }],
