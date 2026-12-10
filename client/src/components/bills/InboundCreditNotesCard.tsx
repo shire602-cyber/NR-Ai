@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { formatMessage, useTranslation } from "@/lib/i18n";
+import { SERVER_ERROR_NAMESPACES } from "@/lib/validation-messages";
 
 import { pendingSupplierCreditNotes, type InboundDocument } from "@/lib/bill-filters";
 
@@ -140,7 +141,7 @@ function BillPicker({
 }
 
 export function InboundCreditNotesCard({ companyId }: { companyId: string | undefined }) {
-  const { t } = useTranslation();
+  const { t } = useTranslation(SERVER_ERROR_NAMESPACES);
   const { toast } = useToast();
   const key = ["/api/companies", companyId, "einvoicing", "inbound"];
   const inbox = useInfiniteQuery<{ items: InboundDocument[]; nextCursor: string | null }>({

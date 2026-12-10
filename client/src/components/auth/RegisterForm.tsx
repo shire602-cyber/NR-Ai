@@ -1,4 +1,4 @@
-import { WhenPriced } from "@/components/billing/PricesUnavailable";
+import { PricesUnavailable, WhenPriced } from "@/components/billing/PricesUnavailable";
 import { useState, type ReactNode } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@/lib/zod-resolver";
@@ -142,7 +142,7 @@ export function RegisterForm({
       if (!response.ok) {
         onCaptchaReset?.();
         const error = await response.json().catch(() => ({}));
-        throw new Error(serverErrorMessage(error, translateNow("shell.toastPleaseTryAgain")));
+        throw new Error(await serverErrorMessage(error, translateNow("shell.toastPleaseTryAgain")));
       }
       const registered = await response.json().catch(() => null);
       // Platform-level flag: with no email provider no confirmation email exists to check.
@@ -215,7 +215,15 @@ export function RegisterForm({
             </span>
             <strong className="font-semibold text-foreground">{t[planNameKey(plan.planId)]}</strong>{" "}
             <span aria-hidden="true">·</span>{" "}
-            <WhenPriced fallback={null}>
+            <WhenPriced
+              failedFallback={<PricesUnavailable inline className="text-muted-foreground" />}
+              fallback={
+                <span
+                  aria-busy="true"
+                  className="inline-block min-h-[1.25rem] w-24 align-middle rounded bg-muted/40 animate-pulse motion-reduce:animate-none"
+                />
+              }
+            >
               {() => (
                 <span className="text-muted-foreground">
                   {formatMessage(

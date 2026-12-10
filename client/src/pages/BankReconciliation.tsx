@@ -1,7 +1,7 @@
 import { MAX_UPLOAD_BYTES } from "@shared/upload-limits";
 import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { accountDisplayName } from "@/lib/account-name";
-import { localizeServerWarning } from "@/lib/validation-messages";
+import { localizeServerWarning, SERVER_ERROR_NAMESPACES } from "@/lib/validation-messages";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   keepPreviousData,
@@ -365,7 +365,7 @@ export default function BankReconciliation() {
 }
 
 function CompanyBankReconciliation({ company }: { company: ReturnType<typeof useDefaultCompany> }) {
-  const { t, locale } = useTranslation();
+  const { t, locale } = useTranslation(SERVER_ERROR_NAMESPACES);
   const { gate } = useCompanyPermission();
   const { toast } = useToast();
   const knownOffline = useSyncExternalStore(subscribeConnectivity, isKnownOffline);
