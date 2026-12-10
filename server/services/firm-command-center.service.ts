@@ -123,6 +123,8 @@ export interface FirmDashboardSummary {
   /** Clients left out of totalOutstandingAr because their A/R has no rate to AED. */
   unknownArCount: number;
   totalVatLiability: number;
+  /** Number of saved, unfiled VAT returns behind totalVatLiability. */
+  vatLiabilityReturnCount: number;
   receiptsProcessedThisMonth: number;
   invoicesIssuedThisMonth: number;
   criticalAlertCount: number;
@@ -756,6 +758,7 @@ export async function buildDashboardSummary(
       totalOutstandingAr: 0,
       unknownArCount: 0,
       totalVatLiability: 0,
+      vatLiabilityReturnCount: 0,
       receiptsProcessedThisMonth: 0,
       invoicesIssuedThisMonth: 0,
       criticalAlertCount: 0,
@@ -779,6 +782,7 @@ export async function buildDashboardSummary(
       // Payable only: a refund (negative box 14) is never netted into the liability total.
       .select({
         liability: sql<string>`COALESCE(SUM(GREATEST(${vatReturns.box14PayableTax}, 0)), 0)`,
+        returnCount: count(),
       })
       .from(vatReturns)
       .where(and(inArray(vatReturns.companyId, companyIds), vatFilingOutstandingFilter)),
@@ -809,6 +813,7 @@ export async function buildDashboardSummary(
     totalOutstandingAr: arTotal.open,
     unknownArCount: arTotal.unknownOpenCount,
     totalVatLiability: Number(vatRow[0]?.liability ?? 0),
+    vatLiabilityReturnCount: Number(vatRow[0]?.returnCount ?? 0),
     receiptsProcessedThisMonth: Number(monthReceipts[0]?.cnt ?? 0),
     invoicesIssuedThisMonth: Number(monthInvoices[0]?.cnt ?? 0),
     // Filled in by buildHealthScores() composer downstream.

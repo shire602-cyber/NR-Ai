@@ -175,3 +175,44 @@ describe("T-059 command-center batch VAT uses computeVat201", () => {
     }
   });
 });
+
+describe("command-center dashboard VAT liability summary", () => {
+  it("VAT liability reports zero and no-saved-return count when no return is saved", async () => {
+    const owner = await h.createTenant({ name: "CC Vat Empty Firm", firmRole: "firm_owner" });
+    await firmClient(owner, "CC Vat No Return");
+
+    const cc = await owner.as.get("/api/firm/command-center/dashboard?skipCache=true");
+    expect(cc.status, cc.text).toBe(200);
+    expect(cc.body.summary.vatLiabilityReturnCount).toBe(0);
+    expect(cc.body.summary.totalVatLiability).toBe(0);
+  });
+
+  it("counts two saved unfiled returns and sums payable tax only", async () => {
+    const owner = await h.createTenant({ name: "CC Vat Saved Firm", firmRole: "firm_owner" });
+    const payable = await firmClient(owner, "CC Vat Saved Payable");
+    const refund = await firmClient(owner, "CC Vat Saved Refund");
+
+    try {
+      await h.sql(
+        `INSERT INTO vat_returns (company_id, period_start, period_end, due_date, status,
+                                  box14_payable_tax, created_by)
+         VALUES ($1, '2026-01-01', '2026-03-31', '2026-04-28', 'draft', 12000, $3),
+                ($2, '2026-01-01', '2026-03-31', '2026-04-28', 'draft', -5000, $3)`,
+        [payable, refund, owner.user.id]
+      );
+      await h.sql(
+        `INSERT INTO vat_returns (company_id, period_start, period_end, due_date, status,
+                                  fta_reference_number, box14_payable_tax, created_by)
+         VALUES ($1, '2025-10-01', '2025-12-31', '2026-01-28', 'filed', 'FTA-2025-Q4', 9999, $2)`,
+        [payable, owner.user.id]
+      );
+
+      const cc = await owner.as.get("/api/firm/command-center/dashboard?skipCache=true");
+      expect(cc.status, cc.text).toBe(200);
+      expect(cc.body.summary.vatLiabilityReturnCount).toBe(2);
+      expect(cc.body.summary.totalVatLiability).toBe(12000);
+    } finally {
+      await h.sql(`DELETE FROM vat_returns WHERE company_id IN ($1, $2)`, [payable, refund]);
+    }
+  });
+});

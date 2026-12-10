@@ -105,6 +105,8 @@ interface DashboardSummary {
   /** Clients left out of totalOutstandingAr because their A/R has no rate to AED. */
   unknownArCount: number;
   totalVatLiability: number;
+  /** Number of saved, unfiled VAT returns behind totalVatLiability. */
+  vatLiabilityReturnCount: number;
   receiptsProcessedThisMonth: number;
   invoicesIssuedThisMonth: number;
   criticalAlertCount: number;
@@ -494,8 +496,18 @@ export default function FirmCommandCenter() {
         />
         <MetricCard
           title={t["firmCommandCenter.vatLiability"]}
-          value={summary ? <Money amount={summary.totalVatLiability} currency="AED" /> : "—"}
-          subtitle={t["firmCommandCenter.acrossUnfiledReturns"]}
+          value={
+            summary && summary.vatLiabilityReturnCount !== 0 ? (
+              <Money amount={summary.totalVatLiability} currency="AED" />
+            ) : (
+              "—"
+            )
+          }
+          subtitle={
+            summary && summary.vatLiabilityReturnCount === 0
+              ? t["firmCommandCenter.noSavedReturns"]
+              : t["firmCommandCenter.acrossUnfiledReturns"]
+          }
           icon={Calculator}
         />
         <MetricCard
