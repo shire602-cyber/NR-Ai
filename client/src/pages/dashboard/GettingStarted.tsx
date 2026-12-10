@@ -1,6 +1,6 @@
-import { useMemo, useState } from "react";
+import { useId, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Check, ChevronRight, X } from "lucide-react";
+import { Check, ChevronRight } from "lucide-react";
 import { Link } from "wouter";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -8,25 +8,14 @@ import { formatMessage } from "@/lib/i18n";
 import { classifyLoadError } from "@/lib/loadError";
 import { cn } from "@/lib/utils";
 import { useReadOnlyPlanCta } from "@/hooks/useReadOnlyPlanCta";
-import { saveOnboardingProgress, useOnboardingProgress } from "../onboarding/first-task";
 import { useEInvoiceReadiness } from "@/components/einvoice/use-einvoice";
 import type { DashboardModel } from "./useCustomerDashboardModel";
+import { useGettingStartedState, type GettingStartedState } from "./gettingStartedState";
 
-const dismissKey = (companyId: string) => `muhasib.gettingStarted.dismissed.${companyId}`;
 /** The card stays until this many steps are done (spec 3.4). */
 const DONE_THRESHOLD = 3;
 
 type StepId = "invoice" | "customer" | "bank" | "bill" | "vat" | "einvoice";
-
-/** Typical minutes each step takes (the time chip on a step that is not done yet). */
-const STEP_MINUTES: Record<StepId, number> = {
-  invoice: 3,
-  customer: 2,
-  bank: 5,
-  bill: 2,
-  vat: 1,
-  einvoice: 5,
-};
 
 /**
  * What the card can honestly say about a step. `unknown` = its records could not be read (a
@@ -58,14 +47,6 @@ interface Step {
   testId?: string;
 }
 
-function readStorage(key: string): string | null {
-  try {
-    return window.localStorage.getItem(key);
-  } catch {
-    return null;
-  }
-}
-
 const FIRST_TASK_STEP: Record<string, StepId> = {
   invoice: "invoice",
   bank: "bank",
@@ -75,27 +56,38 @@ const FIRST_TASK_STEP: Record<string, StepId> = {
 /**
  * Getting started (spec 3.4 / 3.6): five first steps with ticks derived from the company's
  * real records, so a tick can never be claimed before the work exists. It replaces the old
- * first-invoice banner, keeps that banner's test id and deep link, and hides itself once
- * three steps are done or the owner dismisses it.
+ * first-invoice banner, keeps that banner's test id and deep link, collapses to one line once
+ * the company has activity, and hides itself once three steps are done (with e-invoicing
+ * complete) or the owner dismisses it.
  */
 export function GettingStarted({
   m,
   alwaysShow = false,
+  state,
 }: {
   m: DashboardModel;
   alwaysShow?: boolean;
+  state?: GettingStartedState;
 }) {
   const { t, selectedCompanyId: companyId, recentInvoices, company } = m;
   const tt = t as Record<string, string>;
+  const fallbackState = useGettingStartedState(m);
+  const gs = state ?? fallbackState;
+  const listId = useId();
+  const expanded = alwaysShow ? true : gs.expanded;
+  const canCollapse = !alwaysShow && gs.hasActivity;
+  const canDismiss = !alwaysShow && gs.canDismiss;
+
   const enabled = Boolean(companyId);
+  const queryEnabled = enabled && expanded;
   const contactsQ = useQuery<unknown[]>({
     queryKey: ["/api/companies", companyId, "customer-contacts"],
-    enabled,
+    enabled: queryEnabled,
   });
   // 3.3: the bank step is done when a statement line exists, not just an account.
   const bankQ = useQuery<unknown[] | { transactions?: unknown[] }>({
     queryKey: ["/api/companies", companyId, "bank-transactions"],
-    enabled,
+    enabled: queryEnabled,
   });
   const contacts = contactsQ.data;
   const bankLines = bankQ.data;
@@ -108,17 +100,21 @@ export function GettingStarted({
   const einvoiceApplies = !!mandate && mandate.scope !== "none";
   const einvoiceReady =
     !!einvoice.data && einvoice.data.total > 0 && einvoice.data.done === einvoice.data.total;
-  const progress = useOnboardingProgress(companyId);
   const billsQ = useQuery<unknown[]>({
     queryKey: ["/api/companies", companyId, "bills"],
-    enabled,
+    enabled: queryEnabled,
   });
   const receiptsQ = useQuery<unknown[]>({
     queryKey: ["/api/companies", companyId, "receipts"],
-    enabled,
+    enabled: queryEnabled,
   });
   const bills = billsQ.data;
   const receipts = receiptsQ.data;
+  const progressKnown =
+    contactsQ.data !== undefined &&
+    bankQ.data !== undefined &&
+    billsQ.data !== undefined &&
+    receiptsQ.data !== undefined;
   // A failed or still-loading read must not look like "not done" (that nudges users to redo
   // setup they finished), so each source-backed step carries its own status.
   const customerStatus = resolveStatus([contactsQ], (contacts?.length ?? 0) > 0);
@@ -127,11 +123,6 @@ export function GettingStarted({
     [billsQ, receiptsQ],
     (bills?.length ?? 0) + (receipts?.length ?? 0) > 0
   );
-  const [dismissedHere, setDismissed] = useState(
-    () => Boolean(companyId) && readStorage(dismissKey(companyId!)) === "1"
-  );
-  // Dismissal is saved on the server too, so it holds on every device.
-  const dismissed = dismissedHere || progress.data?.dismissedGettingStarted === true;
 
   const planCta = useReadOnlyPlanCta();
   const allSteps = useMemo<Step[]>(() => {
@@ -167,7 +158,7 @@ export function GettingStarted({
       },
       {
         id: "vat",
-        status: company?.trnVatNumber ? "done" : "todo",
+        status: company?.trnVatNumber?.trim() ? "done" : "todo",
         href: "/settings/company",
         title: tt["dashboard.gsVat"],
         hint: tt["dashboard.gsVatHint"],
@@ -183,14 +174,14 @@ export function GettingStarted({
       });
     }
     // The first task chosen in onboarding (saved on the server) is listed first.
-    const first = FIRST_TASK_STEP[progress.data?.firstTask ?? ""];
+    const first = FIRST_TASK_STEP[gs.firstTask ?? ""];
     if (!first) return list;
     return [...list.filter((s) => s.id === first), ...list.filter((s) => s.id !== first)];
   }, [
     tt,
     planCta?.href,
     planCta?.label,
-    progress.data?.firstTask,
+    gs.firstTask,
     einvoiceApplies,
     einvoiceReady,
     recentInvoices,
@@ -207,6 +198,7 @@ export function GettingStarted({
   // Progress is "done of the steps we could check": unknown and still-loading steps are
   // excluded from the total rather than counted as not done.
   const checkableTotal = steps.filter((s) => s.status === "done" || s.status === "todo").length;
+  const einvoiceTodo = steps.some((s) => s.id === "einvoice" && s.status === "todo");
   const failedSources = [contactsQ, bankQ, billsQ, receiptsQ].filter(
     (q) => q.isError && classifyLoadError(q.error) !== "forbidden"
   );
@@ -214,34 +206,34 @@ export function GettingStarted({
   const retryFailed = () => {
     for (const q of failedSources) void q.refetch();
   };
-  if (!alwaysShow && (dismissed || doneCount >= DONE_THRESHOLD)) return null;
-
-  const dismiss = () => {
-    try {
-      if (companyId) window.localStorage.setItem(dismissKey(companyId), "1");
-    } catch {
-      // Storage blocked: the card simply hides for this visit.
-    }
-    setDismissed(true);
-    if (companyId) {
-      void saveOnboardingProgress(companyId, { dismissedGettingStarted: true }).catch(
-        () => undefined
-      );
-    }
-  };
+  if (
+    !alwaysShow &&
+    (gs.dismissed || (progressKnown && doneCount >= DONE_THRESHOLD && !einvoiceTodo))
+  ) {
+    return null;
+  }
 
   return (
     <Card className="overflow-hidden" data-testid="card-first-invoice-guide">
-      <div className="flex items-start justify-between gap-4 px-card pb-4 pt-card">
-        <div className="min-w-0">
+      <div
+        className={cn(
+          "flex justify-between gap-4 px-card",
+          expanded ? "items-start pb-4 pt-card" : "flex-wrap items-center py-3"
+        )}
+      >
+        <div
+          className={cn("min-w-0", !expanded && "flex flex-wrap items-baseline gap-x-3 gap-y-1")}
+        >
           <h2 className="text-h3 text-foreground">{tt["dashboard.gettingStartedTitle"]}</h2>
-          <p className="mt-1 text-small text-muted-foreground">
-            {formatMessage(tt["dashboard.gettingStartedProgress"], {
-              done: doneCount,
-              total: checkableTotal,
-            })}
-          </p>
-          {unknownCount > 0 ? (
+          {expanded || progressKnown ? (
+            <p className={cn("text-small text-muted-foreground", expanded && "mt-1")}>
+              {formatMessage(tt["dashboard.gettingStartedProgress"], {
+                done: doneCount,
+                total: checkableTotal,
+              })}
+            </p>
+          ) : null}
+          {expanded && unknownCount > 0 ? (
             <p
               className="mt-1 flex flex-wrap items-center gap-2 text-small text-muted-foreground"
               data-testid="getting-started-unknown-note"
@@ -250,6 +242,7 @@ export function GettingStarted({
                 {formatMessage(tt["dashboard.gsUnknownNote"], { count: unknownCount })}
               </span>
               <Button
+                type="button"
                 variant="outline"
                 size="sm"
                 onClick={retryFailed}
@@ -261,95 +254,110 @@ export function GettingStarted({
             </p>
           ) : null}
         </div>
-        {!alwaysShow && (
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            className="-me-2 text-muted-foreground hover:text-foreground"
-            onClick={dismiss}
-            aria-label={tt["dashboard.gettingStartedHide"]}
-            title={tt["dashboard.gettingStartedHide"]}
-            data-testid="button-hide-getting-started"
-          >
-            <X aria-hidden />
-          </Button>
-        )}
-      </div>
-      {/* One 2px progress line, no step dots. */}
-      <div className="mx-card h-1 overflow-hidden rounded-full bg-muted" aria-hidden>
-        <div
-          className="h-full rounded-full bg-primary transition-[width] duration-base ease-out"
-          style={{ width: `${checkableTotal > 0 ? (doneCount / checkableTotal) * 100 : 0}%` }}
-        />
-      </div>
-      <ol className="mt-3 divide-hairline">
-        {steps.map((step) => {
-          const done = step.status === "done";
-          return (
-            <li key={step.id}>
-              <Link
-                href={step.href}
-                className="group flex min-h-14 items-center gap-4 px-card py-3.5 transition-colors duration-fast hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                data-testid={step.testId ?? `getting-started-${step.id}`}
+        {canCollapse || canDismiss ? (
+          <div className="flex shrink-0 items-center gap-1">
+            {canCollapse ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="text-muted-foreground hover:text-foreground"
+                onClick={gs.toggleExpanded}
+                aria-expanded={expanded}
+                aria-controls={listId}
+                data-testid="button-toggle-getting-started"
               >
-                <span
-                  className={cn(
-                    "flex h-5 w-5 shrink-0 items-center justify-center rounded-full border",
-                    done
-                      ? "border-primary bg-primary text-primary-foreground"
-                      : "border-border-strong bg-card",
-                    step.status === "loading" && "animate-pulse",
-                    step.status === "unknown" && "border-dashed text-muted-foreground"
-                  )}
-                  aria-hidden
-                >
-                  {done ? <Check className="h-3 w-3" strokeWidth={2.5} /> : null}
-                  {step.status === "unknown" ? <span className="text-caption">?</span> : null}
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span
-                    className={cn(
-                      "block text-small font-medium",
-                      done ? "text-muted-foreground line-through" : "text-foreground"
-                    )}
-                  >
-                    {step.title}
-                    {done ? <span className="sr-only"> · {tt["dashboard.gsDone"]}</span> : null}
-                    {step.status === "loading" ? (
-                      <span className="sr-only"> · {tt["dashboard.gsChecking"]}</span>
-                    ) : null}
-                  </span>
-                  <span className="hidden truncate text-caption text-muted-foreground sm:block">
-                    {step.hint}
-                  </span>
-                </span>
-                {step.status === "unknown" ? (
-                  <span
-                    className="shrink-0 rounded-full border border-dashed border-border px-2 py-0.5 text-caption text-muted-foreground"
-                    data-testid={`getting-started-unknown-${step.id}`}
-                  >
-                    {tt["dashboard.gsUnknown"]}
-                  </span>
-                ) : step.status === "todo" ? (
-                  <span
-                    className="shrink-0 rounded-full border border-border px-2 py-0.5 text-caption tabular-nums text-muted-foreground"
-                    title={formatMessage(tt["dashboard.gsMinutesLabel"], {
-                      count: STEP_MINUTES[step.id],
-                    })}
-                    data-testid={`getting-started-minutes-${step.id}`}
-                  >
-                    {formatMessage(tt["dashboard.gsMinutes"], { count: STEP_MINUTES[step.id] })}
-                  </span>
-                ) : null}
-                <ChevronRight
-                  className="h-4 w-4 shrink-0 text-muted-foreground transition-transform duration-fast group-hover:translate-x-0.5 rtl:rotate-180 rtl:group-hover:-translate-x-0.5"
-                  aria-hidden
-                />
-              </Link>
-            </li>
-          );
-        })}
-      </ol>
+                {expanded ? tt["dashboard.gsCollapse"] : tt["dashboard.gsExpand"]}
+              </Button>
+            ) : null}
+            {canDismiss ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="text-muted-foreground hover:text-foreground"
+                onClick={gs.dismiss}
+                data-testid="button-hide-getting-started"
+              >
+                {tt["dashboard.gsDismiss"]}
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+      {expanded ? (
+        <>
+          {/* One 2px progress line, no step dots. */}
+          <div className="mx-card h-1 overflow-hidden rounded-full bg-muted" aria-hidden>
+            <div
+              className="h-full rounded-full bg-primary transition-[width] duration-base ease-out"
+              style={{ width: `${checkableTotal > 0 ? (doneCount / checkableTotal) * 100 : 0}%` }}
+            />
+          </div>
+          <div id={listId}>
+            <ol className="mt-3 divide-hairline">
+              {steps.map((step) => {
+                const done = step.status === "done";
+                return (
+                  <li key={step.id}>
+                    <Link
+                      href={step.href}
+                      className="group flex min-h-14 items-center gap-4 px-card py-3.5 transition-colors duration-fast hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                      data-testid={step.testId ?? `getting-started-${step.id}`}
+                    >
+                      <span
+                        className={cn(
+                          "flex h-5 w-5 shrink-0 items-center justify-center rounded-full border",
+                          done
+                            ? "border-primary bg-primary text-primary-foreground"
+                            : "border-border-strong bg-card",
+                          step.status === "loading" && "animate-pulse",
+                          step.status === "unknown" && "border-dashed text-muted-foreground"
+                        )}
+                        aria-hidden
+                      >
+                        {done ? <Check className="h-3 w-3" strokeWidth={2.5} /> : null}
+                        {step.status === "unknown" ? <span className="text-caption">?</span> : null}
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span
+                          className={cn(
+                            "block text-small font-medium",
+                            done ? "text-muted-foreground line-through" : "text-foreground"
+                          )}
+                        >
+                          {step.title}
+                          {done ? (
+                            <span className="sr-only"> · {tt["dashboard.gsDone"]}</span>
+                          ) : null}
+                          {step.status === "loading" ? (
+                            <span className="sr-only"> · {tt["dashboard.gsChecking"]}</span>
+                          ) : null}
+                        </span>
+                        <span className="hidden truncate text-caption text-muted-foreground sm:block">
+                          {step.hint}
+                        </span>
+                      </span>
+                      {step.status === "unknown" ? (
+                        <span
+                          className="shrink-0 rounded-full border border-dashed border-border px-2 py-0.5 text-caption text-muted-foreground"
+                          data-testid={`getting-started-unknown-${step.id}`}
+                        >
+                          {tt["dashboard.gsUnknown"]}
+                        </span>
+                      ) : null}
+                      <ChevronRight
+                        className="h-4 w-4 shrink-0 text-muted-foreground transition-transform duration-fast group-hover:translate-x-0.5 rtl:rotate-180 rtl:group-hover:-translate-x-0.5"
+                        aria-hidden
+                      />
+                    </Link>
+                  </li>
+                );
+              })}
+            </ol>
+          </div>
+        </>
+      ) : null}
     </Card>
   );
 }
