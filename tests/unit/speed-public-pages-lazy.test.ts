@@ -1,0 +1,106 @@
+// @vitest-environment jsdom
+/**
+ * Secondary marketing pages (Forms, LaunchPages, PricingPage) load lazily in PhaseSite so visits
+ * to the homepage do not download them, and hash links still scroll once the lazy body mounts.
+ */
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+const loads = vi.hoisted(() => ({ forms: 0, launch: 0, pricing: 0 }));
+
+vi.mock("../../client/src/components/marketing/phase/Forms", () => {
+  loads.forms += 1;
+  return vi.importActual<typeof import("../../client/src/components/marketing/phase/Forms")>(
+    "../../client/src/components/marketing/phase/Forms"
+  );
+});
+
+vi.mock("../../client/src/components/marketing/phase/LaunchPages", () => {
+  loads.launch += 1;
+  return vi.importActual<typeof import("../../client/src/components/marketing/phase/LaunchPages")>(
+    "../../client/src/components/marketing/phase/LaunchPages"
+  );
+});
+
+vi.mock("../../client/src/components/marketing/phase/pages/PricingPage", () => {
+  loads.pricing += 1;
+  return vi.importActual<
+    typeof import("../../client/src/components/marketing/phase/pages/PricingPage")
+  >("../../client/src/components/marketing/phase/pages/PricingPage");
+});
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+let container: HTMLDivElement;
+let root: Root;
+
+beforeAll(async () => {
+  const { loadLocale } = await import("../../client/src/lib/i18n");
+  await Promise.all([loadLocale("en"), loadLocale("ar")]);
+});
+
+beforeEach(() => {
+  window.localStorage.clear();
+  container = document.createElement("div");
+  document.body.appendChild(container);
+  root = createRoot(container);
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  container.remove();
+  window.history.replaceState(null, "", "/");
+});
+
+/** Render the marketing site at `path` and wait for the ready selector. */
+async function renderAt(path: string, readySelector: string) {
+  window.history.replaceState(null, "", path);
+  const { default: PhaseSite } =
+    await import("../../client/src/components/marketing/phase/PhaseSite");
+  await act(async () => root.render(createElement(PhaseSite)));
+  await vi.waitFor(
+    () => {
+      if (!container.querySelector(readySelector)) throw new Error(`waiting for ${readySelector}`);
+    },
+    { timeout: 20000 }
+  );
+}
+
+describe("PhaseSite lazy secondary pages", () => {
+  it("renders the homepage without loading forms, launch pages, or pricing", async () => {
+    await renderAt("/en", '[data-testid="hero-stage"]');
+    expect(loads).toEqual({ forms: 0, launch: 0, pricing: 0 });
+  });
+
+  it("loads the pricing module when visiting the pricing page", async () => {
+    await renderAt("/en/pricing", '[data-testid="pricing-main-plans"]');
+    expect(loads.pricing).toBeGreaterThan(0);
+  });
+
+  it("loads the forms module when visiting the demo booking page", async () => {
+    await renderAt("/en/book-demo", "#phase-main form");
+    expect(loads.forms).toBeGreaterThan(0);
+  });
+
+  it("loads the launch pages module when visiting the trust page", async () => {
+    await renderAt("/en/trust", '[data-testid="trust-facts"]');
+    expect(loads.launch).toBeGreaterThan(0);
+  });
+
+  it("scrolls to the hash target after the lazy pricing body mounts", async () => {
+    const scrolled: Element[] = [];
+    const original = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = function (this: HTMLElement) {
+      scrolled.push(this);
+    };
+    try {
+      await renderAt("/en/pricing#plan-matrix", '[data-testid="plan-matrix"]');
+      await vi.waitFor(() => {
+        expect(scrolled).toContain(document.getElementById("plan-matrix"));
+      });
+    } finally {
+      HTMLElement.prototype.scrollIntoView = original;
+    }
+  });
+});
