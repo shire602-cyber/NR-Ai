@@ -22,6 +22,8 @@ import { bidiIsolate, useDocumentTitle, useLinkLocale } from "@/lib/customer-lin
 import { LinkLanguageSwitch } from "@/components/customer-link/LinkLanguageSwitch";
 import { formatDate } from "@/lib/format-date";
 import { EmaraTaxSteps, type StepsPartner } from "@/components/einvoice/EmaraTaxSteps";
+import { AppointmentNotice } from "@/components/einvoice/AppointmentNotice";
+import { appointmentMode } from "@/components/einvoice/appointment-environment";
 
 const APPROVE_NAMESPACES = ["einvoicing", "customerLink"];
 
@@ -34,6 +36,8 @@ interface ApproverPageData {
   expiresAt: string;
   completedAt: string | null;
   partner: (StepsPartner & { emaraTaxListing: string }) | null;
+  /** T-1088: the partner's environment. The steps appear only for production. */
+  environment?: string | null;
 }
 
 type LoadResult =
@@ -157,7 +161,15 @@ function EInvoicingApproveLink({ token }: { token: string }) {
   const company = data ? bidiIsolate(data.companyName) : "";
   useDocumentTitle(
     data
-      ? formatMessage(t["customerLink.approveTitle"], { company: data.companyName })
+      ? // T-1088: the tab title names no EmaraTax action outside production.
+        formatMessage(
+          t[
+            appointmentMode(data.environment) === "production"
+              ? "customerLink.approveTitle"
+              : "einvoicing.appoint.neutralPageTitle"
+          ],
+          { company: data.companyName }
+        )
       : waiting
         ? t["customerLink.waitingTitle"]
         : result?.kind === "gone"
@@ -172,6 +184,9 @@ function EInvoicingApproveLink({ token }: { token: string }) {
               ? t["einvoicing.appoint.invalidTitle"]
               : t["einvoicing.appoint.pageEyebrow"]
   );
+
+  // T-1088: no approval steps, and no "Done" confirmation, unless the connection is production.
+  const mode = appointmentMode(data?.environment);
 
   return (
     <main
@@ -240,7 +255,21 @@ function EInvoicingApproveLink({ token }: { token: string }) {
               <p className="text-small text-muted-foreground">{t["einvoicing.appoint.goneBody"]}</p>
             </div>
           )}
-          {data && (
+          {data && mode !== "production" && (
+            <>
+              <div className="space-y-1">
+                <h1 className="text-h2 font-semibold" data-testid="approve-title">
+                  {formatMessage(t["einvoicing.appoint.neutralPageTitle"], { company })}
+                </h1>
+              </div>
+              <AppointmentNotice
+                mode={mode}
+                partner={data.partner?.displayName ?? t["einvoicing.appoint.partnerUnknown"]}
+                testId="approve-appoint-notice"
+              />
+            </>
+          )}
+          {data && mode === "production" && (
             <>
               <div className="space-y-1">
                 <h1 className="text-h2 font-semibold" data-testid="approve-title">

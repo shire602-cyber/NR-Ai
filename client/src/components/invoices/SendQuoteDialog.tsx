@@ -42,7 +42,8 @@ export function SendQuoteDialog({
 }) {
   const { locale, t } = useTranslation();
   const { toast } = useToast();
-  const [to, setTo] = useState(defaultEmail ?? "");
+  const [editedTo, setEditedTo] = useState<string | null>(null);
+  const to = editedTo ?? defaultEmail ?? "";
   const [message, setMessage] = useState("");
   const send = useMutation({
     mutationFn: (): Promise<SendQuoteOutcome> =>
@@ -97,7 +98,7 @@ export function SendQuoteDialog({
               type="email"
               ltr
               value={to}
-              onChange={(e) => setTo(e.target.value)}
+              onChange={(e) => setEditedTo(e.target.value)}
               data-testid="input-send-quote-to"
             />
           </div>

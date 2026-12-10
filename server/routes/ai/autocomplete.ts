@@ -287,11 +287,15 @@ export function handlePostAiSmartSuggest({ getAI }: Pick<AiHandlerContext, "getA
         // Phase 2: ask the internal classifier first. If it has a high-confidence
         // suggestion we surface it before the merchant-history lookup.
         try {
-          const internal = await classifyOcrReceipt(companyId, {
-            merchant: context.merchant,
-            amount: parseFloat(String(context.amount || 0)) || 0,
-            lineItems: [],
-          });
+          const internal = await classifyOcrReceipt(
+            companyId,
+            {
+              merchant: context.merchant,
+              amount: parseFloat(String(context.amount || 0)) || 0,
+              lineItems: [],
+            },
+            { accounts }
+          );
           if (internal.method !== "openai" && internal.confidence >= 0.8) {
             const expenseAccounts = accounts.filter((a) => a.type === "expense");
             const matched = internal.accountId
@@ -313,33 +317,16 @@ export function handlePostAiSmartSuggest({ getAI }: Pick<AiHandlerContext, "getA
         }
 
         // Learn from past categorizations for this merchant
-        const receipts = await storage.getReceiptsByCompanyId(companyId);
-        const merchantReceipts = receipts.filter(
-          (r) => r.merchant?.toLowerCase() === context.merchant.toLowerCase() && r.journalEntryId
-        );
+        const usage = await storage.getMerchantExpenseAccountUsage(companyId, context.merchant);
 
-        if (merchantReceipts.length > 0) {
-          // Single batched fetch instead of one query per receipt.
-          const entryIds = merchantReceipts
-            .map((r) => r.journalEntryId)
-            .filter((id): id is string => Boolean(id));
-          const allLines = await storage.getJournalLinesByEntryIds(entryIds);
-          const accountCounts = new Map<string, number>();
-          for (const line of allLines) {
-            const account = accounts.find((a) => a.id === line.accountId);
-            if (account && account.type === "expense") {
-              accountCounts.set(account.id, (accountCounts.get(account.id) || 0) + 1);
-            }
-          }
-
-          const sorted = Array.from(accountCounts.entries()).sort((a, b) => b[1] - a[1]);
-          for (const [accountId, count] of sorted.slice(0, 3)) {
+        if (usage.receiptCount > 0) {
+          for (const { accountId, count } of usage.accounts.slice(0, 3)) {
             const account = accounts.find((a) => a.id === accountId);
             if (account) {
               suggestions.push({
                 value: accountId,
                 label: account.nameEn,
-                confidence: Math.min(0.9, count / merchantReceipts.length),
+                confidence: Math.min(0.9, count / usage.receiptCount),
                 reason: `Used ${count} times for "${context.merchant}"`,
               });
             }

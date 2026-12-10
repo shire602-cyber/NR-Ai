@@ -123,6 +123,7 @@ export default function AdminDocuments() {
   const [categoryFilter, setCategoryFilter] = useState<string>("all");
   const [uploadDialogOpen, setUploadDialogOpen] = useState(false);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [fileInputKey, setFileInputKey] = useState(0);
   const [isUploading, setIsUploading] = useState(false);
   const [newDocument, setNewDocument] = useState({
     name: "",
@@ -158,6 +159,7 @@ export default function AdminDocuments() {
     // The bytes go to the document vault (JSON base64 contract); the server sniffs the type and
     // stores the file, so View / Download work afterwards.
     mutationFn: async (data: {
+      companyId: string;
       name: string;
       nameAr: string;
       category: string;
@@ -166,7 +168,7 @@ export default function AdminDocuments() {
       reminderDays: number;
       file: File;
     }) => {
-      return apiRequest("POST", `/api/companies/${selectedCompanyId}/documents`, {
+      return apiRequest("POST", `/api/companies/${data.companyId}/documents`, {
         name: data.name,
         nameAr: data.nameAr || null,
         category: data.category,
@@ -178,16 +180,18 @@ export default function AdminDocuments() {
         fileData: await readFileAsDataUrl(data.file),
       });
     },
-    onSuccess: () => {
+    onSuccess: (_result, variables) => {
       queryClient.invalidateQueries({
-        queryKey: ["/api/companies", selectedCompanyId, "documents"],
+        queryKey: ["/api/companies", variables.companyId, "documents"],
       });
       toast({
         title: translateNow("toasts.uploadSuccessful"),
         description: translateNow("toasts.documentHasBeenSavedForTheClient"),
       });
-      setUploadDialogOpen(false);
-      resetForm();
+      if (variables.companyId === selectedCompanyId) {
+        setUploadDialogOpen(false);
+        resetForm();
+      }
     },
     onError: (error: any) => {
       toast({
@@ -228,6 +232,13 @@ export default function AdminDocuments() {
       reminderDays: 30,
     });
     setSelectedFile(null);
+    setFileInputKey((k) => k + 1);
+  };
+
+  const handleCompanyChange = (nextCompanyId: string) => {
+    if (!nextCompanyId || nextCompanyId === selectedCompanyId) return;
+    setSelectedCompanyId(nextCompanyId);
+    resetForm();
   };
 
   const handleUpload = async () => {
@@ -258,9 +269,11 @@ export default function AdminDocuments() {
       return;
     }
 
+    const targetCompanyId = selectedCompanyId;
     setIsUploading(true);
     try {
       await uploadMutation.mutateAsync({
+        companyId: targetCompanyId,
         name: newDocument.name,
         nameAr: newDocument.nameAr,
         category: newDocument.category,
@@ -362,7 +375,7 @@ export default function AdminDocuments() {
           </CardDescription>
         </CardHeader>
         <CardContent>
-          <Select value={selectedCompanyId} onValueChange={setSelectedCompanyId}>
+          <Select value={selectedCompanyId} onValueChange={handleCompanyChange}>
             <SelectTrigger
               className="w-full md:w-[400px]"
               aria-label={t["pages.selectClient"]}
@@ -719,6 +732,7 @@ export default function AdminDocuments() {
               </Label>
               <div className="border-2 border-dashed rounded-lg p-6 text-center">
                 <input
+                  key={fileInputKey}
                   type="file"
                   id="file-upload"
                   className="hidden"

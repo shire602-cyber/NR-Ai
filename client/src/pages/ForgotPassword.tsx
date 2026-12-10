@@ -63,7 +63,7 @@ export default function ForgotPassword() {
       if (!res.ok) {
         captchaGate.reset();
         const err = await res.json().catch(() => ({}));
-        throw new Error(serverErrorMessage(err, t["marketing.forgotErrorBody"]));
+        throw new Error(await serverErrorMessage(err, t["marketing.forgotErrorBody"]));
       }
       const body = await res.json();
       // Server returns devResetUrl outside of production so QA can verify

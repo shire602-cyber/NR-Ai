@@ -236,6 +236,10 @@ export const bankTransactionMatches = pgTable(
   (table) => ({
     txnIdx: index("idx_bank_txn_matches_txn").on(table.bankTransactionId),
     groupIdx: index("idx_bank_txn_matches_group").on(table.matchGroupId),
+    // 0183: journal-entry lookups (lockAndCheckEntryFree, statements).
+    entryIdx: index("idx_bank_txn_matches_entry")
+      .on(table.companyId, table.journalEntryId)
+      .where(sql`journal_entry_id IS NOT NULL`),
   })
 );
 export type BankTransactionMatch = typeof bankTransactionMatches.$inferSelect;

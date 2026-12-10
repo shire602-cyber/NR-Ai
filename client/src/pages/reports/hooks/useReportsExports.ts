@@ -23,6 +23,8 @@ import {
   prepareVATSummaryForExport,
   type ExportData,
 } from "@/lib/export";
+import { prepareCashFlowExport } from "@/components/reports/cashFlowExport";
+import { reportBaseCurrency } from "../useReportBaseCurrency";
 import { format } from "date-fns";
 import { ledgerExportBlocked, packSourcesPending, packSourcesReady } from "../model/exportGuards";
 import { useCompanyPermission } from "@/hooks/useCompanyPermission";
@@ -48,6 +50,7 @@ type UseReportsExportsDeps = Pick<
   | "balanceSheet"
   | "balanceSheetAsOf"
   | "buildWorkspaceReportPack"
+  | "cashFlowReport"
   | "consolidatedStatementsReport"
   | "reportLoadErrors"
   | "selectedReportId"
@@ -67,6 +70,7 @@ type UseReportsExportsDeps = Pick<
   | "planningReport"
   | "profitLoss"
   | "receivableAgingExportSheets"
+  | "selectedCompany"
   | "selectedCompanyId"
   | "setIsExporting"
   | "toast"
@@ -83,6 +87,7 @@ export function useReportsExports({
   balanceSheet,
   balanceSheetAsOf,
   buildWorkspaceReportPack,
+  cashFlowReport,
   consolidatedStatementsReport,
   reportLoadErrors,
   corporateTaxEstimate,
@@ -101,6 +106,7 @@ export function useReportsExports({
   planningReport,
   profitLoss,
   receivableAgingExportSheets,
+  selectedCompany,
   selectedCompanyId,
   selectedReportId,
   setIsExporting,
@@ -205,6 +211,7 @@ export function useReportsExports({
     const reportKeyMap: Record<string, keyof typeof reportLoadErrors> = {
       pl: "pl",
       bs: "bs",
+      cf: "cf",
       vat: "vat",
       trial: "tb",
     };
@@ -254,6 +261,12 @@ export function useReportsExports({
           [prepareBalanceSheetForExport(balanceSheet)],
           "balance_sheet",
           "reportCenter.exportedBalanceSheet"
+        );
+      } else if (activeTab === "cf" && cashFlowReport) {
+        await download(
+          prepareCashFlowExport(cashFlowReport, reportBaseCurrency(selectedCompany)),
+          "cash_flow_statement",
+          "toasts.cashFlowExported"
         );
       } else if (activeTab === "vat" && vatSummary) {
         await download(
@@ -344,6 +357,7 @@ export function useReportsExports({
     const gsReportKeyMap: Record<string, keyof typeof reportLoadErrors> = {
       pl: "pl",
       bs: "bs",
+      cf: "cf",
       vat: "vat",
       trial: "tb",
     };
@@ -387,6 +401,12 @@ export function useReportsExports({
       result = await exportToGoogleSheets(
         [prepareBalanceSheetForExport(balanceSheet)],
         `Balance Sheet${dateRangeStr}`,
+        selectedCompanyId
+      );
+    } else if (activeTab === "cf" && cashFlowReport) {
+      result = await exportToGoogleSheets(
+        prepareCashFlowExport(cashFlowReport, reportBaseCurrency(selectedCompany)),
+        `Cash Flow Statement${dateRangeStr}`,
         selectedCompanyId
       );
     } else if (activeTab === "vat" && vatSummary) {

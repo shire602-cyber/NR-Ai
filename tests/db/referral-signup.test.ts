@@ -361,6 +361,7 @@ describe("T-029 referral payout bounds", () => {
       id: `in_zero_${uniq()}`,
       customer,
       total: 0,
+      taxFils: 0,
       currency: "aed",
     });
     expect(await creditsFor(rid)).toHaveLength(0);

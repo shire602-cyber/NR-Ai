@@ -2066,6 +2066,107 @@ async function assertCreditRevenueAccounts(
   }
 }
 
+/**
+ * The whole-invoice discount a credit by lines carries (none when the invoice has none). A credit
+ * takes its share of the invoice discount: the invoice's percentage on the credited amount, or the
+ * discount amount pro-rata to the credited base. A credit that uses up everything still to be
+ * credited takes exactly the discount still unallocated, so the credits add up to the invoice to
+ * the fil (the last one takes the rounding). A credit never takes more than what is left; credits
+ * issued before the discount was carried took none, so the last credit absorbs their share.
+ */
+async function creditDocumentDiscount(
+  tx: LedgerTx,
+  original: Invoice,
+  originalLines: InvoiceLine[],
+  undiscounted: SalesDocumentTotals
+): Promise<{
+  discountType?: "amount" | "percent";
+  discountValue?: number;
+  final?: boolean;
+}> {
+  if (!original.discountType) return {};
+  const base = (t: SalesDocumentTotals) => t.grossFils - t.lineDiscountFils;
+  const origTotals = totalsForStoredDocument(original, originalLines);
+  const origDiscount = origTotals.documentDiscountFils;
+  const origBase = base(origTotals);
+  if (origDiscount <= 0 || origBase <= 0) return {};
+  const prior = await tx
+    .select({ document: invoices, line: invoiceLines })
+    .from(invoices)
+    .leftJoin(invoiceLines, eq(invoiceLines.invoiceId, invoices.id))
+    .where(
+      and(
+        eq(invoices.companyId, original.companyId),
+        eq(invoices.originalInvoiceId, original.id),
+        eq(invoices.invoiceType, "credit_note"),
+        sql`${invoices.status} NOT IN ('void', 'cancelled', 'draft')`
+      )
+    );
+  const byDocument = new Map<string, { document: Invoice; lines: InvoiceLine[] }>();
+  for (const { document, line } of prior) {
+    const entry = byDocument.get(document.id) ?? { document, lines: [] };
+    if (line) entry.lines.push(line);
+    byDocument.set(document.id, entry);
+  }
+  let priorBase = 0;
+  let priorDiscount = 0;
+  for (const { document, lines } of byDocument.values()) {
+    const t = totalsForStoredDocument(document, lines);
+    priorBase += base(t);
+    priorDiscount += t.documentDiscountFils;
+  }
+  const leftBase = origBase - priorBase;
+  const leftDiscount = Math.max(0, origDiscount - priorDiscount);
+  const creditBase = base(undiscounted);
+  if (creditBase >= leftBase) {
+    return { discountType: "amount", discountValue: Number(fromFils(leftDiscount)), final: true };
+  }
+  const share =
+    original.discountType === "percent"
+      ? Math.round((creditBase * Number(original.discountValue)) / 100)
+      : Math.round((origDiscount * creditBase) / origBase);
+  const capped = Math.min(share, leftDiscount);
+  return capped === share && original.discountType === "percent"
+    ? { discountType: "percent", discountValue: Number(original.discountValue) }
+    : { discountType: "amount", discountValue: Number(fromFils(capped)) };
+}
+
+/**
+ * The credit that uses up everything still to be credited takes the rounding fils: each tax
+ * treatment's net and the VAT are set to exactly what the invoice still has, so the credits add
+ * up to the invoice to the fil. Only a difference of rounding size is absorbed (a few fils); a
+ * larger one is left for the remaining-amount checks to refuse. Margin lines keep their own rule.
+ */
+async function settleFinalCreditRounding(
+  tx: LedgerTx,
+  original: Invoice,
+  originalLines: InvoiceLine[],
+  totals: SalesDocumentTotals
+): Promise<SalesDocumentTotals> {
+  const { balances, vatFils } = await creditTaxBalances(tx, original, originalLines);
+  const lines = totals.lines.map((l) => ({ ...l }));
+  const keyOf = (l: SalesDocumentTotals["lines"][number]) =>
+    `${l.classification.supplyType}:${l.marginFils !== null}`;
+  for (const balance of balances) {
+    if (balance.margin !== null) continue;
+    const key = `${balance.supply.supplyType}:false`;
+    const group = lines.filter((l) => keyOf(l) === key);
+    if (!group.length) continue;
+    const diff = balance.net - sumFils(group.map((l) => l.netFils));
+    if (diff === 0 || Math.abs(diff) > group.length + 1) continue;
+    const target = group.reduce((a, b) => (b.netFils > a.netFils ? b : a));
+    if (target.netFils + diff < 0) continue;
+    target.netFils += diff;
+    target.documentDiscountFils -= diff;
+    target.vatFils = Math.round(Number((target.netFils * target.vatRate).toFixed(6)));
+  }
+  const ordinary = lines.find((l) => l.vatRate > 0 && l.marginFils === null);
+  const vatDiff = vatFils - sumFils(lines.map((l) => l.vatFils));
+  if (ordinary && vatDiff !== 0 && Math.abs(vatDiff) <= lines.length + 1)
+    ordinary.vatFils += vatDiff;
+  return sumSalesLines(lines);
+}
+
 /** Insert a credit-note document (status draft) with its lines. */
 export async function insertCreditNoteDocument(
   tx: LedgerTx,
@@ -2092,16 +2193,37 @@ export async function insertCreditNoteDocument(
   let header: Partial<Invoice> = {};
   let totals: SalesDocumentTotals;
   if (args.lines && args.lines.length) {
-    totals = computeSalesDocument(
-      args.lines.map((l) => ({
-        ...l,
-        marginCostFils: l.marginScheme
-          ? toFils(Math.abs(Number(l.marginPurchaseCost ?? 0)), { rounding: "halfUp" })
-          : null,
-      })),
-      { resolve: false }
+    const totalsInput = args.lines.map((l) => ({
+      ...l,
+      marginCostFils: l.marginScheme
+        ? toFils(Math.abs(Number(l.marginPurchaseCost ?? 0)), { rounding: "halfUp" })
+        : null,
+    }));
+    // A whole-invoice discount is carried onto the credit by the same rule that applied it to the
+    // invoice (computeSalesDocument allocates it pro-rata over the credited lines).
+    const discount = await creditDocumentDiscount(
+      tx,
+      original,
+      originalLines,
+      computeSalesDocument(totalsInput, { resolve: false })
     );
-    docLines = args.lines.map((l) => ({ ...l, unitPrice: Number(fromFils(l.unitPriceFils)) }));
+    totals = computeSalesDocument(totalsInput, {
+      resolve: false,
+      discountType: discount.discountType,
+      discountValue: discount.discountValue,
+    });
+    if (discount.final)
+      totals = await settleFinalCreditRounding(tx, original, originalLines, totals);
+    header = discount.discountType
+      ? { discountType: discount.discountType, discountValue: Number(discount.discountValue) }
+      : {};
+    docLines = args.lines.map((l, i) => ({
+      ...l,
+      unitPrice: Number(fromFils(l.unitPriceFils)),
+      ...(discount.discountType
+        ? { documentDiscountAmount: Number(fromFils(totals.lines[i].documentDiscountFils)) }
+        : {}),
+    }));
   } else {
     mode = "remaining";
     const s = await invoiceSettlement(tx, original.id);
@@ -2402,29 +2524,19 @@ async function refreshDraftNoteTransaction(tx: LedgerTx, original: Invoice, note
   }
 }
 
-/** Issue a draft credit note: post its mirrored entry and move it to sent. */
-async function issueCreditNoteLocked(
+/**
+ * A credit may not exceed what is left of the invoice in total, nor (by lines) what is left of
+ * each tax treatment. Run when a draft is created, so a refused credit never takes a number, and
+ * again when it is issued.
+ */
+async function assertCreditFits(
   tx: LedgerTx,
   original: Invoice,
   creditNote: Invoice,
-  mode: "lines" | "remaining",
-  userId: string
-): Promise<CreditNoteResult> {
-  const cnLines: InvoiceLine[] = await tx
-    .select()
-    .from(invoiceLines)
-    .where(eq(invoiceLines.invoiceId, creditNote.id));
-  const totals =
-    mode === "remaining"
-      ? ({
-          lines: [],
-          subtotalFils: toFils(-creditNote.subtotal, { rounding: "halfUp" }),
-          vatFils: toFils(-creditNote.vatAmount, { rounding: "halfUp" }),
-          totalFils: toFils(-creditNote.total, { rounding: "halfUp" }),
-        } as unknown as SalesDocumentTotals)
-      : totalsForStoredDocument(creditNote, cnLines);
+  cnLines: InvoiceLine[],
+  mode: "lines" | "remaining"
+): Promise<{ cnTotalFils: number; remaining: number; creditedFils: number }> {
   const cnTotalFils = toFils(-creditNote.total, { rounding: "halfUp" });
-
   // Cap: never credit more than the invoice total in aggregate.
   const s = await invoiceSettlement(tx, original.id);
   const origTotal = toFils(original.total, { rounding: "halfUp" });
@@ -2451,6 +2563,37 @@ async function issueCreditNoteLocked(
       .where(eq(invoiceLines.invoiceId, original.id));
     await creditTaxBalances(tx, original, originalLines, { document: creditNote, lines: cnLines });
   }
+  return { cnTotalFils, remaining, creditedFils: s.creditedFils };
+}
+
+/** Issue a draft credit note: post its mirrored entry and move it to sent. */
+async function issueCreditNoteLocked(
+  tx: LedgerTx,
+  original: Invoice,
+  creditNote: Invoice,
+  mode: "lines" | "remaining",
+  userId: string
+): Promise<CreditNoteResult> {
+  const cnLines: InvoiceLine[] = await tx
+    .select()
+    .from(invoiceLines)
+    .where(eq(invoiceLines.invoiceId, creditNote.id));
+  const totals =
+    mode === "remaining"
+      ? ({
+          lines: [],
+          subtotalFils: toFils(-creditNote.subtotal, { rounding: "halfUp" }),
+          vatFils: toFils(-creditNote.vatAmount, { rounding: "halfUp" }),
+          totalFils: toFils(-creditNote.total, { rounding: "halfUp" }),
+        } as unknown as SalesDocumentTotals)
+      : totalsForStoredDocument(creditNote, cnLines);
+  const { cnTotalFils, remaining, creditedFils } = await assertCreditFits(
+    tx,
+    original,
+    creditNote,
+    cnLines,
+    mode
+  );
   const effectiveMode = cnTotalFils === remaining ? "remaining" : mode;
 
   await refreshDraftNoteTransaction(tx, original, creditNote);
@@ -2506,7 +2649,7 @@ async function issueCreditNoteLocked(
     journalEntryId: posted.entryId,
     customerCreditId: posted.customerCreditId,
     customerCreditFils: posted.customerCreditFils,
-    capped: mode === "remaining" && s.creditedFils > 0,
+    capped: mode === "remaining" && creditedFils > 0,
   };
 }
 
@@ -2542,7 +2685,12 @@ export async function createDraftCreditNote(args: {
   return withDocumentLock(args.invoiceId, LOCK_NS.INVOICE_POSTING, async (tx) => {
     const original = await lockInvoice(tx, args.invoiceId, args.companyId);
     assertCreditable(original);
-    const { creditNote } = await insertCreditNoteDocument(tx, original, args);
+    const { creditNote, mode } = await insertCreditNoteDocument(tx, original, args);
+    const cnLines: InvoiceLine[] = await tx
+      .select()
+      .from(invoiceLines)
+      .where(eq(invoiceLines.invoiceId, creditNote.id));
+    await assertCreditFits(tx, original, creditNote, cnLines, mode);
     return creditNote;
   });
 }

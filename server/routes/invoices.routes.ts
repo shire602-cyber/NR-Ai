@@ -25,6 +25,7 @@ import {
 } from "../services/billing/invoice-quota";
 import { storage } from "../storage";
 import { getInvoiceBalances } from "../services/invoice-balances";
+import { getDashboardInvoiceSummary } from "../services/dashboard-invoice-summary";
 import type { InvoiceBalanceFields } from "../../shared/invoice-balance";
 import { authMiddleware, requireCustomer } from "../middleware/auth";
 import { assertCompanyReachable } from "../middleware/companyRolePolicy";
@@ -213,7 +214,7 @@ export async function resolveDocumentRate(
 }
 
 /** Company-scoped product / cost-centre ids on lines must belong to the company (404 otherwise). */
-async function assertLineRefs(
+export async function assertLineRefs(
   companyId: string,
   lines: SalesLineInput[],
   q: LedgerTx = db
@@ -456,6 +457,18 @@ export function registerInvoiceRoutes(app: Express) {
         nextCursor: page.nextCursor,
         limit,
       });
+    })
+  );
+
+  // ── Dashboard summary (T-1052): recent rows + counts, so the dashboard skips ?all=true ──
+  app.get(
+    "/api/companies/:companyId/invoices/dashboard-summary",
+    authMiddleware,
+    requireCustomer,
+    asyncHandler(async (req: Request, res: Response) => {
+      const { companyId } = req.params;
+      await assertCompanyAccess(req, companyId);
+      res.json(await getDashboardInvoiceSummary(companyId));
     })
   );
 
@@ -1538,6 +1551,8 @@ export function toCreditLines(
     productId: r.productId,
     costCenterId: r.costCenterId,
     revenueAccountId: r.revenueAccountId,
+    marginScheme: r.marginScheme,
+    marginPurchaseCost: r.marginPurchaseCost,
   }));
 }
 

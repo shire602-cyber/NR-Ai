@@ -361,12 +361,15 @@ function ComposeTab({ whatsappConfigured = false }: { whatsappConfigured?: boole
         channel === "email" ? "/api/firm/comms/send-email" : "/api/firm/comms/send-whatsapp",
         data
       ),
-    onSuccess: (res: {
-      success: boolean;
-      note?: string;
-      deliveryStatus?: string;
-      duplicate?: boolean;
-    }) => {
+    onSuccess: (
+      res: {
+        success: boolean;
+        note?: string;
+        deliveryStatus?: string;
+        duplicate?: boolean;
+      },
+      variables
+    ) => {
       queryClient.invalidateQueries({ queryKey: ["/api/firm/comms/log"] });
       const outcome = commsSendOutcome(res);
       if (outcome === "sent") {
@@ -385,9 +388,11 @@ function ComposeTab({ whatsappConfigured = false }: { whatsappConfigured?: boole
           variant: "destructive",
         });
       }
-      setBody("");
-      setSubject("");
-      setSelectedTemplate("");
+      if (variables.companyId === companyId) {
+        setBody("");
+        setSubject("");
+        setSelectedTemplate("");
+      }
     },
     onError: (e: any) => {
       toast({ variant: "destructive", title: t.error, description: e?.message });
@@ -406,11 +411,18 @@ function ComposeTab({ whatsappConfigured = false }: { whatsappConfigured?: boole
   }
 
   function handleClientChange(id: string) {
+    if (!id || id === companyId) return;
     setCompanyId(id);
     const client = clients?.find((c) => c.id === id);
     const recipient = recipientForClient(client);
     setRecipientEmail(recipient.email);
     setRecipientPhone(recipient.phone);
+    // Switching from a client clears the draft written for it; the first pick keeps what was typed.
+    if (companyId) {
+      setBody("");
+      setSubject("");
+      setSelectedTemplate("");
+    }
   }
 
   function handleSend() {

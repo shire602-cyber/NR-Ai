@@ -75,10 +75,10 @@ export const trialAccessPolicy: RequestHandler = async (req, res, next) => {
     const companies = await storage.getCompaniesByUserId(auth.user.id);
     if (companies.length > 0) {
       const locks = await Promise.all(companies.map(({ id }) => companyTrialLocked(id)));
+      // An account-wide request is refused only when no company is paid or on trial: one expired
+      // company must not lock the user out of the paid one. Company-named routes keep their own
+      // per-company check above.
       if (locks.every(Boolean)) return refuseExpiredTrial(res);
-      if (locks.some(Boolean) && (accountWide || path === "/vat/autopilot/due-dates")) {
-        return refuseExpiredTrial(res);
-      }
     }
     next();
   } catch (err) {

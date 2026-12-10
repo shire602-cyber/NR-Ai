@@ -50,6 +50,7 @@ import { useDefaultCompany } from "@/hooks/useDefaultCompany";
 import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
+import { markCompanyFiguresStale } from "@/lib/company-figures";
 import { useTranslation } from "@/lib/i18n";
 import { formatDate } from "@/lib/format";
 import { uaeToday as uaeTodayIso } from "@shared/uae-date";
@@ -298,8 +299,10 @@ function VoidDialog({
       apiRequest("POST", `/api/companies/${companyId}/debit-notes/${note!.id}/void`, {
         reason: reason.trim(),
       }),
-    onSuccess: () => {
+    onMutate: () => ({ companyId }),
+    onSuccess: (_n, _v, ctx) => {
       void queryClient.invalidateQueries({ queryKey: ["/api/companies", companyId] });
+      if (ctx?.companyId) markCompanyFiguresStale(queryClient, ctx.companyId);
       toast({ title: t["purchases.debitNote.voided"] });
       close();
     },
@@ -390,8 +393,10 @@ function ApplyDialog({
         amount,
         date: uaeTodayIso(),
       }),
-    onSuccess: () => {
+    onMutate: () => ({ companyId }),
+    onSuccess: (_n, _v, ctx) => {
       void queryClient.invalidateQueries({ queryKey: ["/api/companies", companyId] });
+      if (ctx?.companyId) markCompanyFiguresStale(queryClient, ctx.companyId);
       toast({ title: t["purchases.debitNote.applied"] });
       onClose();
     },

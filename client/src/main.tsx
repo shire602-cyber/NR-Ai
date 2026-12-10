@@ -20,7 +20,7 @@ import { startBootFetch } from "@/lib/bootFetch";
 import { loadPriceBook } from "@/lib/priceBook";
 import { getStaticRoot } from "@/lib/staticRoot";
 import { SHELL_BOOT_API, firmFirstScreen } from "@shared/firm-boot";
-import { afterFirstScreen, warmOnFirstInteraction } from "@/lib/warmOnInteraction";
+import { afterFirstScreen } from "@/lib/warmOnInteraction";
 import {
   applyDocumentLocale,
   isCustomerLinkPath,
@@ -143,13 +143,7 @@ applyDocumentLocale(locale);
 const catalogsReady = loadLocaleForPath(locale, scopedBoot ? pathname : "/__app").catch(
   () => undefined
 );
-// Plan prices come from the API (admin Pricing panel), never from the bundle: fetched now, in
-// parallel with the chunks. Only the public site shows prices on first paint, so only it waits
-// (the fetch has a timeout and a failure still renders, with an explicit "prices unavailable"
-// state); the signed-in app and the firm shells show no prices at boot and never wait for it.
-const pricesReady = loadPriceBook();
 void Promise.all([
-  publicShell ? Promise.race([pricesReady, new Promise((r) => setTimeout(r, 4000))]) : undefined,
   zodReady.then(loadRoot),
   phaseBoot ? undefined : catalogsReady,
   publicShell
@@ -162,38 +156,38 @@ void Promise.all([
         FIRM_ROUTE_CHUNKS[pathname.replace(/\/+$/, "")]?.().catch(() => undefined)
       )
     : undefined,
-]).then(([, { default: Root }]) => {
+]).then(([{ default: Root }]) => {
   createRoot(document.getElementById("root")!).render(<Root />);
 });
 
-// Sign-in and registration lead straight into the app: warm the remaining catalogs so the first
-// signed-in screen renders without waiting for them. Registration warms once the page is idle;
-// sign-in waits for the first touch of the form (or 8 s), so on a slow phone the form paints
-// before ~40 catalog requests start (lib/warmOnInteraction.ts).
+// Only the marketing site and the register form show prices at boot; every other page loads
+// prices when a component that shows one mounts (usePricesLoaded).
+const priceBootPaths = phaseBoot || pathname === "/register";
+if (priceBootPaths) void loadPriceBook();
+
+// Sign-in and registration lead straight into the app: warm the remaining catalogs once the first
+// screen has settled so the first signed-in screen renders without waiting for them, and the form
+// paints before ~40 catalog requests start (lib/warmOnInteraction.ts).
 if (pathname === "/login" || pathname === "/register") {
   const warm = () => {
     const current = useI18n.getState().locale;
     if (!isLocaleLoaded(current)) void loadLocale(current).catch(() => undefined);
   };
   window.addEventListener("load", () => {
-    if (pathname === "/login") warmOnFirstInteraction(warm);
-    else if ("requestIdleCallback" in window) window.requestIdleCallback(warm, { timeout: 4000 });
-    else setTimeout(warm, 2000);
+    afterFirstScreen(warm);
   });
 }
 
 if (firmShell) {
-  // The first screen booted on a narrow catalog set; once it has painted, the rest of the firm
-  // catalogs follow when the browser is idle so the next firm screen opens fully translated.
+  // The first screen booted on a narrow catalog set; once it has settled, the rest of the firm
+  // catalogs and then the remaining app catalogs follow when the browser is idle.
   window.addEventListener("load", () => {
-    afterFirstScreen(
-      () => void loadFirmNamespaces(useI18n.getState().locale).catch(() => undefined)
-    );
-  });
-  window.addEventListener("load", () => {
-    warmOnFirstInteraction(() => {
-      const current = useI18n.getState().locale;
-      if (!isLocaleLoaded(current)) void loadLocale(current).catch(() => undefined);
+    afterFirstScreen(() => {
+      const l = useI18n.getState().locale;
+      void loadFirmNamespaces(l)
+        .catch(() => undefined)
+        .then(() => loadLocale(l))
+        .catch(() => undefined);
     });
   });
 }

@@ -105,7 +105,11 @@ import { assertLegalEntityCanSend, getLegalEntity, requireCompanyTin } from "./l
 import { assertLifecycleAllowsDispatch } from "./exchange/lifecycle";
 import { first, parseXml, partyPeppolEndpoint, partyVatTrn } from "./dom";
 import { claimEInvoiceDocument, notifyOutboundHeld } from "../billing/einvoice-allowance";
-import { submissionAppointmentGate, type AppointmentState } from "../einvoice-appointment.service";
+import {
+  sandboxSendExempt,
+  submissionAppointmentGate,
+  type AppointmentState,
+} from "../einvoice-appointment.service";
 
 const log = createLogger("einvoice-workflow");
 
@@ -391,7 +395,13 @@ async function enqueueEInvoiceSubmissionInner(args: QueueArgs): Promise<QueueRes
       const appointment = await submissionAppointmentGate(
         company.id,
         existing.provider ?? provider.name,
-        tx
+        tx,
+        {
+          sandbox: sandboxSendExempt(provider, {
+            provider: existing.provider,
+            environment: documentSubmissionMetadata(existing)?.environment,
+          }),
+        }
       );
       return appointment ? { ok: false, status: 409, ...appointment } : queued(existing);
     }
@@ -440,7 +450,9 @@ async function enqueueEInvoiceSubmissionInner(args: QueueArgs): Promise<QueueRes
         message: EINVOICE_NOT_REQUIRED_MESSAGE,
       };
     }
-    const appointment = await submissionAppointmentGate(company.id, provider.name, tx);
+    const appointment = await submissionAppointmentGate(company.id, provider.name, tx, {
+      sandbox: sandboxSendExempt(provider),
+    });
     if (appointment) return { ok: false, status: 409, ...appointment };
     const entity = await assertCanTransmit(company, provider, tx);
     if (
@@ -937,7 +949,12 @@ async function dispatchQueuedSubmission(
         return blockedSubmission(claim, err.code);
       }
     }
-    const appointment = await submissionAppointmentGate(companyId, provider.name, tx);
+    const appointment = await submissionAppointmentGate(companyId, provider.name, tx, {
+      sandbox: sandboxSendExempt(provider, {
+        provider: current.provider,
+        environment: metadata.environment,
+      }),
+    });
     if (appointment) return blockedSubmission(claim, appointment.code);
     if (
       provider.getSubmissionScope &&

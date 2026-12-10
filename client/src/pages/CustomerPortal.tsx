@@ -38,7 +38,11 @@ import { DateText } from "@/components/documents/DateText";
 import { formatDate } from "@/lib/format-date";
 import { overdueDaysFor } from "@/lib/invoice-overdue";
 import { isQuoteExpired } from "@/lib/quote-expiry";
-import { customerEInvoiceLabel, type CustomerEInvoiceOutcome } from "@/lib/einvoice-outcome";
+import {
+  customerEInvoiceLabel,
+  qualifyEInvoiceOutcome,
+  type CustomerEInvoiceOutcome,
+} from "@/lib/einvoice-outcome";
 import { formatMessage, useTranslation } from "@/lib/i18n";
 
 /**
@@ -178,6 +182,24 @@ function readSession(): string | null {
   } catch {
     return null;
   }
+}
+
+function portalEInvoiceLabel(outcome: CustomerEInvoiceOutcome, t: Record<string, string>) {
+  const label = customerEInvoiceLabel(outcome, t);
+  if (
+    outcome.environment === "sandbox" &&
+    outcome.status !== "delivered" &&
+    outcome.status !== "accepted" &&
+    outcome.status !== "cleared"
+  ) {
+    return qualifyEInvoiceOutcome(
+      label,
+      outcome.environment,
+      t["portal.doc.einvoiceSandbox"],
+      t["portal.doc.einvoiceEnvironmentUnknown"]
+    );
+  }
+  return label;
 }
 
 function PortalLogin() {
@@ -675,7 +697,7 @@ function PortalHome({ token }: { token: string | null }) {
                           invoice.paymentStatus === "overdue" ? daysOverdue(invoice.dueDate) : 0;
                         const paying = payingId === invoice.id;
                         const einvoiceLabel =
-                          invoice.einvoice && customerEInvoiceLabel(invoice.einvoice, t);
+                          invoice.einvoice && portalEInvoiceLabel(invoice.einvoice, t);
                         return (
                           <TableRow key={invoice.id}>
                             <TableCell data-cell="title" className="font-medium">

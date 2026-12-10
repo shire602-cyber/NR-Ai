@@ -200,13 +200,40 @@ async function seedLinks(api, token, companyId) {
   return out;
 }
 
-export async function setupPersonas(base, { log = console.log } = {}) {
+const ALL_PERSONAS = [
+  "visitor",
+  "trial",
+  "owner",
+  "accountant",
+  "viewer",
+  "firmStaff",
+  "admin",
+  "portal",
+  "ownerAr",
+];
+const ALL_LANGS = ["en", "ar"];
+
+export async function setupPersonas(
+  base,
+  { log = console.log, personas: requestedPersonas = ALL_PERSONAS, langs = ALL_LANGS } = {}
+) {
   assertLocal(base);
   await mkdir(ARTIFACT_DIR, { recursive: true });
+  const wantOwnerAr =
+    process.env.SWEEP_ARABIC_DATA !== "false" &&
+    requestedPersonas.includes("ownerAr") &&
+    langs.includes("ar");
+  const requiredPersonas = requestedPersonas.filter((name) => name !== "ownerAr" || wantOwnerAr);
   if (process.env.SWEEP_REUSE === "true") {
     try {
       const cached = JSON.parse(await readFile(CACHE, "utf8"));
-      if (cached.base === base) {
+      if (
+        cached.base === base &&
+        cached.personas &&
+        requiredPersonas.every(
+          (name) => Object.hasOwn(cached.personas, name) && cached.personas[name] != null
+        )
+      ) {
         log(`personas: reusing ${CACHE}`);
         const api = apiClient(base);
         for (const persona of Object.values(cached.personas)) {
@@ -249,8 +276,9 @@ export async function setupPersonas(base, { log = console.log } = {}) {
   const ownerCompany = await firstCompany(api, ownerToken);
   personas.owner = { email: ownerEmail, token: ownerToken, companyId: ownerCompany.id };
 
-  // Arabic-data owner: the same fixture with Arabic record names (skipped by SWEEP_ARABIC_DATA=false).
-  if (process.env.SWEEP_ARABIC_DATA !== "false") {
+  // Arabic-data owner: the same fixture with Arabic record names (skipped unless requested in Arabic
+  // mode, or skipped by SWEEP_ARABIC_DATA=false).
+  if (wantOwnerAr) {
     const arEmail = mail("owner-ar");
     log("personas: seeding the Arabic-data owner (report-audit-fixture, Arabic) ...");
     const arFixture = spawnSync(
@@ -374,10 +402,11 @@ export async function setupPersonas(base, { log = console.log } = {}) {
     token: await login(api, staffEmail),
     companyId: ownerCompany.id,
   };
+  const freshAdminToken = await login(api, adminEmail);
   personas.admin = {
     email: adminEmail,
-    token: await login(api, adminEmail),
-    companyId: (await firstCompany(api, await login(api, adminEmail)))?.id,
+    token: freshAdminToken,
+    companyId: (await firstCompany(api, freshAdminToken))?.id,
   };
   personas.visitor = {};
 

@@ -48,6 +48,9 @@ SESSION_SECRET=<openssl rand -hex 32>
 JWT_SECRET=<openssl rand -hex 32>
 TOKEN_ENCRYPTION_KEY=<openssl rand -hex 32>   # separate from SESSION_SECRET; store a copy in the password vault
 AUTH_PUBLIC_URL=https://app.example.ae
+# FRONTEND_URL is required in production. Compose defaults it to https://$APP_DOMAIN; set it here
+# only if the public origin differs (for example another port).
+# FRONTEND_URL=https://app.example.ae
 RBAC_ENFORCE=enforce
 UPSTASH_REDIS_REST_URL=https://<redis-rest-host>
 UPSTASH_REDIS_REST_TOKEN=<writable-redis-rest-token>

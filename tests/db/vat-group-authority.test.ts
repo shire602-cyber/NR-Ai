@@ -188,59 +188,75 @@ describe("VAT group management authority and filing exclusivity", () => {
     }
   });
 
-  it.for(["member", "representative", "concurrent"] as const)(
-    "accepts only one overlapping return when filing starts with %s",
-    async (first, ctx) => {
-      if (first === "concurrent") ctx.skip(!h.concurrencySupported);
-      const { representative, member } = await groupTenants("admin");
-      const group = await upsertGroup(representative, member);
-      expect(group.status, group.text).toBe(200);
-      const invoice = await draftSale(member);
-      const issued = await issueSale(member, invoice);
-      expect(issued.status, issued.text).toBe(200);
-      const repId = await generate(representative);
-      const memberId = await generate(member);
-      const repFiling = () => file(representative, repId, "ET-GROUP");
-      const memberFiling = () => file(member, memberId, "ET-MEMBER");
-      let results: ApiResponse[];
-      if (first === "member") {
-        results = [await memberFiling(), await repFiling()];
-      } else if (first === "representative") {
-        results = [await repFiling(), await memberFiling()];
-      } else {
-        results = await Promise.all([repFiling(), memberFiling()]);
-      }
-      const [accepted] = results.filter((response) => response.status === 200);
-      const [conflict] = results.filter((response) => response.status !== 200);
-      expect(
-        results.map((response) => response.status).sort(),
-        results.map((response) => response.text).join("\n")
-      ).toEqual([200, 409]);
-      expect(accepted.body.status).toBe("filed");
-      expect(Number(accepted.body.box12TotalDueTax)).toBe(50);
-      expectPrivateConflict(
-        conflict,
-        repId,
-        memberId,
-        group.body.id,
-        member.company.id,
-        representative.company.id
-      );
-      if (first === "representative") {
-        const amendment = await representative.as.post(`/api/vat-returns/${repId}/amend`, {
-          reason: "Correct the group return",
-        });
-        expect(amendment.status, amendment.text).toBe(201);
-        const overlapping = await memberFiling();
-        expectPrivateConflict(overlapping, repId, amendment.body.id, memberId, group.body.id);
-      }
-      const final = await h.sql<{ id: string; status: string }>(
-        "SELECT id, status FROM vat_returns WHERE id = ANY($1::uuid[]) ORDER BY status",
-        [[repId, memberId]]
-      );
-      expect(final.map((row) => row.status)).toEqual(
-        first === "representative" ? ["amended", "draft"] : ["draft", "filed"]
-      );
-    }
-  );
+  // T-1069: a member can no longer start its own return (VAT_GROUP_MEMBER_CANNOT_FILE), so the
+  // group's return is the only one that files; a return the member filed before the group
+  // existed still blocks the group's return without leaking any id.
+  it("lets only the representative file once the group exists", async () => {
+    const { representative, member } = await groupTenants("admin");
+    const group = await upsertGroup(representative, member);
+    expect(group.status, group.text).toBe(200);
+    const issued = await issueSale(member, await draftSale(member));
+    expect(issued.status, issued.text).toBe(200);
+    const own = await member.as.post(`${base(member)}/vat-returns/generate`, period);
+    expect(own.status, own.text).toBe(409);
+    expect(own.body.code).toBe("VAT_GROUP_MEMBER_CANNOT_FILE");
+    const filed = await file(representative, await generate(representative), "ET-GROUP");
+    expect(filed.status, filed.text).toBe(200);
+    expect(filed.body.status).toBe("filed");
+    expect(Number(filed.body.box12TotalDueTax)).toBe(50);
+  });
+
+  it("a return the member filed before the group existed blocks the group's return privately", async () => {
+    const { representative, member } = await groupTenants("admin");
+    const issued = await issueSale(member, await draftSale(member));
+    expect(issued.status, issued.text).toBe(200);
+    const memberId = await generate(member);
+    const memberFiled = await file(member, memberId, "ET-MEMBER");
+    expect(memberFiled.status, memberFiled.text).toBe(200);
+    const group = await upsertGroup(representative, member);
+    expect(group.status, group.text).toBe(200);
+    const repId = await generate(representative);
+    const conflict = await file(representative, repId, "ET-GROUP");
+    expectPrivateConflict(
+      conflict,
+      repId,
+      memberId,
+      group.body.id,
+      member.company.id,
+      representative.company.id
+    );
+  });
+
+  // The path still reachable after T-1069: a member amends a return it filed before the group
+  // existed while the representative tries to file the group's return.
+  it("keeps one outcome when a member amends a pre-group return as the representative files", async (ctx) => {
+    ctx.skip(!h.concurrencySupported);
+    const { representative, member } = await groupTenants("admin");
+    const issued = await issueSale(member, await draftSale(member));
+    expect(issued.status, issued.text).toBe(200);
+    const memberId = await generate(member);
+    const memberFiled = await file(member, memberId, "ET-MEMBER");
+    expect(memberFiled.status, memberFiled.text).toBe(200);
+    const group = await upsertGroup(representative, member);
+    expect(group.status, group.text).toBe(200);
+    const repId = await generate(representative);
+    const [repFiling, amendment] = await Promise.all([
+      file(representative, repId, "ET-GROUP"),
+      member.as.post(`/api/vat-returns/${memberId}/amend`, { reason: "Correct the member return" }),
+    ]);
+    expectPrivateConflict(
+      repFiling,
+      repId,
+      memberId,
+      group.body.id,
+      member.company.id,
+      representative.company.id
+    );
+    expect(amendment.status, amendment.text).toBe(201);
+    const rows = await h.sql<{ id: string; status: string }>(
+      "SELECT id, status FROM vat_returns WHERE id = ANY($1::uuid[]) ORDER BY status",
+      [[repId, memberId]]
+    );
+    expect(rows.map((row) => row.status)).toEqual(["amended", "draft"]);
+  });
 });

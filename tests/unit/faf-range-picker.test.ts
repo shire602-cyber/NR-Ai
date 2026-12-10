@@ -2,7 +2,7 @@
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { beforeAll, describe, expect, it, vi } from "vitest";
-import { loadLocale, useI18n } from "../../client/src/lib/i18n";
+import { loadLocale, loadNamespace, useI18n } from "../../client/src/lib/i18n";
 import { FtaAuditFileControl } from "../../client/src/pages/reports/StatementParts";
 import { FAF_MAX_DAYS, fafRangeError, fafSpanDays } from "../../shared/faf-range";
 
@@ -22,6 +22,8 @@ beforeAll(async () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   await loadLocale("en");
   await loadLocale("ar");
+  await loadNamespace("en", "serverErrors");
+  await loadNamespace("ar", "serverErrors");
 }, 120_000);
 
 async function mount(from: string, to: string, locale: "en" | "ar", baseCurrency?: string) {

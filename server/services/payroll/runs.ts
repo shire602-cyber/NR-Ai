@@ -480,13 +480,33 @@ export async function calculateRun(
         monthDays
       );
       const { basicFils, housingFils, transportFils, otherFils } = prorated;
+      // T-1067: unpaid leave is priced on the contractual monthly wage, not the prorated pay.
+      const monthlyWages = {
+        basicFils: converted[0],
+        housingFils: converted[1],
+        transportFils: converted[2],
+        otherFils: converted[3],
+      };
       // Gratuity accrues to the last day of service; once a final settlement exists it has
       // already settled the whole entitlement against the provision, so nothing more accrues.
       const serviceEnd = termination && termination < periodEnd ? termination : periodEnd;
       const unpaidServiceDays = join
         ? await unpaidLeaveDaysBetween(companyId, emp.id, join, serviceEnd, tx)
         : 0;
-      const empLeave = leave.get(emp.id) ?? { paid: 0, unpaid: 0 };
+      // T-1067: leave only counts while employed. A joiner or leaver's days are clipped to
+      // [max(period start, join), min(period end, termination)], like the prorated pay.
+      let empLeave = leave.get(emp.id) ?? { paid: 0, unpaid: 0 };
+      if (employedDays < monthDays) {
+        const from = join && join > periodStart ? join : periodStart;
+        const to = termination && termination < periodEnd ? termination : periodEnd;
+        empLeave =
+          to < from
+            ? { paid: 0, unpaid: 0 }
+            : ((await leaveDaysInRange(companyId, from, to, tx, emp.id)).get(emp.id) ?? {
+                paid: 0,
+                unpaid: 0,
+              });
+      }
       if (
         !emp.has_settlement &&
         !accrued.has(emp.id) &&
@@ -545,6 +565,12 @@ export async function calculateRun(
                   nationality: emp.nationality,
                   pensionScheme: emp.pension_scheme ?? null,
                   unpaidLeaveDays: foreignUnpaidDays,
+                  unpaidLeaveBasis: {
+                    basicFils: raw[0],
+                    housingFils: raw[1],
+                    transportFils: raw[2],
+                    otherFils: raw[3],
+                  },
                 },
                 params
               ).netSalaryFils
@@ -573,6 +599,7 @@ export async function calculateRun(
             overtimeBasisFils: monthlyBasicFils,
             generalDeductionsFils: fils(pi.deductions),
             unpaidLeaveDays: num(pi.unpaid_leave_days),
+            unpaidLeaveBasis: monthlyWages,
             gratuityAccrualFils: gratuityFils,
           },
           params
@@ -623,6 +650,7 @@ export async function calculateRun(
           nationality: emp.nationality,
           pensionScheme: emp.pension_scheme ?? null,
           unpaidLeaveDays: empLeave.unpaid,
+          unpaidLeaveBasis: monthlyWages,
           gratuityAccrualFils: gratuityFils,
         },
         params
@@ -807,6 +835,7 @@ export async function editItem(itemId: string, companyId: string, edit: ItemEdit
         generalDeductionsFils:
           edit.deductions !== undefined ? fils(edit.deductions) : fils(item.deductions),
         unpaidLeaveDays: unpaidDays,
+        unpaidLeaveBasis: storedBasis === null ? undefined : monthlyWagesOf(item, storedBasis),
         gratuityAccrualFils: fils(item.gratuity_accrual),
       },
       params
@@ -859,6 +888,28 @@ export async function editItem(itemId: string, companyId: string, edit: ItemEdit
     );
     return updated as Row;
   });
+}
+
+/**
+ * T-1067: the unprorated monthly wage components of a stored item. The item's own components are
+ * prorated by one ratio, and `monthlyBasicFils` (the stored overtime basis) is the unprorated basic,
+ * so the same ratio recovers each allowance without reading today's salary.
+ */
+function monthlyWagesOf(item: Row, monthlyBasicFils: number) {
+  const itemBasic = fils(item.basic_salary);
+  const scale = (v: unknown) =>
+    itemBasic > 0
+      ? Number(
+          (BigInt(fils(v)) * BigInt(monthlyBasicFils) * 2n + BigInt(itemBasic)) /
+            (BigInt(itemBasic) * 2n)
+        )
+      : fils(v);
+  return {
+    basicFils: itemBasic > 0 ? monthlyBasicFils : itemBasic,
+    housingFils: scale(item.housing_allowance),
+    transportFils: scale(item.transport_allowance),
+    otherFils: scale(item.other_allowance),
+  };
 }
 
 function overtimeFromHours(
@@ -1424,6 +1475,22 @@ export async function unpayRun(
     const run = await lockRun(tx, runId, companyId);
     assertTransition(payrollRunMachine, run.status, "approved");
     if (run.payment_journal_entry_id) {
+      // T-1067: a payment matched to a bank line is released only by unmatching that line.
+      const matched = await q(
+        `SELECT id FROM bank_transaction_matches
+          WHERE company_id = $1 AND journal_entry_id = $2 AND status IN ('active', 'pending')
+          LIMIT 1`,
+        [companyId, run.payment_journal_entry_id],
+        tx
+      );
+      if (matched.length > 0) {
+        throw new DomainError(
+          "PAYMENT_BANK_MATCHED",
+          409,
+          undefined,
+          "This payment is matched to a bank statement line. Unmatch the line first."
+        );
+      }
       await reverseEntry(
         run.payment_journal_entry_id,
         { reason, source: "payroll_payment", sourceId: runId },
@@ -1485,6 +1552,28 @@ export async function unapproveRun(
     await assertNoLaterRunApproved(tx, run);
     // T-626: same tx, under the company payroll lock and the run row lock.
     await assertPensionAccrualCoversPayments(tx, companyId, runId);
+    // T-1067: a final settlement has already cleared the gratuity this run accrued out of 2036.
+    // Reversing the accrual now would drive 2036 negative, and a recalculation accrues nothing for
+    // a settled employee, so the settlement is reversed first.
+    const settled = await q<{ full_name: string }>(
+      `SELECT e.full_name FROM payroll_items pi
+         JOIN employees e ON e.id = pi.employee_id
+        WHERE pi.payroll_run_id = $1 AND pi.gratuity_accrual > 0
+          AND EXISTS (SELECT 1 FROM payroll_settlements s
+                       WHERE s.employee_id = pi.employee_id AND s.company_id = $2
+                         AND s.status <> 'reversed')
+        ORDER BY e.full_name LIMIT 5`,
+      [runId, companyId],
+      tx
+    );
+    if (settled.length > 0) {
+      throw new DomainError(
+        "PAYROLL_RUN_SETTLED_GRATUITY",
+        409,
+        { employees: settled.map((r) => r.full_name) },
+        "A final settlement has already released this run's gratuity. Reverse the settlement first."
+      );
+    }
     if (run.journal_entry_id) {
       await reverseEntry(
         run.journal_entry_id,

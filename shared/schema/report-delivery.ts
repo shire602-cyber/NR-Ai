@@ -11,6 +11,7 @@ import {
   text,
   timestamp,
   unique,
+  uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "./columns";
@@ -142,6 +143,13 @@ export const companyReportDeliveryRuns = pgTable(
     retriedFromRunId: uuid("retried_from_run_id"),
     errorMessage: text("error_message"),
     scheduledFor: timestamp("scheduled_for").notNull(),
+    /**
+     * T-1055: names the one send this run stands for, so the database refuses a second run for
+     * it: `scheduled:<subscription>:<window start>` for a scheduler window and
+     * `retry:<failed run id>:<attempt>` for a retry. NULL for runs made before the claim (and
+     * for manual sends), which are never matched.
+     */
+    claimKey: text("claim_key"),
     queuedBy: uuid("queued_by").references(() => users.id, { onDelete: "set null" }),
     channel: text("channel").notNull(),
     format: text("format").notNull(),
@@ -166,6 +174,10 @@ export const companyReportDeliveryRuns = pgTable(
       table.subscriptionId
     ),
     scheduledForIdx: index("idx_company_report_delivery_runs_scheduled_for").on(table.scheduledFor),
+    claimKeyIdx: uniqueIndex("uq_company_report_delivery_runs_claim_key").on(
+      table.companyId,
+      table.claimKey
+    ),
   })
 );
 

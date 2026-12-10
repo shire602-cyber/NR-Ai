@@ -15,8 +15,10 @@
  */
 import { googleSheetsDeliveryAvailable } from "../../integrations/googleSheetsGate";
 import { membershipInForceRaw } from "../firm/link-window";
+import { filterRecipientsWithAccess } from "./recipient-access";
+import { isNoRecipientsText } from "./recipient-cleanup";
 import crypto from "crypto";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, lt, sql } from "drizzle-orm";
 import { db, pool } from "../../db";
 import {
   companyReportDeliveryArtifacts,
@@ -99,8 +101,16 @@ export async function resolveDeliveryRecipients(
   companyId: string,
   plan: Pick<DeliveryPlanInput, "persona" | "recipients">
 ): Promise<string[]> {
+  // An emptied list means nobody, never the default audience.
+  if (isNoRecipientsText(plan.recipients)) return [];
   const explicit = parseRecipientEmails(plan.recipients);
-  if (explicit.length) return explicit;
+  if (explicit.length) {
+    const kept = await filterRecipientsWithAccess(companyId, explicit);
+    if (kept.length < explicit.length) {
+      log.info({ companyId, dropped: explicit.length - kept.length }, "Report recipients dropped");
+    }
+    return kept;
+  }
   const roles = PERSONA_ROLES[plan.persona] ?? ["owner"];
   const { rows } = await pool.query(
     `SELECT DISTINCT lower(u.email) AS email
@@ -136,6 +146,61 @@ async function updateRun(
     )
     .returning();
   return row as CompanyReportDeliveryRun;
+}
+
+/**
+ * T-1055: a worker writes only to a run it still owns. The run is `rendering` while its worker
+ * is alive; the interrupted-run recovery turns it `failed`, after which a retry may be sending
+ * the same pack, so a slow worker that carries on must stop. Returns null when ownership was lost.
+ */
+async function updateOwnedRun(
+  companyId: string,
+  runId: string,
+  patch: Partial<typeof companyReportDeliveryRuns.$inferInsert>,
+  snapshotMerge?: Record<string, unknown>
+): Promise<CompanyReportDeliveryRun | null> {
+  const [row] = await db
+    .update(companyReportDeliveryRuns)
+    .set({
+      ...patch,
+      ...(snapshotMerge
+        ? {
+            snapshot: sql`${companyReportDeliveryRuns.snapshot} || ${JSON.stringify(snapshotMerge)}::jsonb`,
+          }
+        : {}),
+      updatedAt: new Date(),
+    })
+    .where(
+      and(
+        eq(companyReportDeliveryRuns.companyId, companyId),
+        eq(companyReportDeliveryRuns.id, runId),
+        eq(companyReportDeliveryRuns.status, "rendering")
+      )
+    )
+    .returning();
+  return (row as CompanyReportDeliveryRun | undefined) ?? null;
+}
+
+/** The final write of a worker: guarded by ownership; a lost run is returned as it now stands. */
+async function finishRun(
+  companyId: string,
+  runId: string,
+  patch: Partial<typeof companyReportDeliveryRuns.$inferInsert>
+): Promise<CompanyReportDeliveryRun> {
+  const owned = await updateOwnedRun(companyId, runId, patch);
+  if (owned) return owned;
+  log.warn({ companyId, runId }, "Report delivery run changed under its worker; result dropped");
+  const [current] = await db
+    .select()
+    .from(companyReportDeliveryRuns)
+    .where(
+      and(
+        eq(companyReportDeliveryRuns.companyId, companyId),
+        eq(companyReportDeliveryRuns.id, runId)
+      )
+    )
+    .limit(1);
+  return current as CompanyReportDeliveryRun;
 }
 
 async function storeArtifacts(
@@ -225,12 +290,14 @@ export async function executeReportDeliveryRun(input: {
   runId: string;
   plan: DeliveryPlanInput;
   now?: Date;
+  /** Recipients that already received this pack in an earlier attempt (a retry skips them). */
+  skipRecipients?: string[];
 }): Promise<CompanyReportDeliveryRun> {
   try {
     return await executeRun(input);
   } catch (err) {
     log.error({ err, companyId: input.companyId, runId: input.runId }, "Report delivery failed");
-    return updateRun(input.companyId, input.runId, {
+    return finishRun(input.companyId, input.runId, {
       status: "failed",
       errorMessage: renderServerCopy("reportDelivery.run.failed", {
         reason: (err as Error).message,
@@ -253,23 +320,57 @@ async function executeRun(input: {
   runId: string;
   plan: DeliveryPlanInput;
   now?: Date;
+  skipRecipients?: string[];
 }): Promise<CompanyReportDeliveryRun> {
   const { companyId, runId, plan } = input;
-  await updateRun(companyId, runId, {
-    status: "rendering",
-    errorMessage: null,
-    blockedReason: null,
-  });
+  // Only a run that is still `queued` may be started: anything else was taken over or finished.
+  const [started] = await db
+    .update(companyReportDeliveryRuns)
+    .set({ status: "rendering", errorMessage: null, blockedReason: null, updatedAt: new Date() })
+    .where(
+      and(
+        eq(companyReportDeliveryRuns.companyId, companyId),
+        eq(companyReportDeliveryRuns.id, runId),
+        eq(companyReportDeliveryRuns.status, "queued")
+      )
+    )
+    .returning();
+  if (!started) {
+    log.warn({ companyId, runId }, "Report delivery run is no longer queued; not started");
+    return finishRun(companyId, runId, {});
+  }
 
   let recipients: string[];
   try {
     recipients = await resolveDeliveryRecipients(companyId, plan);
   } catch (err) {
-    return updateRun(companyId, runId, {
+    return finishRun(companyId, runId, {
       status: "failed",
       errorMessage: renderServerCopy("reportDelivery.run.recipientsFailed", {
         reason: (err as Error).message,
       }).slice(0, 1000),
+    });
+  }
+
+  // A retry sends only to those who have not received the pack yet (never twice to anyone).
+  const skip = new Set((input.skipRecipients ?? []).map((e) => e.toLowerCase()));
+  const alreadyDelivered = recipients.filter((e) => skip.has(e.toLowerCase()));
+  recipients = recipients.filter((e) => !skip.has(e.toLowerCase()));
+  // The intended recipients are stored before anything is queued, so a run that queued only some
+  // of them can never be reconciled to `sent` (see refreshReportDeliveryRuns).
+  const intended = await updateOwnedRun(
+    companyId,
+    runId,
+    { recipientAddresses: recipients },
+    { intendedRecipients: recipients, alreadyDelivered }
+  );
+  if (!intended) return finishRun(companyId, runId, {});
+  if (recipients.length === 0 && alreadyDelivered.length > 0) {
+    return finishRun(companyId, runId, {
+      status: "sent",
+      sentAt: new Date(),
+      errorMessage: null,
+      retryScheduledAt: null,
     });
   }
 
@@ -285,13 +386,16 @@ async function executeRun(input: {
     await storeArtifacts(companyId, runId, pack.files);
   } catch (err) {
     log.error({ err, companyId, runId }, "Report pack render failed");
-    return updateRun(companyId, runId, {
+    return finishRun(companyId, runId, {
       status: "failed",
       errorMessage: renderServerCopy("reportDelivery.run.renderFailed", {
         reason: (err as Error).message,
       }).slice(0, 1000),
     });
   }
+
+  // Rendering can be slow: show the run is alive, and stop if it was taken from this worker.
+  if (!(await updateOwnedRun(companyId, runId, {}))) return finishRun(companyId, runId, {});
 
   const renderedAt = new Date();
   const base = {
@@ -301,7 +405,7 @@ async function executeRun(input: {
   };
 
   if (recipients.length === 0) {
-    return updateRun(companyId, runId, {
+    return finishRun(companyId, runId, {
       ...base,
       status: "blocked",
       blockedReason: "no_recipients",
@@ -315,7 +419,7 @@ async function executeRun(input: {
       { companyId, runId },
       "Report delivery blocked: no email provider configured (set RESEND_API_KEY or SMTP_HOST/SMTP_USER/SMTP_PASS)"
     );
-    return updateRun(companyId, runId, {
+    return finishRun(companyId, runId, {
       ...base,
       status: "blocked",
       blockedReason: "no_email_provider",
@@ -346,7 +450,7 @@ async function executeRun(input: {
       entityType: "report_delivery_run",
       entityId: runId,
     });
-    return updateRun(companyId, runId, {
+    return finishRun(companyId, runId, {
       ...base,
       status: "blocked",
       blockedReason: "email_unverified",
@@ -401,22 +505,47 @@ async function executeRun(input: {
   const errors: string[] = [];
   for (const to of recipients) {
     try {
-      const queued = await enqueueEmail({
-        to,
-        subject,
-        html: body.html,
-        text: body.text,
-        companyId,
-        category: "report_delivery",
-        relatedEntityType: "report_delivery_run",
-        relatedEntityId: runId,
-        idempotencyKey: `report-delivery:${runId}:${to}`,
-        attachments: pack.files.map((f) => ({
-          filename: f.filename,
-          contentType: f.contentType,
-          content: f.content,
-        })),
+      // The ownership check and the queueing are one short transaction: the check's UPDATE holds
+      // the run's row until the message is queued, so the interrupted-run recovery (which updates
+      // the same row) either runs first, and this worker stops, or waits and sees a fresh
+      // updated_at. Delivery itself happens after the commit.
+      const queued = await db.transaction(async (tx) => {
+        const [owned] = await tx
+          .update(companyReportDeliveryRuns)
+          .set({ updatedAt: new Date() })
+          .where(
+            and(
+              eq(companyReportDeliveryRuns.companyId, companyId),
+              eq(companyReportDeliveryRuns.id, runId),
+              eq(companyReportDeliveryRuns.status, "rendering")
+            )
+          )
+          .returning({ id: companyReportDeliveryRuns.id });
+        if (!owned) return null;
+        return enqueueEmail(
+          {
+            to,
+            subject,
+            html: body.html,
+            text: body.text,
+            companyId,
+            category: "report_delivery",
+            relatedEntityType: "report_delivery_run",
+            relatedEntityId: runId,
+            idempotencyKey: `report-delivery:${runId}:${to}`,
+            attachments: pack.files.map((f) => ({
+              filename: f.filename,
+              contentType: f.contentType,
+              content: f.content,
+            })),
+          },
+          tx as unknown as typeof db
+        );
       });
+      if (!queued) {
+        log.warn({ companyId, runId }, "Report delivery run lost to recovery; worker stops");
+        return finishRun(companyId, runId, {});
+      }
       outboxIds.push(queued.id);
       const attempt = (await deliverOutboxMessage(queued.id)) ?? queued;
       statuses.push(attempt.status);
@@ -440,7 +569,7 @@ async function executeRun(input: {
 
   const allSent = statuses.every((s) => s === "sent" || s === "delivered");
   if (allSent) {
-    return updateRun(companyId, runId, {
+    return finishRun(companyId, runId, {
       ...base,
       outboxMessageIds: outboxIds,
       status: "sent",
@@ -450,7 +579,7 @@ async function executeRun(input: {
     });
   }
   if (statuses.every((s) => s === "blocked_no_provider")) {
-    return updateRun(companyId, runId, {
+    return finishRun(companyId, runId, {
       ...base,
       outboxMessageIds: outboxIds,
       status: "blocked",
@@ -459,7 +588,7 @@ async function executeRun(input: {
     });
   }
   const retryAt = await nextOutboxRetry(outboxIds);
-  return updateRun(companyId, runId, {
+  return finishRun(companyId, runId, {
     ...base,
     outboxMessageIds: outboxIds,
     status: "failed",
@@ -496,19 +625,35 @@ export async function refreshReportDeliveryRuns<T extends CompanyReportDeliveryR
   if (!stale.length) return runs;
   const ids = stale.flatMap((r) => r.outboxMessageIds ?? []);
   const rows = await db
-    .select({ id: emailOutbox.id, status: emailOutbox.status, sentAt: emailOutbox.sentAt })
+    .select({
+      id: emailOutbox.id,
+      status: emailOutbox.status,
+      sentAt: emailOutbox.sentAt,
+      toAddress: emailOutbox.toAddress,
+    })
     .from(emailOutbox)
     .where(inArray(emailOutbox.id, ids));
   const byId = new Map(
-    rows.map((r: { id: string; status: string; sentAt: Date | null }) => [r.id, r])
+    rows.map((r: { id: string; status: string; sentAt: Date | null; toAddress: string }) => [
+      r.id,
+      r,
+    ])
   );
   const updated = new Map<string, T>();
   for (const run of stale) {
     const msgs = (run.outboxMessageIds ?? []).map((id) => byId.get(id)).filter(Boolean) as Array<{
       status: string;
       sentAt: Date | null;
+      toAddress: string;
     }>;
-    if (msgs.length && msgs.every((m) => m.status === "sent" || m.status === "delivered")) {
+    const isSent = (m: { status: string }) => m.status === "sent" || m.status === "delivered";
+    // T-1055: runs made since record who they were meant for before queueing. Such a run is `sent`
+    // only when every one of them has a sent message; runs from before keep the old rule.
+    const intended = readIntendedRecipients(run.snapshot);
+    const everyoneSent = intended
+      ? intended.every((to) => msgs.some((m) => isSent(m) && m.toAddress.toLowerCase() === to))
+      : true;
+    if (msgs.length && msgs.every(isSent) && everyoneSent) {
       const row = await updateRun(run.companyId, run.id, {
         status: "sent",
         sentAt: msgs[0].sentAt ?? new Date(),
@@ -528,23 +673,76 @@ export async function refreshReportDeliveryRuns<T extends CompanyReportDeliveryR
   return runs.map((r) => updated.get(r.id) ?? r);
 }
 
-/** A manual retry supersedes the previous run's pending outbox messages (no double send). */
-export async function cancelPendingRunEmails(run: CompanyReportDeliveryRun): Promise<void> {
-  const ids = run.outboxMessageIds ?? [];
-  if (!ids.length) return;
-  await db
-    .update(emailOutbox)
-    .set({
-      status: "cancelled",
-      lastError: "Superseded by a manual report delivery retry",
-      updatedAt: new Date(),
-    })
+/** A queued or rendering run not touched for this long is taken to have been cut off (crash, restart). */
+export const REPORT_RUN_INTERRUPTED_AFTER_MS = 30 * 60_000;
+
+/**
+ * T-1055: a run is created before anything is rendered or emailed, so a crash right after the
+ * claim leaves it `queued`/`rendering` forever. Such a run is marked `failed` with a visible
+ * reason: the scheduler then holds the subscription on it (handoff rule) and a person can retry
+ * it. Nothing is re-sent here: if the crash came after some emails were queued, the outbox rows
+ * are attached to the run and the usual reconciliation turns it `sent` once they are delivered.
+ * Prefers not sending over sending twice.
+ */
+export async function recoverInterruptedReportDeliveryRuns(
+  companyId: string,
+  now = new Date()
+): Promise<number> {
+  const cutoff = new Date(now.getTime() - REPORT_RUN_INTERRUPTED_AFTER_MS);
+  const flight = ["queued", "rendering"];
+  const stale = await db
+    .select({ id: companyReportDeliveryRuns.id })
+    .from(companyReportDeliveryRuns)
     .where(
       and(
-        inArray(emailOutbox.id, ids),
-        inArray(emailOutbox.status, ["queued", "retrying", "blocked_no_provider"])
+        eq(companyReportDeliveryRuns.companyId, companyId),
+        inArray(companyReportDeliveryRuns.status, flight),
+        lt(companyReportDeliveryRuns.updatedAt, cutoff)
       )
     );
+  let recovered = 0;
+  for (const { id } of stale) {
+    const outbox = await db
+      .select({ id: emailOutbox.id })
+      .from(emailOutbox)
+      .where(
+        and(
+          eq(emailOutbox.companyId, companyId),
+          eq(emailOutbox.relatedEntityType, "report_delivery_run"),
+          eq(emailOutbox.relatedEntityId, id)
+        )
+      );
+    const [row] = await db
+      .update(companyReportDeliveryRuns)
+      .set({
+        status: "failed",
+        errorMessage: renderServerCopy("reportDelivery.run.interrupted"),
+        outboxMessageIds: outbox.map((o: { id: string }) => o.id),
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(companyReportDeliveryRuns.companyId, companyId),
+          eq(companyReportDeliveryRuns.id, id),
+          inArray(companyReportDeliveryRuns.status, flight),
+          lt(companyReportDeliveryRuns.updatedAt, cutoff)
+        )
+      )
+      .returning();
+    if (!row) continue;
+    recovered += 1;
+    log.warn({ companyId, runId: id }, "Report delivery run was interrupted; marked failed");
+    if (outbox.length) await refreshReportDeliveryRuns([row as CompanyReportDeliveryRun]);
+  }
+  return recovered;
+}
+
+/** Lower-cased intended recipients stored on a run before it queued anything; undefined for older runs. */
+function readIntendedRecipients(snapshot: unknown): string[] | undefined {
+  const value = (snapshot as { intendedRecipients?: unknown } | null | undefined)
+    ?.intendedRecipients;
+  if (!Array.isArray(value)) return undefined;
+  return value.filter((v): v is string => typeof v === "string").map((v) => v.toLowerCase());
 }
 
 export async function listRunArtifacts(

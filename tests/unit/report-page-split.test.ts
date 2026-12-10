@@ -56,7 +56,7 @@ describe("Reports page split (R20-09)", () => {
   it("[R20-09] focused report tabs are lazy modules inside the Report Center panel", () => {
     const panel = read("client/src/pages/reports/panels/ReportsPanel.tsx");
     const tabs = walk("client/src/pages/reports/tabs");
-    expect(tabs.length).toBe(12);
+    expect(tabs.length).toBe(13);
     for (const file of tabs) {
       const name = file.split("/").pop()!.replace(".tsx", "");
       expect(panel).toContain(`const ${name} = lazy(() => import("../tabs/${name}"))`);

@@ -7,7 +7,7 @@
  */
 import { uaeToday } from "@shared/uae-date";
 import { DatePicker } from "@/components/ui/date-picker";
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "wouter";
 import { useMutation, useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { CheckCircle2, CheckSquare, Loader2, Play, Square, XCircle } from "lucide-react";
@@ -57,7 +57,7 @@ import { formatMoneyText } from "@/lib/format-money";
 import { SERVER_ERROR_NAMESPACES, serverErrorCopy } from "@/lib/validation-messages";
 import { useConfirm } from "@/components/ConfirmDialog";
 import { displayTaskTitle } from "./task-title";
-import { visiblePack, type FilingSelection } from "./filingSelection";
+import { isCurrentSelection, visiblePack, type FilingSelection } from "./filingSelection";
 
 type Dict = Record<string, string>;
 
@@ -786,6 +786,16 @@ function TimeTab({
   const [minutes, setMinutes] = useState("60");
   const [rate, setRate] = useState("");
   const [description, setDescription] = useState("");
+  // Switching from one client clears the entry typed for it; the first pick keeps what was typed.
+  const handleCompanyChange = (nextCompanyId: string) => {
+    if (!nextCompanyId || nextCompanyId === companyId) return;
+    if (companyId) {
+      setRate("");
+      setDescription("");
+      setMinutes("60");
+    }
+    setCompanyId(nextCompanyId);
+  };
   const query = useQuery<{ clients: WipRow[] }>({
     queryKey: ["/api/firm/wip"],
   });
@@ -842,7 +852,12 @@ function TimeTab({
             <CardTitle>{t["firm.logTime"]}</CardTitle>
           </CardHeader>
           <CardContent className="flex flex-wrap items-end gap-3">
-            <ClientPicker clients={clients} value={companyId} onChange={setCompanyId} t={t} />
+            <ClientPicker
+              clients={clients}
+              value={companyId}
+              onChange={handleCompanyChange}
+              t={t}
+            />
             <div className="space-y-1">
               <Label>{t["firm.entryDate"]}</Label>
               <DatePicker value={entryDate} onChange={(v) => setEntryDate(v)} />
@@ -970,6 +985,17 @@ function LettersTab({
   const [kind, setKind] = useState("engagement");
   const [fee, setFee] = useState("");
   const [cycle, setCycle] = useState("monthly");
+  // Switching from one client clears the letter typed for it; the first pick keeps what was typed.
+  const handleCompanyChange = (nextCompanyId: string) => {
+    if (!nextCompanyId || nextCompanyId === companyId) return;
+    if (companyId) {
+      setTitle("");
+      setKind("engagement");
+      setFee("");
+      setCycle("monthly");
+    }
+    setCompanyId(nextCompanyId);
+  };
   const key = `/api/firm/clients/${companyId}/engagement-letters`;
   const options = {
     queryKey: [key],
@@ -1008,7 +1034,7 @@ function LettersTab({
         <p className="text-sm text-muted-foreground">{t["firm.esignNote"]}</p>
       </CardHeader>
       <CardContent className="space-y-4">
-        <ClientPicker clients={clients} value={companyId} onChange={setCompanyId} t={t} />
+        <ClientPicker clients={clients} value={companyId} onChange={handleCompanyChange} t={t} />
         {companyId && (
           <WorkspaceRead query={{ ...query, ...options }} section="letters">
             {canWrite && (
@@ -1111,27 +1137,50 @@ function FilingTab({
   const selection: FilingSelection = { companyId, filingType, periodStart, periodEnd };
   // A pack is only shown for the selection it was loaded for: any selection change hides it.
   const pack = visiblePack(loaded, selection);
+  // The latest selection, read by late responses so that A's answer never lands on B's screen.
+  const selectionRef = useRef(selection);
+  useEffect(() => {
+    selectionRef.current = selection;
+  });
+  // Switching from one client clears the draft typed for it; the first pick keeps what was typed.
+  const handleCompanyChange = (nextCompanyId: string) => {
+    if (!nextCompanyId || nextCompanyId === companyId) return;
+    if (companyId) {
+      setReference("");
+      setFiledOn(today());
+    }
+    setCompanyId(nextCompanyId);
+  };
   const load = useMutation({
     mutationFn: async (sel: FilingSelection) =>
       (await apiRequest(
         "GET",
         `/api/firm/clients/${sel.companyId}/filing-pack?filingType=${sel.filingType}&periodStart=${sel.periodStart}&periodEnd=${sel.periodEnd}`
       )) as FilingPack,
-    onSuccess: (res, sel) => setLoaded({ selection: sel, pack: res }),
+    onSuccess: (res, sel) => {
+      if (isCurrentSelection(sel, selectionRef.current)) setLoaded({ selection: sel, pack: res });
+    },
     onError: notify.fail,
   });
   const record = useMutation({
-    mutationFn: () =>
-      apiRequest("POST", `/api/firm/clients/${companyId}/filings`, {
-        filingType,
-        periodStart,
-        periodEnd,
-        filedOn,
-        referenceNumber: reference,
+    mutationFn: (vars: FilingSelection & { filedOn: string; referenceNumber: string }) =>
+      apiRequest("POST", `/api/firm/clients/${vars.companyId}/filings`, {
+        filingType: vars.filingType,
+        periodStart: vars.periodStart,
+        periodEnd: vars.periodEnd,
+        filedOn: vars.filedOn,
+        referenceNumber: vars.referenceNumber,
       }),
-    onSuccess: () => {
+    onSuccess: (_res, vars) => {
       notify.ok(t["firm.filingRecorded"]);
-      load.mutate(selection);
+      // Reload only the pack the filing was recorded for, and only while it is still on screen.
+      if (!isCurrentSelection(vars, selectionRef.current)) return;
+      load.mutate({
+        companyId: vars.companyId,
+        filingType: vars.filingType,
+        periodStart: vars.periodStart,
+        periodEnd: vars.periodEnd,
+      });
     },
     onError: notify.fail,
   });
@@ -1143,10 +1192,16 @@ function FilingTab({
       </CardHeader>
       <CardContent className="space-y-4">
         <div className="flex flex-wrap items-end gap-3">
-          <ClientPicker clients={clients} value={companyId} onChange={setCompanyId} t={t} />
+          <ClientPicker clients={clients} value={companyId} onChange={handleCompanyChange} t={t} />
           <div className="space-y-1">
             <Label>{t["firm.filingType"]}</Label>
-            <Select value={filingType} onValueChange={setFilingType}>
+            <Select
+              value={filingType}
+              onValueChange={(v) => {
+                setFilingType(v);
+                setReference("");
+              }}
+            >
               <SelectTrigger className="w-56" aria-label={t["firm.filingType"]}>
                 <SelectValue />
               </SelectTrigger>
@@ -1159,11 +1214,23 @@ function FilingTab({
           </div>
           <div className="space-y-1">
             <Label>{t["firm.periodStart"]}</Label>
-            <DatePicker value={periodStart} onChange={(v) => setPeriodStart(v)} />
+            <DatePicker
+              value={periodStart}
+              onChange={(v) => {
+                setPeriodStart(v);
+                setReference("");
+              }}
+            />
           </div>
           <div className="space-y-1">
             <Label>{t["firm.periodEnd"]}</Label>
-            <DatePicker value={periodEnd} onChange={(v) => setPeriodEnd(v)} />
+            <DatePicker
+              value={periodEnd}
+              onChange={(v) => {
+                setPeriodEnd(v);
+                setReference("");
+              }}
+            />
           </div>
           <Button
             onClick={() => load.mutate(selection)}
@@ -1228,7 +1295,19 @@ function FilingTab({
                     <Label>{t["firm.referenceNumber"]}</Label>
                     <Input value={reference} onChange={(e) => setReference(e.target.value)} />
                   </div>
-                  <Button onClick={() => record.mutate()} disabled={!reference || record.isPending}>
+                  <Button
+                    onClick={() =>
+                      record.mutate({
+                        companyId,
+                        filingType,
+                        periodStart,
+                        periodEnd,
+                        filedOn,
+                        referenceNumber: reference,
+                      })
+                    }
+                    disabled={!reference || record.isPending}
+                  >
                     {t["firm.recordFiling"]}
                   </Button>
                 </div>

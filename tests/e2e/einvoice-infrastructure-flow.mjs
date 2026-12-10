@@ -832,7 +832,8 @@ async function sendInvoice(browser, persona) {
     assert.equal(response.status(), 202, response.ok() ? undefined : await response.text());
     const queued = sheet.getByTestId("einvoice-queued");
     await queued.waitFor();
-    assert.equal(await queued.textContent(), copies[lang].queued);
+    // T-1066: a sandbox send is qualified on every sent-state label, including the queued one.
+    assert.equal(await queued.textContent(), `${copies[lang].queued} · ${copies[lang].sandbox}`);
     assert.equal(await send.count(), 0);
     const delivery = sheet.getByTestId("einvoice-track-delivery");
     await delivery.getByText(copies[lang].sent, { exact: true }).waitFor({ timeout: 85_000 });
@@ -872,7 +873,9 @@ async function sendInvoice(browser, persona) {
     await sheet.getByTestId("einvoice-history-open").click();
     const history = page.getByTestId("einvoice-history");
     const { delivery: deliveryLabel, queued: queuedLabel } = copies[lang];
-    await history.getByText(`${deliveryLabel}: ${queuedLabel}`, { exact: true }).waitFor();
+    await history
+      .getByText(`${deliveryLabel}: ${queuedLabel} · ${copies[lang].sandbox}`, { exact: true })
+      .waitFor();
     await history.getByText(`${deliveryLabel}: ${receivedInSandbox}`, { exact: true }).waitFor();
     await history.getByText(`${deliveryLabel}: ${acceptedInSandbox}`, { exact: true }).waitFor();
     await history
@@ -1184,30 +1187,38 @@ async function verifyLegacyRefusal(browser, persona, invoiceId, lang) {
 
 async function assertUnclippedOutcome(label, surface) {
   await label.waitFor();
-  const geometry = await label.evaluate((node) => {
-    const range = document.createRange();
-    const textNodes = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
-    const viewport = document.documentElement.clientWidth;
-    let minLeft = 0;
-    let maxRight = viewport;
-    for (let parent = node; parent; parent = parent.parentElement) {
-      if (!/^(hidden|clip|auto|scroll)$/.test(getComputedStyle(parent).overflowX)) continue;
-      const left = parent.getBoundingClientRect().left + parent.clientLeft;
-      minLeft = Math.max(minLeft, left);
-      maxRight = Math.min(maxRight, left + parent.clientWidth);
-    }
-    const outside = (rect) => rect.left < minLeft - 1 || rect.right > maxRight + 1;
-    let clipped = outside(node.getBoundingClientRect());
-    for (let text = textNodes.nextNode(); text && !clipped; text = textNodes.nextNode()) {
-      if (text.parentElement?.closest(".sr-only")) continue;
-      range.selectNodeContents(text);
-      clipped = [...range.getClientRects()].some(outside);
-    }
-    return {
-      clipped,
-      overflow: document.documentElement.scrollWidth > viewport,
-    };
-  });
+  const measure = () =>
+    label.evaluate((node) => {
+      const range = document.createRange();
+      const textNodes = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+      const viewport = document.documentElement.clientWidth;
+      let minLeft = 0;
+      let maxRight = viewport;
+      for (let parent = node; parent; parent = parent.parentElement) {
+        if (!/^(hidden|clip|auto|scroll)$/.test(getComputedStyle(parent).overflowX)) continue;
+        const left = parent.getBoundingClientRect().left + parent.clientLeft;
+        minLeft = Math.max(minLeft, left);
+        maxRight = Math.min(maxRight, left + parent.clientWidth);
+      }
+      const outside = (rect) => rect.left < minLeft - 1 || rect.right > maxRight + 1;
+      let clipped = outside(node.getBoundingClientRect());
+      for (let text = textNodes.nextNode(); text && !clipped; text = textNodes.nextNode()) {
+        if (text.parentElement?.closest(".sr-only")) continue;
+        range.selectNodeContents(text);
+        clipped = [...range.getClientRects()].some(outside);
+      }
+      return {
+        clipped,
+        overflow: document.documentElement.scrollWidth > viewport,
+      };
+    });
+  // The list swaps its desktop and phone layouts in React after a resize (T-1036), so let the
+  // layout settle first. A label that stays clipped still fails below.
+  let geometry = await measure();
+  for (let tries = 0; tries < 20 && (geometry.clipped || geometry.overflow); tries += 1) {
+    await label.page().waitForTimeout(250);
+    geometry = await measure();
+  }
   assert.deepEqual(geometry, { clipped: false, overflow: false }, `${surface} e-invoice outcome`);
 }
 
