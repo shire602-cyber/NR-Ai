@@ -22,7 +22,6 @@ export default function HomePanel() {
     reportAutomationOperationsNeedingReview,
     reportHomeAutomationOperation,
     reportHomeQuickReports,
-    reportHomeSavedViews,
     reportHomeSuites,
     reportStats,
     reportWorkflowSearch,
@@ -86,26 +85,15 @@ export default function HomePanel() {
                   </div>
                 </div>
 
-                <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
-                  <div className="relative">
-                    <Search className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                    <Input
-                      value={reportWorkflowSearch}
-                      onChange={(event) => updateReportWorkflowSearch(event.target.value)}
-                      placeholder={t["homePanel.searchReportsPacksComparisonsAutomations"]}
-                      className="ps-9"
-                      data-testid="input-report-home-search"
-                    />
-                  </div>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={() => setReportWorkspaceTab("reports")}
-                    data-testid="button-report-home-search-open"
-                  >
-                    <T k="reportCenter.searchLibrary" />
-                    <ArrowRight className="h-4 w-4" />
-                  </Button>
+                <div className="relative">
+                  <Search className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                  <Input
+                    value={reportWorkflowSearch}
+                    onChange={(event) => updateReportWorkflowSearch(event.target.value)}
+                    placeholder={t["homePanel.searchReportsPacksComparisonsAutomations"]}
+                    className="ps-9"
+                    data-testid="input-report-home-search"
+                  />
                 </div>
 
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
@@ -326,52 +314,6 @@ export default function HomePanel() {
                     </Badge>
                   </div>
                 ))}
-              </CardContent>
-            </Card>
-
-            <Card className="border-card-border">
-              <CardHeader className="space-y-2 pb-3">
-                <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <CardTitle className="text-base">
-                      <T k="reportCenter.savedViews" />
-                    </CardTitle>
-                    <CardDescription>
-                      <T k="reportCenter.reusableFiltersAndComparisonPresets" />
-                    </CardDescription>
-                  </div>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onClick={() => setReportWorkspaceTab("reports")}
-                  >
-                    <T k="reportCenter.openViews" />
-                  </Button>
-                </div>
-              </CardHeader>
-              <CardContent className="space-y-2">
-                {reportHomeSavedViews.length ? (
-                  reportHomeSavedViews.map((view) => (
-                    <Link key={view.id} href={view.href}>
-                      <div className="rounded-md border p-3 text-sm transition-colors hover:bg-muted/5">
-                        <div className="flex items-center justify-between gap-3">
-                          <div className="min-w-0">
-                            <div className="truncate font-medium text-foreground">{view.title}</div>
-                            <div className="truncate text-xs text-muted-foreground">
-                              {view.report.name} · {view.comparisonPeriod}
-                            </div>
-                          </div>
-                          <ArrowRight className="h-4 w-4 shrink-0 text-muted-foreground" />
-                        </div>
-                      </div>
-                    </Link>
-                  ))
-                ) : (
-                  <div className="rounded-md border border-dashed p-4 text-sm text-muted-foreground">
-                    <T k="reportCenter.noSavedViewsMatchTheCurrentFilters" />
-                  </div>
-                )}
               </CardContent>
             </Card>
           </div>
