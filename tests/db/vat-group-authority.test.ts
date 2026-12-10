@@ -226,4 +226,37 @@ describe("VAT group management authority and filing exclusivity", () => {
       representative.company.id
     );
   });
+
+  // The path still reachable after T-1069: a member amends a return it filed before the group
+  // existed while the representative tries to file the group's return.
+  it("keeps one outcome when a member amends a pre-group return as the representative files", async (ctx) => {
+    ctx.skip(!h.concurrencySupported);
+    const { representative, member } = await groupTenants("admin");
+    const issued = await issueSale(member, await draftSale(member));
+    expect(issued.status, issued.text).toBe(200);
+    const memberId = await generate(member);
+    const memberFiled = await file(member, memberId, "ET-MEMBER");
+    expect(memberFiled.status, memberFiled.text).toBe(200);
+    const group = await upsertGroup(representative, member);
+    expect(group.status, group.text).toBe(200);
+    const repId = await generate(representative);
+    const [repFiling, amendment] = await Promise.all([
+      file(representative, repId, "ET-GROUP"),
+      member.as.post(`/api/vat-returns/${memberId}/amend`, { reason: "Correct the member return" }),
+    ]);
+    expectPrivateConflict(
+      repFiling,
+      repId,
+      memberId,
+      group.body.id,
+      member.company.id,
+      representative.company.id
+    );
+    expect(amendment.status, amendment.text).toBe(201);
+    const rows = await h.sql<{ id: string; status: string }>(
+      "SELECT id, status FROM vat_returns WHERE id = ANY($1::uuid[]) ORDER BY status",
+      [[repId, memberId]]
+    );
+    expect(rows.map((row) => row.status)).toEqual(["amended", "draft"]);
+  });
 });

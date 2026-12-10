@@ -18,15 +18,40 @@ async function vatTenant() {
   });
 }
 
-/*
- * Finding 1 is CONFIRMED (on the base this exact flow answers 409
- * VAT_SETTLEMENT_RECONCILIATION_REQUIRED for ever after filing) but NOT fixed here: the
- * settlement must put the non-ledger adjustment on some account, and no document in docs/ says
- * which one. This pins the present refusal (the books stay untouched) until that is decided.
- */
-describe("T-1069 finding 1: settlement of a return with an input adjustment on a zero-ledger side", () => {
-  it("still refuses (409) until the adjustment settlement treatment is decided", async () => {
-    const t = await vatTenant();
+async function glBalance(t: Tenant, code: string) {
+  const rows = await h.sql<{ n: string }>(
+    `SELECT COALESCE(SUM(ROUND(jl.debit*100) - ROUND(jl.credit*100)), 0)::bigint::text AS n
+       FROM journal_lines jl JOIN journal_entries je ON je.id = jl.entry_id
+       JOIN accounts a ON a.id = jl.account_id
+      WHERE je.company_id = $1 AND je.status = 'posted' AND a.code = $2`,
+    [t.company.id, code]
+  );
+  return Number(rows[0].n) / 100;
+}
+
+async function fileQuarter(t: Tenant) {
+  const gen = await t.as.post(`${base(t)}/vat-returns/generate`, {
+    periodStart: "2026-01-01",
+    periodEnd: "2026-03-31",
+  });
+  expect(gen.status, gen.text).toBe(201);
+  const sub = await t.as.post(`/api/vat-returns/${gen.body.id}/submit`, {
+    ftaReferenceNumber: "FTA-1",
+  });
+  expect(sub.status, sub.text).toBe(200);
+  return gen.body.id as string;
+}
+
+async function settle(t: Tenant, id: string) {
+  const bank = await accountByCode(t, "1020");
+  return t.as.post(`/api/vat-returns/${id}/settlement`, {
+    date: "2026-04-20",
+    paymentAccountId: bank.id,
+  });
+}
+
+async function saleAndBill(t: Tenant, withSale: boolean, withBill: boolean) {
+  if (withSale) {
     const inv = await t.as.post(`${base(t)}/invoices`, {
       customerName: "Acme LLC",
       customerTrn: "100000000000011",
@@ -38,6 +63,28 @@ describe("T-1069 finding 1: settlement of a return with an input adjustment on a
     expect(
       (await t.as.patch(`/api/invoices/${inv.body.id}/status`, { status: "sent" })).status
     ).toBe(200);
+  }
+  if (withBill) {
+    const bill = await t.as.post(`${base(t)}/bills`, {
+      vendor_name: "Supplier LLC",
+      vendor_trn: "100000000000029",
+      bill_number: "B-1069",
+      bill_date: "2026-03-10",
+      due_date: "2026-12-31",
+      line_items: [{ description: "Supplies", quantity: 1, unit_price: 2000, vat_rate: 5 }],
+    });
+    expect(bill.status, bill.text).toBe(200);
+    expect((await t.as.post(`/api/bills/${bill.body.id}/approve`, {})).status).toBe(200);
+  }
+}
+
+// Finding 1 is confirmed: on the base a return carrying an adjustment with no ledger side either
+// answered a permanent generic 409 or (same sign) over-cleared 1050. Settlement now refuses
+// every such return with one specific code and posts nothing.
+describe("T-1069 finding 1: settlement of a return carrying an adjustment not in the ledger", () => {
+  it("refuses a 100 VAT bill plus an input_correction, posts nothing, leaves 1050 alone", async () => {
+    const t = await vatTenant();
+    await saleAndBill(t, false, true);
     const adj = await t.as.post(`${base(t)}/vat/adjustments`, {
       periodStart: "2026-01-01",
       periodEnd: "2026-03-31",
@@ -47,22 +94,28 @@ describe("T-1069 finding 1: settlement of a return with an input adjustment on a
       reason: "Pre-registration input VAT claim",
     });
     expect(adj.status, adj.text).toBeLessThan(300);
-    const gen = await t.as.post(`${base(t)}/vat-returns/generate`, {
-      periodStart: "2026-01-01",
-      periodEnd: "2026-03-31",
-    });
-    expect(gen.status, gen.text).toBe(201);
-    const sub = await t.as.post(`/api/vat-returns/${gen.body.id}/submit`, {
-      ftaReferenceNumber: "FTA-1",
-    });
-    expect(sub.status, sub.text).toBe(200);
-    const bank = await accountByCode(t, "1020");
-    const paid = await t.as.post(`/api/vat-returns/${gen.body.id}/settlement`, {
-      date: "2026-04-20",
-      paymentAccountId: bank.id,
-    });
+    const id = await fileQuarter(t);
+    const before = await glBalance(t, "1050");
+    expect(before).toBe(100);
+    const paid = await settle(t, id);
     expect(paid.status, paid.text).toBe(409);
-    expect(paid.body.code).toBe("VAT_SETTLEMENT_RECONCILIATION_REQUIRED");
+    expect(paid.body.code).toBe("VAT_SETTLEMENT_ADJUSTMENT_NOT_IN_LEDGER");
+    expect(paid.body.details).toBeUndefined();
+    const journals = await h.sql(
+      `SELECT 1 FROM journal_entries WHERE company_id = $1 AND source = 'vat_return_settlement'`,
+      [t.company.id]
+    );
+    expect(journals).toEqual([]);
+    expect(await glBalance(t, "1050")).toBe(before);
+  });
+
+  it("still settles a normal return", async () => {
+    const t = await vatTenant();
+    await saleAndBill(t, true, true);
+    const paid = await settle(t, await fileQuarter(t));
+    expect(paid.status, paid.text).toBe(201);
+    expect(await glBalance(t, "1050")).toBe(0);
+    expect(await glBalance(t, "2020")).toBe(0);
   });
 });
 
@@ -160,6 +213,8 @@ describe("T-1069 finding 3: a non-representative VAT group member cannot file it
     });
     expect(own.status, own.text).toBe(409);
     expect(own.body.code).toBe("VAT_GROUP_MEMBER_CANNOT_FILE");
+    expect(own.body.details).toBeUndefined();
+    expect(own.text).not.toContain(rep.company.id);
     const group = await rep.as.post(`${base(rep)}/vat-returns/generate`, {
       periodStart: "2026-01-01",
       periodEnd: "2026-03-31",
@@ -169,16 +224,65 @@ describe("T-1069 finding 3: a non-representative VAT group member cannot file it
 });
 
 describe("T-1069 finding 4: group return exports carry the group TRN", () => {
-  it("exports the group's TRN and name, not the representative's", async () => {
+  async function groupReturn() {
     const { rep } = await vatGroup();
+    const inv = await rep.as.post(`${base(rep)}/invoices`, {
+      customerName: "Acme LLC",
+      date: "2026-02-01",
+      placeOfSupplyEmirate: "dubai",
+      lines: [{ description: "Job", quantity: 1, unitPrice: 1000, vatRate: 5 }],
+    });
+    expect(inv.status, inv.text).toBe(200);
+    expect(
+      (await rep.as.patch(`/api/invoices/${inv.body.id}/status`, { status: "sent" })).status
+    ).toBe(200);
     const gen = await rep.as.post(`${base(rep)}/vat-returns/generate`, {
       periodStart: "2026-01-01",
       periodEnd: "2026-03-31",
     });
     expect(gen.status, gen.text).toBe(201);
-    const csv = await rep.as.get(`/api/vat-returns/${gen.body.id}/export?format=csv`);
+    return { rep, id: gen.body.id as string };
+  }
+
+  it("exports the group's TRN, not the representative's, for a draft", async () => {
+    const { rep, id } = await groupReturn();
+    const csv = await rep.as.get(`/api/vat-returns/${id}/export?format=csv`);
     expect(csv.status, csv.text).toBe(200);
     expect(csv.text).toContain("100000000000029");
     expect(csv.text).not.toContain("100000000000003");
+  });
+
+  it("keeps the TRN frozen at filing when the group TRN changes later", async () => {
+    const { rep, id } = await groupReturn();
+    const sub = await rep.as.post(`/api/vat-returns/${id}/submit`, {
+      ftaReferenceNumber: "FTA-G",
+      filedOn: "2026-04-20",
+    });
+    expect(sub.status, sub.text).toBe(200);
+    await h.sql(
+      `UPDATE vat_groups SET group_trn = '100000000000037' WHERE representative_company_id = $1`,
+      [rep.company.id]
+    );
+    const csv = await rep.as.get(`/api/vat-returns/${id}/export?format=csv`);
+    expect(csv.status, csv.text).toBe(200);
+    expect(csv.text).toContain("100000000000029");
+    expect(csv.text).not.toContain("100000000000037");
+  });
+});
+
+describe("T-1069 group partial exemption", () => {
+  it("blocks the group return when a member is partially exempt, but previews", async () => {
+    const { rep, member } = await vatGroup();
+    await h.sql(`UPDATE companies SET partial_exemption_enabled = true WHERE id = $1`, [
+      member.company.id,
+    ]);
+    const gen = await rep.as.post(`${base(rep)}/vat-returns/generate`, {
+      periodStart: "2026-01-01",
+      periodEnd: "2026-03-31",
+    });
+    expect(gen.status, gen.text).toBe(422);
+    expect(gen.body.code).toBe("VAT_GROUP_PARTIAL_EXEMPTION_UNSUPPORTED");
+    const preview = await rep.as.get(`${base(rep)}/vat/compute?from=2026-01-01&to=2026-03-31`);
+    expect(preview.status, preview.text).toBe(200);
   });
 });

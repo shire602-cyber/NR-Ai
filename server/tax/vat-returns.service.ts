@@ -274,8 +274,8 @@ async function assertNotGroupMember(tx: LedgerTx, companyId: string): Promise<vo
   throw new DomainError(
     "VAT_GROUP_MEMBER_CANNOT_FILE",
     409,
-    { representativeCompanyId: row.rep },
-    "This company is a member of a VAT group. The group's representative files one VAT return for all members."
+    undefined,
+    "This company is a member of a VAT group, so the group's representative files one VAT return for all members. Returns for periods before it joined the group must be filed before the group is recorded."
   );
 }
 

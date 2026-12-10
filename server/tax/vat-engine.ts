@@ -2509,6 +2509,17 @@ async function computeGroup(
   // AED the same way (fx.toVatFilingCurrency at the entry date) before the group reconciliation.
   const ledgers: Array<Map<ReconCategory, { output: number; input: number }>> = [];
   for (const p of parts) ledgers.push(await groupMemberLedgerInAed(p, issues, tx));
+  // T-1069: partial exemption is computed per member (same gate as computeSingle), not for the
+  // group as one taxable person, so a group with a partially exempt member cannot be filed here.
+  // A preview (allowIncomplete) still shows the figures.
+  if (parts.some((p) => p.company.partialExemptionEnabled || p.company.exemptSupplyRatio > 0)) {
+    issues.push({
+      code: "VAT_GROUP_PARTIAL_EXEMPTION_UNSUPPORTED",
+      severity: "error",
+      message:
+        "A member of this VAT group is partially exempt. Partial exemption is computed per member, not for the group, so this group return cannot be filed here.",
+    });
+  }
   if (!input.allowIncomplete && blockingIssues(issues).length > 0)
     throwBlocking(blockingIssues(issues));
   const boxesFils = deriveTotals(boxes);
