@@ -205,7 +205,8 @@ describe("[E3][J2-r3] public components declare the namespaces they read", () =>
       }
       const showsServerErrors = /\b(serverErrorMessage|localizeApiError)\(/.test(text);
       if (showsServerErrors && !rel.includes("validation-messages")) {
-        if (!/(VALIDATION|SERVER_ERROR)_NAMESPACES/.test(text)) {
+        // ensureServerErrorCopy() loads SERVER_ERROR_NAMESPACES itself (validation-messages.ts).
+        if (!/(VALIDATION|SERVER_ERROR)_NAMESPACES|ensureServerErrorCopy\(/.test(text)) {
           problems.push(
             `${rel}: shows server errors without VALIDATION_NAMESPACES or SERVER_ERROR_NAMESPACES`
           );
