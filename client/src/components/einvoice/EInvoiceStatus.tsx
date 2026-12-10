@@ -286,6 +286,85 @@ function CashSaleBuyerEditor({
   );
 }
 
+export interface EInvoiceSendAreaProps {
+  canSubmit: boolean;
+  reconciling?: boolean;
+  environment: string | null | undefined;
+  providerName: string;
+  pending?: boolean;
+  disabled?: boolean;
+  submitProps?: {
+    disabled?: boolean;
+    title?: string;
+    "data-permission-denied"?: string;
+  };
+  onSend: () => void;
+  children?: ReactNode;
+}
+
+export function EInvoiceSendArea({
+  canSubmit,
+  reconciling = false,
+  environment,
+  providerName,
+  pending = false,
+  disabled = false,
+  submitProps,
+  onSend,
+  children,
+}: EInvoiceSendAreaProps) {
+  const { t } = useTranslation();
+  const showSend = canSubmit && !reconciling;
+  const isSandbox = environment === "sandbox";
+  const isProduction = environment === "production";
+  const noticeKey = !showSend
+    ? null
+    : isSandbox
+      ? "einvoicing.sandboxSendNotice"
+      : !isProduction
+        ? "einvoicing.environmentUnknownSendNotice"
+        : null;
+
+  return (
+    <div className="space-y-3 border-t border-border pt-4">
+      {noticeKey && (
+        <p
+          className={cn(
+            "flex items-start gap-2 rounded-lg border p-3 text-small",
+            isSandbox
+              ? "border-warning/40 bg-warning-subtle text-warning-subtle-foreground"
+              : "border-border bg-muted/40 text-muted-foreground"
+          )}
+          role="note"
+          data-testid="einvoice-send-notice"
+          data-environment={isSandbox ? "sandbox" : "unknown"}
+        >
+          <Info aria-hidden className="mt-0.5 h-4 w-4 shrink-0" />
+          <span>{t[noticeKey]}</span>
+        </p>
+      )}
+      <div className="flex flex-wrap items-center gap-2">
+        {showSend && (
+          <Button
+            size="sm"
+            onClick={onSend}
+            {...submitProps}
+            disabled={disabled || submitProps?.disabled || pending}
+            data-testid="einvoice-send"
+            data-environment={isSandbox ? "sandbox" : undefined}
+          >
+            {pending && <Loader2 aria-hidden className="h-3.5 w-3.5 motion-safe:animate-spin" />}
+            {formatMessage(t[isSandbox ? "einvoicing.sendTestVia" : "einvoicing.sendVia"], {
+              provider: providerName,
+            })}
+          </Button>
+        )}
+        {children}
+      </div>
+    </div>
+  );
+}
+
 export interface EInvoicePanelProps {
   invoiceId: string;
   /** Opens the invoice editor (the "Fix" step of "Fix and resubmit"). */
@@ -827,6 +906,11 @@ export function EInvoicePanel({ invoiceId, onEdit, compact, className }: EInvoic
                       {...submitAccess}
                       disabled={!permission.known || submitAccess.disabled || resubmit.isPending}
                       data-testid="einvoice-resubmit"
+                      aria-describedby={
+                        rejectionEnvironment === "sandbox"
+                          ? "einvoice-resubmit-sandbox-notice"
+                          : undefined
+                      }
                     >
                       {resubmit.isPending && (
                         <Loader2 aria-hidden className="h-3.5 w-3.5 motion-safe:animate-spin" />
@@ -852,6 +936,16 @@ export function EInvoicePanel({ invoiceId, onEdit, compact, className }: EInvoic
                   testId="button-ask-najma-einvoice"
                 />
               </div>
+              {canCorrectRejection && rejectionEnvironment === "sandbox" && (
+                <p
+                  id="einvoice-resubmit-sandbox-notice"
+                  className="mt-2 text-caption text-muted-foreground"
+                  role="note"
+                  data-testid="einvoice-resubmit-sandbox-notice"
+                >
+                  {t["einvoicing.sandboxSendNotice"]}
+                </p>
+              )}
               {(reportingOnlyFailure ? rejection.providerHoldsDocument : !canCorrectRejection) && (
                 <p className="mt-2 text-caption text-muted-foreground">
                   {
@@ -900,23 +994,16 @@ export function EInvoicePanel({ invoiceId, onEdit, compact, className }: EInvoic
         </section>
       )}
 
-      <div className="flex flex-wrap items-center gap-2 border-t border-border pt-4">
-        {transmission.canSubmit && !reconciling && (
-          <Button
-            size="sm"
-            onClick={() => send.mutate()}
-            {...submitAccess}
-            disabled={
-              !permission.known || submitAccess.disabled || send.isPending || issues.length > 0
-            }
-            data-testid="einvoice-send"
-          >
-            {send.isPending && (
-              <Loader2 aria-hidden className="h-3.5 w-3.5 motion-safe:animate-spin" />
-            )}
-            {formatMessage(t["einvoicing.sendVia"], { provider: providerName })}
-          </Button>
-        )}
+      <EInvoiceSendArea
+        canSubmit={transmission.canSubmit}
+        reconciling={reconciling}
+        environment={transmission.environment}
+        providerName={providerName}
+        pending={send.isPending}
+        disabled={!permission.known || issues.length > 0}
+        submitProps={submitAccess}
+        onSend={() => send.mutate()}
+      >
         {transmission.canRefresh && !reconciling && (
           <Button
             size="sm"
@@ -971,7 +1058,7 @@ export function EInvoicePanel({ invoiceId, onEdit, compact, className }: EInvoic
             {t["einvoicing.sandboxNote"]}
           </span>
         )}
-      </div>
+      </EInvoiceSendArea>
 
       {downloadFailed && (
         <p className="text-small text-danger" role="alert" data-testid="einvoice-download-error">
