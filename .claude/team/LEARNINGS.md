@@ -240,3 +240,4 @@ practical, non-obvious things that rules don't say.
 - 2026-12-10: An equality test whose "old" side calls refactored code proves only the wrapper. Copy the base function into the test or pin figures.
 - 2026-12-10: einvoice_documents.updated_at is written on every successful provider refresh, so it works as a last-polled time; failed refreshes do not write it.
 - 2026-12-10: Measure an "N+1" speed finding before fixing it: a subquery on an indexed column is often already cheap (aged payables gained nothing).
+- 2026-12-10: An equivalence test against frozen SQL doesn't stop two live forms of a rule drifting; pin live form to live form.
