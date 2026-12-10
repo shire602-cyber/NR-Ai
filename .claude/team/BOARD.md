@@ -716,6 +716,11 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - T-1070 | building | P0 | platform | LAUNCH BLOCKER: subscription billing audit (checkout lockout, VAT on our invoices, unpaid access, late payment, multi-company, storage) | server/services/stripe.service.ts | - | by: pc2 | fable
 - T-1071 | building | P0 | ledger | LAUNCH BLOCKER: banking audit (dropped import rows, transfers, reconciliation statement, linked drafts, excluded lines) | server/services/bank-* | - | by: pc2 | fable
 - T-1072 | building | P0 | ledger | LAUNCH BLOCKER: invoicing audit (receive payment credit, settlement vs 2055, credit note fields, API currency, CN numbers) | server/routes/sales-receipts.routes.ts | - | by: pc2 | fable
+- T-1073 | building | P0 | ledger | LAUNCH: purchases audit (stocked supplier credits, bill void with debit notes, receipt to bill, reconciled receipt revise) | server/routes/bill-pay.routes.ts | - | by: pc2 | fable
+- T-1074 | building | P0 | ledger | LAUNCH: imports and close audit (dropped rows, partial imports, fiscal year, approval limit) | server/services/migration-import | - | by: pc2 | fable
+- T-1075 | building | P0 | platform | LAUNCH: tidy report subscriptions when access ends (details with the chief) | server/services/report-delivery | - | by: pc2 | fable
+- T-1076 | building | P0 | firm | LAUNCH: clear one client's data on four firm screens when the client changes | client/src/pages/firm | - | by: pc2 (gemini) | fable
+- T-1077 | building | P1 | frontend | LAUNCH: refresh Dashboard and Reports after invoices and payments | client/src/pages/Invoices.tsx | - | by: pc2 (gemini) | -
 
 ## PR pipeline
 
@@ -3181,3 +3186,4 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - 2026-12-10 | OWNER DECISION: e-invoicing stays on the A-Cube sandbox until they switch on production; not a launch blocker
 - 2026-12-10 | OWNER: email, Stripe test payment, Railway setup done; encrypted backups through GitHub OK. Legal details and release: later
 - 2026-12-10 | MERGED Train 13 (#1371) as 6f5ad8fba, 21 PRs; #1372 green, waits for the owner's OK. #1374 (T-1065) in review fixes; T-1066 building; PC2 started T-1070 to T-1072
+- 2026-12-10 | All 12 PC1 Gemini launch audits done; T-1073 to T-1077 sent to PC2. E-invoice findings are after launch (sandbox)
