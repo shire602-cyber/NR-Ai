@@ -1,4 +1,3 @@
-import { EInvoiceAttentionChip } from "@/components/einvoice/EInvoiceAttentionChip";
 import { PageSkeleton } from "@/components/PageSkeleton";
 import { ErrorState } from "@/components/ui/error-state";
 import { TrialBanner } from "@/components/TrialBanner";
@@ -35,9 +34,6 @@ function CustomerDashboard() {
       <TrialBanner />
       <div className="min-w-0 space-y-3">
         <DashboardHero m={m} empty={empty} />
-        {!empty && !(m.statsError && !m.stats) && (
-          <EInvoiceAttentionChip companyId={m.selectedCompanyId} />
-        )}
       </div>
       {m.statsError && !m.stats ? (
         <ErrorState onRetry={() => void m.refetchStats()} />
