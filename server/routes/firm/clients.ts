@@ -96,7 +96,7 @@ function queryString(value: unknown): string {
 
 /**
  * GET /firm/clients
- * Query (all optional): `view=names` (id and name only), `q` (name, Arabic name, TRN, e-mail),
+ * Query (all optional): `view=names` (id, name and createdAt only), `q` (name, Arabic name, TRN, e-mail),
  * `sort` (name | createdAt | outstandingAr | vatDueDate | invoiceCount), `order` (asc | desc),
  * `limit` (1-200) and `offset`. A paged answer carries `X-Total-Count`. Without paging the
  * whole accessible set is returned (the portfolio filters and counts it client-side).
