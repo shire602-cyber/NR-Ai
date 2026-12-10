@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// T-1079: hide the QFZP switch when off; while loading render it disabled with no warning; when on
+// T-1079: hide the QFZP switch when off or while loading; when on
 // keep it toggleable with an explicit warning (icon + text) and never leak isQfzp into other PUTs.
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -18,7 +18,7 @@ import { queryClient } from "../../client/src/lib/queryClient";
 const EN_WARNING =
   "Muhasib doesn't fully support the 0% free zone rate yet, so your tax here may be worked out at the standard 9% rate. Please check with a tax adviser before filing.";
 const AR_WARNING =
-  "لا يدعم التطبيق بعد نسبة 0% للمناطق الحرة بشكل كامل، لذلك قد تُحسب ضريبتك هنا بالنسبة الأساسية 9%. يُرجى مراجعة مستشار ضريبي قبل تقديم الإقرار.";
+  "لا يدعم التطبيق بعد نسبة 0% للمناطق الحرة بشكل كامل، لذلك قد تُحسب ضريبتك هنا بالمعدل القياسي 9%. يُرجى مراجعة مستشار ضريبي قبل تقديم الإقرار.";
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), {

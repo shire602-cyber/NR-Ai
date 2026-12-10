@@ -2284,21 +2284,21 @@ export function CtCompliancePanel({ companyId }: { companyId: string }) {
             <div className="flex items-start justify-between gap-3 rounded-md border p-3">
               <div className="space-y-1.5">
                 <Label htmlFor="ct-qfzp">{t["corporateTax.qfzpLabel"]}</Label>
-                {profile?.isQfzp === true && (
-                  <div
-                    className="flex items-start gap-2 rounded-md border border-warning/40 bg-warning/10 p-2 text-xs text-foreground"
-                    data-testid="ct-qfzp-warning"
-                  >
-                    <AlertTriangle
-                      className="w-4 h-4 mt-0.5 text-warning shrink-0"
-                      aria-hidden="true"
-                    />
-                    <span>{t["corporateTax.qfzpWarning"]}</span>
-                  </div>
-                )}
+                <div
+                  id="ct-qfzp-warning"
+                  className="flex items-start gap-2 rounded-md border border-warning/40 bg-warning/10 p-2 text-xs text-foreground"
+                  data-testid="ct-qfzp-warning"
+                >
+                  <AlertTriangle
+                    className="w-4 h-4 mt-0.5 text-warning shrink-0"
+                    aria-hidden="true"
+                  />
+                  <span>{t["corporateTax.qfzpWarning"]}</span>
+                </div>
               </div>
               <Switch
                 id="ct-qfzp"
+                aria-describedby="ct-qfzp-warning"
                 data-testid="ct-qfzp"
                 checked={profile?.isQfzp === true}
                 disabled={saveProfile.isPending}
