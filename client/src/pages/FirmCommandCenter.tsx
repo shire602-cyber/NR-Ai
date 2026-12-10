@@ -7,7 +7,6 @@ import type * as React from "react";
  */
 import { resolveCommandCentreTab } from "@/components/firm/commandCentreTabs";
 import { FirmDeadlinesCard } from "@/components/firm/FirmDeadlines";
-import { FirmHealthTable } from "@/components/firm/FirmHealthTable";
 import { Disclosure } from "@/components/ui/disclosure";
 import { PracticeNav } from "@/components/firm/PracticeNav";
 import { LoadErrorState } from "@/components/ui/load-error-state";
@@ -16,14 +15,14 @@ import { PausedReadNotice } from "@/components/ui/paused-read-notice";
 import { Skeleton } from "@/components/ui/skeleton";
 import { hasReadData, queryReadState } from "@/lib/queryReadState";
 import { loadErrorMessage } from "@/lib/loadError";
+import { lazyWithReload } from "@/lib/lazyWithReload";
 import { matchesSearchText } from "@shared/arabic-text";
-import { PracticePlanTab } from "@/pages/firm/PracticePlanTab";
 import { StatCard } from "@/components/ui/stat-card";
 import { T } from "@/components/layout/T";
 import { Money } from "@/components/ui/money";
 import { PageHeader } from "@/components/ui/page-header";
 import { formatMessage, useTranslation, translateNow } from "@/lib/i18n";
-import { useMemo, useState } from "react";
+import { Suspense, useMemo, useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useLocation, useSearch } from "wouter";
 import {
@@ -80,6 +79,15 @@ import {
   FirmEInvoicingCell,
   type FirmEInvoicingValue,
 } from "@/components/einvoice/FirmEInvoicingCell";
+
+const PracticePlanTab = lazyWithReload(
+  () => import("@/pages/firm/PracticePlanTab").then((m) => ({ default: m.PracticePlanTab })),
+  "firm-practice-plan"
+);
+const FirmHealthTable = lazyWithReload(
+  () => import("@/components/firm/FirmHealthTable").then((m) => ({ default: m.FirmHealthTable })),
+  "firm-health-table"
+);
 
 // ─── Types (mirror server) ──────────────────────────────────────────────
 
@@ -254,6 +262,7 @@ export default function FirmCommandCenter() {
 
   const alertsQuery = useQuery<FirmAlertRow[]>({
     queryKey: ["/api/firm/command-center/alerts", severityFilter],
+    enabled: activeTab === "alerts",
     queryFn: ({ signal }) => {
       const url =
         severityFilter === "all"
@@ -796,7 +805,11 @@ export default function FirmCommandCenter() {
             onOpenChange={(open) => open && setChecksOpened(true)}
             data-testid="firm-client-checks"
           >
-            {checksOpened && <FirmHealthTable />}
+            {checksOpened && (
+              <Suspense fallback={<Skeleton className="h-48 w-full" />}>
+                <FirmHealthTable />
+              </Suspense>
+            )}
           </Disclosure>
         </TabsContent>
 
@@ -909,7 +922,9 @@ export default function FirmCommandCenter() {
 
         {/* ─── Service plan tab (matrix, planner, VAT workspace; moved off /firm/clients) ─── */}
         <TabsContent value="plan">
-          <PracticePlanTab />
+          <Suspense fallback={<Skeleton className="h-48 w-full" />}>
+            <PracticePlanTab />
+          </Suspense>
         </TabsContent>
       </Tabs>
     </div>
