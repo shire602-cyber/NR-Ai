@@ -3082,3 +3082,6 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - 2026-12-10 | Owner: Mac gets 7 more Gemini agents (max 17). Assigned PC2: T-850; T-844; T-2033; T-865+866+1026; T-905; T-1027; T-2028+2029. Statuses synced to open PRs. Release 21 (#1323) open from another session, waits for owner
 - 2026-12-10: owner told me to run the T-2015 check; production recurring_invoices is empty (Railway data view, read-only), so no company is affected. Release 21 #1323 clear to merge on green.
 - 2026-12-10 | Train 12 #1333 opened (d1b0bd9ae): 13 PRs, no conflicts, tsc+lint+unit clean apart from known Windows-only failures; CI running
+- 2026-12-10 11:08: on-demand Railway Postgres backup taken before Release 21 (657 MB).
+- 2026-12-10: Release 21 #1323 MERGED to main (2c2b29dd) per owner; deployed to ticked.ae, /api/version matches, health and public pages 200.
+- 2026-12-10 | Core lane handed over from the Video analysis session; this session is the only board writer. Verified: prod on 2c2b29dd and ready 200, T-2006 done, #1322 keeps WorkpaperWarnings. Main CI 48493681135 still queued
