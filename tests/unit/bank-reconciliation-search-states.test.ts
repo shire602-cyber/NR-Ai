@@ -95,6 +95,7 @@ type PageData = { rows: Array<Record<string, unknown>>; total: number };
 // Per-test fixtures read by the fetch stub.
 let transactions: Array<Record<string, unknown>>;
 let bankAccounts: Array<Record<string, unknown>>;
+let bankAccountsReply: () => Response | Promise<Response>;
 let suggestionsReply: () => Response;
 let transactionsReply: (init?: RequestInit, url?: string) => Response | Promise<Response>;
 let reportReply: (init?: RequestInit, url?: string) => Response | Promise<Response>;
@@ -147,6 +148,7 @@ beforeEach(() => {
   window.history.pushState({}, "", "/bank-reconciliation");
   transactions = [{ ...baseTx, id: "t-1" }];
   bankAccounts = [];
+  bankAccountsReply = () => json(bankAccounts);
   suggestionsReply = () => json([]);
   transactionsReply = (_init, url) => serveTransactions(url);
   reportReply = () => json(report);
@@ -169,7 +171,7 @@ beforeEach(() => {
           manualReviewCount: scanMatches.length,
           totalUnreconciled: scanMatches.length,
         });
-      if (url.endsWith("/bank-accounts")) return json(bankAccounts);
+      if (url.endsWith("/bank-accounts")) return bankAccountsReply();
       if (url.endsWith("/suggestions")) return suggestionsReply();
       return json([]);
     })
@@ -1374,5 +1376,99 @@ describe("bank reconciliation header summary states", () => {
     expect(byTestId("bank-summary-paused")!.textContent).toContain(
       (enBanking as Record<string, string>)["banking.query.paused"]
     );
+  }, 60_000);
+});
+
+describe("bank reconciliation statement review fixes (T-875)", () => {
+  const accountsKey = ["/api/companies", "c-1", "bank-accounts"];
+  const operatingAccount = {
+    id: "a-1",
+    nameEn: "Operating",
+    bankName: "ADCB",
+    currency: "AED",
+    isActive: true,
+  };
+
+  it("shows paused and offline summary copy instead of the error state after a failed first load pauses offline", async () => {
+    reportReply = () => json({ message: "boom" }, 500);
+    await mountPage("en", failRefreshesAtOnce);
+    expect(byTestId("error-bank-summary")).not.toBeNull();
+
+    await act(async () => onlineManager.setOnline(false));
+    const retry = byTestId("error-bank-summary")!.querySelector<HTMLButtonElement>("button")!;
+    await act(async () => retry.click());
+    await flush(4);
+
+    expect(byTestId("error-bank-summary")).toBeNull();
+    expect(byTestId("bank-summary-paused")).not.toBeNull();
+    expect(byTestId("bank-summary-paused")!.textContent).toContain(
+      enBanking["banking.query.paused"]
+    );
+    expect(byTestId("bank-summary-offline")).not.toBeNull();
+    expect(byTestId("bank-summary-offline")!.textContent).toContain(
+      enCommon["common.errorHeading.offline"]
+    );
+  }, 60_000);
+
+  it("closes the statement dialog when bank accounts fail with 401 and keeps it closed after accounts return", async () => {
+    bankAccounts = [operatingAccount];
+    const client = await mountPage("en");
+    await openStatement();
+    expect(document.querySelector('[role="dialog"]')!.textContent).toContain(
+      `${enBanking["banking.statement.title"]} — Operating`
+    );
+
+    bankAccountsReply = () => json({ message: "unauthorized" }, 401);
+    await act(async () => {
+      await client.refetchQueries({ queryKey: accountsKey, exact: true });
+    });
+    await flush(4);
+    expect(client.getQueryData(accountsKey)).toBeUndefined();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+
+    bankAccountsReply = () => json([operatingAccount]);
+    await act(async () => {
+      await client.refetchQueries({ queryKey: accountsKey, exact: true });
+    });
+    await flush(4);
+    expect(client.getQueryData(accountsKey)).toEqual([operatingAccount]);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+  }, 60_000);
+
+  it("keeps the statement dialog open when a bank accounts refetch fails with 500", async () => {
+    bankAccounts = [operatingAccount];
+    const client = await mountPage("en", failRefreshesAtOnce);
+    await openStatement();
+    expect(document.querySelector('[role="dialog"]')!.textContent).toContain(
+      `${enBanking["banking.statement.title"]} — Operating`
+    );
+
+    bankAccountsReply = () => json({ message: "boom" }, 500);
+    await act(async () => {
+      await client.refetchQueries({ queryKey: accountsKey, exact: true });
+    });
+    await flush(4);
+    expect(client.getQueryData(accountsKey)).toEqual([operatingAccount]);
+    expect(document.querySelector('[role="dialog"]')!.textContent).toContain(
+      `${enBanking["banking.statement.title"]} — Operating`
+    );
+  }, 60_000);
+
+  it("explains there are no bank accounts in the disabled statement menu item when accounts are empty", async () => {
+    bankAccounts = [];
+    await mountPage("en");
+    const item = await openOverflowMenu();
+    expect(item.getAttribute("aria-disabled")).toBe("true");
+    expect(item.textContent).toContain(enBanking["banking.accounts.none"]);
+    expect(item.textContent).not.toContain(enBanking["banking.recon.statementPickAccount"]);
+  }, 60_000);
+
+  it("shows no account-selection hint in the disabled statement menu item when bank accounts fail on first load", async () => {
+    bankAccountsReply = () => json({ message: "boom" }, 500);
+    await mountPage("en", failRefreshesAtOnce);
+    const item = await openOverflowMenu();
+    expect(item.getAttribute("aria-disabled")).toBe("true");
+    expect(item.textContent).not.toContain(enBanking["banking.accounts.none"]);
+    expect(item.textContent).not.toContain(enBanking["banking.recon.statementPickAccount"]);
   }, 60_000);
 });

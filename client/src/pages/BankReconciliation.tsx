@@ -542,11 +542,20 @@ function CompanyBankReconciliation({ company }: { company: ReturnType<typeof use
     : bankAccounts?.length === 1
       ? bankAccounts[0]
       : undefined;
+  const statementHint = statementAccount
+    ? null
+    : bankAccounts?.length === 0
+      ? t["banking.accounts.none"]
+      : bankAccounts && bankAccounts.length > 1
+        ? t["banking.recon.statementPickAccount"]
+        : null;
   // The open dialog follows its own account id, not the page selection; a vanished account closes it.
   const openStatementAccount = statementAccountId
     ? bankAccounts?.find((a) => a.id === statementAccountId)
     : undefined;
-  if (statementAccountId && bankAccounts && !openStatementAccount) setStatementAccountId(null);
+  // Once closed it stays closed; a failed refetch keeps cached data, so the account is still found
+  // and nothing closes.
+  if (statementAccountId && !openStatementAccount) setStatementAccountId(null);
   const closeStatement = () => {
     setStatementAccountId(null);
     // The dialog opened from a menu that has already closed: hand focus back to its trigger.
@@ -1082,10 +1091,8 @@ function CompanyBankReconciliation({ company }: { company: ReturnType<typeof use
             <BarChart3 aria-hidden />
             <span className="flex flex-col">
               {t["banking.statement.title"]}
-              {!statementAccount && (
-                <span className="text-xs text-muted-foreground">
-                  {t["banking.recon.statementPickAccount"]}
-                </span>
+              {statementHint && (
+                <span className="text-xs text-muted-foreground">{statementHint}</span>
               )}
             </span>
           </DropdownMenuItem>
@@ -1096,7 +1103,26 @@ function CompanyBankReconciliation({ company }: { company: ReturnType<typeof use
 
       {/* ── Summary: exceptions first. Spec 2.6: no KPI row while there are no bank lines. ── */}
       {/* The figures are a server aggregate: never show 0s while it loads or after it failed. */}
-      {reportData === undefined && reportError ? (
+      {reportData === undefined && reportFetchStatus === "paused" ? (
+        <div className="space-y-1">
+          <p
+            role="status"
+            className="text-center text-small text-muted-foreground"
+            data-testid="bank-summary-paused"
+          >
+            {t["banking.query.paused"]}
+          </p>
+          {knownOffline && (
+            <p
+              role="status"
+              className="text-center text-small text-muted-foreground"
+              data-testid="bank-summary-offline"
+            >
+              {t["common.errorHeading.offline"]}
+            </p>
+          )}
+        </div>
+      ) : reportData === undefined && reportError ? (
         <ErrorState compact testId="error-bank-summary" onRetry={() => void refetchReport()} />
       ) : reportData === undefined && reportFetchStatus === "fetching" ? (
         <div
@@ -1108,14 +1134,6 @@ function CompanyBankReconciliation({ company }: { company: ReturnType<typeof use
             <Skeleton key={i} className="h-24 w-full" />
           ))}
         </div>
-      ) : reportData === undefined && reportFetchStatus === "paused" ? (
-        <p
-          role="status"
-          className="text-small text-muted-foreground"
-          data-testid="bank-summary-paused"
-        >
-          {t["banking.query.paused"]}
-        </p>
       ) : null}
       {/* A paused or failed refresh keeps the last loaded figures, with a notice. */}
       {reportData !== undefined && reportFetchStatus === "paused" ? (
