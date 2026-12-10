@@ -2,10 +2,11 @@
 // T-1058: refresh the saved VAT workpaper when switching workpapers or clients mid-save.
 import { act, createElement as h } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider, onlineManager } from "@tanstack/react-query";
 import { Route, Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { Toaster } from "../../client/src/components/ui/toaster";
 import { TooltipProvider } from "../../client/src/components/ui/tooltip";
 import { loadFirmNamespaces, useI18n } from "../../client/src/lib/i18n";
 import { queryClient } from "../../client/src/lib/queryClient";
@@ -22,6 +23,7 @@ type MockOpts = {
   patchGate?: Promise<void>;
   deleteGate?: Promise<void>;
   bulkGate?: Promise<void>;
+  scanGate?: Promise<void>;
   createGate?: Promise<void>;
 };
 
@@ -45,6 +47,7 @@ const spy = {
   patches: [] as Array<{ wpId: string; rowId: string; body: Body }>,
   deletes: [] as Array<{ wpId: string; rowId: string }>,
   bulk: [] as Array<{ wpId: string; body: Body }>,
+  scans: [] as Array<{ wpId: string; body: Body }>,
 };
 
 function createGate() {
@@ -98,6 +101,9 @@ function mockFetch(clients: MockClient[], options: MockOpts = {}) {
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (!onlineManager.isOnline()) {
+        throw new TypeError("Failed to fetch");
+      }
       const url = new URL(String(input), "http://localhost");
       const { pathname: path } = url;
       const method = (init?.method ?? "GET").toUpperCase();
@@ -142,6 +148,21 @@ function mockFetch(clients: MockClient[], options: MockOpts = {}) {
         const created = row(`r-new-${++nextRowId}`, "manual", parsed);
         rowsByWp[wpId] = [...(rowsByWp[wpId] ?? []), created];
         return json(created);
+      }
+
+      const scanMatch =
+        method === "POST" ? path.match(/^\/api\/firm\/vat-workpapers\/([^/]+)\/scan$/) : null;
+      if (scanMatch) {
+        const wpId = scanMatch[1];
+        spy.scans.push({ wpId, body: parsed ?? {} });
+        await options.scanGate;
+        const draft = row(`r-scan-${++nextRowId}`, "ocr", {
+          ...((parsed?.draftRow as Body | undefined) ?? {}),
+          status: "draft",
+          sourceMethod: "ocr",
+        });
+        rowsByWp[wpId] = [...(rowsByWp[wpId] ?? []), draft];
+        return json({ row: draft });
       }
 
       const patchMatch =
@@ -209,7 +230,9 @@ async function mountAt(url: string) {
   const route = h(Route, { path: "/firm/clients/:companyId/vat-workpaper" }, () => h(Page));
   const tree = h(Router, { hook: loc.hook, searchHook: loc.searchHook }, route);
   await act(async () =>
-    root.render(h(QueryClientProvider, { client: queryClient }, h(TooltipProvider, null, tree)))
+    root.render(
+      h(QueryClientProvider, { client: queryClient }, h(TooltipProvider, null, tree, h(Toaster)))
+    )
   );
   await settle(35);
   return loc;
@@ -239,7 +262,15 @@ beforeAll(() => {
 
 beforeEach(() => {
   queryClient.clear();
-  Object.assign(spy, { lists: [], detail: [], posts: [], patches: [], deletes: [], bulk: [] });
+  Object.assign(spy, {
+    lists: [],
+    detail: [],
+    posts: [],
+    patches: [],
+    deletes: [],
+    bulk: [],
+    scans: [],
+  });
   container = document.createElement("div");
   document.body.appendChild(container);
   root = createRoot(container);
@@ -329,6 +360,17 @@ const leaveToWp2 = async () => {
   await pickOption(workpaperTrigger(), WP2);
   await clickDialog("button-leave-without-saving");
 };
+
+async function openTab(label: string) {
+  const tab = Array.from(document.body.querySelectorAll('[role="tab"]')).find(
+    (el) => el.textContent?.trim() === label
+  );
+  expect(tab).toBeDefined();
+  await act(async () => {
+    tab!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 }));
+  });
+  await settle(5);
+}
 
 describe("T-1058 VAT workpaper save refresh", () => {
   it("refreshes workpaper A after adding a row while switching to B and back", async () => {
@@ -559,5 +601,54 @@ describe("T-1058 VAT workpaper save refresh", () => {
     await act(async () => loc.navigate(PAGE));
     await settle(25);
     expect(spy.lists.filter((cid) => cid === CLIENT_ID).length).toBeGreaterThan(c1ListsBefore);
+  }, 60_000);
+
+  it("does not post an offline save to workpaper B when the connection returns", async () => {
+    mockFetch([{ id: CLIENT_ID, name: "Client LLC", emirate: "dubai" }]);
+    await mountAt(PAGE);
+    try {
+      await typeInvoice("INV-OFFLINE-A");
+      onlineManager.setOnline(false);
+
+      await clickEntry("Add");
+      expect(spy.posts).toHaveLength(0);
+      expect(document.body.textContent).toContain("Could not add VAT row");
+      expect(invoiceInput().value).toBe("INV-OFFLINE-A");
+
+      await leaveToWp2();
+      await act(async () => onlineManager.setOnline(true));
+      await settle();
+
+      expect(spy.posts.some((p) => p.wpId === "wp-2")).toBe(false);
+      expect(spy.posts).toHaveLength(0);
+    } finally {
+      onlineManager.setOnline(true);
+    }
+  }, 60_000);
+
+  it("does not clear text typed into workpaper B when a late scan from A finishes", async () => {
+    const scanGate = createGate();
+    mockFetch([{ id: CLIENT_ID, name: "Client LLC", emirate: "dubai" }], {
+      scanGate: scanGate.promise,
+    });
+    await mountAt(PAGE);
+
+    await openTab("OCR drafts");
+    await clickBtn(document.body, "Log OCR draft", 5);
+    expect(spy.scans).toHaveLength(1);
+    expect(spy.scans[0].wpId).toBe("wp-1");
+
+    await pickOption(workpaperTrigger(), WP2);
+    await settle();
+    await openTab("Entry grid");
+    await typeInvoice("INV-TYPED-IN-B");
+    expect(invoiceInput().value).toBe("INV-TYPED-IN-B");
+
+    await act(async () => scanGate.release());
+    await settle();
+
+    expect(invoiceInput().value).toBe("INV-TYPED-IN-B");
+    expect(spy.scans).toHaveLength(1);
+    expect(spy.scans[0].wpId).toBe("wp-1");
   }, 60_000);
 });

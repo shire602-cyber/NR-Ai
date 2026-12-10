@@ -530,6 +530,7 @@ export function VatWorkspaceView({
   };
 
   const createMutation = useMutation({
+    networkMode: "always",
     mutationFn: () =>
       apiRequest("POST", "/api/firm/vat-workpapers", {
         companyId: client.id,
@@ -632,6 +633,7 @@ export function VatWorkspaceView({
   };
 
   const addRowMutation = useMutation({
+    networkMode: "always",
     mutationFn: () => {
       assertAmountsValid();
       return apiRequest(
@@ -657,6 +659,7 @@ export function VatWorkspaceView({
   });
 
   const saveRowMutation = useMutation({
+    networkMode: "always",
     mutationFn: () => {
       if (!editingRowId) throw new Error(translateNow("components.vwChooseRowFirst"));
       assertAmountsValid();
@@ -694,6 +697,7 @@ export function VatWorkspaceView({
   const pasteBlocked = pastePreviewRows.some(vatRowHasBlockingIssue);
 
   const importRowsMutation = useMutation({
+    networkMode: "always",
     mutationFn: async () => {
       if (!selectedWorkpaperId) throw new Error(translateNow("components.vwSelectFirst"));
       const rowsToImport = pastePreviewRows;
@@ -742,6 +746,7 @@ export function VatWorkspaceView({
   });
 
   const scanMutation = useMutation({
+    networkMode: "always",
     mutationFn: async () => {
       if (evidenceFile && evidenceFile.size > MAX_UPLOAD_BYTES) {
         throw new Error(translateNow("serverErrors.FILE_TOO_LARGE"));
@@ -779,9 +784,11 @@ export function VatWorkspaceView({
     onMutate: captureScope,
     onSuccess: (_data, _vars, saved) => {
       refreshSavedWorkpaper(saved);
-      resetRowForm();
-      setEvidenceFile(null);
-      setEvidenceInputKey((key) => key + 1);
+      if (sameScope(saved)) {
+        resetRowForm();
+        setEvidenceFile(null);
+        setEvidenceInputKey((key) => key + 1);
+      }
       toast({ title: translateNow("toasts.ocrDraftRowLoggedForReview") });
     },
     onError: (e: any) =>
@@ -793,6 +800,7 @@ export function VatWorkspaceView({
   });
 
   const updateRowMutation = useMutation({
+    networkMode: "always",
     mutationFn: ({ rowId, status }: { rowId: string; status: "approved" | "excluded" }) =>
       apiRequest("PATCH", `/api/firm/vat-workpapers/${selectedWorkpaperId}/rows/${rowId}`, {
         status,
@@ -810,6 +818,7 @@ export function VatWorkspaceView({
   });
 
   const deleteRowMutation = useMutation({
+    networkMode: "always",
     mutationFn: (rowId: string) =>
       apiRequest("DELETE", `/api/firm/vat-workpapers/${selectedWorkpaperId}/rows/${rowId}`),
     onMutate: captureScope,
@@ -827,6 +836,7 @@ export function VatWorkspaceView({
   });
 
   const postRowMutation = useMutation({
+    networkMode: "always",
     mutationFn: (rowId: string) =>
       apiRequest("POST", `/api/firm/vat-workpapers/${selectedWorkpaperId}/rows/${rowId}/post`),
     onMutate: captureScope,
@@ -846,6 +856,7 @@ export function VatWorkspaceView({
   });
 
   const recalculateMutation = useMutation({
+    networkMode: "always",
     mutationFn: () =>
       apiRequest("POST", `/api/firm/vat-workpapers/${selectedWorkpaperId}/recalculate`),
     onMutate: captureScope,
@@ -861,6 +872,7 @@ export function VatWorkspaceView({
   });
 
   const generateMutation = useMutation({
+    networkMode: "always",
     mutationFn: () =>
       apiRequest("POST", `/api/firm/vat-workpapers/${selectedWorkpaperId}/generate-return`),
     onMutate: captureScope,
@@ -975,6 +987,7 @@ export function VatWorkspaceView({
   const importFileInputRef = useRef<HTMLInputElement | null>(null);
 
   const approveAllDraftsMutation = useMutation({
+    networkMode: "always",
     mutationFn: () =>
       apiRequest("POST", `/api/firm/vat-workpapers/${selectedWorkpaperId}/rows/bulk-status`, {
         to: "approved",
@@ -1002,6 +1015,7 @@ export function VatWorkspaceView({
   });
 
   const pullFromBooksMutation = useMutation({
+    networkMode: "always",
     mutationFn: () =>
       apiRequest("POST", `/api/firm/vat-workpapers/${selectedWorkpaperId}/pull-from-books`),
     onMutate: captureScope,
@@ -1031,6 +1045,7 @@ export function VatWorkspaceView({
   });
 
   const importFileMutation = useMutation({
+    networkMode: "always",
     mutationFn: async (file: File) => {
       if (file.size > MAX_UPLOAD_BYTES) {
         throw new Error(translateNow("serverErrors.FILE_TOO_LARGE"));
