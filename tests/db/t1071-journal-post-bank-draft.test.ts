@@ -78,6 +78,32 @@ describe("T-1071 posting a bank-linked draft from /journal", () => {
     });
   }
 
+  it("approve (a second approver) confirms the pending match and reconciles the bank line", async () => {
+    const { t, txnId, draftId, matchId } = await setup("T1071approve");
+    const checker = await h.createSecondTenant();
+    await h.sql("INSERT INTO company_users (company_id, user_id, role) VALUES ($1, $2, 'owner')", [
+      t.company.id,
+      checker.user.id,
+    ]);
+    const r = await checker.as.post(`/api/journal/${draftId}/approve`, {});
+    expect(r.status, r.text).toBe(200);
+    const [entry] = await h.sql<{ status: string }>(
+      `SELECT status FROM journal_entries WHERE id = $1`,
+      [draftId]
+    );
+    expect(entry.status).toBe("posted");
+    const [match] = await h.sql<{ status: string }>(
+      `SELECT status FROM bank_transaction_matches WHERE id = $1`,
+      [matchId]
+    );
+    expect(match.status).toBe("active");
+    const [line] = await h.sql<{ is_reconciled: boolean }>(
+      `SELECT is_reconciled FROM bank_transactions WHERE id = $1`,
+      [txnId]
+    );
+    expect(line.is_reconciled).toBe(true);
+  });
+
   it("another tenant gets a 404 and the draft stays pending", async () => {
     const { draftId, matchId } = await setup("T1071owner");
     const other = await h.createTenant({ name: "T1071other" });
