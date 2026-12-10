@@ -16,9 +16,9 @@ import { loadLocale, useI18n } from "../../client/src/lib/i18n";
 import { queryClient } from "../../client/src/lib/queryClient";
 
 const EN_WARNING =
-  "Muhasib doesn't calculate the 0% free zone rate yet. Unless qualifying income is recorded as qualifying in your ledger, your tax here is worked out at the standard 9% rate. Please check with a tax adviser before filing.";
+  "Muhasib doesn't fully support the 0% free zone rate yet, so your tax here may be worked out at the standard 9% rate. Please check with a tax adviser before filing.";
 const AR_WARNING =
-  "لا يحتسب النظام نسبة 0٪ للمنطقة الحرة بعد. ما لم يُسجَّل دخل مؤهل في دفاترك، تُحسب الضريبة هنا وفق النسبة القياسية 9٪. يُرجى مراجعة مستشار ضريبي قبل التقديم.";
+  "لا يدعم التطبيق بعد نسبة 0% للمناطق الحرة بشكل كامل، لذلك قد تُحسب ضريبتك هنا بالنسبة الأساسية 9%. يُرجى مراجعة مستشار ضريبي قبل تقديم الإقرار.";
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), {
@@ -145,15 +145,14 @@ describe("T-1079 QFZP switch visibility and warning", () => {
     expect(container.querySelector("[data-testid='ct-qfzp-warning']")).toBeNull();
   });
 
-  it("loading: renders #ct-qfzp disabled and unchecked with no warning", async () => {
+  it("loading: renders no QFZP switch and no warning until the profile loads", async () => {
     profileGetDeferred = new Promise<Response>(() => {});
     await render(false);
 
-    const sw = container.querySelector<HTMLButtonElement>("#ct-qfzp");
-    expect(sw).not.toBeNull();
-    expect(sw?.disabled).toBe(true);
-    expect(sw?.getAttribute("aria-checked")).toBe("false");
+    expect(container.querySelector("#ct-qfzp")).toBeNull();
+    expect(container.querySelector("[data-testid='ct-qfzp']")).toBeNull();
     expect(container.querySelector("[data-testid='ct-qfzp-warning']")).toBeNull();
+    expect(container.querySelector("#ct-excise")).not.toBeNull();
   });
 
   it("turning off: sends isQfzp false, stays while pending, hides after refetch", async () => {

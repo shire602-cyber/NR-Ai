@@ -2280,7 +2280,7 @@ export function CtCompliancePanel({ companyId }: { companyId: string }) {
         )}
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {(profile === undefined || profile.isQfzp === true) && (
+          {profile?.isQfzp === true && (
             <div className="flex items-start justify-between gap-3 rounded-md border p-3">
               <div className="space-y-1.5">
                 <Label htmlFor="ct-qfzp">{t["corporateTax.qfzpLabel"]}</Label>
@@ -2301,7 +2301,7 @@ export function CtCompliancePanel({ companyId }: { companyId: string }) {
                 id="ct-qfzp"
                 data-testid="ct-qfzp"
                 checked={profile?.isQfzp === true}
-                disabled={profile === undefined || saveProfile.isPending}
+                disabled={saveProfile.isPending}
                 onCheckedChange={(checked) => saveProfile.mutate({ isQfzp: checked })}
               />
             </div>
