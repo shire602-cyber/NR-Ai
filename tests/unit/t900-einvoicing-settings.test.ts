@@ -421,7 +421,7 @@ describe("T-900 e-invoicing settings scope and provider cards", { timeout: 30_00
     expect(enScope).toBeDefined();
     expect(
       enScope!.querySelector("[data-testid='einvoice-band-prompt']")?.textContent?.trim()
-    ).toBe("Choose a turnover band to see your go-live and appoint-by dates.");
+    ).toBe("Choose a turnover band and save to see your go-live and appoint-by dates.");
     expect(enScope!.querySelector("[data-testid='einvoice-band-hint']")).not.toBeNull();
     expect(enScope!.textContent).not.toContain("Go-live:");
     expect(enScope!.textContent).not.toContain("Appoint an ASP by");
@@ -438,7 +438,7 @@ describe("T-900 e-invoicing settings scope and provider cards", { timeout: 30_00
     expect(arScope).toBeDefined();
     expect(
       arScope!.querySelector("[data-testid='einvoice-band-prompt']")?.textContent?.trim()
-    ).toBe("اختر شريحة إيرادات لعرض موعد التطبيق وموعد تعيين مزود الخدمة.");
+    ).toBe("اختر شريحة إيرادات واحفظ لعرض موعد التطبيق وموعد تعيين مزود الخدمة.");
     expect(arScope!.querySelector("[data-testid='einvoice-band-hint']")).not.toBeNull();
     expect(arScope!.textContent).not.toContain("موعد التطبيق:");
     expect(arScope!.textContent).not.toContain("تعيين مزود الخدمة قبل");
@@ -492,6 +492,66 @@ describe("T-900 e-invoicing settings scope and provider cards", { timeout: 30_00
     expect(arScope!.textContent).not.toContain("الأيام المتبقية");
     expect(arScope!.textContent).not.toContain("إلزامي الآن");
     expect(arScope!.textContent).not.toContain("غير إلزامي بعد");
+  });
+
+  it("shows override go-live date and Mandatory now badge when band is null (EN)", async () => {
+    const overrideGoLive = "2026-06-01";
+    const overridden = {
+      ...settingsView(),
+      scope: {
+        scope: "b2b",
+        band: null,
+        suggestedBand: null,
+        bandSource: null,
+        goLiveDate: overrideGoLive,
+        appointAspBy: null,
+        mandatory: true,
+        daysToGoLive: 0,
+      },
+    };
+    settingsResponse = () => Promise.resolve(json(overridden));
+
+    await renderSettings("[data-testid='provider-register-link']", "en");
+
+    const { scopeCard } = findScopeCard("en");
+    expect(scopeCard).toBeDefined();
+    expect(scopeCard!.querySelector("[data-testid='einvoice-band-prompt']")).toBeNull();
+    expect(scopeCard!.textContent).toContain(`Go-live: ${formatDate(overrideGoLive, "en")}`);
+    expect(scopeCard!.textContent).not.toContain(overrideGoLive);
+    expect(scopeCard!.textContent).toContain("Appoint an ASP by: —");
+    expect(scopeCard!.textContent).toContain("Days to go-live: 0");
+    expect(scopeCard!.textContent).toContain("Mandatory now");
+    expect(scopeCard!.textContent).not.toContain("Not yet mandatory");
+  });
+
+  it("shows override go-live date and Mandatory now badge when band is null (AR)", async () => {
+    const overrideGoLive = "2026-06-01";
+    const overridden = {
+      ...settingsView(),
+      scope: {
+        scope: "b2b",
+        band: null,
+        suggestedBand: null,
+        bandSource: null,
+        goLiveDate: overrideGoLive,
+        appointAspBy: null,
+        mandatory: true,
+        daysToGoLive: 0,
+      },
+    };
+    settingsResponse = () => Promise.resolve(json(overridden));
+
+    await renderSettings("[data-testid='provider-register-link']", "ar");
+
+    const { scopeCard } = findScopeCard("ar");
+    expect(scopeCard).toBeDefined();
+    expect(scopeCard!.querySelector("[data-testid='einvoice-band-prompt']")).toBeNull();
+    expect(scopeCard!.textContent).toContain(`موعد التطبيق: ${formatDate(overrideGoLive, "ar")}`);
+    expect(scopeCard!.textContent).not.toContain(overrideGoLive);
+    expect(scopeCard!.textContent).toContain("تعيين مزود الخدمة قبل: —");
+    expect(scopeCard!.textContent).toContain("الأيام المتبقية: 0");
+    expect(scopeCard!.textContent).toContain("إلزامي الآن");
+    expect(scopeCard!.textContent).not.toContain("غير إلزامي بعد");
   });
 
   it("hides the band prompt and renders no 'none' wording while loading or after a failed read", async () => {

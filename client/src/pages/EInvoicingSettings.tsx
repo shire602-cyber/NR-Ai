@@ -74,7 +74,7 @@ const COPY = {
     goLive: "Go-live",
     appointBy: "Appoint an ASP by",
     daysLeft: "Days to go-live",
-    bandPromptEdit: "Choose a turnover band to see your go-live and appoint-by dates.",
+    bandPromptEdit: "Choose a turnover band and save to see your go-live and appoint-by dates.",
     bandPromptReadOnly: "No turnover band is set yet, so your dates are not shown.",
     mandatory: "Mandatory now",
     notMandatory: "Not yet mandatory",
@@ -169,7 +169,7 @@ const COPY = {
     goLive: "موعد التطبيق",
     appointBy: "تعيين مزود الخدمة قبل",
     daysLeft: "الأيام المتبقية",
-    bandPromptEdit: "اختر شريحة إيرادات لعرض موعد التطبيق وموعد تعيين مزود الخدمة.",
+    bandPromptEdit: "اختر شريحة إيرادات واحفظ لعرض موعد التطبيق وموعد تعيين مزود الخدمة.",
     bandPromptReadOnly: "لم تُحدَّد شريحة إيرادات بعد، لذلك لا تظهر مواعيدك.",
     mandatory: "إلزامي الآن",
     notMandatory: "غير إلزامي بعد",
@@ -631,7 +631,7 @@ function CompanyEInvoicingSettings({
                       />
                     </div>
                     <div className="text-sm md:col-span-3">
-                      {!view.scope.band ? (
+                      {!view.scope.band && !view.scope.goLiveDate && !view.scope.mandatory ? (
                         <p className="text-muted-foreground" data-testid="einvoice-band-prompt">
                           {canEdit ? s.bandPromptEdit : s.bandPromptReadOnly}
                         </p>
