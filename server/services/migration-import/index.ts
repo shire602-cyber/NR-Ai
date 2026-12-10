@@ -1632,89 +1632,99 @@ async function commitOpenInvoices(
   onDocument?: OpenDocumentHook
 ) {
   const { control, obe } = await controlAccounts(companyId, "receivable");
-  let created = 0;
-  let totalFils = 0;
+  // Contacts first (find-or-create is idempotent, so a leftover one is harmless); every document
+  // and journal below then posts in ONE transaction: a failing row leaves nothing behind and the
+  // file can be imported again with no duplicates (T-1074A).
+  const contactIds = new Map<string, string>();
   for (const r of rows) {
-    const contactId = await contactIdFor(companyId, String(r.contactName));
-    const due = Number(r.amountDueFils);
-    const fx = docFx(r);
-    const dueBase = fx.dueBaseFils;
-    const date = new Date(`${r.date}T00:00:00.000Z`);
-    await withLedgerTx(async (tx) => {
-      const [inv] = await tx
-        .insert(invoices)
-        .values({
-          companyId,
-          number: String(r.number),
-          contactId,
-          customerName: String(r.contactName),
-          date,
-          dueDate: r.dueDate ? new Date(`${r.dueDate}T00:00:00.000Z`) : null,
-          currency: fx.currency,
-          exchangeRate: fx.rate,
-          subtotal: Number(fromFils(due)),
-          vatAmount: 0,
-          total: Number(fromFils(due)),
-          baseCurrencyAmount: Number(fromFils(dueBase)),
-          status: "sent",
-          invoiceType: "invoice",
-          issuedAt: date,
-          notes: `Opening balance imported from ${system} (original total ${fx.currency} ${fromFils(Number(r.totalFils))}, outstanding ${fx.currency} ${fromFils(due)} at ${cutOver}${fx.foreign ? `, rate ${fx.rate}` : ""}).`,
-        } as typeof invoices.$inferInsert)
-        .returning();
-      await tx.insert(invoiceLines).values({
-        invoiceId: inv.id,
-        description: `Opening balance for invoice ${r.number}`,
-        quantity: 1,
-        unitPrice: Number(fromFils(due)),
-        vatRate: 0,
-        vatSupplyType: "out_of_scope",
-        discountAmount: 0,
-        netAmount: Number(fromFils(due)),
-      } as typeof invoiceLines.$inferInsert);
-      await postJournal(
-        {
-          companyId,
-          date: cutOver,
-          ...journalMemo("openingReceivable", { ref: r.number, party: r.contactName }),
-          source: "invoice",
-          sourceId: inv.id,
-          idempotencyKey: `import:opening-invoice:${inv.id}`,
-          status: "posted",
-          kind: "opening",
-          lines: [
-            {
-              accountId: control.id,
-              debitFils: dueBase,
-              controlLeg: "receivables",
-              ...journalLine("openingAr", { ref: r.number }),
-              ...fx.debitLine(due),
-            },
-            {
-              accountId: obe.id,
-              creditFils: dueBase,
-              ...journalLine("openingAr", { ref: r.number }),
-            },
-          ],
-        },
-        { actorId: userId, tx }
-      );
-      await onDocument?.(tx, {
-        kind: "invoice",
-        number: String(r.number),
-        id: inv.id,
-        jobId,
-      });
-    });
-    created++;
-    totalFils += dueBase;
+    const key = String(r.contactName).toLowerCase();
+    if (!contactIds.has(key)) {
+      contactIds.set(key, await contactIdFor(companyId, String(r.contactName)));
+    }
   }
-  // Imported numbers bypass the allocator: move the invoice counter past them so the next
-  // invoice does not collide (the allocator also skips any number already taken).
-  await withLedgerTx(async (tx) => {
+  return withLedgerTx(async (tx) => {
+    let created = 0;
+    let totalFils = 0;
+    for (const r of rows) {
+      const contactId = contactIds.get(String(r.contactName).toLowerCase())!;
+      const due = Number(r.amountDueFils);
+      const fx = docFx(r);
+      const dueBase = fx.dueBaseFils;
+      const date = new Date(`${r.date}T00:00:00.000Z`);
+      {
+        const [inv] = await tx
+          .insert(invoices)
+          .values({
+            companyId,
+            number: String(r.number),
+            contactId,
+            customerName: String(r.contactName),
+            date,
+            dueDate: r.dueDate ? new Date(`${r.dueDate}T00:00:00.000Z`) : null,
+            currency: fx.currency,
+            exchangeRate: fx.rate,
+            subtotal: Number(fromFils(due)),
+            vatAmount: 0,
+            total: Number(fromFils(due)),
+            baseCurrencyAmount: Number(fromFils(dueBase)),
+            status: "sent",
+            invoiceType: "invoice",
+            issuedAt: date,
+            notes: `Opening balance imported from ${system} (original total ${fx.currency} ${fromFils(Number(r.totalFils))}, outstanding ${fx.currency} ${fromFils(due)} at ${cutOver}${fx.foreign ? `, rate ${fx.rate}` : ""}).`,
+          } as typeof invoices.$inferInsert)
+          .returning();
+        await tx.insert(invoiceLines).values({
+          invoiceId: inv.id,
+          description: `Opening balance for invoice ${r.number}`,
+          quantity: 1,
+          unitPrice: Number(fromFils(due)),
+          vatRate: 0,
+          vatSupplyType: "out_of_scope",
+          discountAmount: 0,
+          netAmount: Number(fromFils(due)),
+        } as typeof invoiceLines.$inferInsert);
+        await postJournal(
+          {
+            companyId,
+            date: cutOver,
+            ...journalMemo("openingReceivable", { ref: r.number, party: r.contactName }),
+            source: "invoice",
+            sourceId: inv.id,
+            idempotencyKey: `import:opening-invoice:${inv.id}`,
+            status: "posted",
+            kind: "opening",
+            lines: [
+              {
+                accountId: control.id,
+                debitFils: dueBase,
+                controlLeg: "receivables",
+                ...journalLine("openingAr", { ref: r.number }),
+                ...fx.debitLine(due),
+              },
+              {
+                accountId: obe.id,
+                creditFils: dueBase,
+                ...journalLine("openingAr", { ref: r.number }),
+              },
+            ],
+          },
+          { actorId: userId, tx }
+        );
+        await onDocument?.(tx, {
+          kind: "invoice",
+          number: String(r.number),
+          id: inv.id,
+          jobId,
+        });
+      }
+      created++;
+      totalFils += dueBase;
+    }
+    // Imported numbers bypass the allocator: move the invoice counter past them so the next
+    // invoice does not collide (the allocator also skips any number already taken).
     await reserveIssuedNumbers(companyId, "invoice", tx);
+    return { documentsCreated: created, controlTotalFils: totalFils };
   });
-  return { documentsCreated: created, controlTotalFils: totalFils };
 }
 
 /** Rate and base amount resolved by validateImport (resolveDocumentRates). */
@@ -1758,12 +1768,12 @@ async function commitOpenBills(
   onDocument?: OpenDocumentHook
 ) {
   const { control, obe } = await controlAccounts(companyId, "payable");
-  let created = 0;
-  let totalFils = 0;
+  // Vendors first (idempotent find-or-create), then every bill and journal in ONE transaction
+  // (all or nothing; a rerun creates no duplicates).
+  const vendorIds = new Map<string, string>();
   for (const r of rows) {
-    const due = Number(r.amountDueFils);
-    const fx = docFx(r);
-    const dueBase = fx.dueBaseFils;
+    const key = String(r.contactName).toLowerCase();
+    if (vendorIds.has(key)) continue;
     const { rows: vendor } = await pq<{ id: string }>(
       `SELECT id FROM vendors WHERE company_id = $1 AND lower(name) = lower($2) LIMIT 1`,
       [companyId, r.contactName]
@@ -1777,66 +1787,77 @@ async function commitOpenBills(
       vendorId = v[0].id;
       emitDomainEvent("contact.created", { companyId, entityId: vendorId, kind: "vendor" });
     }
-    await withLedgerTx(async (tx) => {
-      const [bill] = await txRows<{ id: string }>(
-        tx,
-        `INSERT INTO vendor_bills (company_id, vendor_id, vendor_name, bill_number, bill_date, due_date,
+    vendorIds.set(key, vendorId);
+  }
+  return withLedgerTx(async (tx) => {
+    let created = 0;
+    let totalFils = 0;
+    for (const r of rows) {
+      const due = Number(r.amountDueFils);
+      const fx = docFx(r);
+      const dueBase = fx.dueBaseFils;
+      const vendorId = vendorIds.get(String(r.contactName).toLowerCase())!;
+      {
+        const [bill] = await txRows<{ id: string }>(
+          tx,
+          `INSERT INTO vendor_bills (company_id, vendor_id, vendor_name, bill_number, bill_date, due_date,
             currency, exchange_rate, subtotal, vat_amount, total_amount, amount_paid, status, notes,
             origin, origin_ref, created_by, approved_by, approved_at)
          VALUES ($1, $2, $3, $4, $5, $6, $10, $11, $7, 0, $7, 0, 'approved', $8, 'import', $4, $9, $9, now())
          RETURNING id`,
-        [
-          companyId,
-          vendorId,
-          r.contactName,
-          r.number,
-          r.date,
-          r.dueDate ?? null,
-          fromFils(due),
-          `Opening balance imported from ${system} (original total ${fx.currency} ${fromFils(Number(r.totalFils))}, outstanding ${fx.currency} ${fromFils(due)} at ${cutOver}${fx.foreign ? `, rate ${fx.rate}` : ""}).`,
-          userId,
-          fx.currency,
-          String(fx.rate),
-        ]
-      );
-      await postJournal(
-        {
-          companyId,
-          date: cutOver,
-          ...journalMemo("openingPayable", { ref: r.number, party: r.contactName }),
-          source: "bill",
-          sourceId: bill.id,
-          idempotencyKey: `import:opening-bill:${bill.id}`,
-          status: "posted",
-          kind: "opening",
-          lines: [
-            {
-              accountId: obe.id,
-              debitFils: dueBase,
-              ...journalLine("openingAp", { ref: r.number }),
-            },
-            {
-              accountId: control.id,
-              creditFils: dueBase,
-              controlLeg: "payables",
-              ...journalLine("openingAp", { ref: r.number }),
-              ...fx.creditLine(due),
-            },
-          ],
-        },
-        { actorId: userId, tx }
-      );
-      await onDocument?.(tx, {
-        kind: "bill",
-        number: String(r.number),
-        id: bill.id,
-        jobId,
-      });
-    });
-    created++;
-    totalFils += dueBase;
-  }
-  return { documentsCreated: created, controlTotalFils: totalFils };
+          [
+            companyId,
+            vendorId,
+            r.contactName,
+            r.number,
+            r.date,
+            r.dueDate ?? null,
+            fromFils(due),
+            `Opening balance imported from ${system} (original total ${fx.currency} ${fromFils(Number(r.totalFils))}, outstanding ${fx.currency} ${fromFils(due)} at ${cutOver}${fx.foreign ? `, rate ${fx.rate}` : ""}).`,
+            userId,
+            fx.currency,
+            String(fx.rate),
+          ]
+        );
+        await postJournal(
+          {
+            companyId,
+            date: cutOver,
+            ...journalMemo("openingPayable", { ref: r.number, party: r.contactName }),
+            source: "bill",
+            sourceId: bill.id,
+            idempotencyKey: `import:opening-bill:${bill.id}`,
+            status: "posted",
+            kind: "opening",
+            lines: [
+              {
+                accountId: obe.id,
+                debitFils: dueBase,
+                ...journalLine("openingAp", { ref: r.number }),
+              },
+              {
+                accountId: control.id,
+                creditFils: dueBase,
+                controlLeg: "payables",
+                ...journalLine("openingAp", { ref: r.number }),
+                ...fx.creditLine(due),
+              },
+            ],
+          },
+          { actorId: userId, tx }
+        );
+        await onDocument?.(tx, {
+          kind: "bill",
+          number: String(r.number),
+          id: bill.id,
+          jobId,
+        });
+      }
+      created++;
+      totalFils += dueBase;
+    }
+    return { documentsCreated: created, controlTotalFils: totalFils };
+  });
 }
 
 // ─── COA export ──────────────────────────────────────────────────────────────
