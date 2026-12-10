@@ -500,7 +500,6 @@
   "reportCenter.perEntityBeforeEliminations": "Per-entity statements below are before eliminations; the group figures above apply eliminations, NCI and currency translation. Corporate tax stays per entity.",
   "reportCenter.partyStatementsTitle": "Customer & supplier statements",
   "reportCenter.partyStatementsHint": "Statement of account per customer or supplier: opening balance, documents, payments and aging, as PDF or by email.",
-  "reportCenter.backToReportCenter": "Report center",
   "reportCenter.partyStatementKind": "Statement for",
   "reportCenter.partyCustomer": "Customer",
   "reportCenter.partySupplier": "Supplier",
