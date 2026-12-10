@@ -27,6 +27,9 @@ describe("moneyToFils (T-1074A)", () => {
     ["+5", 500],
     ["1,000.00 Cr", 100000],
     ["١٬٢٣٤٫٥٠", 123450],
+    ["AED.50", 50],
+    ["AED100", 10000],
+    ["100AED", 10000],
   ])("reads %s", (raw, fils) => {
     expect(moneyToFils(raw)).toBe(fils);
   });

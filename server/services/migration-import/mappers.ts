@@ -188,7 +188,7 @@ export function moneySide(raw: string | undefined | null): "dr" | "cr" | null {
 const DASHES = /^[-\u2010-\u2015\u2212]$/;
 /** Currency names and symbols that may sit around an amount. Nothing else is stripped. */
 const CURRENCY_WORDS =
-  /(?<![A-Za-z])(?:aed|dhs?|dirhams?|usd|eur|gbp|sar|inr)\b\.?|[$\u20ac\u00a3]|\u062f\.\u0625|\u062f\u0631\u0647\u0645/gi;
+  /(?<![A-Za-z])(?:aed|dhs?|dirhams?|usd|eur|gbp|sar|inr)(?![A-Za-z])(?:\.(?!\d))?|[$\u20ac\u00a3]|\u062f\.\u0625|\u062f\u0631\u0647\u0645/gi;
 const SIDE_MARKER = /(?<![A-Za-z])(?:dr|cr)\.?(?![A-Za-z])/gi;
 
 /** True for "1.5E+06" style text, which Excel writes for long numbers. */
@@ -236,7 +236,7 @@ export function moneyToFils(raw: string | undefined | null): number | null {
     neg = !neg;
     s = s.slice(1);
   } else if (s.startsWith("+")) s = s.slice(1);
-  if (!/^\d+(\.\d+)?$/.test(s)) return null;
+  if (!/^(\d+(\.\d+)?|\.\d+)$/.test(s)) return null;
   const [whole, frac = ""] = s.split(".");
   if (frac.length > 2 && /[1-9]/.test(frac.slice(2))) return null; // more precision than fils
   const fils = Number(whole) * 100 + Number((frac + "00").slice(0, 2));

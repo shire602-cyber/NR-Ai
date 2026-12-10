@@ -191,3 +191,45 @@ describe("T-1074A row cap", () => {
     expect(e?.message).toMatch(/split/i);
   });
 });
+
+describe("T-1074A Dr/Cr markers outside the trial balance", () => {
+  it("Cr on an invoice and Dr on a bill are refused with a credit-note / debit-note message", async () => {
+    const t = await h.createTenant();
+    const inv = await preview(
+      t,
+      "open_invoices",
+      "Invoice Number,Invoice Date,Customer,Total,Amount Due\nINV-1,2025-11-01,Acme,100.00 Cr,100.00 Cr\n"
+    );
+    expect(codes(inv)).toContain("error:INVALID_AMOUNT:1");
+    expect(inv.issues.find((i) => i.code === "INVALID_AMOUNT")?.message).toMatch(/credit note/i);
+    const bill = await preview(
+      t,
+      "open_bills",
+      "Bill Number,Bill Date,Vendor,Total,Amount Due\nB-1,2025-11-01,Acme,100.00,100.00 Dr\n"
+    );
+    expect(codes(bill)).toContain("error:INVALID_AMOUNT:1");
+    expect(bill.issues.find((i) => i.code === "INVALID_AMOUNT")?.message).toMatch(/debit note/i);
+  });
+
+  it("the right side is still fine, and a Dr/Cr on an item price is refused", async () => {
+    const t = await h.createTenant();
+    const ok = await preview(
+      t,
+      "open_invoices",
+      "Invoice Number,Invoice Date,Customer,Total,Amount Due\nINV-1,2025-11-01,Acme,100.00 Dr,100.00 Dr\n"
+    );
+    expect(ok.issues.filter((i) => i.level === "error")).toEqual([]);
+    const item = await preview(t, "items", "Name,Sales Price\nWidget,10.00 Cr\n");
+    expect(codes(item)).toContain("error:INVALID_AMOUNT:1");
+  });
+
+  it("2.500 style amounts also get the three-decimal warning", async () => {
+    const t = await h.createTenant();
+    const v = await preview(
+      t,
+      "trial_balance",
+      "Account Code,Account Name,Debit,Credit\n1020,Bank,2.500,\n3010,Capital,,2.500\n"
+    );
+    expect(v.issues.find((i) => i.code === "THREE_DECIMAL_AMOUNTS")?.message).toContain("2.500");
+  });
+});

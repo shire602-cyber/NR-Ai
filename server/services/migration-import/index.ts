@@ -54,6 +54,7 @@ import { frequencyOf, periodContaining } from "../../tax/vat-periods";
 import { resolveNrClientVatPeriodStartMonth } from "../firm-clients.service";
 import { companyIdsEligibleForNrTable } from "../firm/nr-vat-group-scope";
 import { syncOpeningGratuity } from "../payroll/opening-gratuity";
+import { MAX_OPEN_DOCUMENT_ROWS } from "../../../shared/migration-factory";
 import { isSubTypeForType } from "../../../shared/validators/accounts";
 import {
   csvEscape,
@@ -333,6 +334,9 @@ function normaliseRows(
           err("NAME_REQUIRED", "Item name is required");
           return;
         }
+        if (moneySide(r.salePrice) || moneySide(r.costPrice)) {
+          err("INVALID_AMOUNT", "A Dr/Cr marker does not belong on a price or cost; remove it");
+        }
         const sale = moneyToFils(r.salePrice);
         const cost = moneyToFils(r.costPrice);
         if (r.salePrice && sale === null)
@@ -358,6 +362,21 @@ function normaliseRows(
         if (isTotalLabel(number) || (!number && isTotalLabel(r.contactName))) {
           err("TOTAL_ROW", TOTAL_ROW_MESSAGE);
           return;
+        }
+        // "Cr" on an invoice / "Dr" on a bill is a credit or advance, not an open document.
+        const wrongSide = kind === "open_invoices" ? "cr" : "dr";
+        for (const [label, v] of [
+          ["Total", r.total],
+          ["Amount due", r.amountDue],
+        ] as const) {
+          if (moneySide(v) === wrongSide) {
+            const invoice = kind === "open_invoices";
+            err(
+              "INVALID_AMOUNT",
+              `${label} "${clean(v)}" is marked ${wrongSide === "cr" ? "Cr" : "Dr"}: this is a credit or advance, not an open ${invoice ? "invoice" : "bill"}. Remove the row and enter it as a ${invoice ? "credit note" : "debit note"} after importing`
+            );
+            return;
+          }
         }
         const parsedDate = parseImportDateDetailed(r.date, system);
         const parsedDue = r.dueDate
@@ -473,8 +492,7 @@ export interface PreviewInput {
   arApMode?: "balance" | "documents" | null;
 }
 
-/** Open documents post in one transaction; ~6,000 of them exhaust the database's locks. */
-export const MAX_OPEN_DOCUMENT_ROWS = 2000;
+export { MAX_OPEN_DOCUMENT_ROWS };
 
 const AMOUNT_FIELDS = [
   "debit",
@@ -498,7 +516,7 @@ function threeDecimalWarning(
   parsed.records.forEach((rec, i) => {
     for (const f of AMOUNT_FIELDS) {
       const raw = clean(rec[f]);
-      if (/^[\D]*\d{1,3}\.000[\D]*$/.test(raw) && moneyToFils(raw) !== null) {
+      if (/^\D*\d{1,3}(\.\d{3})+\D*$/.test(raw) && moneyToFils(raw) !== null) {
         hits.push({ row: i + 1, raw });
         break;
       }
@@ -513,7 +531,7 @@ function threeDecimalWarning(
     row: null,
     level: "warning",
     code: "THREE_DECIMAL_AMOUNTS",
-    message: `${hits.length} amount(s) are written with three decimals (${eg}) and were read as 1.00 style values with a decimal point. If your file uses the dot as a thousands separator (1.000 = one thousand), correct the file before importing`,
+    message: `${hits.length} amount(s) are written with three decimals (${eg}) and were read with a decimal point (1.000 as 1.00, 2.500 as 2.50). If your file uses the dot as a thousands separator (1.000 = one thousand), correct the file before importing`,
   });
 }
 
