@@ -277,6 +277,47 @@ describe("Receive payment: unconfirmed saves", () => {
     expect(postKeys[1]).toBe(postKeys[0]);
   });
 
+  it("a replayed answer says it was already saved, not that it was recorded", async () => {
+    onPost = () =>
+      new Response(JSON.stringify({ customerCredit: "0" }), {
+        status: 201,
+        headers: { "content-type": "application/json", "Idempotent-Replayed": "true" },
+      });
+    await readyToSend();
+    await click("button-record-receipt");
+    await waitFor(() => toast.mock.calls.length > 0);
+    const titles = toast.mock.calls.map(([a]) => a?.title);
+    expect(titles).toContain("This was already saved earlier; nothing new was recorded.");
+    expect(titles).not.toContain("Payment recorded");
+    expect(failedToasts()).toHaveLength(0);
+  });
+
+  it("a refused key offers 'Start a new one', which clears the form and starts a new key", async () => {
+    onPost = () =>
+      json(
+        {
+          message: "An earlier save from this form already went through.",
+          code: "REQUEST_KEY_REUSED",
+        },
+        409
+      );
+    await readyToSend();
+    await click("button-record-receipt");
+    await waitFor(() => byId("request-key-refused-notice") !== null);
+    expect(failedToasts()).toHaveLength(0);
+    const firstKey = postKeys[0];
+    await click("button-start-new");
+    expect(byId("request-key-refused-notice")).toBeNull();
+    await waitFor(() => byId("opt-ct1") !== null);
+    expect((byId("input-receive-amount") as HTMLInputElement).value).toBe("");
+    onPost = () => json({ customerCredit: "0" }, 201);
+    await fillForm();
+    await waitFor(() => !record().disabled);
+    await click("button-record-receipt");
+    expect(postKeys[1]).toMatch(/^req-/);
+    expect(postKeys[1]).not.toBe(firstKey);
+  });
+
   it("refuses a write while offline instead of queueing it for later", async () => {
     vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
     await readyToSend();

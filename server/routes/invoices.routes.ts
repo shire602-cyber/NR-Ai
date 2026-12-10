@@ -118,11 +118,10 @@ import {
 import { removeDraftInvoice } from "../services/invoice-draft-delete.service";
 import { markPaymentReversals } from "../services/payment-reversal-markers";
 import {
-  claimRequestKey,
   markReplayed,
   peekRequestKey,
+  RequestKeyReplay,
   requestScope,
-  storeRequestKey,
   type RequestKeyResult,
 } from "../services/request-keys";
 import { invoicePaymentReplay } from "../services/request-key-replays";
@@ -1068,12 +1067,11 @@ export function registerInvoiceRoutes(app: Express) {
       await assertPeriodNotLocked(companyId, paymentDate);
       assertNotFutureDate(paymentDate);
       const amount = Number(fromFils(body.amount));
-      const outcome = await withLedgerTx(async (tx) => {
-        if (keyScope) {
-          const hit = await claimRequestKey(tx, keyScope);
-          if (hit) return { replay: hit };
-        }
-        const posted = await recordInvoicePayment({
+      // The service runs exactly as without a key (write-off reinstatement first, relief reversal
+      // returned); the key is claimed first inside its posting transaction and stored with it.
+      let result;
+      try {
+        result = await recordInvoicePayment({
           invoiceId,
           companyId,
           amount,
@@ -1085,15 +1083,13 @@ export function registerInvoiceRoutes(app: Express) {
           paymentExchangeRate: body.exchangeRate ?? null,
           createdBy: userId,
           allowCredit: body.allowCredit === true,
-          tx,
+          ...(keyScope ? { requestKey: keyScope } : {}),
         });
-        if (keyScope) {
-          await storeRequestKey(tx, keyScope, { invoiceId, paymentId: posted.payment.id });
-        }
-        return { replay: null, posted };
-      });
-      if (outcome.replay) return replayInvoicePayment(res, companyId, outcome.replay);
-      const result = outcome.posted;
+      } catch (err) {
+        if (err instanceof RequestKeyReplay)
+          return replayInvoicePayment(res, companyId, err.result);
+        throw err;
+      }
       await recordAudit({
         userId,
         companyId,

@@ -29,8 +29,14 @@ import { useToast } from "@/hooks/use-toast";
 import { useSubmitGate } from "@/hooks/use-submit-gate";
 import { useUnconfirmedSave } from "@/hooks/use-unconfirmed-save";
 import { UnconfirmedSaveNotice } from "@/components/UnconfirmedSaveNotice";
-import { isNoAnswerError } from "@/lib/submit-guard";
-import { releaseRequestKey, requestKeyHeaders } from "@/lib/request-key";
+import { clearUnconfirmedSave, isNoAnswerError } from "@/lib/submit-guard";
+import {
+  isRequestKeyRefusal,
+  keyedRequest,
+  releaseRequestKey,
+  takeReplayed,
+} from "@/lib/request-key";
+import { RequestKeyRefusedNotice } from "@/components/RequestKeyRefusedNotice";
 import { useRequestKeyScope } from "@/hooks/use-request-key-scope";
 import { useDefaultCompany } from "@/hooks/useDefaultCompany";
 import { useCompanyPermission } from "@/hooks/useCompanyPermission";
@@ -80,6 +86,12 @@ function openNoticeFor(query: UseQueryResult<OpenInvoice[]>, rows: number) {
  * kept. The server settles each invoice through invoices.recordPayment in one transaction.
  */
 export default function ReceivePayment() {
+  // "Start a new one" remounts the form: every field, the notice and the save key start fresh.
+  const [attempt, setAttempt] = useState(0);
+  return <ReceivePaymentForm key={attempt} onStartNew={() => setAttempt((n) => n + 1)} />;
+}
+
+function ReceivePaymentForm({ onStartNew }: { onStartNew: () => void }) {
   const { t, locale } = useTranslation();
   const { toast } = useToast();
   const [, navigate] = useLocation();
@@ -224,10 +236,19 @@ export default function ReceivePayment() {
   const requestScope = `receive-payment:${companyId ?? "default"}`;
   useRequestKeyScope(requestScope);
 
+  const [refusal, setRefusal] = useState<string | null>(null);
+  const startNew = () => {
+    clearUnconfirmedSave(
+      `invoice-payment:receive:${companyId ?? "default"}:${contactId || "none"}`
+    );
+    releaseRequestKey(requestScope);
+    onStartNew();
+  };
+
   const record = useMutation({
     networkMode: "always",
     mutationFn: () =>
-      apiRequest(
+      keyedRequest(
         "POST",
         `/api/companies/${companyId}/receive-payments`,
         {
@@ -240,10 +261,11 @@ export default function ReceivePayment() {
           ...(reference.trim() ? { reference: reference.trim() } : {}),
           allocations,
         },
-        requestKeyHeaders(requestScope)
+        requestScope
       ),
     onMutate: () => ({ companyId }),
     onSuccess: (r: { customerCredit: string }, _vars, ctx) => {
+      const alreadySaved = takeReplayed(requestScope);
       releaseRequestKey(requestScope);
       unconfirmed.settled();
       void queryClient.invalidateQueries({ queryKey: ["/api/companies", companyId, "invoices"] });
@@ -251,19 +273,27 @@ export default function ReceivePayment() {
         queryKey: ["/api/companies", companyId, "customer-credits"],
       });
       if (ctx?.companyId) markCompanyFiguresStale(queryClient, ctx.companyId);
-      toast({
-        title: t["invoices.receive.recorded"],
-        description:
-          Number(r.customerCredit) > 0
-            ? formatMessage(t["invoices.receive.recordedCredit"], {
-                credit: r.customerCredit,
-                currency,
-              })
-            : t["invoices.receive.recordedBody"],
-      });
+      toast(
+        alreadySaved
+          ? { title: t["forms.requestKey.alreadySaved"] }
+          : {
+              title: t["invoices.receive.recorded"],
+              description:
+                Number(r.customerCredit) > 0
+                  ? formatMessage(t["invoices.receive.recordedCredit"], {
+                      credit: r.customerCredit,
+                      currency,
+                    })
+                  : t["invoices.receive.recordedBody"],
+            }
+      );
       navigate("/invoices");
     },
     onError: (error: Error, _vars, ctx) => {
+      if (isRequestKeyRefusal(error)) {
+        setRefusal(error.message);
+        return;
+      }
       if (isNoAnswerError(error)) {
         unconfirmed.markNoAnswer();
         // The open-invoices list on this page lives under "receive-payments", not "invoices".
@@ -585,6 +615,7 @@ export default function ReceivePayment() {
           </p>
         )}
       </FormSection>
+      {refusal && <RequestKeyRefusedNotice message={refusal} onStartNew={startNew} />}
       {unconfirmed.unconfirmed && (
         <UnconfirmedSaveNotice
           noun="payments"

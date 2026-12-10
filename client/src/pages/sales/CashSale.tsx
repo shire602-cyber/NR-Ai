@@ -23,13 +23,19 @@ import { useToast } from "@/hooks/use-toast";
 import { useSubmitGate } from "@/hooks/use-submit-gate";
 import { useUnconfirmedSave } from "@/hooks/use-unconfirmed-save";
 import { UnconfirmedSaveNotice } from "@/components/UnconfirmedSaveNotice";
-import { isNoAnswerError } from "@/lib/submit-guard";
-import { releaseRequestKey, requestKeyHeaders } from "@/lib/request-key";
+import { clearUnconfirmedSave, isNoAnswerError } from "@/lib/submit-guard";
+import {
+  isRequestKeyRefusal,
+  keyedRequest,
+  releaseRequestKey,
+  takeReplayed,
+} from "@/lib/request-key";
+import { RequestKeyRefusedNotice } from "@/components/RequestKeyRefusedNotice";
 import { useRequestKeyScope } from "@/hooks/use-request-key-scope";
 import { useDefaultCompany } from "@/hooks/useDefaultCompany";
 import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { formatMessage, useTranslation } from "@/lib/i18n";
-import { apiRequest, queryClient } from "@/lib/queryClient";
+import { queryClient } from "@/lib/queryClient";
 import { accountDisplayName } from "@/lib/account-name";
 import {
   defaultPaymentAccountId,
@@ -69,6 +75,12 @@ const BUYER_TYPES = ["consumer", "business", "government"] as const;
  * the invoice, posts its revenue and records the payment in one transaction.
  */
 export default function CashSale() {
+  // "Start a new one" remounts the form: every field, the notice and the save key start fresh.
+  const [attempt, setAttempt] = useState(0);
+  return <CashSaleForm key={attempt} onStartNew={() => setAttempt((n) => n + 1)} />;
+}
+
+function CashSaleForm({ onStartNew }: { onStartNew: () => void }) {
   const { t, locale } = useTranslation();
   const { toast } = useToast();
   const [, navigate] = useLocation();
@@ -150,10 +162,17 @@ export default function CashSale() {
   const requestScope = `cash-sale:${companyId ?? "default"}`;
   useRequestKeyScope(requestScope);
 
+  const [refusal, setRefusal] = useState<string | null>(null);
+  const startNew = () => {
+    clearUnconfirmedSave(`cash-sale:${companyId ?? "default"}`);
+    releaseRequestKey(requestScope);
+    onStartNew();
+  };
+
   const record = useMutation({
     networkMode: "always",
     mutationFn: () =>
-      apiRequest(
+      keyedRequest(
         "POST",
         `/api/companies/${companyId}/cash-sales`,
         {
@@ -174,20 +193,31 @@ export default function CashSale() {
             vatSupplyType: l.vatSupplyType,
           })),
         },
-        requestKeyHeaders(requestScope)
+        requestScope
       ),
     onSuccess: (inv: { number: string }) => {
+      const alreadySaved = takeReplayed(requestScope);
       releaseRequestKey(requestScope);
       unconfirmed.settled();
       void queryClient.invalidateQueries({ queryKey: ["/api/companies", companyId, "invoices"] });
       void queryClient.invalidateQueries({ queryKey: numberingKey });
-      toast({
-        title: t["invoices.cashSale.recorded"],
-        description: formatMessage(t["invoices.cashSale.recordedBody"], { number: inv.number }),
-      });
+      toast(
+        alreadySaved
+          ? { title: t["forms.requestKey.alreadySaved"] }
+          : {
+              title: t["invoices.cashSale.recorded"],
+              description: formatMessage(t["invoices.cashSale.recordedBody"], {
+                number: inv.number,
+              }),
+            }
+      );
       navigate("/invoices");
     },
     onError: (error: Error) => {
+      if (isRequestKeyRefusal(error)) {
+        setRefusal(error.message);
+        return;
+      }
       if (isNoAnswerError(error)) {
         unconfirmed.markNoAnswer();
         void queryClient.invalidateQueries({ queryKey: ["/api/companies", companyId, "invoices"] });
@@ -549,6 +579,7 @@ export default function CashSale() {
           </div>
         </div>
       </FormSection>
+      {refusal && <RequestKeyRefusedNotice message={refusal} onStartNew={startNew} />}
       {unconfirmed.unconfirmed && (
         <UnconfirmedSaveNotice
           noun="sales"

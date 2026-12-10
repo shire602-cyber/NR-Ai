@@ -604,3 +604,136 @@ describe("T-1099 repeat key: payments", () => {
     );
   });
 });
+
+describe("T-1099 repeat key: receipt on a written-off invoice", () => {
+  async function writtenOff() {
+    const t = await h.createTenant({ planId: "professional" });
+    const contact = await t.as.post(`${base(t)}/customer-contacts`, {
+      name: "Acme LLC",
+      email: "ap@acme.example",
+    });
+    expect(contact.status, contact.text).toBeLessThan(300);
+    const c = await t.as.post(`${base(t)}/invoices`, {
+      contactId: contact.body.id,
+      placeOfSupplyEmirate: "dubai",
+      date: "2026-01-05",
+      lines: [
+        { description: "Work", quantity: 1, unitPrice: 1000, vatRate: 0, vatSupplyType: "exempt" },
+      ],
+    });
+    expect(c.status, c.text).toBe(200);
+    const s = await t.as.patch(`/api/invoices/${c.body.id}/status`, { status: "sent" });
+    expect(s.status, s.text).toBe(200);
+    const w = await t.as.post(`${base(t)}/invoices/${c.body.id}/write-off`, {
+      date: "2026-02-10",
+      reason: "Insolvency",
+    });
+    expect(w.status, w.text).toBe(201);
+    const bank = await accountByCode(t, "1020");
+    return { t, invoiceId: c.body.id as string, bankId: bank.id };
+  }
+  const reinstatements = (invoiceId: string) =>
+    count(
+      `SELECT count(*)::int AS n FROM invoice_payments WHERE invoice_id = $1 AND method = 'write_off_reinstatement'`,
+      [invoiceId]
+    );
+  const receipts = (invoiceId: string) =>
+    count(
+      `SELECT count(*)::int AS n FROM invoice_payments WHERE invoice_id = $1 AND method = 'bank'`,
+      [invoiceId]
+    );
+
+  it("with a key, reinstates the write-off and records the receipt once; a retry replays", async () => {
+    const { t, invoiceId, bankId } = await writtenOff();
+    const url = `${base(t)}/invoices/${invoiceId}/payments`;
+    const body = { amount: 1000, date: "2026-03-15", method: "bank", paymentAccountId: bankId };
+    const key = keyOf();
+    const first = await t.as.post(url, body, hdr(key));
+    expect(first.status, first.text).toBe(201);
+    expect(first.body.status).toBe("paid");
+    expect(await reinstatements(invoiceId)).toBe(1);
+    expect(await receipts(invoiceId)).toBe(1);
+    const again = await t.as.post(url, body, hdr(key));
+    expect(again.status, again.text).toBe(201);
+    expect(again.headers.get("Idempotent-Replayed")).toBe("true");
+    expect(await reinstatements(invoiceId)).toBe(1);
+    expect(await receipts(invoiceId)).toBe(1);
+  });
+
+  it("books the same with and without a key", async () => {
+    const a = await writtenOff();
+    const b = await writtenOff();
+    const body = (bankId: string) => ({
+      amount: 1000,
+      date: "2026-03-15",
+      method: "bank",
+      paymentAccountId: bankId,
+    });
+    const plain = await a.t.as.post(
+      `${base(a.t)}/invoices/${a.invoiceId}/payments`,
+      body(a.bankId)
+    );
+    const keyed = await b.t.as.post(
+      `${base(b.t)}/invoices/${b.invoiceId}/payments`,
+      body(b.bankId),
+      hdr(keyOf())
+    );
+    expect(plain.status, plain.text).toBe(201);
+    expect(keyed.status, keyed.text).toBe(201);
+    expect(keyed.body.status).toBe(plain.body.status);
+    const net = async (t: Tenant) =>
+      h.sql(
+        `SELECT a.code, SUM(ROUND(jl.debit*100) - ROUND(jl.credit*100))::bigint::text AS net
+           FROM journal_lines jl JOIN journal_entries je ON je.id = jl.entry_id
+           JOIN accounts a ON a.id = jl.account_id
+          WHERE je.company_id = $1 AND je.status = 'posted' GROUP BY a.code ORDER BY a.code`,
+        [t.company.id]
+      );
+    expect(await net(b.t)).toEqual(await net(a.t));
+  });
+
+  it("two requests at once under one key reinstate and record once", async (ctx) => {
+    ctx.skip(!h.concurrencySupported);
+    const { t, invoiceId, bankId } = await writtenOff();
+    const url = `${base(t)}/invoices/${invoiceId}/payments`;
+    const body = { amount: 1000, date: "2026-03-15", method: "bank", paymentAccountId: bankId };
+    const key = keyOf();
+    const [r1, r2] = await Promise.all([
+      t.as.post(url, body, hdr(key)),
+      t.as.post(url, body, hdr(key)),
+    ]);
+    expect(r1.status, r1.text).toBe(201);
+    expect(r2.status, r2.text).toBe(201);
+    expect(await receipts(invoiceId)).toBe(1);
+    expect(await reinstatements(invoiceId)).toBe(1);
+  });
+
+  it("a failed receipt leaves the books right and the same key works on retry", async () => {
+    const { t, invoiceId, bankId } = await writtenOff();
+    const url = `${base(t)}/invoices/${invoiceId}/payments`;
+    const key = keyOf();
+    // A payment account that is not a bank account is refused after the reinstatement step.
+    const [expense] = await h.sql<{ id: string }>(
+      `SELECT id FROM accounts WHERE company_id = $1 AND type = 'expense' LIMIT 1`,
+      [t.company.id]
+    );
+    const bad = await t.as.post(
+      url,
+      { amount: 1000, date: "2026-03-15", method: "bank", paymentAccountId: expense.id },
+      hdr(key)
+    );
+    expect(bad.status).toBeGreaterThanOrEqual(400);
+    expect(await receipts(invoiceId)).toBe(0);
+    expect(await count(`SELECT count(*)::int AS n FROM request_keys WHERE key = $1`, [key])).toBe(
+      0
+    );
+    const ok = await t.as.post(
+      url,
+      { amount: 1000, date: "2026-03-15", method: "bank", paymentAccountId: bankId },
+      hdr(key)
+    );
+    expect(ok.status, ok.text).toBe(201);
+    expect(await receipts(invoiceId)).toBe(1);
+    expect(await reinstatements(invoiceId)).toBeLessThanOrEqual(1);
+  });
+});

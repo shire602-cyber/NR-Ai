@@ -437,7 +437,7 @@ sets `lock_timeout = '5s'`, so it fails fast and can simply be re-run. Post-migr
 
 #### Request keys (0185)
 
-`0185_request_keys` (T-1099) creates the new table `request_keys` (hash and result ids only; rows cascade with the company or user, expire after 72 hours and are pruned in small batches on write) with a unique index on `(company_id, user_id, key)`. No existing row is touched, and the previous app version never reads it, so it is safe to run while that version is still serving.
+`0185_request_keys` (T-1099) creates the new table `request_keys` (hash and result ids only; rows cascade with the company or user, expire after 72 hours and are pruned in small batches on write) with a unique index on `(company_id, user_id, key)`. No existing row is touched, and the previous app version never reads it, so it is safe to run while that version is still serving. The new app must not serve before it is applied: a save that carries a key reads and writes the table, so without it that save fails (saves without a key are unaffected). Checked: the Railway `preDeployCommand` is `node dist/migrate.js` (`deploy/railway-service-settings.json`), which finishes before the new version starts, and in `docker-compose.prod.yml` the `migrate` one-shot service is a dependency of `app`.
 
 #### Skipped `uq_employees_*` unique indexes (0118)
 

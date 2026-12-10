@@ -82,7 +82,7 @@ import { useSubmitGate } from "@/hooks/use-submit-gate";
 import { useUnconfirmedSave } from "@/hooks/use-unconfirmed-save";
 import { UnconfirmedSaveNotice } from "@/components/UnconfirmedSaveNotice";
 import { clearUnconfirmedSave, isNoAnswerError, markUnconfirmedSave } from "@/lib/submit-guard";
-import { releaseRequestKey, requestKeyHeaders } from "@/lib/request-key";
+import { keyedRequest, releaseRequestKey, takeReplayed } from "@/lib/request-key";
 import { useRequestKeyScope } from "@/hooks/use-request-key-scope";
 import { ToastAction } from "@/components/ui/toast";
 import { formatMessage, useTranslation, translateNow } from "@/lib/i18n";
@@ -972,26 +972,31 @@ export default function Invoices() {
     // A write offline is refused by apiRequest, never paused and sent when the connection returns.
     networkMode: "always",
     mutationFn: ({ invoiceId, data }: { invoiceId: string; data: any }) =>
-      apiRequest(
+      keyedRequest(
         "POST",
         `/api/companies/${selectedCompanyId}/invoices/${invoiceId}/payments`,
         data,
-        requestKeyHeaders(`invoice-payment:${invoiceId}`)
+        `invoice-payment:${invoiceId}`
       ),
     onMutate: () => ({ companyId: selectedCompanyId }),
     onSuccess: (result, vars, ctx) => {
+      const alreadySaved = takeReplayed(`invoice-payment:${vars.invoiceId}`);
       releaseRequestKey(`invoice-payment:${vars.invoiceId}`);
       clearUnconfirmedSave(`invoice-payment:${vars.invoiceId}`);
       if (invoiceForPaymentDetail?.id === vars.invoiceId) addPaymentUnconfirmed.settled();
       if (invoiceForPayment?.id === vars.invoiceId) markPaidUnconfirmed.settled();
       refreshAfterWrite(["/api/companies", selectedCompanyId, "invoices"]);
       if (ctx?.companyId) markCompanyFiguresStale(queryClient, ctx.companyId);
-      toast({
-        title: t["invoices.toastPaymentRecorded"],
-        description: formatMessage(t["invoices.toastPaymentRecordedBody"], {
-          status: t[`invoices.statusFilter.${result.status}`] ?? String(result.status ?? ""),
-        }),
-      });
+      toast(
+        alreadySaved
+          ? { title: translateNow("forms.requestKey.alreadySaved") }
+          : {
+              title: t["invoices.toastPaymentRecorded"],
+              description: formatMessage(t["invoices.toastPaymentRecordedBody"], {
+                status: t[`invoices.statusFilter.${result.status}`] ?? String(result.status ?? ""),
+              }),
+            }
+      );
       setAddPaymentDialogOpen(false);
       setInvoiceForPaymentDetail(null);
       setPaymentAmount("");

@@ -17,11 +17,10 @@ import { parsedBody } from "../http/parsed-body";
 import { storage } from "../storage";
 import { pool } from "../db";
 import {
-  claimRequestKey,
   markReplayed,
   peekRequestKey,
+  RequestKeyReplay,
   requestScope,
-  storeRequestKey,
   type RequestKeyResult,
 } from "../services/request-keys";
 import { billPaymentReplay, idOf } from "../services/request-key-replays";
@@ -824,12 +823,10 @@ export function registerBillPayRoutes(app: Express) {
         const hit = await peekRequestKey(keyScope);
         if (hit) return replayBillPayment(res, bill.id, bill.company_id, hit);
       }
-      const outcome = await withLedgerTx(async (tx) => {
-        if (keyScope) {
-          const hit = await claimRequestKey(tx, keyScope);
-          if (hit) return { replay: hit };
-        }
-        const posted = await recordBillPayment({
+      // Called exactly as without a key; the key is claimed first in its posting transaction.
+      let result;
+      try {
+        result = await recordBillPayment({
           billId: bill.id,
           companyId: bill.company_id,
           amountFils: body.amount,
@@ -843,18 +840,14 @@ export function registerBillPayRoutes(app: Express) {
           notes: body.notes ?? null,
           actorId: req.user!.id,
           req,
-          tx,
+          ...(keyScope ? { requestKey: keyScope } : {}),
         });
-        if (keyScope) {
-          await storeRequestKey(tx, keyScope, {
-            billId: bill.id,
-            paymentId: String(posted.payment.id),
-          });
+      } catch (err) {
+        if (err instanceof RequestKeyReplay) {
+          return replayBillPayment(res, bill.id, bill.company_id, err.result);
         }
-        return { replay: null, posted };
-      });
-      if (outcome.replay) return replayBillPayment(res, bill.id, bill.company_id, outcome.replay);
-      const result = outcome.posted;
+        throw err;
+      }
       res.json({
         payment: result.payment,
         bill_status: result.billStatus,

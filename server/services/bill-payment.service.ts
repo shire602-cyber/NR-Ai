@@ -25,6 +25,12 @@ import { db, pool } from "../db";
 import { assertRefsOwned } from "../tenancy";
 import { assertChosenAccountsNotControl } from "../ledger/control-accounts";
 import { DomainError } from "../errors";
+import {
+  claimRequestKey,
+  RequestKeyReplay,
+  storeRequestKey,
+  type RequestKeyScope,
+} from "./request-keys";
 import { partiesMatch } from "./credit-party";
 import { storage } from "../storage";
 import { createLogger } from "../config/logger";
@@ -1270,6 +1276,8 @@ export interface RecordBillPaymentArgs {
    * see the caller's uncommitted rows; the audit row is written after the caller commits.
    */
   tx?: LedgerTx;
+  /** T-1099: repeat-save key, claimed first in the posting transaction and stored with it. */
+  requestKey?: RequestKeyScope | null;
 }
 
 export interface RecordBillPaymentResult {
@@ -1362,6 +1370,10 @@ export async function recordBillPayment(
 
   let paidEvent = false;
   const result = await withLedgerTx(async (tx) => {
+    if (args.requestKey) {
+      const hit = await claimRequestKey(tx, args.requestKey);
+      if (hit) throw new RequestKeyReplay(hit);
+    }
     const bill = await lockBill(tx, args.billId, companyId);
     if (!PAYABLE_BILL_STATES.includes(String(bill.status) as BillState)) {
       throw new DomainError("BILL_NOT_PAYABLE", 409, { status: bill.status });
@@ -1465,6 +1477,12 @@ export async function recordBillPayment(
     );
     const settled = await settleStatus(tx, bill);
     paidEvent = settled.status === "paid";
+    if (args.requestKey) {
+      await storeRequestKey(tx, args.requestKey, {
+        billId: bill.id,
+        paymentId: String(payment.id),
+      });
+    }
     // F8: durable event, written in this transaction (rolls back with the payment).
     if (paidEvent) {
       await emitDomainEventInTx(tx, "bill.paid", {

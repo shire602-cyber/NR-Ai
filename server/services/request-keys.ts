@@ -144,6 +144,17 @@ export async function storeRequestKey(
        ORDER BY created_at LIMIT ${PRUNE_BATCH} FOR UPDATE SKIP LOCKED)`);
 }
 
+/**
+ * Thrown inside a posting transaction when the key was already used with the same content: the
+ * transaction rolls back (nothing was written) and the caller answers with the stored result.
+ */
+export class RequestKeyReplay extends Error {
+  constructor(public readonly result: RequestKeyResult) {
+    super("Request key replay");
+    this.name = "RequestKeyReplay";
+  }
+}
+
 /** A stored result whose record was voided, reversed or deleted: refused, never posted again. */
 export function requestResultGone(): DomainError {
   return new DomainError(

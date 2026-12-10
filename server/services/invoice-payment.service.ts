@@ -74,6 +74,7 @@ import {
 } from "./customer-deposits.service";
 import { getRate } from "./fx/rates";
 import { assertNotesNotKeyShaped, findKeyedPayment } from "./invoice-payment-idempotency";
+import type { RequestKeyScope } from "./request-keys";
 import {
   ALLOWANCE_FOR_DOUBTFUL_DEBTS_CODE,
   allowanceForDoubtfulDebtsFils,
@@ -144,6 +145,8 @@ export interface RecordPaymentInput {
    * sale). Reads see the caller's uncommitted rows; events fire after the caller commits.
    */
   tx?: LedgerTx;
+  /** T-1099: repeat-save key; passed to the posting transaction (never changes any other branch). */
+  requestKey?: RequestKeyScope | null;
 }
 
 /**
@@ -299,6 +302,7 @@ export async function recordInvoicePayment(input: RecordPaymentInput) {
       idempotencyKey: input.idempotencyKey ?? null,
       idempotencyReclass: input.idempotencyReclass === true,
       journalNote: input.journalNote ?? null,
+      ...(input.requestKey ? { requestKey: input.requestKey } : {}),
       ...(input.tx ? { tx: input.tx } : {}),
     });
   } catch (err) {

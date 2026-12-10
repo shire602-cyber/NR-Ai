@@ -96,7 +96,7 @@ import { useSubmitGate } from "@/hooks/use-submit-gate";
 import { useUnconfirmedSave } from "@/hooks/use-unconfirmed-save";
 import { UnconfirmedSaveNotice } from "@/components/UnconfirmedSaveNotice";
 import { clearUnconfirmedSave, isNoAnswerError, markUnconfirmedSave } from "@/lib/submit-guard";
-import { releaseRequestKey, requestKeyHeaders } from "@/lib/request-key";
+import { keyedRequest, releaseRequestKey, takeReplayed } from "@/lib/request-key";
 import { useRequestKeyScope } from "@/hooks/use-request-key-scope";
 import { useDefaultCompany } from "@/hooks/useDefaultCompany";
 import { apiRequest, queryClient, refreshAfterWrite } from "@/lib/queryClient";
@@ -332,7 +332,7 @@ export default function Inventory() {
   const addMovementMutation = useMutation({
     networkMode: "always",
     mutationFn: ({ productId, data }: { productId: string; data: MovementFormData }) =>
-      apiRequest(
+      keyedRequest(
         "POST",
         `/api/products/${productId}/movements`,
         {
@@ -343,9 +343,10 @@ export default function Inventory() {
           notes: data.notes || null,
           ...(data.type === "purchase" ? { counterAccountId: data.counterAccountId } : {}),
         },
-        requestKeyHeaders(`stock-movement:${productId}`)
+        `stock-movement:${productId}`
       ),
     onSuccess: (res: { warnings?: string[] }, { productId }) => {
+      const alreadySaved = takeReplayed(`stock-movement:${productId}`);
       releaseRequestKey(`stock-movement:${productId}`);
       clearUnconfirmedSave(`stock-movement:${productId}`);
       if (stockProduct?.id === productId) movementUnconfirmed.settled();
@@ -356,12 +357,16 @@ export default function Inventory() {
       queryClient.invalidateQueries({
         queryKey: [`/api/companies/${companyId}/inventory/valuation`],
       });
-      toast({
-        title: c.stockUpdated,
-        description: res?.warnings?.includes("NEGATIVE_STOCK")
-          ? c.negativeWarning
-          : c.postedToLedger,
-      });
+      toast(
+        alreadySaved
+          ? { title: translateNow("forms.requestKey.alreadySaved") }
+          : {
+              title: c.stockUpdated,
+              description: res?.warnings?.includes("NEGATIVE_STOCK")
+                ? c.negativeWarning
+                : c.postedToLedger,
+            }
+      );
       setAddStockDialogOpen(false);
       setStockProduct(null);
       movementForm.reset();

@@ -84,8 +84,10 @@ export async function billPaymentReplay(billId: string, companyId: string, payme
   ).rows[0];
   const paid = (
     await pool.query(
-      `SELECT COALESCE(SUM(ROUND(amount * 100)), 0)::bigint AS n FROM bill_payments WHERE bill_id = $1`,
-      [billId]
+      `SELECT COALESCE(SUM(ROUND(p.amount * 100)), 0)::bigint AS n
+         FROM bill_payments p JOIN vendor_bills b ON b.id = p.bill_id
+        WHERE p.bill_id = $1 AND b.company_id = $2`,
+      [billId, companyId]
     )
   ).rows[0];
   const entry = (

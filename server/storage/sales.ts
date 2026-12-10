@@ -56,6 +56,12 @@ import {
   idempotencyNotes,
   recordPaymentIdempotencyClaim,
 } from "../services/invoice-payment-idempotency";
+import {
+  claimRequestKey,
+  RequestKeyReplay,
+  storeRequestKey,
+  type RequestKeyScope,
+} from "../services/request-keys";
 import { assertInvoicePaymentTaxPointOpen } from "../ledger/vat-lock";
 import { lockPeriodPolicy } from "../services/period-lock.service";
 import { LedgerStorage } from "./ledger";
@@ -573,6 +579,8 @@ export class SalesStorage extends LedgerStorage {
     idempotencyReclass?: boolean;
     /** T-757: reason appended to the journal memo (the receipt notes hold the key). */
     journalNote?: string | null;
+    /** T-1099: repeat-save key, claimed first in the posting transaction and stored with it. */
+    requestKey?: RequestKeyScope | null;
     /** WQ1: run inside the caller's transaction (receive payment, cash sale) as a savepoint. */
     tx?: typeof db;
   }): Promise<{
@@ -584,6 +592,11 @@ export class SalesStorage extends LedgerStorage {
     idempotentReplay?: true;
   }> {
     return await (input.tx ?? db).transaction(async (tx: typeof db) => {
+      // T-1099: the key's advisory lock is the first lock; a repeat answers with the stored result.
+      if (input.requestKey) {
+        const hit = await claimRequestKey(tx, input.requestKey);
+        if (hit) throw new RequestKeyReplay(hit);
+      }
       // Lock the invoice row. Concurrent payment writers will queue here.
       const lockResult = await tx.execute(sql`
         SELECT id, company_id, currency, total, status, number, exchange_rate
@@ -903,6 +916,12 @@ export class SalesStorage extends LedgerStorage {
           createdAt: invoiceVatEventTime(input.companyId, input.invoiceId),
         })
         .returning();
+      if (input.requestKey) {
+        await storeRequestKey(tx, input.requestKey, {
+          invoiceId: input.invoiceId,
+          paymentId: payment.id,
+        });
+      }
       // T-722: the key outlives the receipt row (same-day void deletes it).
       if (input.idempotencyKey) {
         await recordPaymentIdempotencyClaim(

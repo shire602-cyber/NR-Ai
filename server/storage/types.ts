@@ -1053,6 +1053,8 @@ export interface IStorage {
     idempotencyReclass?: boolean;
     /** T-757: reason appended to the journal memo (the receipt notes hold the key). */
     journalNote?: string | null;
+    /** T-1099: repeat-save key, claimed first in the posting transaction and stored with it. */
+    requestKey?: import("../services/request-keys").RequestKeyScope | null;
   }): Promise<{
     payment: InvoicePayment;
     invoice: Invoice;

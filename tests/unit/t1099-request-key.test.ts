@@ -4,7 +4,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import enForms from "../../client/src/locales/en/forms.json";
 import arForms from "../../client/src/locales/ar/forms.json";
-import { releaseRequestKey, requestKeyHeaders } from "../../client/src/lib/request-key";
+import {
+  isRequestKeyRefusal,
+  keyedRequest,
+  releaseRequestKey,
+  requestKeyHeaders,
+  takeReplayed,
+} from "../../client/src/lib/request-key";
+import { ApiError } from "../../client/src/lib/queryClient";
 
 const refreshSession = vi.hoisted(() => vi.fn());
 vi.mock("../../client/src/lib/auth", async (importOriginal) => ({
@@ -96,4 +103,46 @@ describe("refusal copy", () => {
       expect((arForms as Record<string, string>)[k]).toMatch(/[؀-ۿ]/);
     }
   );
+});
+
+describe("replay and refusal detection", () => {
+  beforeEach(() =>
+    vi.stubGlobal("localStorage", {
+      getItem: vi.fn(() => "1"),
+      setItem: vi.fn(),
+      removeItem: vi.fn(),
+    })
+  );
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("notes a replayed answer once, and a fresh answer clears it", async () => {
+    const answer = (replayed: boolean) =>
+      new Response(JSON.stringify({ ok: true }), {
+        status: 201,
+        headers: {
+          "content-type": "application/json",
+          ...(replayed ? { "Idempotent-Replayed": "true" } : {}),
+        },
+      });
+    const fetchMock = vi.fn(async (url: unknown) =>
+      String(url).includes("csrf") ? json({ csrfToken: "t" }) : answer(true)
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    await keyedRequest("POST", "/api/companies/c1/cash-sales", { a: 1 }, "t1099-g");
+    expect(takeReplayed("t1099-g")).toBe(true);
+    expect(takeReplayed("t1099-g")).toBe(false);
+    fetchMock.mockImplementation(async (url: unknown) =>
+      String(url).includes("csrf") ? json({ csrfToken: "t" }) : answer(false)
+    );
+    await keyedRequest("POST", "/api/companies/c1/cash-sales", { a: 1 }, "t1099-g");
+    expect(takeReplayed("t1099-g")).toBe(false);
+  });
+
+  it("recognises only the two refusal codes", () => {
+    expect(isRequestKeyRefusal(new ApiError("x", 409, { code: "REQUEST_KEY_REUSED" }))).toBe(true);
+    expect(isRequestKeyRefusal(new ApiError("x", 409, { code: "REQUEST_RESULT_GONE" }))).toBe(true);
+    expect(isRequestKeyRefusal(new ApiError("x", 409, { code: "OTHER" }))).toBe(false);
+    expect(isRequestKeyRefusal(new ApiError("x", 400, { code: "REQUEST_KEY_REUSED" }))).toBe(false);
+    expect(isRequestKeyRefusal(new TypeError("x"))).toBe(false);
+  });
 });

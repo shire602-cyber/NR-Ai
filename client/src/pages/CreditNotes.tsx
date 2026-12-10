@@ -62,7 +62,7 @@ import { useSubmitGate } from "@/hooks/use-submit-gate";
 import { useUnconfirmedSave } from "@/hooks/use-unconfirmed-save";
 import { UnconfirmedSaveNotice } from "@/components/UnconfirmedSaveNotice";
 import { clearUnconfirmedSave, isNoAnswerError, markUnconfirmedSave } from "@/lib/submit-guard";
-import { releaseRequestKey, requestKeyHeaders } from "@/lib/request-key";
+import { keyedRequest, releaseRequestKey, takeReplayed } from "@/lib/request-key";
 import { useRequestKeyScope } from "@/hooks/use-request-key-scope";
 import { formatMessage, useTranslation, translateNow } from "@/lib/i18n";
 import { isolateLtrText } from "@/lib/format-bidi";
@@ -242,7 +242,7 @@ export default function CreditNotes() {
     // R03-21: standalone credit notes are created as drafts against an issued
     // invoice (strict contract: no number / companyId / customer fields).
     mutationFn: (data: CreditNoteFormData) =>
-      apiRequest(
+      keyedRequest(
         "POST",
         `/api/companies/${selectedCompanyId}/credit-notes`,
         {
@@ -252,19 +252,24 @@ export default function CreditNotes() {
           date: format(data.date, "yyyy-MM-dd"),
           lines: data.lines.map((l) => creditLinePayload(l, creditLineVat(l))),
         },
-        requestKeyHeaders(requestScope)
+        requestScope
       ),
     onSuccess: () => {
+      const alreadySaved = takeReplayed(requestScope);
       releaseRequestKey(requestScope);
       clearUnconfirmedSave(unconfirmedKey);
       createUnconfirmed.settled();
       queryClient.invalidateQueries({
         queryKey: ["/api/companies", selectedCompanyId, "credit-notes"],
       });
-      toast({
-        title: translateNow("toasts.creditNoteCreated"),
-        description: translateNow("toasts.yourCreditNoteHasBeenCreatedSuccessfully"),
-      });
+      toast(
+        alreadySaved
+          ? { title: translateNow("forms.requestKey.alreadySaved") }
+          : {
+              title: translateNow("toasts.creditNoteCreated"),
+              description: translateNow("toasts.yourCreditNoteHasBeenCreatedSuccessfully"),
+            }
+      );
       leaveEditor();
     },
     onError: (error: any) => {

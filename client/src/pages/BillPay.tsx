@@ -72,7 +72,7 @@ import { useSubmitGate } from "@/hooks/use-submit-gate";
 import { useUnconfirmedSave } from "@/hooks/use-unconfirmed-save";
 import { UnconfirmedSaveNotice } from "@/components/UnconfirmedSaveNotice";
 import { clearUnconfirmedSave, isNoAnswerError, markUnconfirmedSave } from "@/lib/submit-guard";
-import { releaseRequestKey, requestKeyHeaders } from "@/lib/request-key";
+import { keyedRequest, releaseRequestKey, takeReplayed } from "@/lib/request-key";
 import { useRequestKeyScope } from "@/hooks/use-request-key-scope";
 import { useDisabledFeatures } from "@/hooks/useDisabledFeatures";
 import { formatMessage, useTranslation, translateNow } from "@/lib/i18n";
@@ -848,27 +848,32 @@ export default function BillPay() {
         reference: data.reference || null,
         notes: data.notes || null,
       };
-      return apiRequest(
+      return keyedRequest(
         "POST",
         `/api/bills/${billId}/payments`,
         payload,
-        requestKeyHeaders(`bill-payment:${billId}`)
+        `bill-payment:${billId}`
       );
     },
     onMutate: () => ({ companyId }),
     onSuccess: (result: any, { billId, currency }, ctx) => {
+      const alreadySaved = takeReplayed(`bill-payment:${billId}`);
       releaseRequestKey(`bill-payment:${billId}`);
       clearUnconfirmedSave(`bill-payment:${billId}`);
       if (payingBillId === billId) paymentUnconfirmed.settled();
       invalidateBills();
       if (ctx?.companyId) markCompanyFiguresStale(queryClient, ctx.companyId);
-      toast({
-        title: translateNow("toasts.paymentRecorded"),
-        description: formatMessage(translateNow("toasts.paymentRecordedBillStatus"), {
-          status: statusLabel(t, result.bill_status),
-          remaining: formatCurrency(result.remaining, currency, locale),
-        }),
-      });
+      toast(
+        alreadySaved
+          ? { title: translateNow("forms.requestKey.alreadySaved") }
+          : {
+              title: translateNow("toasts.paymentRecorded"),
+              description: formatMessage(translateNow("toasts.paymentRecordedBillStatus"), {
+                status: statusLabel(t, result.bill_status),
+                remaining: formatCurrency(result.remaining, currency, locale),
+              }),
+            }
+      );
       setPaymentDialogOpen(false);
       setPayingBillId(null);
       paymentForm.reset({

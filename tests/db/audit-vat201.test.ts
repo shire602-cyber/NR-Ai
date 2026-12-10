@@ -416,6 +416,23 @@ describe("Accounting audit — VAT 201", () => {
     expect((await vatBoxes(t, "2026-10-01", "2026-12-31")).box1bDubaiAdj).toBe(50);
   });
 
+  it("returns the same bad-debt relief reversal when the recovery carries a repeat-save key (T-1099)", async () => {
+    const t = await vatTenant();
+    const base = `/api/companies/${t.company.id}`;
+    const { invoiceId } = await claimedInvoice(t);
+    const bank = await accountByCode(t, "1020");
+    const body = { amount: 105, date: "2026-10-05", method: "bank", paymentAccountId: bank.id };
+    const headers = { headers: { "Idempotency-Key": "relief-key-0001" } };
+    const first = await t.as.post(`${base}/invoices/${invoiceId}/payments`, body, headers);
+    expect(first.status, first.text).toBe(201);
+    expect(first.body.badDebtReliefReversal).toMatchObject({ remainingVatFils: 4_500 });
+    expect((await vatBoxes(t, "2026-10-01", "2026-12-31")).box1bDubaiAdj).toBe(5);
+    const again = await t.as.post(`${base}/invoices/${invoiceId}/payments`, body, headers);
+    expect(again.status, again.text).toBe(201);
+    expect(again.headers.get("Idempotent-Replayed")).toBe("true");
+    expect((await vatBoxes(t, "2026-10-01", "2026-12-31")).box1bDubaiAdj).toBe(5);
+  });
+
   it("posts each committed bad-debt receipt in its own quarter when the later callback runs first", async () => {
     const t = await vatTenant();
     const { invoiceId, claimId } = await claimedInvoice(t);
