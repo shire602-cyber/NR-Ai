@@ -870,10 +870,16 @@ function parseTable(
     });
   }
 
-  const dataRecords = records
-    .slice(headerPos + 1)
-    .filter((r) => !isBlank(r.fields))
-    .filter((r) => !(headerCategoryCount(r.fields) >= 2 && !headerGuessed)); // repeated headers
+  // A repeated page header is the header row again: every non-empty header cell matches the same
+  // column. Words that merely look like a header ("Credit Card Payment", "DR") never qualify.
+  const headerCells = headersNorm.map((h, idx) => ({ idx, h })).filter((c) => c.h);
+  const isRepeatedHeader = (r: RawRecord): boolean =>
+    !headerGuessed &&
+    headerCells.length >= 2 &&
+    headerCells.every((c) => normalizeHeader(r.fields[c.idx] ?? "") === c.h);
+  const nonBlankData = records.slice(headerPos + 1).filter((r) => !isBlank(r.fields));
+  const repeatedHeaders = nonBlankData.filter(isRepeatedHeader);
+  const dataRecords = nonBlankData.filter((r) => !isRepeatedHeader(r));
 
   const cell = (r: RawRecord, idx: number | null | undefined): string =>
     idx == null || idx < 0 ? "" : (r.fields[idx] ?? "").trim();
@@ -970,6 +976,9 @@ function parseTable(
   // ── rows
   const rows: ParsedBankRow[] = [];
   const ignored: BankParseResult["ignored"] = [];
+  for (const r of repeatedHeaders) {
+    ignored.push({ rowIndex: r.line, raw: r.raw, reason: "repeated header row" });
+  }
   const parseOrder: DateOrder = order === "YMD" ? "DMY" : order;
 
   for (const r of dataRecords) {
