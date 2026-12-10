@@ -373,6 +373,7 @@
   "activityLog.desc.journal.create_posted": "رُحّل قيد اليومية {ref}",
   "activityLog.desc.journal.create_draft": "حُفظ قيد اليومية {ref} كمسودة",
   "activityLog.desc.journal.reverse": "عُكس قيد اليومية {ref}",
+  "activityLog.desc.journal.void": "أُلغي قيد اليومية {ref}",
   "activityLog.desc.account.create": "أُنشئ الحساب {ref}",
   "activityLog.desc.account.update": "حُدّث الحساب {ref}",
   "activityLog.desc.account.type_change": "تغيّر نوع الحساب {ref}",

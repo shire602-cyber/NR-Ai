@@ -86,6 +86,8 @@ export function describeAuditLog(row: AuditLog): string {
       return `Journal entry ${documentNumber || row.resourceId || ""} saved as draft`.trim();
     case "journal.reverse":
       return `Journal entry ${documentNumber || row.resourceId || ""} reversed`.trim();
+    case "journal.void":
+      return `Journal entry ${documentNumber || row.resourceId || ""} voided`.trim();
     case "account.create":
       return `Account ${documentNumber || row.resourceId || ""} created`.trim();
     case "account.update":

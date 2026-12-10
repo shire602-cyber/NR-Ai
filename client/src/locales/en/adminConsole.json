@@ -373,6 +373,7 @@
   "activityLog.desc.journal.create_posted": "Journal entry {ref} posted",
   "activityLog.desc.journal.create_draft": "Journal entry {ref} saved as draft",
   "activityLog.desc.journal.reverse": "Journal entry {ref} reversed",
+  "activityLog.desc.journal.void": "Journal entry {ref} voided",
   "activityLog.desc.account.create": "Account {ref} created",
   "activityLog.desc.account.update": "Account {ref} updated",
   "activityLog.desc.account.type_change": "Account {ref} type changed",

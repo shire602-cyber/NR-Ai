@@ -43,6 +43,27 @@ describe("activity log labels (S1 Arabic sweep)", () => {
     expect(out).not.toContain("Journal entry");
   });
 
+  it("rebuilds journal void descriptions in Arabic", () => {
+    const out = activityDescription(
+      ar,
+      {
+        action: "journal.void",
+        entityType: "journal_entry",
+        description: "Journal entry JE-20261116-001 voided",
+      },
+      "ar"
+    );
+    expect(out).toMatch(ARABIC);
+    expect(out).toContain("JE-20261116-001");
+    expect(out).not.toContain("voided");
+    expect(out).not.toContain("Journal entry");
+  });
+
+  it("provides English and Arabic catalog templates for journal void descriptions", () => {
+    expect(en["activityLog.desc.journal.void"]).toBe("Journal entry {ref} voided");
+    expect(ar["activityLog.desc.journal.void"]).toBe("أُلغي قيد اليومية {ref}");
+  });
+
   it("falls back to action and entity labels (plus id) for other codes", () => {
     const out = activityDescription(
       ar,
