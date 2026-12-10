@@ -2,6 +2,7 @@
   "marketing.authVerifySignInFirstAction": "Sign in",
   "marketing.authVerifySignInFirstBody": "Sign in to the account this link was sent to, then you will return here to finish verifying your email address.",
   "marketing.authVerifySignInFirstTitle": "Sign in to finish verifying",
+  "marketing.authVerifySignOutAction": "Sign out and continue",
   "marketing.signupTrialOffer": "AED 0 due today. Start your 14-day Enterprise trial without a card.",
   "marketing.brandHome": "[[brand]] home",
   "marketing.primaryNav": "Primary",

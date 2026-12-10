@@ -18,6 +18,11 @@ import { rowsFromResult } from "../db";
 import { recordAudit } from "./audit.service";
 import { disconnectUserSockets } from "./socket-revocation";
 import { createLogger } from "../config/logger";
+import { getEnv } from "../config/env";
+import { db } from "../db";
+import { eq } from "drizzle-orm";
+import { users } from "../../shared/schema";
+import { buildAccountRecoveryNoticeEmail, sendEmail } from "./email.service";
 
 const log = createLogger("unverified-scrub");
 
@@ -46,6 +51,8 @@ export interface UnverifiedScrubResult {
   reportSubscriptionsSuspended: number;
   invitationsRevoked: number;
   identitiesRemoved: number;
+  /** The account had MFA enrolled and it was left in place. */
+  mfaKept: boolean;
   membershipsToReview: MembershipToReview[];
   audit: ScrubAuditEntry[];
 }
@@ -56,6 +63,7 @@ export const NOTHING_SCRUBBED: UnverifiedScrubResult = {
   reportSubscriptionsSuspended: 0,
   invitationsRevoked: 0,
   identitiesRemoved: 0,
+  mfaKept: false,
   membershipsToReview: [],
   audit: [],
 };
@@ -143,6 +151,7 @@ export async function scrubUnverifiedAccount(
          RETURNING ai.id`
   );
 
+  const [mfa] = await rows(sql`SELECT mfa_enabled FROM users WHERE id = ${userId}`);
   const members = await rows(
     sql`SELECT DISTINCT cu.company_id, cu.user_id, cu.role
           FROM company_users cu
@@ -171,12 +180,31 @@ export async function scrubUnverifiedAccount(
     reportSubscriptionsSuspended: subs.length,
     invitationsRevoked: adminInv.length + teamInv.length + portalInv.length + firmInv.length,
     identitiesRemoved: identities.length,
+    mfaKept: String(mfa?.mfa_enabled) === "true",
     membershipsToReview,
     audit,
   };
 }
 
-/** After the commit: drop live sockets and write the per-company audit rows (best effort). */
+/** Email the owner that integrations were paused (outbox; only when something was suspended). */
+async function notifySuspension(userId: string): Promise<void> {
+  const [user] = await db
+    .select({ email: users.email, name: users.name })
+    .from(users)
+    .where(eq(users.id, userId));
+  if (!user) return;
+  const env = getEnv();
+  const base = (env.FRONTEND_URL || env.AUTH_PUBLIC_URL || "").replace(/\/+$/, "");
+  const built = buildAccountRecoveryNoticeEmail(`${base}/developer-settings`, user.name);
+  await sendEmail(user.email, built.subject, built.text, {
+    html: built.html,
+    category: "security",
+    relatedEntityType: "user",
+    relatedEntityId: userId,
+  });
+}
+
+/** After the commit: drop live sockets, write the per-company audit rows and the notice (best effort). */
 export async function afterUnverifiedScrub(
   userId: string,
   result: UnverifiedScrubResult,
@@ -195,6 +223,16 @@ export async function afterUnverifiedScrub(
       });
     } catch (error) {
       log.error({ error, action: entry.action }, "audit write failed after account recovery");
+    }
+  }
+  if (
+    result.apiKeysSuspended + result.webhooksSuspended + result.reportSubscriptionsSuspended >
+    0
+  ) {
+    try {
+      await notifySuspension(userId);
+    } catch (error) {
+      log.error({ error }, "suspension notice failed after account recovery");
     }
   }
 }

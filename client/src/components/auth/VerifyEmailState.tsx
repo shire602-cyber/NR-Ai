@@ -3,7 +3,7 @@ import { Link } from "wouter";
 import { Loader2, MailCheck, MailX } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { apiUrl } from "@/lib/api";
-import { fetchCurrentUser } from "@/lib/auth";
+import { fetchCurrentUser, removeToken } from "@/lib/auth";
 import { apiRequest } from "@/lib/queryClient";
 import { formatMessage, useTranslation } from "@/lib/i18n";
 import { formatMoneyText } from "@/lib/format-money";
@@ -143,6 +143,17 @@ export function VerifyEmailState() {
 
   if (state === "signin") {
     const back = `/verify-email${window.location.search}`;
+    const loginUrl = `/login?next=${encodeURIComponent(back)}`;
+    // Signed in as a different account: sign out first so the link can be used.
+    const signOutAndContinue = async () => {
+      try {
+        await apiRequest("POST", "/api/auth/logout");
+      } catch {
+        // A failed request must not block local sign-out; the cookies still expire.
+      }
+      removeToken();
+      window.location.assign(loginUrl);
+    };
     return (
       <AuthState
         icon={MailX}
@@ -150,14 +161,21 @@ export function VerifyEmailState() {
         title={t["marketing.authVerifySignInFirstTitle"]}
         body={t["marketing.authVerifySignInFirstBody"]}
         actions={
-          <Button asChild className="h-11">
-            <Link
-              href={`/login?next=${encodeURIComponent(back)}`}
-              data-testid="button-verify-sign-in"
+          signedIn ? (
+            <Button
+              className="h-11"
+              onClick={signOutAndContinue}
+              data-testid="button-verify-sign-out"
             >
-              {t["marketing.authVerifySignInFirstAction"]}
-            </Link>
-          </Button>
+              {t["marketing.authVerifySignOutAction"]}
+            </Button>
+          ) : (
+            <Button asChild className="h-11">
+              <Link href={loginUrl} data-testid="button-verify-sign-in">
+                {t["marketing.authVerifySignInFirstAction"]}
+              </Link>
+            </Button>
+          )
         }
       />
     );

@@ -153,6 +153,14 @@ export const VERIFIED_EMAIL_RULES: readonly PathRule[] = [
 export const VERIFIED_NOW_EMAIL_RULES: readonly PathRule[] = [
   rule("POST", "companies/*/api-keys"),
   rule("POST", "companies/*/webhooks"),
+  // Routes that give someone else access to the company or the practice.
+  rule("POST", "companies/*/team/invite"),
+  rule("POST", "companies/*/team/invitations/*/resend"),
+  rule("POST", "companies/*/customer-contacts/*/portal-invitations"),
+  rule("POST", "companies/*/portal-invitations/bulk"),
+  rule("POST", "companies/*/portal-invitations/*/resend"),
+  rule("POST", "firm/client-links"),
+  rule("POST", "firm/member-invitations"),
 ];
 
 /** The 403 body when an unverified account asks for a credential that needs a proven mailbox, else null. */

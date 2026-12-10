@@ -217,6 +217,7 @@ describe("T-1068 password reset on an unverified account", () => {
       `SELECT details FROM audit_logs WHERE action = 'auth.reset_unverified_account' AND resource_id = $1`,
       [t.user.id]
     );
+    expect(JSON.parse(event.details).mfaKept).toBe(true);
     expect(JSON.parse(event.details).membershipsToReview).toEqual([
       { companyId: t.company.id, userId: guest.user.id, role: "owner" },
     ]);
@@ -303,6 +304,42 @@ describe("T-1068 password reset on an unverified account", () => {
   });
 });
 
+describe("T-1068 the owner is told when integrations were paused", () => {
+  const noticeTo = (email: string) =>
+    sent.filter((m) => m.to === email && /paused/i.test(m.subject + (m.text ?? "")));
+  const flush = async () => (await import("../../server/outbox")).processOutbox();
+
+  it("sends one bilingual notice only when something was suspended", async () => {
+    const t = await h.createTenant({ name: "Notice Suspended" });
+    await plant(t); // before the provider exists: these are gated afterwards
+    const token = await resetToken(t.email); // the dev link exists only without a provider
+    const quiet = await h.createTenant({ name: "Notice Nothing" });
+    const quietToken = await resetToken(quiet.email);
+    process.env.RESEND_API_KEY = "re_test_t1068";
+
+    const reset = await h.anon.post("/api/auth/reset-password", {
+      token,
+      password: FAKE_PASSWORD,
+    });
+    expect(reset.status, reset.text).toBe(200);
+    expect(Object.keys(reset.body).sort()).toEqual(["message"]);
+    await flush();
+    const notices = noticeTo(t.email);
+    expect(notices).toHaveLength(1);
+    expect(notices[0].subject).toMatch(/[؀-ۿ]/);
+    expect(notices[0].html).toContain('lang="ar"');
+    expect(notices[0].html).toContain("developer-settings");
+
+    const done = await h.anon.post("/api/auth/reset-password", {
+      token: quietToken,
+      password: FAKE_PASSWORD,
+    });
+    expect(done.status, done.text).toBe(200);
+    await flush();
+    expect(noticeTo(quiet.email)).toHaveLength(0);
+  });
+});
+
 describe("T-1068 credentials wait for a proven mailbox", () => {
   const keyBody = { name: "Gate", scopes: ["read:accounts"] };
   const hook = { url: "https://example.test/gate", events: "*" };
@@ -327,6 +364,41 @@ describe("T-1068 credentials wait for a proven mailbox", () => {
       201
     );
     expect((await ok.as.post("/api/auth/mfa/enroll", {})).status).toBe(200);
+  });
+
+  it("also gates every route that gives someone else access", async () => {
+    process.env.RESEND_API_KEY = "re_test_t1068";
+    const t = await h.createTenant({ name: "Gate Access" });
+    const calls = [
+      t.as.post(`/api/companies/${t.company.id}/team/invite`, {
+        email: "gate-invitee@harness.test",
+        role: "viewer",
+      }),
+      t.as.post(
+        `/api/companies/${t.company.id}/team/invitations/00000000-0000-4000-8000-000000000001/resend`,
+        {}
+      ),
+      t.as.post(`/api/companies/${t.company.id}/portal-invitations/bulk`, {}),
+      t.as.post("/api/firm/member-invitations", {}),
+      t.as.post("/api/firm/client-links", {}),
+    ];
+    for (const r of await Promise.all(calls)) {
+      expect(r.status, r.text).toBe(403);
+      expect(r.body.code).toBe("EMAIL_VERIFICATION_REQUIRED_FIRST");
+    }
+    const ok = await h.createTenant({ name: "Gate Access Verified", emailVerified: true });
+    const invited = await ok.as.post(`/api/companies/${ok.company.id}/team/invite`, {
+      email: "gate-invitee2@harness.test",
+      role: "viewer",
+    });
+    expect(invited.body.code).not.toBe("EMAIL_VERIFICATION_REQUIRED_FIRST");
+    delete process.env.RESEND_API_KEY;
+    const open = await h.createTenant({ name: "Gate Access No Provider" });
+    const unguarded = await open.as.post(`/api/companies/${open.company.id}/team/invite`, {
+      email: "gate-invitee3@harness.test",
+      role: "viewer",
+    });
+    expect(unguarded.status, unguarded.text).toBe(201);
   });
 
   it("does nothing when no email provider is configured", async () => {

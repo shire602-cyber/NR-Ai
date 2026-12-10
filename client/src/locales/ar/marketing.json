@@ -2,6 +2,7 @@
   "marketing.authVerifySignInFirstAction": "تسجيل الدخول",
   "marketing.authVerifySignInFirstBody": "سجّل الدخول إلى الحساب الذي أُرسل إليه هذا الرابط، ثم ستعود إلى هنا لإكمال التحقق من بريدك الإلكتروني.",
   "marketing.authVerifySignInFirstTitle": "سجّل الدخول لإكمال التحقق",
+  "marketing.authVerifySignOutAction": "تسجيل الخروج والمتابعة",
   "marketing.signupTrialOffer": "المبلغ المستحق اليوم ٠ درهم. ابدأ تجربة باقة المؤسسات لمدة ١٤ يومًا دون بطاقة دفع.",
   "marketing.brandHome": "الصفحة الرئيسية لـ [[brand]]",
   "marketing.primaryNav": "التنقل الرئيسي",
