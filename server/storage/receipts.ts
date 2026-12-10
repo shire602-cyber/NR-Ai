@@ -461,6 +461,29 @@ export class ReceiptStorage extends SalesStorage {
           "The receipt changed. Reload it before revising."
         );
       }
+      // T-1073: a revision reverses this receipt's journal, which would leave a bank line matched
+      // to a reversed entry. The entry row is locked first (applyMatch takes bank line, then
+      // entry), so a match racing this call either shows below or finds the entry reversed and
+      // fails. Unmatch in Bank reconciliation first.
+      await tx.execute(
+        sql`SELECT id FROM journal_entries
+             WHERE id = ${locked.journalEntryId} AND company_id = ${args.companyId} FOR UPDATE`
+      );
+      const matched = rowsFromResult(
+        await tx.execute(
+          sql`SELECT 1 FROM bank_transaction_matches
+               WHERE company_id = ${args.companyId} AND journal_entry_id = ${locked.journalEntryId}
+                 AND status IN ('active', 'pending') LIMIT 1`
+        )
+      );
+      if (matched.length > 0) {
+        throw new DomainError(
+          "RECEIPT_BANK_MATCHED",
+          409,
+          { receiptId: args.receiptId },
+          "This receipt is matched to a bank transaction. Unmatch it in Bank reconciliation, edit the receipt, then match it again."
+        );
+      }
       const ctx = { actorId: args.userId, tx, companyId: args.companyId };
       const reversed = await reverseBySource(
         args.companyId,

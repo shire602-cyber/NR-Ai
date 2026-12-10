@@ -113,6 +113,7 @@
   "serverErrors.BILL_DATE_REQUIRED": "Enter the bill date.",
   "serverErrors.BILL_HAS_PAYMENTS": "This bill has payments. Void or reverse the payments first.",
   "serverErrors.RECEIPT_HAS_BILL": "This receipt already has a bill. Resubmit or void that bill instead of posting the receipt.",
+  "serverErrors.RECEIPT_BANK_MATCHED": "This receipt is matched to a bank transaction. Unmatch it in Bank reconciliation, edit the receipt, then match it again.",
   "serverErrors.RECEIPT_VAT_NOT_REPRESENTABLE": "This receipt's VAT does not match a 5% or nil VAT bill. Post the receipt instead.",
   "serverErrors.BILL_LINE_NOT_FOUND": "The bill line could not be found.",
   "serverErrors.BILL_LOCKED": "Open this bill to review it. It is already posted and locked. Contact support if you need help making a correction.",
