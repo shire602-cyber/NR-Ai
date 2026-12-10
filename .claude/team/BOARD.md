@@ -717,7 +717,7 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - T-1071 | building | P0 | ledger | LAUNCH BLOCKER: banking audit (dropped import rows, transfers, reconciliation statement, linked drafts, excluded lines) | server/services/bank-* | - | by: pc2 | fable
 - T-1072 | train 16 pc2/t1072-invoicing-launch (48158d4bb, Fable approved) | P0 | ledger | LAUNCH BLOCKER: invoicing audit (receive payment credit, settlement vs 2055, credit note fields, API currency, CN numbers) | server/routes/sales-receipts.routes.ts | - | by: pc2 | fable
 - T-1073 | building | P0 | ledger | LAUNCH: purchases audit (stocked supplier credits, bill void with debit notes, receipt to bill, reconciled receipt revise) | server/routes/bill-pay.routes.ts | - | by: pc2 | fable
-- T-1074 | building | P0 | ledger | LAUNCH: imports and close audit (dropped rows, partial imports, fiscal year, approval limit) | server/services/migration-import | - | by: pc2 | fable
+- T-1074 | B in train 16 pc2/t1074b-close-and-approval (b2a13fc2a, Fable approved); A (imports) fixing | P0 | ledger | LAUNCH: imports and close audit (dropped rows, partial imports, fiscal year, approval limit) | server/services/migration-import | - | by: pc2 | fable
 - T-1075 | building | P0 | platform | LAUNCH: tidy report subscriptions when access ends (details with the chief) | server/services/report-delivery | - | by: pc2 | fable
 - T-1076 | building | P0 | firm | LAUNCH: clear one client's data on four firm screens when the client changes | client/src/pages/firm | - | by: pc2 (gemini) | fable
 - T-1077 | train 16 pc2/t1077-refresh-after-saving (b13779b72) | P1 | frontend | LAUNCH: refresh Dashboard and Reports after invoices and payments | client/src/pages/Invoices.tsx | - | by: pc2 (gemini) | -
@@ -3210,3 +3210,4 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - 2026-12-10 | RELEASE NOTE (T-1071): customers whose bank imports dropped rows must re-import those statements; only missing rows are added
 - 2026-12-10 | Train 15 = PR #1383 (4eac7f397: #1373 #1374 #1375 #1376 #1377 #1380) in CI. Train 16 so far: #1381, #1382 (in review), pc2/t1060-vat-lost-reply, #1349
 - 2026-12-10 | RELEASE CHECKLIST: run PG_CLIENT_MAJOR=17 npm run test:migration-rehearsal on a Docker machine before Tuesday (CI rehearses migrations on 16; CI backup rehearsal does restore on 17 since f9c181db5)
+- 2026-12-10 | Train 16 building locally on train/15; AFTER LAUNCH: journal approval limit skipped by templates (off by default). v17 migration rehearsal to run in CI before Tuesday
