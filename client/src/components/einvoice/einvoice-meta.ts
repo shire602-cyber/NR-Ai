@@ -124,6 +124,8 @@ export interface EInvoiceStatusView {
     /** T-746: the link / release exits apply to this document's provider. */
     operatorRecoveryAvailable?: boolean;
     environment: string | null;
+    /** T-1088: the provider's environment when the document pins none (copy only). */
+    providerEnvironment?: string | null;
     connected: boolean;
     block: TransmissionBlock;
     providerDocumentId: string | null;
