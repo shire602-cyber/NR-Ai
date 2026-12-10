@@ -217,6 +217,28 @@ describe("R13-12 / R13-26 budget vs actual reads the approved plan", () => {
       (await a.as.get(`/api/analytics/budget-vs-actual?companyId=${a.company.id}&month=13`)).status
     ).toBe(400);
   });
+
+  it("omits plan name and dates for a company member who is neither customer nor admin", async () => {
+    const clientUser = await h.createSecondTenant({ userType: "client" });
+    await join(clientUser, "viewer");
+    const url = `/api/analytics/budget-vs-actual?companyId=${a.company.id}&year=2026&month=11`;
+    const owner = await a.as.get(url);
+    const member = await clientUser.as.get(url);
+    expect(owner.status).toBe(200);
+    expect(member.status).toBe(200);
+    expect(owner.body[0]).toHaveProperty("budgetName", "FY2026");
+    expect(member.body).toHaveLength(owner.body.length);
+    for (const [i, row] of member.body.entries()) {
+      expect(row).not.toHaveProperty("budgetName");
+      expect(row).not.toHaveProperty("budgetStartDate");
+      expect(row).not.toHaveProperty("budgetEndDate");
+      const spanKeys = ["budgetName", "budgetStartDate", "budgetEndDate"];
+      const rest = Object.fromEntries(
+        Object.entries(owner.body[i]).filter(([k]) => !spanKeys.includes(k))
+      );
+      expect(row).toEqual(rest);
+    }
+  });
 });
 
 describe("R13-28 versions, copy, cost centre", () => {
