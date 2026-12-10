@@ -261,7 +261,13 @@ describe("partner card", () => {
   async function renderCard() {
     const { EInvoicePartnerCard } =
       await import("../../client/src/components/einvoice/EInvoicePartnerCard");
-    await mount(createElement(EInvoicePartnerCard, { companyId: "c-1", companyName: "Pearl" }));
+    await mount(
+      createElement(EInvoicePartnerCard, {
+        companyId: "c-1",
+        companyName: "Pearl",
+        environment: "production",
+      })
+    );
   }
 
   it("offers both partners, picks none by default, and says not connected", async () => {
@@ -358,6 +364,7 @@ describe("no-login approver page", () => {
       body: {
         state: "active",
         companyName: "Pearl Trading",
+        environment: "production",
         approverName: "Huda",
         expiresAt: "2026-12-02T00:00:00Z",
         completedAt: null,
@@ -373,6 +380,7 @@ describe("no-login approver page", () => {
       body: {
         state: "completed",
         companyName: "Pearl Trading",
+        environment: "production",
         approverName: "Huda",
         expiresAt: "2026-12-02T00:00:00Z",
         completedAt: "2026-11-18T00:00:00Z",
@@ -402,6 +410,7 @@ describe("no-login approver page", () => {
             body: {
               state: "active",
               companyName: "Pearl Trading",
+              environment: "production",
               approverName: null,
               expiresAt: "2026-12-02T00:00:00Z",
               completedAt: null,
@@ -436,6 +445,7 @@ describe("no-login approver page", () => {
           body: {
             state: "active",
             companyName: "Pearl Trading",
+            environment: "production",
             approverName: null,
             expiresAt: "2026-12-02T00:00:00Z",
             completedAt: null,
