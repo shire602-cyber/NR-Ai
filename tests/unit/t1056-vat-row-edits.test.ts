@@ -82,6 +82,10 @@ function mockFetch(clients: MockClient[], options: MockOpts = {}) {
         if (parsed) spy.posts.push(parsed);
         return json(row("r-new", "manual", parsed));
       }
+      if (method === "POST" && /\/scan$/.test(path)) {
+        if (parsed) spy.scans.push(parsed);
+        return json({});
+      }
       if (method === "POST" && /\/rows\/bulk$/.test(path)) {
         if (parsed) spy.bulk.push(parsed);
         return json({ created: 1 });
@@ -91,6 +95,7 @@ function mockFetch(clients: MockClient[], options: MockOpts = {}) {
         await options.patchGate;
         return json(row("r1", "manual", parsed));
       }
+      if (method === "POST" && path === "/api/firm/vat-workpapers") return json(summary("wp-1"));
       if (path === "/api/firm/vat-workpapers") {
         const cid = url.searchParams.get("companyId") ?? "";
         return json({ workpapers: (lists[cid] ?? []).map((id) => summary(id, cid)) });
@@ -149,7 +154,7 @@ beforeAll(() => {
 });
 beforeEach(() => {
   queryClient.clear();
-  Object.assign(spy, { detail: [], posts: [], patches: [], bulk: [] });
+  Object.assign(spy, { detail: [], posts: [], patches: [], bulk: [], scans: [] });
   container = document.createElement("div");
   document.body.appendChild(container);
   root = createRoot(container);
@@ -438,5 +443,64 @@ describe("T-1056 VAT workpaper row edits", () => {
     await clickEntry("Clear");
     expect(q("dialog-leave-without-saving")).toBeNull();
     expect(pasteBox().value).not.toBe("");
+  }, 60_000);
+
+  async function openTab(label: string) {
+    const tab = Array.from(document.body.querySelectorAll('[role="tab"]')).find((t) =>
+      t.textContent?.includes(label)
+    );
+    expect(tab).toBeDefined();
+    await act(async () => {
+      tab!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }));
+    });
+    await settle(3);
+  }
+  async function chooseEvidence(name: string) {
+    await openTab("OCR drafts");
+    const input = q("input-vat-evidence-upload") as HTMLInputElement;
+    const file = new File(["receipt"], name, { type: "text/plain" });
+    Object.defineProperty(input, "files", { value: [file], configurable: true });
+    await act(async () => void input.dispatchEvent(new Event("change", { bubbles: true })));
+    await settle(5);
+  }
+  const clickLogOcr = () => clickBtn(document.body, "Log OCR draft");
+
+  it("drops a chosen receipt when the client changes, so it cannot be uploaded to another client", async () => {
+    mockFetch(
+      [
+        { id: CLIENT_ID, name: "Client One", emirate: "dubai" },
+        { id: "client-2", name: "Client Two", emirate: "fujairah" },
+      ],
+      { lists: { [CLIENT_ID]: ["wp-1"], "client-2": ["wp-c2"] }, owners: { "wp-c2": "client-2" } }
+    );
+    const loc = await mountAt(PAGE);
+    await chooseEvidence("receipt-client-1.txt");
+    await act(async () => loc.navigate("/firm/clients/client-2/vat-workpaper"));
+    await settle(25);
+    await openTab("OCR drafts");
+    expect(document.body.textContent).not.toContain("receipt-client-1.txt");
+    await clickLogOcr();
+    expect(JSON.stringify(spy.scans)).not.toContain("receipt-client-1.txt");
+  }, 60_000);
+
+  it("drops a chosen receipt on a workpaper switch, and a receipt counts as unsaved", async () => {
+    await mountDefault();
+    await chooseEvidence("receipt.txt");
+    await openTab("Entry grid");
+    await pickOption(workpaperTrigger(), WP2);
+    expect(q("dialog-leave-without-saving")).not.toBeNull();
+    await clickDialog("button-leave-without-saving");
+    await openTab("OCR drafts");
+    expect(document.body.textContent).not.toContain("receipt.txt");
+  }, 60_000);
+
+  it("asks again after a Leave that keeps the typed text (Create/Open on the open workpaper)", async () => {
+    await mountDefault();
+    await typeInvoice("INV-999");
+    await clickBtn(document.body, "Create/Open", 5);
+    await clickDialog("button-leave-without-saving");
+    expect(invoiceInput().value).toBe("INV-999");
+    await pickOption(workpaperTrigger(), WP2);
+    expect(q("dialog-leave-without-saving")).not.toBeNull();
   }, 60_000);
 });
