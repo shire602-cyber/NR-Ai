@@ -664,6 +664,29 @@ describe("payslips and GPSSA (R09-16, R09-20)", () => {
     expect(csv.text).toContain("25000.00,1250.00,3125.00,4375.00");
     expect(csv.text).not.toContain("Rahul Nair");
   });
+
+  it("T-984: a null pension_fund on an ADPF-scheme employee resolves to ADPF in items and export", async () => {
+    const run = await createRun(t, 7);
+    await calculate(t, run.id);
+    expect((await t.as.post(`/api/payroll-runs/${run.id}/approve`, {})).status).toBe(200);
+    await h.sql(`UPDATE payroll_items SET pension_fund = NULL WHERE payroll_run_id = $1`, [run.id]);
+    await h.sql(
+      `UPDATE employees SET pension_scheme = 'adpf' WHERE company_id = $1 AND full_name = 'Aisha Al Mansoori'`,
+      [t.company.id]
+    );
+    const items = (await t.as.get(`/api/payroll-runs/${run.id}/items`)).body as Array<{
+      employee_name: string;
+      pension_fund_resolved: string;
+    }>;
+    expect(items.find((i) => i.employee_name === "Aisha Al Mansoori")?.pension_fund_resolved).toBe(
+      "adpf"
+    );
+    const adpf = await t.as.get(`/api/payroll-runs/${run.id}/gpssa-export?fund=adpf`);
+    expect(adpf.status, adpf.text).toBe(200);
+    expect(adpf.text).toContain("Aisha Al Mansoori");
+    const gpssa = await t.as.get(`/api/payroll-runs/${run.id}/gpssa-export?fund=gpssa`);
+    expect(gpssa.text).not.toContain("Aisha Al Mansoori");
+  });
 });
 
 describe("multi-currency (R09-19)", () => {

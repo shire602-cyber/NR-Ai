@@ -101,9 +101,10 @@ export async function canCreateDatabases(
 
 /** Run the app's own migration path against `url` in a child process. */
 export function migrateDatabase(url: string, opts: { criticalSchema?: boolean } = {}): void {
-  const args = ["tsx", "tests/db/migrate-db.ts"];
+  // node + tsx loader: cross-platform (npx is npx.cmd on Windows and fails without a shell).
+  const args = ["--import", "tsx", "tests/db/migrate-db.ts"];
   if (opts.criticalSchema === false) args.push("--no-critical-schema");
-  const res = spawnSync("npx", args, {
+  const res = spawnSync(process.execPath, args, {
     cwd: repoRoot,
     env: { ...process.env, DATABASE_URL: url, LOG_LEVEL: "error", NODE_ENV: "test" },
     encoding: "utf8",

@@ -86,7 +86,7 @@ const editButton = () => container.querySelector<HTMLButtonElement>("tbody butto
 const toggle = () => container.querySelector<HTMLButtonElement>("tbody [role='switch']")!;
 const autoMatch = () =>
   [...container.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
-    /run auto-match/i.test(b.textContent ?? "")
+    /apply bank rules/i.test(b.textContent ?? "")
   )!;
 const menuTrigger = () =>
   container.querySelector<HTMLButtonElement>("tbody button[aria-haspopup='menu']")!;

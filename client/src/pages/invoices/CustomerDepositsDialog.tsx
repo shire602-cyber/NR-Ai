@@ -4,6 +4,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { DatePicker } from "@/components/ui/date-picker";
+import { Disclosure } from "@/components/ui/disclosure";
 import {
   Dialog,
   DialogContent,
@@ -179,7 +180,16 @@ export function CustomerDepositsDialog({
         <DialogHeader>
           <DialogTitle>{t["invoices.deposits.title"]}</DialogTitle>
           <DialogDescription>{t["invoices.deposits.hint"]}</DialogDescription>
+          <Link
+            href="/invoices"
+            className="w-fit text-small font-medium text-primary underline-offset-4 hover:underline"
+          >
+            {t["invoices.deposits.fixLink"]}
+          </Link>
         </DialogHeader>
+        <Disclosure title={t["invoices.details"]}>
+          <p className="text-small text-muted-foreground">{t["invoices.deposits.hintDetails"]}</p>
+        </Disclosure>
         <form
           className="space-y-3"
           onSubmit={(e) => {

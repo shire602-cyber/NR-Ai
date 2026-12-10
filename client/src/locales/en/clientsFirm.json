@@ -155,5 +155,6 @@
   "customerContacts.accessRevoked": "Portal access revoked",
   "customerContacts.accessRevokeFailed": "Could not revoke portal access",
   "firmAr.partialNote": "Excludes {count, plural, one {# client} other {# clients}} with no exchange rate",
-  "firmAr.unknownNote": "Amount unknown: no exchange rate to AED"
+  "firmAr.unknownNote": "Amount unknown: no exchange rate to AED",
+  "customerContacts.portalAccessAction": "Portal access"
 }

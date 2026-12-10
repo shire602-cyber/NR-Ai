@@ -50,6 +50,10 @@
       "bytes": 11373,
       "gzipBytes": 3278
     },
+    "advancedAccess.js": {
+      "bytes": 416,
+      "gzipBytes": 166
+    },
     "AgeingView.js": {
       "bytes": 6463,
       "gzipBytes": 2248
@@ -75,8 +79,8 @@
       "gzipBytes": 1001
     },
     "analytics.js": {
-      "bytes": 13127,
-      "gzipBytes": 3834
+      "bytes": 20055,
+      "gzipBytes": 5857
     },
     "AnalyticsHub.js": {
       "bytes": 356,
@@ -818,6 +822,10 @@
       "bytes": 3229,
       "gzipBytes": 1146
     },
+    "helpers.js": {
+      "bytes": 5438,
+      "gzipBytes": 2175
+    },
     "HeroStage.css": {
       "bytes": 4129,
       "gzipBytes": 1365
@@ -851,8 +859,8 @@
       "gzipBytes": 7199
     },
     "ImportWizard.js": {
-      "bytes": 14524,
-      "gzipBytes": 5107
+      "bytes": 16806,
+      "gzipBytes": 5909
     },
     "index.css": {
       "bytes": 237777,
@@ -966,6 +974,10 @@
       "bytes": 220,
       "gzipBytes": 199
     },
+    "JournalText.js": {
+      "bytes": 388,
+      "gzipBytes": 155
+    },
     "label.js": {
       "bytes": 749,
       "gzipBytes": 464
@@ -979,8 +991,8 @@
       "gzipBytes": 637
     },
     "LeadPipeline.js": {
-      "bytes": 14335,
-      "gzipBytes": 4012
+      "bytes": 20002,
+      "gzipBytes": 5598
     },
     "LeaveWithoutSavingDialog.js": {
       "bytes": 874,
@@ -1462,6 +1474,10 @@
       "bytes": 1217,
       "gzipBytes": 670
     },
+    "route-config.js": {
+      "bytes": 934,
+      "gzipBytes": 374
+    },
     "row-actions.js": {
       "bytes": 2183,
       "gzipBytes": 995
@@ -1754,10 +1770,6 @@
       "bytes": 17276,
       "gzipBytes": 4160
     },
-    "trial-access.js": {
-      "bytes": 543,
-      "gzipBytes": 300
-    },
     "TrialBalanceTab.js": {
       "bytes": 5758,
       "gzipBytes": 1552
@@ -1837,6 +1849,10 @@
     "useIsOnline.js": {
       "bytes": 373,
       "gzipBytes": 270
+    },
+    "useNavGroups.js": {
+      "bytes": 6734,
+      "gzipBytes": 2694
     },
     "useOnDemandDialog.js": {
       "bytes": 648,

@@ -118,7 +118,7 @@ const baseT = {
     purchaseOrdersEmptyDesc:
       "Track what you've ordered from suppliers and match deliveries to bills when they arrive.",
     newPurchaseOrder: "New purchase order",
-    billPaySubtitle: "Manage vendor bills, approvals, and payments",
+    billPaySubtitle: "Manage supplier bills, approvals, and payments",
     receiptScannerSubtitle: "Upload receipts or enter an expense",
     noExpenseClaimsYet: "No expense claims yet",
     expenseClaimsEmptyDesc: "Submit your first reimbursement to get started.",

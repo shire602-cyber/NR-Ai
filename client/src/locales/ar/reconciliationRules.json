@@ -18,7 +18,7 @@
   "banking.rulesEyebrow": "المحاسبة",
   "banking.rulesSelectField": "اختر الحقل",
   "banking.rulesNotePlaceholder": "ملاحظة داخلية لهذه القاعدة",
-  "banking.rulesRunAutoMatch": "تشغيل المطابقة التلقائية",
+  "banking.rulesRunAutoMatch": "تطبيق قواعد البنك",
   "banking.rulesEvaluationOrder": "تُقيَّم القواعد بحسب الأولوية (الرقم الأدنى أولًا). وتُطبَّق أول قاعدة مطابقة.",
   "banking.rulesColRule": "القاعدة",
   "banking.rulesField.description": "الوصف",

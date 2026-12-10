@@ -19,6 +19,7 @@ import {
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { Switch } from "@/components/ui/switch";
 import { useQuery, useMutation } from "@tanstack/react-query";
+import { Link } from "wouter";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { DatePicker } from "@/components/ui/date-picker";
@@ -2148,6 +2149,23 @@ export function CtCompliancePanel({ companyId }: { companyId: string }) {
   const partiesKey = [`/api/companies/${companyId}/corporate-tax/related-parties`];
   const { data: profile } = useQuery<CtProfile>({ queryKey: profileKey });
   const { data: parties = [] } = useQuery<RelatedParty[]>({ queryKey: partiesKey });
+  // T-1012: the band is set in e-invoicing settings; this screen only shows what the resolver uses.
+  const { data: einvoiceSettings, isError: bandFailed } = useQuery<{
+    effectiveBand?: string | null;
+    effectiveBandSource?: string | null;
+  }>({ queryKey: ["/api/companies", companyId, "einvoicing", "settings"], enabled: !!companyId });
+  const effectiveBand = einvoiceSettings?.effectiveBand ?? null;
+  const bandStored = einvoiceSettings?.effectiveBandSource === "stored";
+  const bandLoaded = !!einvoiceSettings && !bandFailed && "effectiveBand" in einvoiceSettings;
+  const effectiveBandLabel = !bandLoaded
+    ? "—"
+    : effectiveBand === "large"
+      ? t["corporateTax.einvoicingBandLarge"]
+      : effectiveBand === "standard"
+        ? t["corporateTax.einvoicingBandSmall"]
+        : effectiveBand === "government"
+          ? t["corporateTax.einvoicingBandGovernment"]
+          : t["corporateTax.einvoicingBandNotSet"];
   const [adviserName, setAdviserName] = useState("");
   const [partyName, setPartyName] = useState("");
   const [partyValue, setPartyValue] = useState("");
@@ -2296,27 +2314,23 @@ export function CtCompliancePanel({ companyId }: { companyId: string }) {
               }
             />
           </div>
-          <div className="space-y-1">
-            <Label htmlFor="ct-band">{t["corporateTax.einvoicingBand"]}</Label>
-            <Select
-              value={profile?.einvoicingRevenueBand ?? "auto"}
-              onValueChange={(value) =>
-                saveProfile.mutate({
-                  einvoicingRevenueBand: (value === "auto"
-                    ? null
-                    : value) as CtProfile["einvoicingRevenueBand"],
-                })
-              }
+          <div className="space-y-1" data-testid="ct-einvoicing-band">
+            <Label>{t["corporateTax.einvoicingBand"]}</Label>
+            <p className="text-sm" data-testid="ct-einvoicing-band-value">
+              {effectiveBandLabel}
+              {bandLoaded && effectiveBand && !bandStored
+                ? ` (${t["corporateTax.einvoicingBandSuggested"]})`
+                : ""}
+            </p>
+            <Link
+              href="/settings/einvoicing"
+              className="text-sm underline"
+              data-testid="ct-einvoicing-band-link"
             >
-              <SelectTrigger id="ct-band">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="auto">{t["corporateTax.einvoicingBandAuto"]}</SelectItem>
-                <SelectItem value="ge_50m">{t["corporateTax.einvoicingBandLarge"]}</SelectItem>
-                <SelectItem value="lt_50m">{t["corporateTax.einvoicingBandSmall"]}</SelectItem>
-              </SelectContent>
-            </Select>
+              {bandLoaded && effectiveBand && !bandStored
+                ? t["corporateTax.einvoicingBandConfirm"]
+                : t["corporateTax.einvoicingBandChange"]}
+            </Link>
           </div>
         </div>
 

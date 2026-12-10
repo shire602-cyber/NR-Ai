@@ -271,6 +271,8 @@ export interface VatWorkpaperDetail {
   rows: VatWorkpaperRow[];
   attachments: VatWorkpaperAttachment[];
   totals: Record<string, number>;
+  /** T-2022: server warnings ({ code, message }), e.g. IMPORT_RECOVERY_MIRROR_OFF. */
+  warnings?: Array<{ code: string; message: string }>;
   engineBox14PayableTax?: number | null;
   box14Difference?: number | null;
   engineCompanyOnly?: boolean;

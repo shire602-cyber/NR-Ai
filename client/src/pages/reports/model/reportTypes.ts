@@ -717,6 +717,7 @@ export interface MonthEndChecklistItem {
   description: string;
   status: "complete" | "incomplete";
   details?: string;
+  notes?: Array<{ text: string; copy: CopyDescriptor | null }>;
   /** Stable keys + params for title/description/details (shared/server-copy.ts). */
   copy?: {
     title: CopyDescriptor | null;

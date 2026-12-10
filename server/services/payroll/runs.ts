@@ -174,8 +174,39 @@ interface ItemRow extends Row {
   paid_leave_days: unknown;
   overtime_hours: unknown;
   overtime_multiplier: unknown;
+  /** T-753: monthly basic (fils) the hours were priced on at calculation; NULL on legacy rows. */
+  overtime_basis_fils?: unknown;
+  /** T-753: manual overtime amount (fils) kept apart from hours pay; NULL on legacy rows. */
+  overtime_manual_fils?: unknown;
   cost_center_id: string | null;
   department: string | null;
+}
+
+/**
+ * T-753: the manual overtime amount of a stored item. Rows calculated after migration 0181 carry
+ * it; a legacy row (NULL) falls back to the old recovery (stored overtime minus hours priced on
+ * `fallbackBasisFils`, the current basic), which can drift if salary or FX moved since.
+ */
+function storedManualOvertimeFils(
+  item: ItemRow,
+  fallbackBasisFils: number,
+  params: PayrollLegalParams
+): number {
+  if (item.overtime_manual_fils !== null && item.overtime_manual_fils !== undefined) {
+    return Math.max(0, Number(item.overtime_manual_fils));
+  }
+  return Math.max(
+    0,
+    fils(item.overtime) -
+      (num(item.overtime_hours) > 0
+        ? overtimeFromHours(
+            fallbackBasisFils,
+            num(item.overtime_hours),
+            item.overtime_multiplier,
+            params
+          )
+        : 0)
+  );
 }
 
 async function convertToBase(
@@ -523,16 +554,8 @@ export async function calculateRun(
         // days) but is rebuilt from them: fixed pay is re-prorated for the employed days and
         // the gratuity true-up recomputed, as editItem builds a line from the stored item.
         // T-599b: hours-based overtime is priced on the unprorated monthly basic.
-        const manualOvertime =
-          fils(pi.overtime) -
-          (num(pi.overtime_hours) > 0
-            ? overtimeFromHours(
-                monthlyBasicFils,
-                num(pi.overtime_hours),
-                pi.overtime_multiplier,
-                params
-              )
-            : 0);
+        // T-753: the manual part comes from the stored amount, never re-priced on today's basic.
+        const manualOvertime = storedManualOvertimeFils(pi, monthlyBasicFils, params);
         const pLine = calculatePayrollLine(
           {
             basicFils,
@@ -541,7 +564,7 @@ export async function calculateRun(
             otherFils,
             nationality: emp.nationality,
             pensionScheme: emp.pension_scheme ?? null,
-            overtimeFils: Math.max(0, manualOvertime),
+            overtimeFils: manualOvertime,
             overtimeHours: num(pi.overtime_hours),
             overtimeMultiplier:
               pi.overtime_multiplier === null || pi.overtime_multiplier === undefined
@@ -562,7 +585,8 @@ export async function calculateRun(
                   pension_employee = $8, pension_employer = $9, gratuity_accrual = $10,
                   net_salary = $11, unpaid_leave_deduction = $12,
                   salary_currency = $13, exchange_rate = $14, net_salary_foreign = $15,
-                  cost_center_id = $16, department = $17, pension_fund = $18
+                  cost_center_id = $16, department = $17, pension_fund = $18,
+                  overtime_basis_fils = $19, overtime_manual_fils = $20
             WHERE payroll_run_id = $1 AND employee_id = $2`,
           [
             runId,
@@ -583,6 +607,8 @@ export async function calculateRun(
             emp.cost_center_id,
             emp.department,
             pensionRuleFor(emp.nationality, emp.pension_scheme)?.fund ?? null,
+            monthlyBasicFils,
+            manualOvertime,
           ],
           tx
         );
@@ -609,9 +635,10 @@ export async function calculateRun(
            other_allowance, overtime, deductions, pension_employee, pension_employer,
            gratuity_accrual, net_salary, unpaid_leave_days, paid_leave_days, unpaid_leave_deduction,
            salary_currency, exchange_rate, net_salary_foreign, cost_center_id, department,
-           pension_fund, payment_mode, status, manually_edited)
+           pension_fund, payment_mode, status, manually_edited, overtime_basis_fils,
+           overtime_manual_fils)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18,
-                 $19, $20, $21, 'bank_transfer', 'pending', false)`,
+                 $19, $20, $21, 'bank_transfer', 'pending', false, $22, 0)`,
         [
           runId,
           emp.id,
@@ -634,6 +661,7 @@ export async function calculateRun(
           emp.cost_center_id,
           emp.department,
           pensionRuleFor(emp.nationality, emp.pension_scheme)?.fund ?? null,
+          monthlyBasicFils,
         ],
         tx
       );
@@ -726,8 +754,14 @@ export async function editItem(itemId: string, companyId: string, edit: ItemEdit
     );
     // T-599b: overtime is priced on the unprorated monthly basic (the item's basic is prorated
     // for a joiner / leaver month), converted to the base currency as calculation does.
-    let monthlyBasicFils = fils(item.basic_salary);
-    if (emp) {
+    // T-753: the basis stored at calculation wins; only a legacy row (NULL) re-derives it from
+    // the employee's current salary and rate.
+    const storedBasis =
+      item.overtime_basis_fils === null || item.overtime_basis_fils === undefined
+        ? null
+        : Number(item.overtime_basis_fils);
+    let monthlyBasicFils = storedBasis ?? fils(item.basic_salary);
+    if (emp && storedBasis === null) {
       const company = await q1<{ base_currency: string | null }>(
         `SELECT base_currency FROM companies WHERE id = $1`,
         [companyId],
@@ -755,16 +789,8 @@ export async function editItem(itemId: string, companyId: string, edit: ItemEdit
     // `overtime` is a manual amount; hours x multiplier is added on top.
     const manualOvertime =
       edit.overtime !== undefined
-        ? fils(edit.overtime)
-        : fils(item.overtime) -
-          (num(item.overtime_hours) > 0
-            ? overtimeFromHours(
-                monthlyBasicFils,
-                num(item.overtime_hours),
-                item.overtime_multiplier,
-                params
-              )
-            : 0);
+        ? Math.max(0, fils(edit.overtime))
+        : storedManualOvertimeFils(item, monthlyBasicFils, params);
     const unpaidDays = edit.unpaidLeaveDays ?? num(item.unpaid_leave_days);
     const line = calculatePayrollLine(
       {
@@ -774,7 +800,7 @@ export async function editItem(itemId: string, companyId: string, edit: ItemEdit
         otherFils: fils(item.other_allowance),
         nationality: emp?.nationality ?? null,
         pensionScheme: (emp?.pension_scheme as string | null | undefined) ?? null,
-        overtimeFils: Math.max(0, manualOvertime),
+        overtimeFils: manualOvertime,
         overtimeHours,
         overtimeMultiplier: multiplier === null ? null : String(multiplier),
         overtimeBasisFils: monthlyBasicFils,
@@ -800,7 +826,8 @@ export async function editItem(itemId: string, companyId: string, edit: ItemEdit
               deduction_notes = COALESCE($4, deduction_notes),
               pension_employee = $5, pension_employer = $6, net_salary = $7,
               unpaid_leave_days = $8, paid_leave_days = $9, unpaid_leave_deduction = $10,
-              overtime_hours = $11, overtime_multiplier = $12, manually_edited = true
+              overtime_hours = $11, overtime_multiplier = $12, manually_edited = true,
+              overtime_basis_fils = $13, overtime_manual_fils = $14
         WHERE id = $1 RETURNING *`,
       [
         itemId,
@@ -815,6 +842,8 @@ export async function editItem(itemId: string, companyId: string, edit: ItemEdit
         v.unpaid,
         overtimeHours,
         multiplier,
+        monthlyBasicFils,
+        manualOvertime,
       ],
       tx
     );

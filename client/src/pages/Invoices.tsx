@@ -94,6 +94,7 @@ import { isolateLtrText } from "@/lib/format-bidi";
 import { ApiError, apiRequest, queryClient, refreshAfterWrite } from "@/lib/queryClient";
 import {
   einvoiceFieldHint,
+  einvoiceIssueDetailKey,
   einvoiceIssueTextKey,
   einvoiceIssuesFromError,
   einvoiceRuleTextKey,
@@ -2520,6 +2521,11 @@ export default function Invoices() {
               const detail =
                 (fixKey && t[fixKey]) ||
                 (locale === "ar" ? t["einvoicing.validationFinding"] : issue.message);
+              // T-1018: Details under the issue text
+              const detailMoreKey = einvoiceIssueDetailKey(fixKey);
+              const detailMoreValue = detailMoreKey ? t[detailMoreKey] : undefined;
+              const detailMore =
+                detailMoreValue && detailMoreValue !== detailMoreKey ? detailMoreValue : null;
               return (
                 <li key={`${issue.field}-${i}`} className="rounded-md border p-2">
                   {label && (
@@ -2536,6 +2542,15 @@ export default function Invoices() {
                   <span data-testid={issue.code ? `einvoice-issue-${issue.code}` : undefined}>
                     {detail}
                   </span>
+                  {detailMore && (
+                    <Disclosure
+                      title={t["invoices.details"]}
+                      triggerClassName="py-1.5 text-caption"
+                      contentClassName="py-2 text-caption text-muted-foreground"
+                    >
+                      <p>{detailMore}</p>
+                    </Disclosure>
+                  )}
                   {hint.whereKey && (
                     <span className="mt-1 block text-xs">
                       {hint.href ? (

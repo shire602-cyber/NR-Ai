@@ -794,6 +794,10 @@ export const CASH_FORECAST_TEMPLATES: readonly CopyTemplate[] = [
     "cashForecast.assumeCtNeedsAed",
     "Corporate tax estimates need AED figures; this company's books are in {currency}, so no corporate tax payment is projected."
   ),
+  T(
+    "cashForecast.assumeRecurringNoRate",
+    "Recurring invoices in {currencies} have no exchange rate to {base}, so they are not included."
+  ),
   T("cashForecast.assumeCtUnavailable", "Corporate tax estimate unavailable, not included."),
 ];
 
@@ -1106,6 +1110,16 @@ export const MONTH_END_TEMPLATES: readonly CopyTemplate[] = [
   T("monthEnd.controls.none", "No control-account activity in this period"),
   T("monthEnd.controls.tied", "{n} control account(s) tie to their sub-ledgers"),
   T("monthEnd.controls.differences", "{n} control account(s) differ from their sub-ledger: {list}"),
+  T("monthEnd.controls.fxStale", "FX revaluation is out of date: undo it and run it again"),
+  T(
+    "monthEnd.controls.fxStaleNextLocked",
+    "FX revaluation is out of date, but the next period is locked: unlock it before undoing and re-running the revaluation"
+  ),
+  T(
+    "monthEnd.controls.vatDriftMore",
+    "VAT engine vs GL differ on debit note(s): {list} and {n} more"
+  ),
+  T("monthEnd.controls.vatDrift", "VAT engine vs GL differ on debit note(s): {list}"),
   T("monthEnd.opening.title", "Opening balances complete"),
   T(
     "monthEnd.opening.description",

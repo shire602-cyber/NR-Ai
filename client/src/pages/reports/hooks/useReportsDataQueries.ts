@@ -1,5 +1,6 @@
 // Report periods and every report data query (statements, tax, comparisons, consolidation, documents, payroll, assets, inventory).
 // Stage of the Reports page state; useReportsPage composes the stages in order (R20-09).
+import { packSourcesWantedOnLanding } from "../model/exportGuards";
 import { isCtNotAedError } from "@/lib/ct-non-aed";
 import {
   ActivityLogReportRow,
@@ -68,7 +69,10 @@ type UseReportsDataQueriesDeps = Pick<
   | "hasFocusedReportSelection"
   | "selectedCompanyId"
   | "selectedReportId"
->;
+> & {
+  /** True when the export pack button is shown (canOpenReportDelivery); callers without it get false. */
+  packButtonShown?: boolean;
+};
 
 export function useReportsDataQueries({
   accessibleCompanies,
@@ -79,6 +83,7 @@ export function useReportsDataQueries({
   hasFocusedReportSelection,
   selectedCompanyId,
   selectedReportId,
+  packButtonShown = false,
 }: UseReportsDataQueriesDeps) {
   const dateParams =
     dateRange.from && dateRange.to
@@ -159,6 +164,11 @@ export function useReportsDataQueries({
       (hasFocusedReportSelection &&
         selectedReportId !== null &&
         reportIds.includes(selectedReportId)));
+  // The catalogue landing offers the pack export, which needs P&L, balance sheet, VAT and TB.
+  const shouldLoadPackData = (...reportIds: string[]) =>
+    shouldLoadReportData(...reportIds) ||
+    (Boolean(selectedCompanyId) &&
+      packSourcesWantedOnLanding(activeReportWorkspaceTab, hasFocusedReportSelection, packButtonShown));
   const shouldLoadWorkflowData =
     Boolean(selectedCompanyId) && activeReportWorkspaceTab !== "reports";
   const shouldLoadReportDeliveryData =
@@ -173,7 +183,7 @@ export function useReportsDataQueries({
   } = useQuery<ProfitLossReport>({
     queryKey: ["/api/companies", selectedCompanyId, "reports", "pl", dateParams],
     ...reportQueryOptions,
-    enabled: shouldLoadReportData("profit-loss"),
+    enabled: shouldLoadPackData("profit-loss"),
   });
   const { data: costCenterProfitability, isLoading: costCenterProfitabilityLoading, isError: costCenterProfitabilityIsError, refetch: costCenterProfitabilityRefetch } =
     useQuery<CostCenterProfitabilityReport>({
@@ -195,7 +205,7 @@ export function useReportsDataQueries({
   } = useQuery<BalanceSheetReport>({
     queryKey: ["/api/companies", selectedCompanyId, "reports", "balance-sheet", balanceSheetParams],
     ...reportQueryOptions,
-    enabled: shouldLoadReportData("balance-sheet"),
+    enabled: shouldLoadPackData("balance-sheet"),
   });
   const {
     data: vatSummary,
@@ -206,7 +216,7 @@ export function useReportsDataQueries({
   } = useQuery<VATSummaryReport>({
     queryKey: ["/api/companies", selectedCompanyId, "reports", "vat-summary", dateParams],
     ...reportQueryOptions,
-    enabled: shouldLoadReportData("vat-summary"),
+    enabled: shouldLoadPackData("vat-summary"),
   });
   const { data: cashFlowStatement = [], isLoading: cashFlowStatementLoading, isError: cashFlowStatementIsError, refetch: cashFlowStatementRefetch } = useQuery<
     CashFlowStatementRow[]
@@ -670,7 +680,7 @@ export function useReportsDataQueries({
         `/api/companies/${selectedCompanyId}/reports/trial-balance${trialBalanceParams}`
       ),
     ...reportQueryOptions,
-    enabled: shouldLoadReportData("trial-balance"),
+    enabled: shouldLoadPackData("trial-balance"),
   });
   const { data: invoices = [], isLoading: invoicesLoading, isError: invoicesIsError, refetch: invoicesRefetch } = useQuery<InvoiceReportRow[]>({
     queryKey: ["/api/companies", selectedCompanyId, "invoices"],

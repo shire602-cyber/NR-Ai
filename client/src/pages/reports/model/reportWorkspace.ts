@@ -228,6 +228,8 @@ export interface ReportViewerOption {
   tab?: ReportTab;
   href?: string;
   persona?: ReportPersona;
+  /** Everyday report shown by default; the rest sit under "More reports" (catalog `core` flag). */
+  core?: boolean;
 }
 
 export interface ReportViewerGroup {
@@ -311,15 +313,6 @@ export const reportWorkspaceTabs: Array<{
     },
   },
   {
-    id: "automation",
-    get label() {
-      return translateNow("reportCenter.tabAutomation");
-    },
-    get description() {
-      return translateNow("reportCenter.tabAutomationDesc");
-    },
-  },
-  {
     id: "delivery",
     get label() {
       return translateNow("reportCenter.tabDelivery");
@@ -372,19 +365,6 @@ export function reportWorkspaceTabFromLocation(search: string, hash: string): Re
     anchor === "report-pack-automation-title"
   ) {
     return "delivery";
-  }
-
-  if (
-    anchor.startsWith("report-automation") ||
-    anchor.startsWith("automation-") ||
-    anchor.startsWith("report-trigger-rule") ||
-    anchor.startsWith("automation-rule") ||
-    anchor === "report-workflow-readiness-title" ||
-    anchor === "decision-shortcuts-title" ||
-    anchor === "automation-starters-title" ||
-    anchor === "trigger-rules-title"
-  ) {
-    return "automation";
   }
 
   if (

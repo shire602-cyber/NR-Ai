@@ -4,6 +4,7 @@ import { FileDrop } from "@/components/ui/file-drop";
 import { DatePicker } from "@/components/ui/date-picker";
 import { T } from "@/components/layout/T";
 import { VatWorkpaperReadOnlyNote } from "@/components/vat/VatWorkpaperReadOnlyNote";
+import { WorkpaperWarnings } from "@/components/vat/WorkpaperWarnings";
 import { isWorkpaperReadOnly, workpaperLinkCan } from "@/lib/vat-workpaper-access";
 import { useFirmPermissions } from "@/hooks/useFirmPermissions";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -1065,6 +1066,7 @@ export function VatWorkspaceDialog({
           {selectedSummary || detail ? (
             <>
               <VatWorkpaperReadOnlyNote accessLevel={detail?.accessLevel} />
+              <WorkpaperWarnings warnings={detail?.warnings} />
               <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-2">
                 <div className="rounded-md border bg-muted/20 p-3">
                   <p className="text-xs text-muted-foreground">

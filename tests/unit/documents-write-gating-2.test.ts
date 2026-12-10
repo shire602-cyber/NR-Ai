@@ -160,6 +160,13 @@ async function renderAnomalies(role: CompanyRole) {
   await flush(5);
 }
 
+async function renderBankReconciliation(role: CompanyRole) {
+  setFixtures({ ...fixtures(role), [`${C}/bank-accounts`]: [] });
+  const mod = await import("../../client/src/pages/BankReconciliation.tsx");
+  await renderPage(mod.default);
+  await flush(5);
+}
+
 const el = (id: string) => document.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`);
 /** The per-finding Dismiss button has no test id; it is the only `shrink-0` button on a finding. */
 const dismissButton = () =>
@@ -186,13 +193,6 @@ const CASES: Array<{
     },
   },
   {
-    name: "AutoReconcile find matches (empty state)",
-    run: async (role) => {
-      await renderSuggestions(role, false);
-      return [() => el("button-find-matches-empty")];
-    },
-  },
-  {
     name: "AutoReconcile accept",
     run: async (role) => {
       await renderSuggestions(role, true);
@@ -200,6 +200,13 @@ const CASES: Array<{
         () => el("button-accept-confident"),
         () => el(`button-accept-${MATCH.bankTransactionId}`),
       ];
+    },
+  },
+  {
+    name: "BankReconciliation Match to invoices and bills (header trigger)",
+    run: async (role) => {
+      await renderBankReconciliation(role);
+      return [() => el("button-auto-reconcile")];
     },
   },
   {

@@ -274,6 +274,8 @@ export function NewSupplierDialog({
           className="space-y-4"
           onSubmit={(e) => {
             e.preventDefault();
+            // React submit events bubble through portals: do not submit a parent form too.
+            e.stopPropagation();
             if (!name.trim()) {
               setError(t["forms.errors.vendorNameRequired"]);
               return;

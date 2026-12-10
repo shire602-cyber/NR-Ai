@@ -72,8 +72,11 @@ Caveats:
 - Voiding a debit note also reverses its correction (`voidDebitNote` reverses source
   `vendor_debit_note_vat_fix` in the same transaction as the note's own entry), so a corrected note
   can be voided safely.
-- Stand-alone notes (no `bill_id`) are selected on today's registration flag only. The adviser must
-  confirm per company that its registration never changed before applying. The per-note output shows
+- The audit selects `vendor_debit_notes.vat_registered_at_posting`, so migration 0182 must be applied
+  before it runs. Notes posted after 0182 (stand-alone, or linked to a bill with no live posting) use
+  that posting-time snapshot. Legacy NULL rows (and linked notes mirroring a live bill posting) still
+  fall back to today's registration flag: for those the adviser must confirm per company that its
+  registration never changed before applying. The per-note output shows
   `billId` (null for stand-alone).
 - `--zero-recoverable` also applies to a note already corrected by an earlier run, and writes an audit
   row (`debit_note.zero_recoverable_vat`) in the same transaction.

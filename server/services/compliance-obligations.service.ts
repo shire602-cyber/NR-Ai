@@ -25,6 +25,7 @@
  * modules (dashboard, notifications).
  */
 import { pool } from "../db";
+import type { Queryable } from "./connectors/pq";
 import { describeLegalSource, type CopyDescriptor } from "@shared/server-copy";
 import { isVatRegistered as sharedIsVatRegistered } from "@shared/vat-registration";
 import { createLogger } from "../config/logger";
@@ -40,9 +41,11 @@ import {
   monthlyPeriodsDueInYear,
   normalizeVatFrequency,
   uaeToday,
+  vatFilingDeadline,
   vatPeriodsDueInYear,
   addDays,
   type IsoDate,
+  type TaxPeriod,
 } from "./corporate-tax/deadlines";
 import { getCtProfile } from "./corporate-tax/repository";
 import { EINVOICE_TIMELINE, einvoicingScope, type TurnoverBand } from "./einvoice/scope";
@@ -130,6 +133,7 @@ import {
   loadVatApplicabilityFor,
   obligationsApplyFrom,
 } from "./vat-applicability";
+import type { ReturnLifecycle } from "./vat-autopilot.service";
 export { obligationsApplyFrom };
 
 async function loadCompanyFacts(companyId: string): Promise<CompanyFacts | null> {
@@ -361,13 +365,131 @@ export function einvoicingMilestoneSpecs(
   return out;
 }
 
+/**
+ * T-2006: the VAT autopilot's view of one calendar period: its own return (keyed by start AND end,
+ * `lifecycleKey`, so a monthly March return is not the quarter ending the same day) and the filed
+ * return that contains it, if any. Completed = own return filed or covered by a filed return.
+ */
+async function vatPeriodFacts(
+  returns: Map<string, ReturnLifecycle>,
+  start: Date | string,
+  end: Date | string
+): Promise<{ own: ReturnLifecycle | null; coveringId: string | null }> {
+  const { makeCoveringReturnId, lifecycleKey } = await import("./vat-autopilot.service");
+  const own = returns.get(lifecycleKey(start, end)) ?? null;
+  return { own, coveringId: makeCoveringReturnId(returns)(start, end, own) };
+}
+
+/** One VAT return obligation (calendar key `vat:<periodEnd>`) for a period and its own return. */
+function vatReturnSpec(
+  p: TaxPeriod,
+  own: ReturnLifecycle | null,
+  coveringId: string | null
+): ObligationSpec {
+  return {
+    key: `vat:${p.periodEnd}`,
+    type: "vat_return",
+    title: `VAT return ${p.periodStart} to ${p.periodEnd}`,
+    titleAr: `إقرار ضريبة القيمة المضافة ${p.periodStart} إلى ${p.periodEnd}`,
+    dueDate: p.dueDate,
+    periodStart: p.periodStart,
+    periodEnd: p.periodEnd,
+    legalSource: "FDL 8/2017 Art. 64; Executive Regulation Art. 59 (28 days)",
+    completed: own?.filed === true || coveringId !== null,
+    relatedEntityId: own?.returnId ?? coveringId,
+    detail: own
+      ? `Return status: ${own.returnStatus}`
+      : coveringId
+        ? "Covered by the filed VAT return"
+        : "No VAT return prepared yet",
+  };
+}
+
+/** Company facts and VAT return state, loaded once and shared by the VAT spec builders. */
+export interface VatFacts {
+  company: CompanyFacts;
+  hasReturnRows: boolean;
+  states: Map<string, ReturnStateRow>;
+  returns: Map<string, ReturnLifecycle>;
+}
+
+async function loadVatFacts(companyId: string): Promise<VatFacts | null> {
+  const company = await loadCompanyFacts(companyId);
+  if (!company) return null;
+  const { loadReturnLifecycle } = await import("./vat-autopilot.service");
+  return {
+    company,
+    hasReturnRows: await hasVatReturnRows(companyId),
+    states: await vatReturnStates(companyId),
+    returns: (await loadReturnLifecycle([companyId])).get(companyId) ?? new Map(),
+  };
+}
+
+export interface HistoricVat {
+  specs: ObligationSpec[];
+  /** Due date of the oldest period in the autopilot's lookback that is due before this year. */
+  windowStartDue: IsoDate | null;
+}
+
+/** How many past VAT periods the VAT autopilot lists (`listPeriodsForCompany`, `listDueDates`). */
+const VAT_LOOKBACK_PERIODS = 8;
+
+/**
+ * T-2003: VAT obligations for the periods the VAT autopilot can list (`listRecentPeriods`) whose
+ * due date is before the current year. `buildObligationSpecs(year)` only covers periods due in
+ * `year`, so without these a quarterly filer's older gap periods had no calendar row and could not
+ * be dismissed as "filed elsewhere". The period computation is the autopilot's own, so the key and
+ * the period match its `lifecycleKey`. Same rules as the yearly build: nothing before the books /
+ * VAT registration (`obligationsApplyFrom`) unless a return exists, and nothing for a company that
+ * is not VAT registered unless it already has a return.
+ */
+export async function buildHistoricVatSpecs(
+  companyId: string,
+  now: Date = new Date(),
+  loaded?: VatFacts | null
+): Promise<HistoricVat> {
+  const facts = loaded === undefined ? await loadVatFacts(companyId) : loaded;
+  if (!facts) return { specs: [], windowStartDue: null };
+  const { company } = facts;
+  const vatRegistered = isVatRegistered(company);
+  const { listRecentPeriods } = await import("./vat-autopilot.service");
+  const currentYear = uaeToday(now).slice(0, 4);
+  const frequency = normalizeVatFrequency(company.vatFilingFrequency);
+  const vatFrom = obligationsApplyFrom(company.booksStart, company.taxRegistrationDate);
+  const specs: ObligationSpec[] = [];
+  let windowStartDue: IsoDate | null = null;
+  for (const p of listRecentPeriods(
+    frequency,
+    company.vatPeriodStartMonth,
+    VAT_LOOKBACK_PERIODS,
+    now
+  )) {
+    const periodStart = p.start.toISOString().slice(0, 10);
+    const periodEnd = p.end.toISOString().slice(0, 10);
+    const dueDate = vatFilingDeadline(periodEnd);
+    if (dueDate.slice(0, 4) >= currentYear) continue; // covered by the yearly build
+    // The window is the unfiltered lookback, so rows that fall out of the specs (applyFrom moved
+    // later, registration removed) are still inside it and get cleaned up.
+    if (windowStartDue === null || dueDate < windowStartDue) windowStartDue = dueDate;
+    const state = facts.states.get(periodEnd);
+    if (!vatRegistered && !facts.hasReturnRows) continue;
+    if (periodEnd < vatFrom && !state) continue;
+    if (!vatRegistered && !state) continue;
+    const { own, coveringId } = await vatPeriodFacts(facts.returns, p.start, p.end);
+    specs.push(vatReturnSpec({ periodStart, periodEnd, dueDate }, own, coveringId));
+  }
+  return { specs, windowStartDue };
+}
+
 /** Pure-ish: build the obligation specs for one company and year. */
 export async function buildObligationSpecs(
   companyId: string,
-  year: number
+  year: number,
+  loaded?: VatFacts | null
 ): Promise<ObligationSpec[]> {
-  const company = await loadCompanyFacts(companyId);
-  if (!company) return [];
+  const facts = loaded === undefined ? await loadVatFacts(companyId) : loaded;
+  if (!facts) return [];
+  const { company } = facts;
   const profile = await getCtProfile(companyId);
   const specs: ObligationSpec[] = [];
 
@@ -375,28 +497,17 @@ export async function buildObligationSpecs(
   // T-407: a company that is not registered gets no new or overdue VAT obligations, but a
   // return it already has on file (filed or otherwise) stays visible.
   const vatRegistered = isVatRegistered(company);
-  if (vatRegistered || (await hasVatReturnRows(companyId))) {
+  if (vatRegistered || facts.hasReturnRows) {
     const frequency = normalizeVatFrequency(company.vatFilingFrequency);
-    const vat = await vatReturnStates(companyId);
+    const vat = facts.states;
     const vatFrom = obligationsApplyFrom(company.booksStart, company.taxRegistrationDate);
     for (const p of vatPeriodsDueInYear(frequency, company.vatPeriodStartMonth, year)) {
       const state = vat.get(p.periodEnd);
       // X5 (J1 D4): no return for a period before registration / the books (unless one exists).
       if (p.periodEnd < vatFrom && !state) continue;
       if (!vatRegistered && !state) continue;
-      specs.push({
-        key: `vat:${p.periodEnd}`,
-        type: "vat_return",
-        title: `VAT return ${p.periodStart} to ${p.periodEnd}`,
-        titleAr: `إقرار ضريبة القيمة المضافة ${p.periodStart} إلى ${p.periodEnd}`,
-        dueDate: p.dueDate,
-        periodStart: p.periodStart,
-        periodEnd: p.periodEnd,
-        legalSource: "FDL 8/2017 Art. 64; Executive Regulation Art. 59 (28 days)",
-        completed: state ? isFiledReturnStatus(state.status, state.fta_reference_number) : false,
-        relatedEntityId: state?.id ?? null,
-        detail: state ? `Return status: ${state.status}` : "No VAT return prepared yet",
-      });
+      const { own, coveringId } = await vatPeriodFacts(facts.returns, p.periodStart, p.periodEnd);
+      specs.push(vatReturnSpec(p, own, coveringId));
     }
   }
 
@@ -545,19 +656,29 @@ function deriveStatus(
  * into Jan-Mar), the dismissal is dropped so it never widens to cover periods the user did not
  * dismiss: the row gets the status a non-dismissed row gets.
  */
-function statusForRegeneration(
-  spec: ObligationSpec,
-  stored: { status: ObligationStatus; periodStart: string | null; periodEnd: string | null } | null
-): ObligationStatus | null {
-  if (!stored) return null;
-  if (
+type StoredPeriodStatus = {
+  status: ObligationStatus;
+  periodStart: string | null;
+  periodEnd: string | null;
+};
+
+/** True when regeneration drops this stored dismissal because the period range changed. */
+function dismissalDropped(spec: ObligationSpec, stored: StoredPeriodStatus | null): boolean {
+  return (
+    stored != null &&
     stored.status === "dismissed" &&
     ((spec.periodStart ?? null) !== stored.periodStart ||
       (spec.periodEnd ?? null) !== stored.periodEnd) &&
     (spec.periodStart != null || spec.periodEnd != null)
-  ) {
-    return null;
-  }
+  );
+}
+
+function statusForRegeneration(
+  spec: ObligationSpec,
+  stored: StoredPeriodStatus | null
+): ObligationStatus | null {
+  if (!stored) return null;
+  if (dismissalDropped(spec, stored)) return null;
   return stored.status;
 }
 
@@ -599,14 +720,82 @@ async function einvoicingMilestoneSpecsAnyYear(companyId: string): Promise<Oblig
   );
 }
 
+/**
+ * T-2014: $14 is "this run may drop a dismissal" (the T-2004 period-range rule, decided under the
+ * row lock). Without it a stored 'dismissed' status survives the update, so a dismissal made after
+ * generateObligations took its snapshot is never overwritten with upcoming/overdue. A spec that
+ * is completed still wins (the filing is done). When $14 is false and the stored row is dismissed
+ * for a different period range, the WHERE skips the update (no row returned) and the caller falls
+ * through to the locked T-2004 transaction, which applies and audits the drop.
+ *
+ * T-2017 closes the reverse direction. $15 is the stored status the run's status was carried over
+ * from (a snapshot 'dismissed', or 'completed' on a non-derived row; null when nothing was
+ * carried). If the stored status has changed since the snapshot (the user reopened the row), the
+ * WHERE skips the update, so a carried status never overwrites a different stored one, and the
+ * caller re-decides under the row lock. $16 is true only inside that locked transaction: a
+ * dismissed row flipping to completed (a filed return outranks the dismissal) is applied only
+ * there, where the flip is audited with the system actor. A user-completed non-derived row is
+ * likewise never reopened by a snapshot that saw it open: the update is skipped and the locked
+ * path keeps the stored 'completed'.
+ */
+const DERIVED_TYPES_SQL = DERIVED_STATUS_TYPES.map((t) => `'${t}'`).join(", ");
+
+export const UPSERT_OBLIGATION_SQL = `INSERT INTO compliance_calendar
+         (company_id, event_type, description, event_date, reminder_days, status, completed_at,
+          source, obligation_key, obligation_type, title_ar, period_start, period_end,
+          related_entity_id, legal_source)
+       VALUES ($1, $2, $3, $4::date, $5, $6, CASE WHEN $6 = 'completed' THEN now() END,
+               'generated', $7, $8, $9, $10::date, $11::date, $12, $13)
+       ON CONFLICT (company_id, obligation_key) WHERE obligation_key IS NOT NULL
+       DO UPDATE SET
+         event_type = EXCLUDED.event_type,
+         description = EXCLUDED.description,
+         event_date = EXCLUDED.event_date,
+         status = CASE
+           WHEN compliance_calendar.status = 'dismissed' AND EXCLUDED.status <> 'completed'
+                AND NOT $14::boolean
+             THEN compliance_calendar.status
+           ELSE EXCLUDED.status END,
+         completed_at = CASE
+           WHEN EXCLUDED.status = 'completed'
+             THEN COALESCE(compliance_calendar.completed_at, now())
+           WHEN compliance_calendar.status = 'dismissed' AND NOT $14::boolean
+             THEN compliance_calendar.completed_at
+           ELSE NULL END,
+         obligation_type = EXCLUDED.obligation_type,
+         title_ar = EXCLUDED.title_ar,
+         period_start = EXCLUDED.period_start,
+         period_end = EXCLUDED.period_end,
+         related_entity_id = EXCLUDED.related_entity_id,
+         legal_source = EXCLUDED.legal_source,
+         updated_at = now()
+       WHERE ($14::boolean OR NOT (
+         compliance_calendar.status = 'dismissed'
+         AND (compliance_calendar.period_start IS DISTINCT FROM EXCLUDED.period_start
+              OR compliance_calendar.period_end IS DISTINCT FROM EXCLUDED.period_end)
+         AND (EXCLUDED.period_start IS NOT NULL OR EXCLUDED.period_end IS NOT NULL)))
+         AND ($15::text IS NULL OR compliance_calendar.status = $15::text)
+         AND ($16::boolean OR $14::boolean OR NOT (
+           compliance_calendar.status = 'dismissed' AND EXCLUDED.status = 'completed'))
+         AND NOT (
+           compliance_calendar.status = 'completed' AND EXCLUDED.status <> 'completed'
+           AND EXCLUDED.obligation_type NOT IN (${DERIVED_TYPES_SQL}))
+       RETURNING id`;
+
 /** Generate (upsert) the obligations of `year`; idempotent. */
 export async function generateObligations(
   companyId: string,
   year: number,
-  now: Date = new Date()
+  now: Date = new Date(),
+  opts: { includeHistoricVat?: boolean } = {}
 ): Promise<GenerateResult> {
   const today = uaeToday(now);
-  const specs = await buildObligationSpecs(companyId, year);
+  const facts = await loadVatFacts(companyId);
+  const historic: HistoricVat = opts.includeHistoricVat
+    ? await buildHistoricVatSpecs(companyId, now, facts)
+    : { specs: [], windowStartDue: null };
+  const historicVat = historic.specs;
+  const specs = [...(await buildObligationSpecs(companyId, year, facts)), ...historicVat];
   const existing = await pool.query(
     `SELECT obligation_key, status, period_start::text AS period_start,
             period_end::text AS period_end
@@ -632,36 +821,17 @@ export async function generateObligations(
   );
   const statusOf = new Map<string, ObligationStatus>([...storedOf].map(([k, v]) => [k, v.status]));
   const upsert = async (spec: ObligationSpec) => {
-    const status = deriveStatus(
-      spec,
-      statusForRegeneration(spec, storedOf.get(spec.key) ?? null),
-      today
-    );
-    await pool.query(
-      `INSERT INTO compliance_calendar
-         (company_id, event_type, description, event_date, reminder_days, status, completed_at,
-          source, obligation_key, obligation_type, title_ar, period_start, period_end,
-          related_entity_id, legal_source)
-       VALUES ($1, $2, $3, $4::date, $5, $6, CASE WHEN $6 = 'completed' THEN now() END,
-               'generated', $7, $8, $9, $10::date, $11::date, $12, $13)
-       ON CONFLICT (company_id, obligation_key) WHERE obligation_key IS NOT NULL
-       DO UPDATE SET
-         event_type = EXCLUDED.event_type,
-         description = EXCLUDED.description,
-         event_date = EXCLUDED.event_date,
-         status = EXCLUDED.status,
-         completed_at = CASE
-           WHEN EXCLUDED.status = 'completed'
-             THEN COALESCE(compliance_calendar.completed_at, now())
-           ELSE NULL END,
-         obligation_type = EXCLUDED.obligation_type,
-         title_ar = EXCLUDED.title_ar,
-         period_start = EXCLUDED.period_start,
-         period_end = EXCLUDED.period_end,
-         related_entity_id = EXCLUDED.related_entity_id,
-         legal_source = EXCLUDED.legal_source,
-         updated_at = now()`,
-      [
+    const run = async (q: Queryable, stored: StoredPeriodStatus | null, locked: boolean) => {
+      const carried = statusForRegeneration(spec, stored);
+      const status = deriveStatus(spec, carried, today);
+      // T-2017: the stored status this run's status was carried over from (see the SQL comment).
+      const carriedFrom =
+        carried != null &&
+        status === carried &&
+        (carried === "dismissed" || carried === "completed")
+          ? carried
+          : null;
+      const res = await q.query(UPSERT_OBLIGATION_SQL, [
         companyId,
         EVENT_TYPE[spec.type],
         spec.detail ? `${spec.title} — ${spec.detail}` : spec.title,
@@ -675,10 +845,126 @@ export async function generateObligations(
         spec.periodEnd ?? null,
         spec.relatedEntityId ?? null,
         spec.legalSource,
-      ]
-    );
+        dismissalDropped(spec, stored),
+        carriedFrom,
+        locked,
+      ]);
+      return { status, applied: res.rows.length > 0 };
+    };
+    const prior = storedOf.get(spec.key) ?? null;
+    if (!dismissalDropped(spec, prior)) {
+      if ((await run(pool, prior, false)).applied) return;
+      // The row changed since the snapshot (dismissed with another period range, reopened, or a
+      // dismissal that a filed return now supersedes): take the locked path.
+    }
+    // T-2004: the dismissal ("filed elsewhere") is dropped because the period range changed. Lock
+    // the row and re-read it, so two regenerations racing on the same row audit the drop once (the
+    // loser sees the status the winner wrote), and write the audit row in the same transaction.
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      const locked = await client.query(
+        `SELECT id, status, period_start::text AS period_start, period_end::text AS period_end
+           FROM compliance_calendar
+          WHERE company_id = $1 AND obligation_key = $2 AND source = 'generated'
+          FOR UPDATE`,
+        [companyId, spec.key]
+      );
+      const row = locked.rows[0] as
+        | {
+            id: string;
+            status: ObligationStatus;
+            period_start: string | null;
+            period_end: string | null;
+          }
+        | undefined;
+      const fresh: StoredPeriodStatus | null = row
+        ? { status: row.status, periodStart: row.period_start, periodEnd: row.period_end }
+        : null;
+      const { status, applied } = await run(client, fresh, true);
+      if (!applied) {
+        // Cannot happen under the row lock ($14 matches the re-read row); never fail the run.
+        log.warn(
+          { companyId, obligationKey: spec.key },
+          "obligation upsert skipped under the row lock"
+        );
+      }
+      if (row && dismissalDropped(spec, fresh)) {
+        const { recordAudit } = await import("./audit.service");
+        await recordAudit({
+          userId: null, // system actor: regeneration, not a person
+          companyId,
+          action: "compliance_obligation.dismissal_dropped",
+          entityType: "compliance_calendar",
+          entityId: row.id,
+          before: {
+            status: "dismissed",
+            periodStart: row.period_start,
+            periodEnd: row.period_end,
+          },
+          after: {
+            status,
+            periodStart: spec.periodStart ?? null,
+            periodEnd: spec.periodEnd ?? null,
+          },
+          extra: {
+            obligationKey: spec.key,
+            droppedBy: "system_regeneration",
+            reason: "period_range_changed",
+          },
+          client,
+          required: true,
+        });
+      }
+      if (row && fresh?.status === "dismissed" && status === "completed" && applied) {
+        if (!dismissalDropped(spec, fresh)) {
+          // T-2017: a filed return outranks the dismissal ("filed elsewhere"); audit the flip.
+          // If the filing is later undone the row reopens (overdue/upcoming) and the dismissal is
+          // NOT restored: a dismissal asserts the obligation was met elsewhere, and a withdrawn
+          // filing makes that unverifiable, so open is the safe state; the user re-dismisses
+          // with a fresh note if it still applies. The trail above shows what was superseded.
+          const { recordAudit } = await import("./audit.service");
+          await recordAudit({
+            userId: null, // system actor: regeneration, not a person
+            companyId,
+            action: "compliance_obligation.dismissal_superseded",
+            entityType: "compliance_calendar",
+            entityId: row.id,
+            before: { status: "dismissed" },
+            after: { status: "completed" },
+            extra: {
+              obligationKey: spec.key,
+              relatedEntityId: spec.relatedEntityId ?? null,
+              periodStart: spec.periodStart ?? null,
+              periodEnd: spec.periodEnd ?? null,
+              supersededBy: "system_regeneration",
+              reason:
+                spec.type === "vat_return" || spec.type === "corporate_tax_return"
+                  ? "return_filed"
+                  : spec.type === "ct_registration"
+                    ? "registration_recorded"
+                    : "obligation_satisfied",
+            },
+            client,
+            required: true,
+          });
+        }
+      }
+      await client.query("COMMIT");
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw err;
+    } finally {
+      client.release();
+    }
   };
-  for (const spec of specs) await upsert(spec);
+  // A historic period that is already filed and has no stored row is not stored (it would only
+  // add a completed row for every old return); one already stored keeps being refreshed.
+  const historicKeys = new Set(historicVat.map((h) => h.key));
+  for (const spec of specs) {
+    if (historicKeys.has(spec.key) && spec.completed && !storedOf.has(spec.key)) continue;
+    await upsert(spec);
+  }
   // E-invoicing milestones are not tied to one calendar year: a milestone dated 2026 must be
   // refreshed (or removed) by a 2027 run. Refresh open rows whose key is still current.
   const einvoiceSpecs = await einvoicingMilestoneSpecsAnyYear(companyId);
@@ -720,10 +1006,27 @@ export async function generateObligations(
         AND linked_requirement_id IS NULL`,
     [companyId, einvoiceSpecs.map((s) => s.key)]
   );
+  // T-2003: historic VAT rows (due before `year`) that this run no longer produces (a stagger or
+  // frequency change) go the same way, but only within the window it covers, so a row an older
+  // run stored for a period further back is left alone.
+  let staleHistoric = 0;
+  if (opts.includeHistoricVat && historic.windowStartDue) {
+    const r = await pool.query(
+      `DELETE FROM compliance_calendar
+        WHERE company_id = $1 AND source = 'generated'
+          AND obligation_type = 'vat_return'
+          AND event_date >= $2::date AND event_date < make_date($3::int, 1, 1)
+          AND NOT (obligation_key = ANY($4::text[]))
+          AND status NOT IN ('dismissed', 'completed')
+          AND linked_requirement_id IS NULL`,
+      [companyId, historic.windowStartDue, year, historicVat.map((s) => s.key)]
+    );
+    staleHistoric = r.rowCount ?? 0;
+  }
   return {
     year,
     generated: specs.length,
-    removed: (removed.rowCount ?? 0) + (staleEinvoice.rowCount ?? 0),
+    removed: (removed.rowCount ?? 0) + (staleEinvoice.rowCount ?? 0) + staleHistoric,
   };
 }
 
@@ -845,15 +1148,27 @@ function specDescription(spec: ObligationSpec): string {
 async function mergeLiveSpecs(
   companyId: string,
   stored: CalendarDbRow[],
-  today: IsoDate
+  today: IsoDate,
+  now: Date
 ): Promise<CalendarDbRow[]> {
   const year = Number(today.slice(0, 4));
   const specsByYear = new Map<number, ObligationSpec[]>();
   const specByKey = new Map<string, ObligationSpec>();
+  const facts = await loadVatFacts(companyId);
   for (const y of [year, year + 1]) {
-    const specs = await buildObligationSpecs(companyId, y);
+    const specs = await buildObligationSpecs(companyId, y, facts);
     specsByYear.set(y, specs);
     for (const spec of specs) specByKey.set(spec.key, spec);
+  }
+  // T-2003: older VAT periods the VAT autopilot can list. A stored row keeps showing whatever its
+  // status; a period that is not stored yet is previewed only while it still needs attention
+  // (a filed one would only add a completed row for every old return).
+  const historic = await buildHistoricVatSpecs(companyId, now, facts);
+  const historicKeys = new Set<string>();
+  for (const spec of historic.specs) {
+    if (specByKey.has(spec.key)) continue;
+    historicKeys.add(spec.key);
+    specByKey.set(spec.key, spec);
   }
   const out: CalendarDbRow[] = [];
   const storedKeys = new Set<string>();
@@ -865,7 +1180,18 @@ async function mergeLiveSpecs(
     }
     const spec = specByKey.get(row.obligation_key);
     if (!spec) {
-      // Regeneration would delete this row (settings changed); hide it now.
+      // Regeneration would delete this row (settings changed); hide it now. Same for a historic
+      // VAT row inside the autopilot's window that no longer applies (applyFrom moved later).
+      if (
+        row.obligation_type === "vat_return" &&
+        historic.windowStartDue &&
+        row.due >= historic.windowStartDue &&
+        row.due.slice(0, 4) < String(year) &&
+        row.status !== "dismissed" &&
+        row.status !== "completed" &&
+        !row.linked_requirement_id
+      )
+        continue;
       const rowYear = Number(row.due.slice(0, 4));
       const regenerated = specsByYear.get(rowYear);
       if (regenerated && REMOVABLE_TYPES.includes(row.obligation_type ?? "")) continue;
@@ -897,6 +1223,7 @@ async function mergeLiveSpecs(
   }
   for (const spec of specByKey.values()) {
     if (storedKeys.has(spec.key)) continue;
+    if (historicKeys.has(spec.key) && spec.completed) continue;
     out.push({
       id: `${PREVIEW_ID_PREFIX}${spec.key}`,
       company_id: companyId,
@@ -952,7 +1279,8 @@ export async function listCalendar(
   const today = uaeToday(opts.now);
   const r = await pool.query(`${SELECT_ROWS} WHERE company_id = $1`, [companyId]);
   let rows = r.rows as CalendarDbRow[];
-  if (opts.live !== false) rows = await mergeLiveSpecs(companyId, rows, today);
+  if (opts.live !== false)
+    rows = await mergeLiveSpecs(companyId, rows, today, opts.now ?? new Date());
   return rows
     .filter((row) => (!opts.from || row.due >= opts.from) && (!opts.to || row.due <= opts.to))
     .sort(compareRows)
@@ -1042,7 +1370,7 @@ export async function nextOpenObligation(
 /** Store the current and next year (daily job, change observer and explicit generate). */
 export async function ensureGenerated(companyId: string, now: Date = new Date()): Promise<void> {
   const year = Number(uaeToday(now).slice(0, 4));
-  await generateObligations(companyId, year, now);
+  await generateObligations(companyId, year, now, { includeHistoricVat: true });
   await generateObligations(companyId, year + 1, now);
 }
 

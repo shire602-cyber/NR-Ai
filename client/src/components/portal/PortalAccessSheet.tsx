@@ -316,6 +316,7 @@ export function PortalAccessSheet({
   supplierName,
   contact,
   onManageLinks,
+  onCreateLink,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -323,6 +324,7 @@ export function PortalAccessSheet({
   supplierName: string;
   contact: PortalSheetContact | null;
   onManageLinks: () => void;
+  onCreateLink?: (contact: PortalSheetContact) => void;
 }) {
   const { t, locale } = useTranslation();
   const { toast } = useToast();
@@ -632,15 +634,28 @@ export function PortalAccessSheet({
               <p className="mt-1 text-small text-muted-foreground">
                 {t["portal.access.shareLinkHelp"]}
               </p>
-              <Button
-                variant="outline"
-                className="mt-3 min-h-11"
-                onClick={onManageLinks}
-                data-testid="pa-manage-links"
-              >
-                <Link2 className="me-2 h-4 w-4" aria-hidden />
-                {t["portal.access.manageLinks"]}
-              </Button>
+              <div className="mt-3 flex flex-wrap gap-2">
+                {onCreateLink && contact && (
+                  <Button
+                    variant="outline"
+                    className="min-h-11"
+                    onClick={() => onCreateLink(contact)}
+                    data-testid="pa-create-link"
+                  >
+                    <Link2 className="me-2 h-4 w-4" aria-hidden />
+                    {t["portal.access.createLink"]}
+                  </Button>
+                )}
+                <Button
+                  variant="outline"
+                  className="min-h-11"
+                  onClick={onManageLinks}
+                  data-testid="pa-manage-links"
+                >
+                  <Link2 className="me-2 h-4 w-4" aria-hidden />
+                  {t["portal.access.manageLinks"]}
+                </Button>
+              </div>
             </section>
           </div>
         </SheetContent>

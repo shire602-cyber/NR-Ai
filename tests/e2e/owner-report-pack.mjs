@@ -42,8 +42,8 @@ async function reportContext(locale, storageState) {
 }
 
 async function openReportPack(page, persona, locale, minimumSheets) {
-  await page.goto(new URL("/reports?workspace=setup&persona=" + persona, base).href);
-  const button = page.getByTestId("button-export-workspace-pack-" + persona);
+  await page.goto(new URL("/reports?persona=" + persona, base).href);
+  const button = page.getByTestId("button-reports-export-pack");
   await button.waitFor({ state: "visible" });
   assert.equal(await page.locator("html").getAttribute("lang"), locale);
 

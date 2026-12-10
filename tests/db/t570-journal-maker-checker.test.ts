@@ -180,7 +180,7 @@ describe("T-570 journal maker-checker bypass", () => {
     });
     expect(await statusOf(id)).toBe("draft");
 
-    // An approver-capable actor posts it (and no threshold means no approval stamp is needed).
+    // An approver-capable actor posts it (the pending draft is stamped approved by that checker).
     await postDraft(id, { actorId: checker.user.id, companyId }, { actorMayApprove: true });
     expect(await statusOf(id)).toBe("posted");
 

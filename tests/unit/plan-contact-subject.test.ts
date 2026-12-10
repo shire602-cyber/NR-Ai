@@ -25,10 +25,24 @@ function parse(href: string) {
 }
 
 async function renderPricing() {
-  const { default: Pricing } = await import("../../client/src/pages/Pricing");
-  const { hook } = memoryLocation({ path: "/pricing" });
+  const { useI18n } = await import("../../client/src/lib/i18n");
+  const locale = useI18n.getState().locale;
+  const { PricingPage } =
+    await import("../../client/src/components/marketing/phase/pages/PricingPage");
+  await import("../../client/src/components/marketing/phase/MonthlyPlans");
+  const { hook } = memoryLocation({ path: `/${locale}/pricing` });
   await act(async () => {
-    root.render(createElement(Router, { hook }, createElement(Pricing)));
+    root.render(
+      createElement(
+        Router,
+        { hook },
+        createElement(PricingPage, {
+          base: `/${locale}`,
+          locale,
+          tr: (content) => content[locale === "ar" ? 1 : 0],
+        })
+      )
+    );
   });
   for (let i = 0; i < 6; i++) await act(async () => await new Promise((r) => setTimeout(r, 20)));
 }

@@ -10,7 +10,7 @@
  * are verified with Stripe's v1 scheme: HMAC-SHA256 over `${t}.${rawBody}`, 5-minute tolerance.
  */
 import crypto from "crypto";
-import type { CapabilityStatus } from "../../../shared/capabilities";
+import { isLiveStripeKey, type CapabilityStatus } from "../../../shared/capabilities";
 import { DomainError } from "../../errors";
 import {
   WebhookSignatureError,
@@ -115,7 +115,7 @@ export const stripeAdapter: PaymentProviderAdapter = {
     if (!env("STRIPE_SECRET_KEY") || !flag("INVOICE_PAYMENTS_ENABLED") || !stripeWebhookSecret()) {
       return "requires_external";
     }
-    return env("STRIPE_SECRET_KEY").startsWith("sk_live_") ? "live" : "sandbox";
+    return isLiveStripeKey(env("STRIPE_SECRET_KEY")) ? "live" : "sandbox";
   },
   async createCheckoutSession(input: CheckoutSessionInput): Promise<CheckoutSession> {
     const body = form({

@@ -274,7 +274,7 @@ function periodEndDate(end: Date | string): string {
  * giving the id of the filed return that contains a period (the first of a contiguous run), or
  * null. A period with a return of its own (`lifecycle`) is never "covered".
  */
-function makeCoveringReturnId(returns: Map<string, ReturnLifecycle>) {
+export function makeCoveringReturnId(returns: Map<string, ReturnLifecycle>) {
   const filedRanges = [...returns.entries()]
     .filter(([, r]) => r.filed)
     .map(([key, r]) => ({

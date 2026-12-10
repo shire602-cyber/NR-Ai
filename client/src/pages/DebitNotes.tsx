@@ -22,6 +22,7 @@ import { MoneyCell } from "@/components/ui/money";
 import { StatusBadge } from "@/components/ui/badge";
 import { RowActions, RowActionButton } from "@/components/ui/row-actions";
 import { MiddleTruncate } from "@/components/ui/middle-truncate";
+import { DebitNoteRecordedHint } from "@/components/purchases/DebitNoteRecordedHint";
 import {
   Dialog,
   DialogContent,
@@ -127,7 +128,15 @@ function DebitNoteList() {
       <PageHeader
         eyebrow={t["purchases.eyebrow"]}
         title={t["purchases.debitNote.listTitle"]}
-        description={t["purchases.debitNote.listDesc"]}
+        description={
+          <>
+            {t["purchases.debitNote.listDesc"]}{" "}
+            <DebitNoteRecordedHint
+              detail={t["purchases.debitNote.recordedListDetail"]}
+              testId="debit-note-recorded-list"
+            />
+          </>
+        }
         backHref="/bill-pay"
         backLabel={t["invoices.editor.backBills"]}
         actions={

@@ -6,6 +6,7 @@ import { calculateVatWorkpaperTotals } from "../../server/services/firm-vat-work
 import {
   buildVatWorkpaperTemplateWorkbook,
   buildVatWorkpaperWorkbook,
+  parseVatWorkbookRows,
   vatWorkpaperExportFilename,
 } from "../../server/services/vat-workpaper-export.service";
 
@@ -199,5 +200,73 @@ describe("VAT workpaper Excel export", () => {
 
     // Category reference sheet exists for the accountant.
     expect(workbook.getWorksheet("Categories")).toBeDefined();
+  });
+
+  it("T-735: an exported workpaper reads back in through the workbook and paste parsers", async () => {
+    const buffer = await buildVatWorkpaperWorkbook(fakeDetail());
+
+    const rows = await parseVatWorkbookRows(buffer, "dubai");
+    // Title block and section rows are skipped; the four exported rows come back.
+    expect(rows).toHaveLength(4);
+    expect(rows.every((row) => row.issues.length === 0)).toBe(true);
+    const byInvoice = new Map(rows.map((row) => [row.invoiceNumber, row]));
+    expect(byInvoice.get("INV-1001")).toMatchObject({
+      rowCategory: "standard_sale",
+      taxableAmount: 1000,
+      vatAmount: 50,
+      counterpartyName: "Acme LLC",
+    });
+    expect(byInvoice.get("INV-1002")?.rowCategory).toBe("zero_rated_sale");
+    expect(byInvoice.get("BILL-77")).toMatchObject({
+      rowCategory: "standard_expense",
+      taxableAmount: 400,
+      vatAmount: 20,
+    });
+
+    // The voided (excluded) row is not approved, and the approved rows tie to the export's totals.
+    expect(byInvoice.get("INV-VOID")?.status).toBe("excluded");
+    const approved = rows.filter((row) => row.status === "approved");
+    expect(approved).toHaveLength(3);
+    const exported = new ExcelJS.Workbook();
+    await exported.xlsx.load(buffer as any);
+    const totals = sheetText(exported.worksheets[0]).find((cells) =>
+      cells.includes("Totals (approved rows)")
+    )!;
+    const at = totals.indexOf("Totals (approved rows)");
+    expect(approved.reduce((n, row) => n + row.taxableAmount, 0)).toBe(Number(totals[at + 1]));
+    expect(approved.reduce((n, row) => n + row.vatAmount, 0)).toBe(Number(totals[at + 2]));
+
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(buffer as any);
+    const text = sheetText(workbook.worksheets[0])
+      .map((cells) => cells.join("\t"))
+      .join("\n");
+    expect(parseVatPasteRows(text, "dubai")).toHaveLength(4);
+  });
+
+  it("T-735: a draft or in-review exported row is never promoted to approved", async () => {
+    const detail = fakeDetail();
+    detail.rows[1].status = "draft";
+    detail.rows[2].status = "in_review";
+    const rows = await parseVatWorkbookRows(await buildVatWorkpaperWorkbook(detail), "dubai");
+    const byInvoice = new Map(rows.map((row) => [row.invoiceNumber, row]));
+    expect(byInvoice.get("INV-1001")?.status).toBe("approved");
+    expect(byInvoice.get("INV-1002")?.status).toBe("draft");
+    expect(byInvoice.get("BILL-77")?.status).toBe("draft");
+  });
+
+  it("T-735: a single-value line that is not a section label is reported, with its row number", () => {
+    const header = "Invoice No.	Date	Category	Taxable (AED)	VAT (AED)";
+    const text = ["Title", "Client	Pearl", header, "Mystery	Mystery	Mystery	Mystery	Mystery"].join("\n");
+    const rows = parseVatPasteRows(text, "dubai");
+    expect(rows).toHaveLength(1);
+    expect(rows[0].issues.some((issue) => issue.code === "unknown_category")).toBe(true);
+    expect(rows[0].issues[0].row).toBe(4);
+  });
+
+  it("T-735: a plain file whose first line is not a header keeps its positional reading", () => {
+    const rows = parseVatPasteRows("standard sale	INV-9	2026-05-01	Acme		dubai	100	5", "dubai");
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ rowCategory: "standard_sale", invoiceNumber: "INV-9" });
   });
 });

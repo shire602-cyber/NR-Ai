@@ -10,6 +10,7 @@ export type VatRowCategory =
   | "import_adjustment"
   | "standard_expense"
   | "reverse_charge_input"
+  | "import_recovery"
   | "manual_adjustment";
 
 export const vatRowCategories: Array<{ value: VatRowCategory; label: string }> = [
@@ -22,6 +23,7 @@ export const vatRowCategories: Array<{ value: VatRowCategory; label: string }> =
   { value: "import_adjustment", label: "Import adjustments" },
   { value: "standard_expense", label: "Standard expenses" },
   { value: "reverse_charge_input", label: "Reverse charge input" },
+  { value: "import_recovery", label: "Import recovery" },
   { value: "manual_adjustment", label: "Manual adjustment" },
 ];
 
@@ -111,7 +113,7 @@ export interface ParsedVatPasteRow {
   vatAmount: number;
   grossAmount: number;
   adjustmentAmount: number;
-  status: "approved" | "draft";
+  status: "approved" | "draft" | "excluded";
   sourceMethod: "import";
   notes: string | null;
   auditReason: string;
@@ -392,6 +394,8 @@ function classifyVatCategorySlug(normalized: string): VatRowCategory | null {
     "purchase",
     "input",
     "import",
+    "recovery",
+    "recoverie",
     "adjust",
     "adjustment",
     "reverse",
@@ -424,6 +428,7 @@ function classifyVatCategorySlug(normalized: string): VatRowCategory | null {
   if (saleSide && purchaseSide) return null;
   if (words.has("zero")) return "zero_rated_sale";
   if (words.has("exempt")) return "exempt_sale";
+  if (words.has("import") && has("recovery", "recoverie")) return "import_recovery";
   if (words.has("import") && has("adjust", "adjustment")) return "import_adjustment";
   if (words.has("import")) return "import";
   if (has("sale", "output")) return "standard_sale";
@@ -470,11 +475,20 @@ const headerAliases: Record<string, string[]> = {
     "customer trn",
   ],
   emirate: ["emirate", "place of supply", "place", "pos"],
-  taxableAmount: ["taxable", "taxable amount", "net amount", "net", "amount before vat", "amount"],
-  vatAmount: ["vat", "vat amount", "tax amount", "output vat", "input vat"],
-  grossAmount: ["gross", "gross amount", "total", "invoice total", "bill total"],
-  adjustmentAmount: ["adjustment", "adjustment amount", "adj"],
+  taxableAmount: [
+    "taxable",
+    "taxable amount",
+    "taxable aed",
+    "net amount",
+    "net",
+    "amount before vat",
+    "amount",
+  ],
+  vatAmount: ["vat", "vat amount", "vat aed", "tax amount", "output vat", "input vat"],
+  grossAmount: ["gross", "gross amount", "gross aed", "total", "invoice total", "bill total"],
+  adjustmentAmount: ["adjustment", "adjustment amount", "adjustment aed", "adj"],
   notes: ["notes", "description", "memo", "remarks"],
+  status: ["status", "row status"],
 };
 
 function headerIndex(headerCells: string[], field: keyof typeof headerAliases) {
@@ -482,10 +496,22 @@ function headerIndex(headerCells: string[], field: keyof typeof headerAliases) {
   return headerCells.findIndex((cell) => aliases.has(compactKey(cell)));
 }
 
-function hasRecognisedVatHeader(cells: string[]) {
+function recognisedVatHeaderCount(cells: string[]) {
   const keys = Object.keys(headerAliases) as Array<keyof typeof headerAliases>;
-  return keys.some((key) => headerIndex(cells, key) >= 0);
+  return keys.filter((key) => headerIndex(cells, key) >= 0).length;
 }
+
+function hasRecognisedVatHeader(cells: string[]) {
+  return recognisedVatHeaderCount(cells) > 0;
+}
+
+/**
+ * T-735: how many leading lines are searched for the header row. The workpaper export starts
+ * with a title block (title, client/TRN, period, status) before its header.
+ */
+const HEADER_SCAN_LINES = 15;
+/** A header found below line 1 must name this many columns, so a "Client / TRN" line is not one. */
+const MIN_BLOCK_HEADER_COLUMNS = 3;
 
 function pickCell(
   cells: string[],
@@ -500,6 +526,19 @@ function pickCell(
   return cells[fallbackIndex];
 }
 
+function importStatus(
+  rawStatus: string | undefined,
+  hasIssues: boolean,
+  headerCells: string[] | null
+): "approved" | "draft" | "excluded" {
+  if (headerCells && headerIndex(headerCells, "status") >= 0) {
+    const status = compactKey(rawStatus);
+    if (status === "excluded") return "excluded";
+    if (status !== "approved") return "draft";
+  }
+  return hasIssues ? "draft" : "approved";
+}
+
 /**
  * `opts.fallbackCategory` is the category the user picked in the form. It applies only when the
  * paste has no category column (no category header; for a headerless paste, column 1 is not a
@@ -512,18 +551,53 @@ export function parseVatPasteRows(
 ): ParsedVatPasteRow[] {
   // Only the line ending is removed: leading empty tab cells (an empty category) must stay so the
   // columns keep their positions. Entirely blank lines are skipped.
-  const lines = text.split(/\r?\n/).filter((line) => line.trim() !== "");
+  const numbered = text
+    .split(/\r?\n/)
+    .map((line, i) => ({ line, lineNumber: i + 1 }))
+    .filter((entry) => entry.line.trim() !== "");
+  const lines = numbered.map((entry) => entry.line);
   if (lines.length === 0) return [];
 
+  // Line 1 is a header as soon as it names one known column (plain files, unchanged). Failing
+  // that, a header within the first lines that names several columns ends a title block (the
+  // export's own layout), so an exported workpaper reads back in. The block above it is
+  // dropped, and so are the single-value section rows between the data (merged cells) and the totals line.
   const firstCells = parseDelimitedVatLine(lines[0]);
-  const headerCells = hasRecognisedVatHeader(firstCells) ? firstCells : null;
-  const rows = headerCells ? lines.slice(1) : lines;
+  let headerLine = hasRecognisedVatHeader(firstCells) ? 0 : -1;
+  if (headerLine < 0) {
+    const limit = Math.min(lines.length, HEADER_SCAN_LINES);
+    for (let i = 1; i < limit; i += 1) {
+      if (recognisedVatHeaderCount(parseDelimitedVatLine(lines[i])) >= MIN_BLOCK_HEADER_COLUMNS) {
+        headerLine = i;
+        break;
+      }
+    }
+  }
+  const headerCells = headerLine >= 0 ? parseDelimitedVatLine(lines[headerLine]) : null;
+  const rows = (headerLine >= 0 ? numbered.slice(headerLine + 1) : numbered)
+    .map((entry, index) => ({
+      line: entry.line,
+      // Plain files count from the first data row; an exported workpaper reports the line it
+      // sits on (the sheet row, since blank sheet rows are kept as blank lines).
+      rowNumber: headerLine > 0 ? entry.lineNumber : index + 1,
+    }))
+    .filter(({ line }) => {
+      if (headerLine <= 0) return true;
+      const filled = parseDelimitedVatLine(line).filter((cell) => cell !== "");
+      // The export ends with a "Totals (approved rows)" line, which is not a data row.
+      if (filled.some((cell) => cell.toLowerCase().startsWith("totals ("))) return false;
+      // A section row (one category label, merged across the sheet) is skipped; any other
+      // single-value row stays so it is reported as an unreadable row, not dropped.
+      if (filled.length > 0 && new Set(filled).size === 1 && normalizeVatRowCategory(filled[0])) {
+        return false;
+      }
+      return true;
+    });
 
   return rows
-    .map((line, index) => {
+    .map(({ line, rowNumber }) => {
       const cells = parseDelimitedVatLine(line);
       const issues: VatRowIssue[] = [];
-      const rowNumber = index + 1;
       const taxableAmount = moneyFromCell(
         pickCell(cells, headerCells, "taxableAmount", 6),
         "taxableAmount",
@@ -580,8 +654,14 @@ export function parseVatPasteRows(
         vatAmount,
         grossAmount,
         adjustmentAmount,
-        // A row we could not fully read is never approved on import.
-        status: issues.length > 0 ? ("draft" as const) : ("approved" as const),
+        // A row we could not fully read is never approved on import. With a Status column (the
+        // export's), only an "approved" row is approved, "excluded" stays excluded and anything
+        // else (draft, in review, blank) is imported as a draft: never promoted.
+        status: importStatus(
+          headerCells ? pickCell(cells, headerCells, "status", -1) : undefined,
+          issues.length > 0,
+          headerCells
+        ),
         sourceMethod: "import" as const,
         notes: pickCell(cells, headerCells, "notes", 9) || null,
         auditReason: "Bulk pasted by bookkeeper",

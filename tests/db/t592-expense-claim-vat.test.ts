@@ -150,11 +150,38 @@ describe("T-592 expense-claim input VAT on the VAT 201", () => {
     expect(vat.reconciliation.unexplainedInputFils).toBe(0);
   });
 
-  it("leaves a claim dated before the VAT registration date off the return, with a warning", async () => {
+  it("leaves a claim dated before the VAT registration date off the return (T-748: no 1050 posted)", async () => {
     const t = await h.createTenant({
       companyColumns: { ...COMPANY, tax_registration_date: "2026-02-01" },
     });
     await approvedClaim(t, [claimItem()]);
+    const { computeVat201 } = await import("../../server/tax/vat-engine");
+    const vat = await computeVat201({ companyId: t.company.id, ...Q1, allowIncomplete: true });
+    expect(vat.boxes.box9ExpensesAmount).toBe(0);
+    expect(vat.boxes.box9ExpensesVat).toBe(0);
+    // T-748: the approval posts no Dr 1050 at all, so there is nothing stranded to warn about.
+    const dr1050 = await h.sql(
+      `SELECT 1 FROM journal_entries je JOIN journal_lines l ON l.entry_id = je.id
+         JOIN accounts a ON a.id = l.account_id
+        WHERE je.company_id = $1 AND je.source = 'expense_claim' AND a.code = '1050'`,
+      [t.company.id]
+    );
+    expect(dr1050.length).toBe(0);
+  });
+
+  it("legacy claim approved before a registration date was recorded: Box 9 is 0 with a warning", async () => {
+    const t = await h.createTenant({ companyColumns: COMPANY });
+    await approvedClaim(t, [claimItem()]);
+    const dr1050 = await h.sql(
+      `SELECT 1 FROM journal_entries je JOIN journal_lines l ON l.entry_id = je.id
+         JOIN accounts a ON a.id = l.account_id
+        WHERE je.company_id = $1 AND je.source = 'expense_claim' AND a.code = '1050'`,
+      [t.company.id]
+    );
+    expect(dr1050.length).toBeGreaterThan(0);
+    await h.sql(`UPDATE companies SET tax_registration_date = '2026-02-01' WHERE id = $1`, [
+      t.company.id,
+    ]);
     const { computeVat201 } = await import("../../server/tax/vat-engine");
     const vat = await computeVat201({ companyId: t.company.id, ...Q1, allowIncomplete: true });
     expect(vat.boxes.box9ExpensesAmount).toBe(0);

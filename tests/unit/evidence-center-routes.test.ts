@@ -213,6 +213,7 @@ vi.mock("../../server/services/month-end.service", () => ({
 }));
 
 import { storage } from "../../server/storage";
+import { getCloseChecklist } from "../../server/services/month-end.service";
 import { registerEvidenceCenterRoutes } from "../../server/routes/evidence-center.routes";
 
 function appWithRoutes() {
@@ -414,6 +415,55 @@ describe("evidence center seeded route flow", () => {
     expect(res.body.proofDrilldowns.map((line: any) => line.documentStatus)).toContain("missing");
     expect(res.body.missingEvidence.some((issue: any) => issue.resolutionStatus === "open")).toBe(
       true
+    );
+  });
+
+  it("T-2008: month-end notes (stale FX revaluation, VAT drift) become the issue detail", async () => {
+    const STALE = "FX revaluation is out of date: undo it and run it again";
+    vi.mocked(getCloseChecklist).mockResolvedValueOnce([
+      {
+        id: 11,
+        title: "Control accounts reconciled",
+        description: "Receivables, payables control accounts equal their sub-ledgers",
+        details: "2 control account(s) tie to their sub-ledgers",
+        status: "incomplete",
+        notes: [
+          { text: STALE, copy: { key: "monthEnd.controls.fxStale", params: {} } },
+          {
+            text: "FX revaluation is out of date, but the next period is locked: unlock it before undoing and re-running the revaluation",
+            copy: { key: "monthEnd.controls.fxStaleNextLocked", params: {} },
+          },
+          {
+            text: "VAT engine vs GL differ on debit note(s): DN-1",
+            copy: { key: "monthEnd.controls.vatDrift", params: { list: "DN-1" } },
+          },
+        ],
+      },
+    ] as any);
+    const res = await request(
+      appWithRoutes(),
+      "GET",
+      `/api/companies/${companyId}/evidence-center`
+    );
+    expect(res.status).toBe(200);
+    const found: any[] = [];
+    const walk = (v: any) => {
+      if (Array.isArray(v)) v.forEach(walk);
+      else if (v && typeof v === "object") {
+        if (typeof v.id === "string" && v.id.startsWith("month-end:11")) found.push(v);
+        Object.values(v).forEach(walk);
+      }
+    };
+    walk(res.body);
+    const byId = new Map(found.map((i) => [i.id, i]));
+    expect(byId.get("month-end:11:fxStale")?.detail).toBe(STALE);
+    expect(byId.get("month-end:11:fxStaleNextLocked")?.detail).toContain("next period is locked");
+    expect(byId.get("month-end:11:vatDrift")?.detail).toBe(
+      "VAT engine vs GL differ on debit note(s): DN-1"
+    );
+    // The "tie to their sub-ledgers" sentence is not repeated as its own issue.
+    expect(found.some((i) => i.detail === "2 control account(s) tie to their sub-ledgers")).toBe(
+      false
     );
   });
 

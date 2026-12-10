@@ -28,7 +28,6 @@ const MODULES = [
   "../../client/src/components/marketing/PlanCard",
   "../../client/src/components/billing/PlanChoiceList",
   "../../client/src/components/auth/SignupPlanStep",
-  "../../client/src/pages/Pricing",
 ];
 
 describe("price book not loaded", () => {

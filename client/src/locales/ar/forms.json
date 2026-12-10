@@ -511,5 +511,12 @@
   "forms.serverErrors.EINVOICE_ON_HOLD": "تحتاج الفوترة الإلكترونية لديك إلى مراجعة. سيتواصل معك فريقنا.",
   "forms.serverErrors.NOT_EINVOICE_PACKAGE": "هذه الشركة ليست على باقة الفوترة الإلكترونية.",
   "forms.asset.paidFrom": "مدفوع من",
-  "forms.section.moreDetails": "مزيد من التفاصيل"
+  "forms.section.moreDetails": "مزيد من التفاصيل",
+  "forms.asset.supplier.title": "المورّد (اختياري)",
+  "forms.asset.supplier.help": "الجهة التي اشتُري منها الأصل. يُسجَّل في ملف التدقيق الضريبي كنسخة ثابتة، ولا تغيّرها التعديلات اللاحقة على سجل المورّد.",
+  "forms.asset.supplier.name": "اسم المورّد",
+  "forms.asset.supplier.trn": "الرقم الضريبي للمورّد",
+  "forms.asset.supplier.trnLinked": "مأخوذ من سجل المورّد",
+  "forms.asset.buyerTrn": "الرقم الضريبي للمشتري (اختياري)",
+  "forms.asset.buyerTrnHelp": "الرقم الضريبي المكوّن من 15 رقمًا للمشتري في هذا البيع النقدي، يُحفظ في ملف التدقيق الضريبي. لا يُستخدم في البيع الآجل."
 }

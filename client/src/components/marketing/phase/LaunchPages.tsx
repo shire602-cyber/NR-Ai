@@ -3,10 +3,70 @@ import { MARKETING_BRAND } from "@shared/marketing-brand";
 import { features, type Bilingual, type SiteLocale } from "./content";
 import { EnquiryForm } from "./EnquiryForm";
 import type { LaunchPagePath } from "./editorial/pages";
+import { SHOW_DATA_RESIDENCY } from "./home/flags";
+import { useMarketingText } from "./home/text";
 import { featurePath } from "./route-content";
 
 const invoiceSample = "/samples/muhasib-sample-invoice.pdf";
 type Translate = (text: Bilingual) => string;
+
+function MailLink({ email }: { email: string }) {
+  return (
+    <a className="phase-textlink" href={`mailto:${email}`} dir="ltr">
+      {email}
+    </a>
+  );
+}
+
+function TrustWhoSection({ base, locale }: { base: string; locale: SiteLocale }) {
+  const text = useMarketingText(locale);
+  return (
+    <section className="phase-product-detail" aria-labelledby="trust-who-title">
+      <div className="phase-heading">
+        <p className="mz-eyebrow">{text("trustWhoEyebrow")}</p>
+        <h2 id="trust-who-title">{text("trustWhoTitle")}</h2>
+      </div>
+      <div className="phase-split" data-testid="trust-facts">
+        <article className="phase-card">
+          <h3>{text("trustOperatorLabel")}</h3>
+          <p>{text("trustOperatorBody")}</p>
+          <Link className="phase-textlink" href={`${base}/services`}>
+            {text("trustOperatorLink")}
+          </Link>
+        </article>
+        {/* Hosting claim stays off until the owner confirms it (flags.ts). */}
+        {SHOW_DATA_RESIDENCY && (
+          <article className="phase-card" data-testid="trust-data-residency">
+            <h3>{text("trustResidencyLabel")}</h3>
+            <p>{text("trustResidencyBody")}</p>
+            <Link className="phase-textlink" href={`${base}/privacy`}>
+              {text("trustResidencyLink")}
+            </Link>
+          </article>
+        )}
+        <article className="phase-card" data-testid="trust-support-contact">
+          <h3>{text("trustSupportLabel")}</h3>
+          <p>
+            {text("trustSupportContact")} <MailLink email={MARKETING_BRAND.supportEmail} />
+          </p>
+          <p>{text("trustSupportBody")}</p>
+        </article>
+        <article className="phase-card">
+          <h3>{text("trustPrivacyLabel")}</h3>
+          <p>
+            {text("trustPrivacyContact")} <MailLink email={MARKETING_BRAND.privacyEmail} />
+          </p>
+        </article>
+        <article className="phase-card">
+          <h3>{text("trustSecurityLabel")}</h3>
+          <p>
+            {text("trustSecurityContact")} <MailLink email={MARKETING_BRAND.securityEmail} />
+          </p>
+        </article>
+      </div>
+    </section>
+  );
+}
 
 export function LaunchPages({
   path,
@@ -83,6 +143,9 @@ export function LaunchPages({
         {path === "/contact" && <EnquiryForm tr={tr} locale={locale} />}
       </div>
     );
+  }
+  if (path === "/trust") {
+    return <TrustWhoSection base={base} locale={locale} />;
   }
   return null;
 }

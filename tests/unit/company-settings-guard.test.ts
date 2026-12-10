@@ -26,7 +26,7 @@ import { queryClient } from "../../client/src/lib/queryClient";
 vi.mock("../../client/src/lib/queryClient", () => formHarnessQueryClientMock());
 vi.mock("../../client/src/hooks/useDefaultCompany", () => formHarnessCompanyMock());
 vi.mock("../../client/src/hooks/useSubscription", () => ({
-  useSubscription: () => ({ canAccess: () => true, isLoading: false }),
+  useSubscription: () => ({ canAccess: () => true, canWrite: () => true, isLoading: false }),
 }));
 
 vi.setConfig({ testTimeout: 90_000, hookTimeout: 90_000 });

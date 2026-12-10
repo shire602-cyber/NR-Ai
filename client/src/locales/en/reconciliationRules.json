@@ -18,7 +18,7 @@
   "banking.rulesEyebrow": "Accounting",
   "banking.rulesSelectField": "Select field",
   "banking.rulesNotePlaceholder": "Internal note for this rule",
-  "banking.rulesRunAutoMatch": "Run auto-match",
+  "banking.rulesRunAutoMatch": "Apply bank rules",
   "banking.rulesEvaluationOrder": "Rules are evaluated in priority order (lowest number first). The first matching rule wins.",
   "banking.rulesColRule": "Rule",
   "banking.rulesField.description": "Description",

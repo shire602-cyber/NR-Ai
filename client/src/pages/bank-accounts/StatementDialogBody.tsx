@@ -9,7 +9,14 @@ import { DatePicker } from "@/components/ui/date-picker";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { CashBalance } from "@/components/ui/cash-balance";
-import { Table, TableBody, TableCell, TableRow } from "@/components/ui/table";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 import { loadNamespaces, t as catalogs, useTranslation, type Locale } from "@/lib/i18n";
 import { useToast } from "@/hooks/use-toast";
 import { useCompanyPermission } from "@/hooks/useCompanyPermission";
@@ -328,6 +335,17 @@ export default function StatementDialogBody({
           <p className="text-small text-muted-foreground">{tr("bankStatement.historyNone")}</p>
         ) : (
           <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>{tr("bankStatement.colPeriodEnd")}</TableHead>
+                <TableHead>{tr("bankStatement.closingBalance")}</TableHead>
+                <TableHead>{tr("bankStatement.difference")}</TableHead>
+                <TableHead>{tr("banking.common.status")}</TableHead>
+                <TableHead>
+                  <span className="sr-only">{tr("banking.common.actions")}</span>
+                </TableHead>
+              </TableRow>
+            </TableHeader>
             <TableBody>
               {(history ?? []).map((r) => (
                 <TableRow key={r.id}>

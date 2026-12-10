@@ -1,4 +1,4 @@
-# Deploy runbook: integration branch `claude/eloquent-maxwell-kjxxjc` to `main` (migrations 0089 through 0179)
+# Deploy runbook: integration branch `claude/eloquent-maxwell-kjxxjc` to `main` (migrations 0089 through 0182)
 
 Hosting on your own server instead of Railway: see [SELF-HOSTING.md](SELF-HOSTING.md).
 
@@ -6,8 +6,8 @@ A Vercel and UAE PostgreSQL option is described in the [Vercel and UAE PostgreSQ
 
 Owner-run. The former branch `claude/eloquent-maxwell-kjxxjc` is now the integration branch: features merge into it,
 release PRs merge it into `main`, and `main` deploys. It reached `main` once already (#67, #285). The migration journal
-head on the integration branch is 0179 (`0179_employees_status_changed_at`, 179 journal entries in total; number 0163 is unused).
-The first production deploy applies 91 journal entries (0089 through 0179) that rewrite some production data
+head on the integration branch is 0182 (`0182_vendor_debit_notes_vat_registered`, 182 journal entries in total; number 0163 is unused).
+The first production deploy applies 94 journal entries (0089 through 0182) that rewrite some production data
 (users, roles, FX rates, bank GL links and reconciliation rules, portal tokens, audit chain, subscriptions). Production
 deploy is still gated on sections 1 to 3 being complete and signed off. Doc-derived or external items
 (A-Cube, email, Stripe, WPS, GPSSA, FAF) are listed in section 9 and stay off until proven.
@@ -20,7 +20,7 @@ owner; Platform means whoever runs the Railway project. Sections 1 to 9 below ho
 Ready to verify (Platform unless stated):
 
 - [ ] Verified backup taken and restored to a scratch database: [section 1](#1-pre-deploy-verified-backup), [BACKUP_RESTORE_DRILL.md](../BACKUP_RESTORE_DRILL.md).
-- [ ] Migration rehearsal (0089 through 0179) passed on a restored snapshot and the findings are signed off by the Owner: [section 2](#2-migration-rehearsal-on-a-restored-production-snapshot), [MIGRATION-REHEARSAL.md](MIGRATION-REHEARSAL.md).
+- [ ] Migration rehearsal (0089 through 0182) passed on a restored snapshot and the findings are signed off by the Owner: [section 2](#2-migration-rehearsal-on-a-restored-production-snapshot), [MIGRATION-REHEARSAL.md](MIGRATION-REHEARSAL.md).
 - [ ] Production env set: [section 3](#3-environment-to-set-on-railway-before-the-deploy) (`TRUST_PROXY_HOPS`, `RBAC_ENFORCE=enforce`, `AUTO_MIGRATE_ON_BOOT=false`, `TOKEN_ENCRYPTION_KEY`, Redis, `FRONTEND_URL`, durable storage with `STORAGE_STRICT=true`). With PR #324 a missing `FRONTEND_URL`, or no Redis (`REDIS_URL`, or `UPSTASH_REDIS_REST_URL` plus `UPSTASH_REDIS_REST_TOKEN`), stops production boot (`server/config/env.ts`, `validateEnv`); a missing `AUTH_PUBLIC_URL` only logs a warning, but set it too.
 - [ ] Feature variables for unproven items (`EINVOICE_PROVIDER`, `ACUBE_*`, Stripe, email) are unset: section 9.
 - [ ] Release phase runs `node dist/migrate.js`: check Settings > Deploy against `deploy/railway-service-settings.json`.
@@ -413,6 +413,19 @@ sets `lock_timeout = '5s'`, so it fails fast and can simply be re-run. Post-migr
 #### Employee status-change timestamp (0179)
 
 `0179_employees_status_changed_at` adds the nullable `employees.status_changed_at timestamp` (T-761). Payroll run approval refuses a run when an employee in it is now inactive or archived and the status changed after the run was calculated. Existing rows stay NULL (unknown) and never block approval; only changes made after the deploy are tracked. `ADD COLUMN IF NOT EXISTS` makes a second run a no-op; adding a nullable column with no default is a metadata-only change.
+
+#### Fixed-asset counterparty TRN snapshot (0180)
+
+`0180_fixed_assets_counterparty_trn` adds nullable `fixed_assets.buyer_contact_id`, `buyer_trn`, `supplier_vendor_id`, `supplier_name` and `supplier_trn` (T-471b). They hold the counterparty as recorded when a cash disposal or a paid capitalisation happened, and the FTA Audit File reads only these columns. Existing rows stay NULL (no backfill). The ids have no foreign key on purpose, so the snapshot survives deleting the contact or vendor. `ADD COLUMN IF NOT EXISTS` makes a second run a no-op; adding nullable columns with no default is a metadata-only change.
+
+#### Payroll overtime basis (0181)
+
+`0181_payroll_items_overtime_basis` adds nullable `payroll_items.overtime_basis_fils` and `overtime_manual_fils` (bigint, integer fils; T-753). Calculation stores the unprorated monthly basic the overtime hours were priced on and the manual overtime amount, so an item edit never re-prices overtime on a later salary or FX rate; a recalculation re-prices the hours on the current basic and rate and keeps the manual amount. Existing rows stay NULL (no backfill) and keep the old behaviour. Runs calculated before 0181 and still draft or calculated at deploy should be recalculated before editing; otherwise the first edit prices on the current salary and freezes it. `ADD COLUMN IF NOT EXISTS` makes a second run a no-op; nullable columns with no default are a metadata-only change.
+
+
+#### Debit-note VAT registration snapshot (0182)
+
+`0182_vendor_debit_notes_vat_registered` adds the nullable `vendor_debit_notes.vat_registered_at_posting boolean` (T-770). A stand-alone supplier debit note (no bill) records at posting whether input VAT was recoverable (company registered and the note not dated before its registration date); the T-696 audit reads it instead of the company's current setting, so a company that later becomes non-registered is not flagged for a correct 1050 credit. Existing rows and notes linked to a bill stay NULL (no backfill) and keep the old behaviour. `ADD COLUMN IF NOT EXISTS` makes a second run a no-op; a nullable column with no default is a metadata-only change.
 
 #### Skipped `uq_employees_*` unique indexes (0118)
 

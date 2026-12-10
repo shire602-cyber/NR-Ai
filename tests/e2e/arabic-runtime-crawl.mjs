@@ -317,7 +317,7 @@ async function main() {
 /** Count the English lines on the current page and record them under `route`. */
 // Bare marketing URLs (bareMarketingRedirect in client/src/components/marketing/phase/routes.ts)
 // redirect to /en/..., which is LTR by design; crawl the /ar/ form but keep the route label.
-const BARE_MARKETING_ROUTES = new Set(["/pricing"]);
+const BARE_MARKETING_ROUTES = new Set(["/pricing", "/trust"]);
 function gotoPath(route) {
   return PUBLIC_ONLY && BARE_MARKETING_ROUTES.has(route) ? `/ar${route}` : route;
 }

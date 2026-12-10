@@ -149,6 +149,6 @@ before switching any environment to production.
 
 ## Sandbox run log
 
-| Date | ASP | Seller TIN | providerMessageId | Outcome | Notes |
-| ---- | --- | ---------- | ----------------- | ------- | ----- |
-|      |     |            |                   |         |       |
+| Date       | ASP              | Seller TIN                                    | providerMessageId                      | Outcome                                                                                                      | Notes                                                                                                                                                                                                                                                               |
+| ---------- | ---------------- | --------------------------------------------- | -------------------------------------- | ------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 2026-12-08 | A-Cube (sandbox) | sandbox test entity (`ASP_DRYRUN_SELLER_TRN`) | `01a2555c-f043-7709-b060-e563cf4a9fa8` | Accepted: status `submitted`, providerStatus `processed`, delivery `sending`, reporting `pending`, no errors | First live sandbox submission. Invoice `DRYRUN-20261208111441` (380, standard-rated, AED), local XSD + PINT AE schematron + rules pass. Delivery to the buyer and FTA reporting (TDD) not yet confirmed; credit notes, the 422 body and webhooks not yet exercised. |

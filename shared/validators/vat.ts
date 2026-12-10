@@ -41,6 +41,7 @@ export const VAT_WORKPAPER_ROW_CATEGORIES = [
   "import_adjustment",
   "standard_expense",
   "reverse_charge_input",
+  "import_recovery",
   "manual_adjustment",
 ] as const;
 
@@ -57,7 +58,7 @@ const rowFields = {
   adjustmentAmount: zAmount.optional().nullable(),
   grossAmount: zAmount.optional().nullable(),
   status: z.enum(["draft", "approved", "excluded"]).optional(),
-  sourceMethod: z.enum(["manual", "ocr", "import", "generated"]).optional(),
+  sourceMethod: z.enum(["manual", "ocr", "import"]).optional(),
   sourceDocumentType: z.string().trim().max(80).optional().nullable(),
   sourceDocumentId: zUuid.optional().nullable(),
   notes: z.string().trim().max(4000).optional().nullable(),
@@ -66,7 +67,15 @@ const rowFields = {
 };
 
 export const vatWorkpaperRowBody = z.object(rowFields).strict();
-export const vatWorkpaperRowPatchBody = z.object(rowFields).partial().strict();
+// PATCH echoes the stored sourceMethod of a pulled row; the service refuses "generated" on any
+// row that is not already generated (T-2010). Create and bulk bodies never accept it.
+export const vatWorkpaperRowPatchBody = z
+  .object({
+    ...rowFields,
+    sourceMethod: z.enum(["manual", "ocr", "import", "generated"]).optional(),
+  })
+  .partial()
+  .strict();
 export const vatWorkpaperBulkRowsBody = z
   .object({ rows: z.array(vatWorkpaperRowBody).min(1).max(2000) })
   .strict();

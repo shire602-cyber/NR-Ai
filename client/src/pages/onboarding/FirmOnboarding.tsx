@@ -211,7 +211,7 @@ export function FirmOnboarding({ firmRole }: { firmRole: "firm_owner" | "firm_ad
           icon={Gauge}
           title={t["onboarding.v3FirmDoneHealth"]}
           body={t["onboarding.v3FirmDoneHealthBody"]}
-          onClick={() => setLocation("/firm/health")}
+          onClick={() => setLocation("/firm/command-center?tab=clients")}
           testId="firm-onboarding-health"
         />
       </div>

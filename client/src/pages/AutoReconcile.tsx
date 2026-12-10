@@ -22,7 +22,7 @@ import {
 import { canMatchWithRate } from "./bank-reconciliation/foreign-match-logic";
 
 /**
- * Bank reconciliation → Suggestions (spec 3.9; the former /auto-reconcile page). "Find matches"
+ * Bank reconciliation → Suggestions (spec 3.9; the former /auto-reconcile page). "Match to invoices and bills"
  * asks the server for candidate matches; each suggestion is accepted or skipped one by one, or
  * all confident ones at once. Accepting uses the same apply endpoint as before, so the ledger
  * and reconciliation state change exactly as they did.
@@ -93,7 +93,7 @@ export function MatchSuggestions({
   onSuggestedCount,
 }: {
   companyId?: string;
-  /** Incremented by the page's "Find matches" button; each change runs a new search. */
+  /** Incremented by the page's "Match to invoices and bills" button; each change runs a new search. */
   scanRequest: number;
   /** E3 (J1-r3): told how many bank lines have a suggested match after each search. */
   onSuggestedCount?: (count: number) => void;
@@ -206,13 +206,6 @@ export function MatchSuggestions({
           size="md"
           title={tt["banking.suggest.readyTitle"]}
           description={tt["banking.suggest.readyBody"]}
-          action={{
-            label: tt["banking.suggest.find"],
-            onClick: () => scan.mutate(),
-            testId: "button-find-matches-empty",
-            // POST /auto-reconcile has no policy rule, so the default documents.write applies.
-            permission: "documents.write",
-          }}
         />
       </Card>
     );

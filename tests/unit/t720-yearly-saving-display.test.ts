@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 /**
- * T-720: a plan whose yearly price is not below twelve monthly payments (the default Starter,
- * 680 yearly against 12 x 55 = 660) has no saving to claim. Its card must never show a "Saves"
- * badge or a negative amount, and the "save up to N%" note must disappear when no plan saves.
+ * T-720: a plan whose yearly price is not below twelve monthly payments (the default Starter, now
+ * 660 yearly against 12 x 55 = 660) has no saving to claim. Its card must never show a "Saves"
+ * badge or a negative or zero amount, and the "save up to N%" note must disappear when no plan saves.
  */
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -54,8 +54,8 @@ async function renderCard(id: "starter" | "professional") {
 }
 
 describe("T-720 yearly saving display", () => {
-  it("default Starter has a negative saving but shows no saving claim", async () => {
-    expect(yearlySavingAed("starter")).toBeLessThan(0);
+  it("default Starter has no saving and shows no saving claim", async () => {
+    expect(yearlySavingAed("starter")).toBeLessThanOrEqual(0);
     const text = await renderCard("starter");
     expect(text).toMatch(/Billed yearly/);
     expect(text).not.toMatch(/Saves|-/);

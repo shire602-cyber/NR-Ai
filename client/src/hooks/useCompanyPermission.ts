@@ -70,6 +70,8 @@ export function useCompanyPermission() {
     gate,
     gateApproval,
     role: (access?.role ?? null) as CompanyRole | null,
+    /** The signed-in user reaches this company through firm access (firm staff). */
+    viaFirmAccess: access?.viaFirmAccess === true,
     isLoading: !!companyId && isLoading,
     known,
   };

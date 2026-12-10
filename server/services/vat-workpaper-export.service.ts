@@ -23,6 +23,7 @@ const CATEGORY_LABELS: Record<string, string> = {
   import_adjustment: "Import adjustment",
   standard_expense: "Standard-rated expense",
   reverse_charge_input: "Reverse charge (input)",
+  import_recovery: "Import recovery",
   manual_adjustment: "Manual adjustment",
 };
 
@@ -583,11 +584,12 @@ export async function parseVatWorkbookRows(
   if (!sheet) return [];
 
   const lines: string[] = [];
-  sheet.eachRow((row) => {
+  sheet.eachRow({ includeEmpty: true }, (row) => {
     const cells: string[] = [];
     row.eachCell({ includeEmpty: true }, (cell) => {
       cells.push(workbookCellText(cell.value).replace(/\t/g, " "));
     });
+    // Blank sheet rows stay blank lines so a reported row number is the sheet row.
     lines.push(cells.join("\t"));
   });
 

@@ -2188,8 +2188,8 @@ export async function createDebitNote(args: {
       tx,
       `INSERT INTO vendor_debit_notes (company_id, vendor_id, vendor_name, debit_note_number, bill_id, note_date,
           currency, exchange_rate, subtotal, vat_amount, total_amount, reason, created_by,
-          vat_treatment, recoverable_vat_amount)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING *`,
+          vat_treatment, recoverable_vat_amount, vat_registered_at_posting)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING *`,
       [
         companyId,
         vendor.vendorId,
@@ -2206,6 +2206,11 @@ export async function createDebitNote(args: {
         args.actorId,
         vatPlan.treatment,
         fromFils(vatPlan.recoverableFils),
+        // T-770: the posting-time registration snapshot (the T-696 audit reads it, not the company's
+        // current setting). A stand-alone note, or a linked note whose bill has no live posting
+        // (postedRegistered null: its VAT decision came from company registration), stores it.
+        // A linked note with a live bill posting mirrors that posting: NULL.
+        input.bill_id && postedRegistered !== null ? null : vatRegistered,
       ]
     );
     const note = rows[0];

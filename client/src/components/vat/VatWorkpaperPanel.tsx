@@ -48,6 +48,7 @@ import { useToast } from "@/hooks/use-toast";
 import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { apiUrl } from "@/lib/api";
 import { failedDownloadMessage } from "@/lib/validation-messages";
+import { WorkpaperWarnings } from "@/components/vat/WorkpaperWarnings";
 import { Money } from "@/components/ui/money";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { vatWorkpaperTiles } from "@/lib/vat-workpaper-tiles";
@@ -106,6 +107,8 @@ interface VatWorkpaperDetail {
   company: { id: string; name: string; trnVatNumber: string | null } | null;
   rows: VatWorkpaperRow[];
   totals: Record<string, number>;
+  /** T-2022: server warnings ({ code, message }), shown localized (e.g. IMPORT_RECOVERY_MIRROR_OFF). */
+  warnings?: Array<{ code: string; message: string }>;
   engineBox14PayableTax?: number | null;
   box14Difference?: number | null;
   engineCompanyOnly?: boolean;
@@ -671,6 +674,7 @@ export default function VatWorkpaperPanel({
         </div>
       </CardHeader>
       <CardContent className="space-y-5">
+        <WorkpaperWarnings warnings={detail?.warnings} />
         <div className="grid gap-3 lg:grid-cols-[1fr_auto]">
           <div className="grid gap-3 sm:grid-cols-3">
             <div className="space-y-1">

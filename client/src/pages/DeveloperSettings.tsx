@@ -114,6 +114,18 @@ const API_KEY_SCOPES = [
   "read:reports",
 ] as const;
 
+const API_KEY_SCOPE_LABEL_KEYS: Record<string, string> = {
+  "read:invoices": "developerSettings.scope.readInvoices",
+  "write:invoices": "developerSettings.scope.writeInvoices",
+  "read:contacts": "developerSettings.scope.readContacts",
+  "write:contacts": "developerSettings.scope.writeContacts",
+  "read:bills": "developerSettings.scope.readBills",
+  "read:payments": "developerSettings.scope.readPayments",
+  "write:payments": "developerSettings.scope.writePayments",
+  "read:accounts": "developerSettings.scope.readAccounts",
+  "read:reports": "developerSettings.scope.readReports",
+};
+
 const WEBHOOK_EVENTS = [
   "invoice.created",
   "invoice.issued",
@@ -135,11 +147,11 @@ const WEBHOOK_EVENTS = [
 export default function DeveloperSettings() {
   const { t } = useTranslation();
   const { companyId } = useDefaultCompany();
-  const { canAccess, getRequiredTier } = useSubscription();
+  const { canWrite, getRequiredTier } = useSubscription();
   // T-pilot: outbound webhooks can be excluded from a deployment (DISABLED_FEATURES).
   const webhooksDisabled = useDisabledFeatures().includes("outboundWebhooks");
 
-  if (!canAccess("apiAccess")) {
+  if (!canWrite("apiAccess")) {
     return (
       <div className="max-w-narrow">
         <PageHeader
@@ -366,11 +378,14 @@ function ApiKeysTab({ companyId }: { companyId: string }) {
                     </TableCell>
                     <TableCell>
                       <div className="flex gap-1 flex-wrap">
-                        {key.scopes.map((scope) => (
-                          <Badge key={scope} variant="secondary" className="text-xs" dir="ltr">
-                            {scope}
-                          </Badge>
-                        ))}
+                        {key.scopes.map((scope) => {
+                          const labelKey = API_KEY_SCOPE_LABEL_KEYS[scope];
+                          return (
+                            <Badge key={scope} variant="secondary" className="text-xs" dir="ltr">
+                              {labelKey ? t[labelKey] : scope}
+                            </Badge>
+                          );
+                        })}
                       </div>
                     </TableCell>
                     <TableCell className="text-muted-foreground">
@@ -442,12 +457,8 @@ function ApiKeysTab({ companyId }: { companyId: string }) {
                       checked={newKeyScopes.includes(scope)}
                       onCheckedChange={() => handleScopeToggle(scope)}
                     />
-                    <Label
-                      htmlFor={`scope-${scope}`}
-                      className="tabular-nums text-xs font-normal"
-                      dir="ltr"
-                    >
-                      {scope}
+                    <Label htmlFor={`scope-${scope}`} className="tabular-nums text-xs font-normal">
+                      {t[API_KEY_SCOPE_LABEL_KEYS[scope]]}
                     </Label>
                   </div>
                 ))}

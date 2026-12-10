@@ -15,8 +15,12 @@
   "corporateTax.connectedPerson": "شخص مرتبط",
   "corporateTax.dueBy": "الموعد النهائي",
   "corporateTax.einvoicingBand": "فئة الإيرادات للفوترة الإلكترونية",
-  "corporateTax.einvoicingBandAuto": "من آخر إقرار لضريبة الشركات",
+  "corporateTax.einvoicingBandConfirm": "التأكيد من إعدادات الفوترة الإلكترونية",
+  "corporateTax.einvoicingBandChange": "التغيير من إعدادات الفوترة الإلكترونية",
+  "corporateTax.einvoicingBandGovernment": "جهة حكومية",
   "corporateTax.einvoicingBandLarge": "50 مليون درهم أو أكثر",
+  "corporateTax.einvoicingBandNotSet": "غير محددة",
+  "corporateTax.einvoicingBandSuggested": "مقترحة، غير مؤكدة",
   "corporateTax.einvoicingBandSmall": "أقل من 50 مليون درهم",
   "corporateTax.exciseHelp": "يضيف إقرارات الضريبة الانتقائية الشهرية إلى تقويم الامتثال",
   "corporateTax.exciseLabel": "مسجل في الضريبة الانتقائية",
@@ -150,7 +154,7 @@
   "corporateTax.tabProfileYearEnd": "الملف ونهاية السنة",
   "corporateTax.amendShort": "تعديل",
   "corporateTax.voidConfirmTitle": "إلغاء هذه المسودة؟",
-  "corporateTax.voidConfirmBody": "ستُزال الإقرار من القائمة ولن يمكن تقديمه بعد الآن. لا يمكن التراجع عن ذلك.",
+  "corporateTax.voidConfirmBody": "سيُزال الإقرار من القائمة ولن يمكن تقديمه بعد الآن. لا يمكن التراجع عن ذلك.",
   "corporateTax.sendBackConfirmTitle": "إعادة الإقرار للتعديل؟",
   "corporateTax.sendBackConfirmBody": "سيعود الإقرار المراجَع إلى حالة المحتسب ليتم تعديله ومراجعته مرة أخرى."
 }

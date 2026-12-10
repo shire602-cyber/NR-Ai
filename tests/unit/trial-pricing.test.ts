@@ -60,6 +60,7 @@ function freshState(): Record<string, unknown> {
     tierName: "enterprise",
     isLoading: false,
     enforcement: true,
+    canWrite: () => true,
     checkoutAvailable: false,
     planState: "trial",
     entitlement: {
@@ -114,9 +115,22 @@ afterEach(() => {
 const text = () => (container.textContent ?? "").replace(/\s+/g, " ");
 
 async function renderPricing() {
-  const { default: Pricing } = await import("../../client/src/pages/Pricing");
+  const { useI18n } = await import("../../client/src/lib/i18n");
+  const locale = useI18n.getState().locale;
+  const { PricingPage } =
+    await import("../../client/src/components/marketing/phase/pages/PricingPage");
+  await import("../../client/src/components/marketing/phase/MonthlyPlans");
   await act(async () => {
-    root.render(createElement(Pricing));
+    root.render(
+      createElement(PricingPage, {
+        base: `/${locale}`,
+        locale,
+        tr: (content) => content[locale === "ar" ? 1 : 0],
+      })
+    );
+  });
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
   });
 }
 
@@ -178,8 +192,8 @@ describe("trial state", () => {
 describe("/pricing", () => {
   it("states the trial claim and offers Start free trial on the paid plans", async () => {
     await renderPricing();
-    expect(container.querySelector("[data-testid=trial-claim]")?.textContent).toBe(
-      `${TRIAL_DAYS}-day free trial, no card required`
+    expect(container.querySelector("[data-testid=price-trial-note]")?.textContent).toBe(
+      `Every new account starts on Enterprise free for ${TRIAL_DAYS} days. No card.`
     );
     for (const id of ["starter", "professional"]) {
       expect(container.querySelector(`[data-testid=button-plan-${id}]`)?.textContent).toContain(
@@ -187,7 +201,9 @@ describe("/pricing", () => {
       );
     }
     expect(text()).not.toMatch(/launch offer/i);
-    expect(text()).toContain("Most popular");
+    expect(
+      container.querySelector("[data-testid=card-plan-professional]")?.getAttribute("data-featured")
+    ).toBe("true");
   });
 
   it("switches monthly and yearly prices on the plan cards (explicit yearly price, cheaper than 12 months, no quarterly)", async () => {
@@ -200,30 +216,36 @@ describe("/pricing", () => {
     await act(async () => {
       container.querySelector<HTMLButtonElement>("[data-testid=billing-cycle-yearly]")!.click();
     });
-    expect(planPrice("starter", "yearly")).toBe(680);
-    // Owner figures: Starter's yearly total (680) is not below twelve monthly payments (660), so
+    expect(planPrice("starter", "yearly")).toBe(660);
+    // Owner figures: Starter's yearly total (660) is not below twelve monthly payments (660), so
     // its card states the billing cycle and the annual total and claims no saving.
     expect(price()).toContain(String(planPrice("starter", "yearly")));
     expect(price()).toContain("per year");
     const starterCard = container.querySelector("[data-testid=card-plan-starter]")?.textContent;
-    expect(starterCard).toMatch(/Billed yearly: AED \W*680\W* a year/);
+    expect(starterCard).toMatch(/Billed yearly: AED \W*660\W* a year/);
     expect(starterCard).not.toMatch(/Saves/);
   });
 
   it("has a tick/cross feature comparison grid", async () => {
     await renderPricing();
-    expect(container.querySelectorAll("table.mk-ptable tbody tr").length).toBeGreaterThan(15);
-    expect(container.querySelector(".mk-ptable__yes")).not.toBeNull();
-    expect(container.querySelector(".mk-ptable__no")).not.toBeNull();
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>("[data-testid=toggle-plan-matrix]")!.click();
+    });
+    expect(
+      container.querySelectorAll("table[data-testid=plan-matrix] tbody tr").length
+    ).toBeGreaterThan(15);
+    expect(container.querySelector(".mz-price-yes")).not.toBeNull();
+    expect(container.querySelector(".mz-price-no")).not.toBeNull();
   });
 
   it("reads the trial claim in Arabic", async () => {
     const { useI18n } = await import("../../client/src/lib/i18n");
     act(() => useI18n.getState().setLocale("ar"));
     await renderPricing();
-    expect(container.querySelector("[data-testid=trial-claim]")?.textContent).toContain(
-      "تجربة مجانية"
+    expect(container.querySelector("[data-testid=price-trial-note]")?.textContent).toContain(
+      `مجانًا لمدة ${TRIAL_DAYS} يومًا`
     );
+    expect(text()).toContain("تجربة مجانية");
   });
 });
 
@@ -399,7 +421,7 @@ describe("/subscription", () => {
  */
 describe("owner-approved prices on every surface (en and ar)", () => {
   const MONTHLY = { starter: "55", professional: "95", enterprise: "165" } as const;
-  const YEARLY = { starter: "680", professional: "950", enterprise: "1,950" } as const;
+  const YEARLY = { starter: "660", professional: "950", enterprise: "1,950" } as const;
   const IDS = ["starter", "professional", "enterprise"] as const;
   const figure = (id: string) =>
     container.querySelector(`[data-testid=card-plan-${id}] .mk-tier__price strong`)?.textContent;
@@ -410,7 +432,7 @@ describe("owner-approved prices on every surface (en and ar)", () => {
     expect(PLAN_MONTHLY_PRICES).toEqual({ starter: 55, professional: 95, enterprise: 165 });
     expect(getAllPlanDefinitions()).toEqual(publicPlanCatalog());
     expect(getAllPlanDefinitions().plans.map((p) => [p.id, p.pricing])).toEqual([
-      ["starter", { monthly: 55, yearly: 680, currency: "AED" }],
+      ["starter", { monthly: 55, yearly: 660, currency: "AED" }],
       ["professional", { monthly: 95, yearly: 950, currency: "AED" }],
       ["enterprise", { monthly: 165, yearly: 1950, currency: "AED" }],
       ["practice", null],
@@ -418,7 +440,7 @@ describe("owner-approved prices on every surface (en and ar)", () => {
       ["einvoice", { monthly: null, yearly: 990, currency: "AED" }],
     ]);
     const { PLAN_YEARLY_PRICES } = await import("../../shared/plans");
-    expect(PLAN_YEARLY_PRICES).toEqual({ starter: 680, professional: 950, enterprise: 1950 });
+    expect(PLAN_YEARLY_PRICES).toEqual({ starter: 660, professional: 950, enterprise: 1950 });
     for (const id of IDS) {
       expect(planPrice(id, "monthly")).toBe(Number(MONTHLY[id]));
       expect(planPrice(id, "yearly")).toBe(Number(YEARLY[id].replace(",", "")));
@@ -426,7 +448,7 @@ describe("owner-approved prices on every surface (en and ar)", () => {
   });
 
   it.each(["en", "ar"] as const)(
-    "/pricing shows 55 / 95 / 165 and 680 / 950 / 1,950 (%s)",
+    "/pricing shows 55 / 95 / 165 and 660 / 950 / 1,950 (%s)",
     async (loc) => {
       const { useI18n } = await import("../../client/src/lib/i18n");
       act(() => useI18n.getState().setLocale(loc));

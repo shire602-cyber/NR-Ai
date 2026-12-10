@@ -1,7 +1,7 @@
 import { Suspense, lazy, useState } from "react";
 import { useSearch } from "wouter";
 import { T } from "@/components/layout/T";
-import { Banknote, CalendarDays, FileText, Landmark, LogOut, PiggyBank, Users } from "lucide-react";
+import { Banknote, CalendarDays, Landmark, LogOut, PiggyBank, Users } from "lucide-react";
 import { Tabs, TabsContent, TabsTrigger } from "@/components/ui/tabs";
 import { ScrollTabs } from "@/components/ui/scroll-tabs";
 import { PageHeader } from "@/components/ui/page-header";
@@ -12,7 +12,6 @@ import { useHr } from "./payroll/shared";
 import { EmployeesTab } from "./payroll/EmployeesTab";
 import { RunsTab } from "./payroll/RunsTab";
 import { LeaveTab } from "./payroll/LeaveTab";
-import { PayslipsTab } from "./payroll/PayslipsTab";
 import { SettlementTab } from "./payroll/SettlementTab";
 import { PensionTab } from "./payroll/PensionTab";
 
@@ -23,7 +22,6 @@ const PAYROLL_TABS = [
   { value: "runs", label: "hr.tab.runs", icon: Banknote },
   { value: "employees", label: "hr.tab.employees", icon: Users },
   { value: "leave", label: "hr.tab.leave", icon: CalendarDays },
-  { value: "payslips", label: "hr.tab.payslips", icon: FileText },
   { value: "settlement", label: "hr.tab.settlement", icon: LogOut },
   { value: "wps", label: "hr.tab.wps", icon: Landmark },
   { value: "pension", label: "hr.tab.pension", icon: PiggyBank },
@@ -37,7 +35,7 @@ function payrollTabFromSearch(search: string): PayrollTab {
 }
 
 /**
- * Payroll & WPS (W3-D): runs, employees, leave, payslips, end-of-service
+ * Payroll & WPS (W3-D): runs, employees, leave, end-of-service
  * settlement and WPS. Each tab lives in client/src/pages/payroll/.
  */
 export default function Payroll() {
@@ -125,9 +123,6 @@ export default function Payroll() {
         </TabsContent>
         <TabsContent value="leave">
           <LeaveTab companyId={companyId} />
-        </TabsContent>
-        <TabsContent value="payslips">
-          <PayslipsTab companyId={companyId} />
         </TabsContent>
         <TabsContent value="settlement">
           <SettlementTab companyId={companyId} />

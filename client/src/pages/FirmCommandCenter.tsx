@@ -3,8 +3,12 @@ import type * as React from "react";
  * Phase 6: Firm-Wide Command Center
  *
  * Executive dashboard for firm owners with key metrics, client health table,
- * alerts feed, staff workload visualization, period comparison, and batch ops.
+ * alerts feed, period comparison, and batch ops.
  */
+import { resolveCommandCentreTab } from "@/components/firm/commandCentreTabs";
+import { FirmDeadlinesCard } from "@/components/firm/FirmDeadlines";
+import { FirmHealthTable } from "@/components/firm/FirmHealthTable";
+import { Disclosure } from "@/components/ui/disclosure";
 import { PracticeNav } from "@/components/firm/PracticeNav";
 import { LoadErrorState } from "@/components/ui/load-error-state";
 import { StaleDataNotice } from "@/components/ui/stale-data-notice";
@@ -22,7 +26,7 @@ import { PageHeader } from "@/components/ui/page-header";
 import { formatMessage, useTranslation, translateNow } from "@/lib/i18n";
 import { useMemo, useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
-import { useLocation } from "wouter";
+import { useLocation, useSearch } from "wouter";
 import {
   ArrowDownRight,
   ArrowRight,
@@ -145,14 +149,6 @@ interface FirmAlertRow {
   resolvedAt: string | null;
 }
 
-interface StaffWorkloadRow {
-  userId: string;
-  userName: string;
-  userEmail: string;
-  clientCount: number;
-  rolesByName: Record<string, number>;
-}
-
 interface ComparisonSide {
   start: string;
   end: string;
@@ -250,7 +246,15 @@ function MetricCard({
 const CLIENTS_PAGE_SIZE = 25;
 
 export default function FirmCommandCenter() {
-  const [, navigate] = useLocation();
+  const [location, navigate] = useLocation();
+  const urlSearch = useSearch();
+  const activeTab = resolveCommandCentreTab(new URLSearchParams(urlSearch).get("tab"));
+  const [checksOpened, setChecksOpened] = useState(false);
+  const changeTab = (value: string) => {
+    const params = new URLSearchParams(urlSearch);
+    params.set("tab", value);
+    navigate(`${location.split("?")[0]}?${params.toString()}`, { replace: true });
+  };
   const { toast } = useToast();
   const { t } = useTranslation();
   const refreshAlertList = () => refreshAfterWrite(["/api/firm/command-center/alerts"]);
@@ -290,10 +294,6 @@ export default function FirmCommandCenter() {
           : `/api/firm/command-center/alerts?severity=${severityFilter}`;
       return apiRequest("GET", url, undefined, undefined, { signal });
     },
-  });
-
-  const workloadQuery = useQuery<StaffWorkloadRow[]>({
-    queryKey: ["/api/firm/command-center/staff/workload"],
   });
 
   const comparisonQuery = useQuery<ComparisonResponse>({
@@ -414,10 +414,8 @@ export default function FirmCommandCenter() {
   const healthState = queryReadState(healthQuery);
   const alertsState = queryReadState(alertsQuery);
   const alertsPaused = alertsQuery.fetchStatus === "paused";
-  const workloadState = queryReadState(workloadQuery);
   const comparisonState = queryReadState(comparisonQuery);
   const alerts = hasReadData(alertsState) ? (alertsQuery.data ?? []) : [];
-  const workload = hasReadData(workloadState) ? (workloadQuery.data ?? []) : [];
   const comparison = hasReadData(comparisonState) ? comparisonQuery.data : undefined;
   const summary = dashboardQuery.data?.summary;
   const allClients = useMemo(
@@ -458,11 +456,6 @@ export default function FirmCommandCenter() {
 
   const selectedIds = Array.from(selectedClients);
   const selectedCount = selectedIds.length;
-
-  const workloadChartData = workload.map((w) => ({
-    name: w.userName,
-    clients: w.clientCount,
-  }));
 
   const comparisonChartData = useMemo(() => {
     const c = comparison;
@@ -598,24 +591,32 @@ export default function FirmCommandCenter() {
         </p>
       )}
 
-      <Tabs defaultValue="clients" className="space-y-4">
-        <TabsList>
-          <TabsTrigger value="clients">
-            <T k="pages.clientHealth" />
-          </TabsTrigger>
-          <TabsTrigger value="alerts">
-            <T k="pages.alerts" />
-          </TabsTrigger>
-          <TabsTrigger value="staff">
+      <Tabs value={activeTab} onValueChange={changeTab} className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <TabsList>
+            <TabsTrigger value="clients">
+              <T k="pages.clientHealth" />
+            </TabsTrigger>
+            <TabsTrigger value="alerts">
+              <T k="pages.alerts" />
+            </TabsTrigger>
+            <TabsTrigger value="comparison">
+              <T k="pages.periodComparison" />
+            </TabsTrigger>
+            <TabsTrigger value="plan" data-testid="command-center-tab-plan">
+              {t["firmOps.tabPlan"]}
+            </TabsTrigger>
+          </TabsList>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => navigate("/firm/staff")}
+            data-testid="command-center-staff-link"
+          >
+            <Users className="w-4 h-4 me-2" />
             <T k="pages.staffWorkload" />
-          </TabsTrigger>
-          <TabsTrigger value="comparison">
-            <T k="pages.periodComparison" />
-          </TabsTrigger>
-          <TabsTrigger value="plan" data-testid="command-center-tab-plan">
-            {t["firmOps.tabPlan"]}
-          </TabsTrigger>
-        </TabsList>
+          </Button>
+        </div>
 
         {/* ─── Client health tab ─── */}
         <TabsContent value="clients" className="space-y-4">
@@ -858,6 +859,14 @@ export default function FirmCommandCenter() {
               )}
             </CardContent>
           </Card>
+          <FirmDeadlinesCard />
+          <Disclosure
+            title={t.clientHealthTable}
+            onOpenChange={(open) => open && setChecksOpened(true)}
+            data-testid="firm-client-checks"
+          >
+            {checksOpened && <FirmHealthTable />}
+          </Disclosure>
         </TabsContent>
 
         {/* ─── Alerts tab ─── */}
@@ -963,87 +972,6 @@ export default function FirmCommandCenter() {
                   </div>
                 )}
               </div>
-            </CardContent>
-          </Card>
-        </TabsContent>
-
-        {/* ─── Staff workload tab ─── */}
-        <TabsContent value="staff" className="space-y-4">
-          <Card>
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <Users className="w-4 h-4" /> <T k="pages.staffWorkloadDistribution" />
-              </CardTitle>
-            </CardHeader>
-            <CardContent>
-              {workloadState === "stale" && (
-                <StaleDataNotice
-                  onRetry={() => void workloadQuery.refetch()}
-                  testId="workload-stale"
-                />
-              )}
-              {workloadState === "pending" ? (
-                <Skeleton className="h-24 w-full" data-testid="workload-loading" />
-              ) : workloadState === "error" ? (
-                <LoadErrorState
-                  compact
-                  error={workloadQuery.error}
-                  onRetry={() => void workloadQuery.refetch()}
-                  testId="workload-error"
-                />
-              ) : workloadChartData.length > 0 ? (
-                <ResponsiveContainer width="100%" height={280}>
-                  <BarChart data={workloadChartData}>
-                    <CartesianGrid {...chartTheme.grid} />
-                    <XAxis dataKey="name" {...chartTheme.xAxis} />
-                    <YAxis {...chartTheme.yAxis} allowDecimals={false} />
-                    <RechartsTooltip {...chartTheme.tooltip} content={<ChartTooltipContent />} />
-                    <Bar
-                      dataKey="clients"
-                      {...chartTheme.bar("brand")}
-                      name={t["firmOps.chartClientsAssigned"]}
-                    />
-                  </BarChart>
-                </ResponsiveContainer>
-              ) : (
-                <p className="text-center text-muted-foreground py-8">
-                  {t["firmOps.noFirmAdminStaff"]}
-                </p>
-              )}
-              <Table className="mt-4">
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>
-                      <T k="pages.staff" />
-                    </TableHead>
-                    <TableHead>
-                      <T k="pages.email" />
-                    </TableHead>
-                    <TableHead data-numeric>
-                      <T k="pages.clients" />
-                    </TableHead>
-                    <TableHead>
-                      <T k="pages.roles" />
-                    </TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {workload.map((w) => (
-                    <TableRow key={w.userId}>
-                      <TableCell className="font-medium">{w.userName}</TableCell>
-                      <TableCell className="text-muted-foreground">{w.userEmail}</TableCell>
-                      <TableCell data-numeric>{w.clientCount}</TableCell>
-                      <TableCell>
-                        {Object.entries(w.rolesByName).map(([role, n]) => (
-                          <Badge key={role} variant="outline" className="me-1">
-                            {t[`firm.assignmentRole.${role}`] ?? role} × {n}
-                          </Badge>
-                        ))}
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
             </CardContent>
           </Card>
         </TabsContent>

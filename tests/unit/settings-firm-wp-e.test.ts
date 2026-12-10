@@ -83,11 +83,11 @@ describe("practice nav", () => {
     const hrefs = [...div.querySelectorAll("a")].map((a) => a.getAttribute("href"));
     expect(hrefs).toEqual([
       "/firm/command-center",
-      "/firm/health",
       "/firm/value-ops",
       "/firm/analytics",
       "/firm/pipeline",
       "/firm/einvoicing-appointments",
+      "/firm/bulk",
     ]);
     act(() => r.unmount());
   });

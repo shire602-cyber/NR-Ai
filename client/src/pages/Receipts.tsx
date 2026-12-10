@@ -113,8 +113,6 @@ import {
   Download,
   FileSpreadsheet,
   ZoomIn,
-  Brain,
-  Bot,
   ChevronDown,
   Plus,
   Search,
@@ -365,26 +363,6 @@ function ReceiptThumbnail({ companyId, receipt, onPreview }: ReceiptThumbnailPro
     </button>
   );
 }
-
-// Phase 2 — internal classifier methods that drive the "Internal" badge.
-// Anything outside this set (typo, future schema value, null) renders no badge
-// rather than a misleading "Internal" label with raw value text.
-const INTERNAL_CLASSIFIER_METHODS = ["rule", "keyword", "statistical"] as const;
-type InternalClassifierMethod = (typeof INTERNAL_CLASSIFIER_METHODS)[number];
-function isInternalClassifierMethod(value: unknown): value is InternalClassifierMethod {
-  return (
-    typeof value === "string" && (INTERNAL_CLASSIFIER_METHODS as readonly string[]).includes(value)
-  );
-}
-
-// Human-readable labels for how a category suggestion was derived, shown on
-// the review card so users understand why a category was pre-filled.
-const CLASSIFIER_METHOD_LABELS: Record<string, string> = {
-  rule: "pageLabels.receiptCategoryRule",
-  keyword: "pageLabels.receiptCategoryKeyword",
-  statistical: "pageLabels.receiptCategoryHistory",
-  openai: "pageLabels.receiptCategoryAi",
-};
 
 const OCR_REVIEW_ISSUE_LABELS: Record<string, string> = {
   MISSING_CONFIDENCE: "pageLabels.receiptIssueMissingConfidence",
@@ -2437,19 +2415,6 @@ function CompanyReceipts({
                                       ]
                                     }
                                   </Badge>
-                                  {typeof receipt.data.confidence === "number" && (
-                                    <span>
-                                      {tr("Model confidence", "ثقة النموذج")}:{" "}
-                                      {Math.round(receipt.data.confidence * 100)}%
-                                    </span>
-                                  )}
-                                  <span>
-                                    {receipt.data.ocrSource === "browser-ocr" ||
-                                    receipt.data.ocrSource === "tesseract" ||
-                                    receipt.data.ocrSource === "text-parser"
-                                      ? tr("Local OCR", "التعرف المحلي")
-                                      : tr("AI vision", "الرؤية الذكية")}
-                                  </span>
                                 </p>
                                 {receipt.data.reviewReasons &&
                                   receipt.data.reviewReasons.length > 0 && (
@@ -2516,24 +2481,6 @@ function CompanyReceipts({
                                 )}
                               </div>
                             )}
-
-                            {receipt.data.classifier?.method &&
-                              Object.hasOwn(
-                                CLASSIFIER_METHOD_LABELS,
-                                receipt.data.classifier.method
-                              ) && (
-                                <div className="sm:col-span-2">
-                                  <p
-                                    className="text-xs text-muted-foreground"
-                                    data-testid={`text-classifier-why-${index}`}
-                                  >
-                                    {formatMessage(t["pageLabels.receiptSuggestedCategory"], {
-                                      source:
-                                        t[CLASSIFIER_METHOD_LABELS[receipt.data.classifier.method]],
-                                    })}
-                                  </p>
-                                </div>
-                              )}
                           </div>
                         )}
                       </div>
@@ -2576,7 +2523,7 @@ function CompanyReceipts({
                       data-testid="button-export-expenses"
                     >
                       <Download aria-hidden />
-                      {isExporting ? t["pages.receiptsExporting"] : t["pages.receiptsExport"]}
+                      {isExporting ? t["pages.receiptsExporting"] : t["reportCenter.exportToExcel"]}
                     </Button>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end">
@@ -2678,26 +2625,6 @@ function CompanyReceipts({
                             {receipt.category
                               ? receiptCategoryLabel(t, receipt.category)
                               : t["pages.receiptsUncategorized"]}
-                            {isInternalClassifierMethod(receipt.classifierMethod) && (
-                              <span
-                                className="ms-2 inline-flex items-center gap-1"
-                                data-testid={`badge-classifier-internal-${receipt.id}`}
-                                title={t["screens.classifiedInternally"]}
-                              >
-                                <Brain className="h-3 w-3" aria-hidden />
-                                <T k="pageLabels.internal" />
-                              </span>
-                            )}
-                            {receipt.classifierMethod === "openai" && (
-                              <span
-                                className="ms-2 inline-flex items-center gap-1"
-                                data-testid={`badge-classifier-ai-${receipt.id}`}
-                                title={t["screens.classifiedByAi"]}
-                              >
-                                <Bot className="h-3 w-3" aria-hidden />
-                                {t["screens.aiLabel"]}
-                              </span>
-                            )}
                           </p>
                           <div className="flex shrink-0 items-center gap-1.5">
                             {receipt.autoPosted ? (

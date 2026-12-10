@@ -1254,6 +1254,27 @@
    "when": 1795713760688,
    "tag": "0179_employees_status_changed_at",
    "breakpoints": false
+  },
+  {
+   "idx": 179,
+   "version": "7",
+   "when": 1795713770688,
+   "tag": "0180_fixed_assets_counterparty_trn",
+   "breakpoints": false
+  },
+  {
+   "idx": 180,
+   "version": "7",
+   "when": 1795713780688,
+   "tag": "0181_payroll_items_overtime_basis",
+   "breakpoints": false
+  },
+  {
+   "idx": 181,
+   "version": "7",
+   "when": 1795713790688,
+   "tag": "0182_vendor_debit_notes_vat_registered",
+   "breakpoints": false
   }
  ]
 }

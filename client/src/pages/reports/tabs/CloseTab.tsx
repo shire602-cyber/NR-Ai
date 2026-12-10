@@ -214,6 +214,11 @@ export default function CloseTab() {
                             locale
                           )
                         : ""}
+                      {item.notes?.map((n) => (
+                        <div key={n.copy?.key ?? n.text}>
+                          {localizeServerText(n.text, t, n.copy)}
+                        </div>
+                      ))}
                     </TableCell>
                   </TableRow>
                 ))}

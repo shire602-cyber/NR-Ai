@@ -17,7 +17,6 @@ import { EmployeesTab } from "../../client/src/pages/payroll/EmployeesTab";
 import { RunsTab } from "../../client/src/pages/payroll/RunsTab";
 import { SettlementTab } from "../../client/src/pages/payroll/SettlementTab";
 import { LeaveTab } from "../../client/src/pages/payroll/LeaveTab";
-import { WpsTab } from "../../client/src/pages/payroll/WpsTab";
 import { PensionTab } from "../../client/src/pages/payroll/PensionTab";
 import enFirm from "../../client/src/locales/en/firm.json";
 import arFirm from "../../client/src/locales/ar/firm.json";
@@ -29,7 +28,6 @@ const TABS = [
   ["runs", RunsTab, "/payroll-runs", "hr.noRuns", []],
   ["settlements", SettlementTab, "/payroll/settlements", "hr.noSettlements", []],
   ["leave", LeaveTab, "/payroll/leave-requests", "hr.noLeaveRequests", []],
-  ["wps expiries", WpsTab, "/payroll/expiries", "hr.noExpiries", []],
   [
     "pension liability",
     PensionTab,
@@ -44,6 +42,7 @@ const FIXTURES: Record<string, unknown> = {
   "/accounts": [],
   "/bank-accounts": [],
   "/employees": [],
+  "/payroll/expiries": [],
   "/payroll-runs": [],
   "/payroll/leave-types": [],
   "/payroll/pension-payments": [],
@@ -165,9 +164,6 @@ describe.each(["en", "ar"] as const)("payroll tabs: failed loads (%s)", (locale)
         await waitForView(() => {
           expect(alert()?.textContent).toContain(firm["firm.loadFailedTitle"]);
           expect(alert()?.textContent).toContain(firm["firm.loadFailedBody"]);
-          if (path === "/payroll/expiries") {
-            expect(node.textContent).toContain(hr["hr.legalTitle"]);
-          }
         });
         expect(alert()?.textContent).not.toContain("boom");
         expect(node.textContent).not.toContain(hr[key]);
@@ -186,26 +182,31 @@ describe.each(["en", "ar"] as const)("payroll tabs: failed loads (%s)", (locale)
     }
   );
 
-  it("keeps previously loaded WPS expiries visible after a failed refresh", async () => {
+  it("shows a Retry error for a failed expiring-documents load, then the banner count", async () => {
     const path = COMPANY_PATH + "/payroll/expiries";
-    const employeeName = "Samira";
     const request = vi
       .fn()
+      .mockRejectedValueOnce(serverError())
       .mockResolvedValueOnce([
-        { employeeName, document: "passport", expiryDate: "2026-12-01", daysLeft: 6 },
-      ])
-      .mockRejectedValueOnce(serverError());
-    await withTab(locale, WpsTab, path, request, async (node, client) => {
-      await waitForView(() => expect(node.textContent).toContain(employeeName));
-      await act(async () => {
-        await client.invalidateQueries({ queryKey: [path] });
-      });
-      await waitForView(() => {
-        expect(node.querySelector('[role="alert"]')?.textContent).toBe(hr["hr.refreshFailed"]);
-      });
+        { employeeName: "Samira", document: "passport", expiryDate: "2026-12-01", daysLeft: 6 },
+      ]);
+    await withTab(locale, EmployeesTab, path, request, async (node) => {
+      const errorBox = () => node.querySelector('[data-testid="expiring-documents-error"]');
+      await waitForView(() => expect(errorBox()).not.toBeNull());
+      expect(errorBox()?.textContent).toContain(firm["firm.loadFailedBody"]);
+      expect(errorBox()?.textContent).not.toContain("boom");
+      expect(node.querySelector('[data-testid="expiring-documents-banner"]')).toBeNull();
+      const button = errorBox()?.querySelector("button");
+      expect(button?.textContent).toBe(firm["firm.retry"]);
+      await act(async () => button?.click());
       expect(request).toHaveBeenCalledTimes(2);
-      expect(node.textContent).toContain(employeeName);
-      expect(node.querySelector('[data-testid="payroll-load-error"]')).toBeNull();
+      await waitForView(() => {
+        expect(node.querySelector('[data-testid="expiring-documents-banner"]')).not.toBeNull();
+      });
+      expect(errorBox()).toBeNull();
+      expect(
+        node.querySelector('[data-testid="expiring-documents-banner"]')?.textContent
+      ).toContain(hr["hr.expiringDocuments"].replace("{count}", "1"));
     });
   });
 });

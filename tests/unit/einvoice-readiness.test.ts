@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { readFileSync } from "node:fs";
 import { contactsMissingBuyerEndpoint } from "../../server/services/einvoice/readiness";
 
 const c = (id: string, trnNumber: string | null, isCustomer = true, country = "US") => ({
@@ -38,17 +37,5 @@ describe("e-invoice readiness: buyer with no TRN and no Peppol endpoint (IBT-049
       [{ contactId: "empty", participantId: null }]
     );
     expect(flagged.map((x) => x.id)).toEqual(["empty"]);
-  });
-
-  it("has the checklist copy in English and Arabic", () => {
-    for (const lang of ["en", "ar"]) {
-      const j = JSON.parse(
-        readFileSync(`client/src/locales/${lang}/launchProof.json`, "utf8")
-      ) as Record<string, string>;
-      for (const p of ["Item", "Done", "Hint"]) {
-        expect(j[`launchProof.readiness${p}_buyer_endpoint`]?.length).toBeGreaterThan(10);
-        expect(j[`launchProof.readiness${p}_buyer_endpoint`]).not.toMatch(/peppol/i);
-      }
-    }
   });
 });

@@ -37,6 +37,7 @@ import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
 import { Tabs, TabsContent, TabsTrigger } from "@/components/ui/tabs";
 import { ScrollTabs } from "@/components/ui/scroll-tabs";
+import { Disclosure } from "@/components/ui/disclosure";
 import {
   Table,
   TableBody,
@@ -231,6 +232,13 @@ export default function Inventory() {
       lowStockThreshold: 10,
     },
   });
+
+  const editingProductType = (editingProduct as (Product & { productType?: string }) | null)
+    ?.productType;
+  const isServiceType = (productForm.watch("productType") ?? editingProductType) === "service";
+  const einvoiceOpenByDefault =
+    !!editingProduct?.gtin ||
+    (!!editingProduct?.rcmGoodsType && editingProduct.rcmGoodsType !== "none");
 
   const movementForm = useForm<MovementFormData>({
     resolver: zodResolver(movementFormSchema),
@@ -1015,53 +1023,62 @@ export default function Inventory() {
                       </FormItem>
                     )}
                   />
-                  <div className="hidden sm:block" aria-hidden />
-                  <FormField
-                    control={productForm.control}
-                    name="reorderPoint"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>{c.reorderPoint}</FormLabel>
-                        <FormControl>
-                          <Input
-                            type="number"
-                            min="0"
-                            step="1"
-                            {...field}
-                            value={field.value ?? ""}
-                          />
-                        </FormControl>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-                  <FormField
-                    control={productForm.control}
-                    name="lowStockThreshold"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>
-                          <T k="pageLabels.lowStockThreshold" />
-                        </FormLabel>
-                        <FormControl>
-                          <Input
-                            type="number"
-                            min="0"
-                            step="1"
-                            {...field}
-                            value={field.value ?? 10}
-                          />
-                        </FormControl>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
+                  {!isServiceType && <div className="hidden sm:block" aria-hidden />}
+                  {!isServiceType && (
+                    <FormField
+                      control={productForm.control}
+                      name="reorderPoint"
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel>{c.reorderPoint}</FormLabel>
+                          <FormControl>
+                            <Input
+                              type="number"
+                              min="0"
+                              step="1"
+                              {...field}
+                              value={field.value ?? ""}
+                            />
+                          </FormControl>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+                  )}
+                  {!isServiceType && (
+                    <FormField
+                      control={productForm.control}
+                      name="lowStockThreshold"
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel>
+                            <T k="pageLabels.lowStockThreshold" />
+                          </FormLabel>
+                          <FormControl>
+                            <Input
+                              type="number"
+                              min="0"
+                              step="1"
+                              {...field}
+                              value={field.value ?? 10}
+                            />
+                          </FormControl>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+                  )}
                 </FormGrid>
               </FormSection>
-              <FormSection
+              <Disclosure
+                key={editingProduct?.id ?? "new"}
                 title={t["forms.product.einvoiceTitle"]}
-                description={t["forms.product.einvoiceDesc"]}
+                defaultOpen={einvoiceOpenByDefault}
+                data-testid="disclosure-product-einvoice"
               >
+                <p className="mb-3 text-sm text-muted-foreground">
+                  {t["forms.product.einvoiceDesc"]}
+                </p>
                 <FormGrid>
                   <FormField
                     control={productForm.control}
@@ -1113,7 +1130,7 @@ export default function Inventory() {
                     )}
                   />
                 </FormGrid>
-              </FormSection>
+              </Disclosure>
 
               <FormActions sticky>
                 <Button type="button" variant="outline" onClick={() => setProductDialogOpen(false)}>

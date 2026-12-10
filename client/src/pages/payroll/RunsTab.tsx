@@ -69,6 +69,7 @@ import {
   type SifIssue,
 } from "./shared";
 import { StatusBadge } from "./StatusBadge";
+import { RunPayslips } from "./PayslipsTab";
 import {
   defaultPaymentAccountId,
   postablePaymentAccounts,
@@ -772,17 +773,15 @@ function RunDetail({
   );
   const showPension = items.some((i) => hasNonZero(i.pension_employee));
   const showDeductions = items.some((i) => hasNonZero(i.deductions));
-  const runTotals = run as PayrollRun & {
-    total_pension_employee?: string | null;
-    total_pension_employer?: string | null;
-  };
-  const hasPensionContributions =
-    showPension ||
-    items.some((i) =>
-      hasNonZero((i as PayrollItem & { pension_employer?: string | null }).pension_employer)
-    ) ||
-    hasNonZero(runTotals.total_pension_employee) ||
-    hasNonZero(runTotals.total_pension_employer);
+  // Only a fund that has contribution rows in this run gets an export (the server lists one fund
+  // per file; a null pension_fund counts as GPSSA, like the pension liability).
+  const pensionFunds = (["gpssa", "adpf"] as const).filter((fund) =>
+    items.some(
+      (i) =>
+        (i.pension_fund_resolved ?? i.pension_fund ?? "gpssa") === fund &&
+        (hasNonZero(i.pension_employee) || hasNonZero(i.pension_employer))
+    )
+  );
 
   return (
     <Card>
@@ -806,106 +805,123 @@ function RunDetail({
               {tx("hr.downloadSif")}
             </Button>
           )}
-          {["approved", "paid"].includes(run.status) && hasPensionContributions && (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() =>
-                downloadFile(`/api/payroll-runs/${run.id}/gpssa-export`, "gpssa.csv").catch((err) =>
-                  toast({
-                    title: errorHeading(err),
-                    description: errorMessage(err),
-                    variant: "destructive",
-                  })
-                )
-              }
-            >
-              <Download className="me-1 h-4 w-4" />
-              {tx("hr.gpssaExport")}
-            </Button>
-          )}
+          {["approved", "paid"].includes(run.status) &&
+            pensionFunds.map((fund) => (
+              <Button
+                key={fund}
+                variant="outline"
+                size="sm"
+                data-testid={`button-pension-export-${fund}`}
+                onClick={() =>
+                  downloadFile(
+                    `/api/payroll-runs/${run.id}/gpssa-export?fund=${fund}`,
+                    `${fund}.csv`
+                  ).catch((err) =>
+                    toast({
+                      title: errorHeading(err),
+                      description: errorMessage(err),
+                      variant: "destructive",
+                    })
+                  )
+                }
+              >
+                <Download className="me-1 h-4 w-4" />
+                {tx(fund === "adpf" ? "hr.adpfExport" : "hr.gpssaExport")}
+              </Button>
+            ))}
         </div>
       </CardHeader>
-      <CardContent className="overflow-x-auto">
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>{tx("hr.field.fullName")}</TableHead>
-              <TableHead data-numeric>{tx("hr.field.basicSalary")}</TableHead>
-              <TableHead data-numeric>{tx("hr.allowances")}</TableHead>
-              {showOvertime && <TableHead data-numeric>{tx("hr.overtime")}</TableHead>}
-              {showUnpaidLeave && <TableHead data-numeric>{tx("hr.unpaidLeave")}</TableHead>}
-              {showPension && <TableHead data-numeric>{tx("hr.pension")}</TableHead>}
-              {showDeductions && <TableHead data-numeric>{tx("hr.deductions")}</TableHead>}
-              <TableHead data-numeric>{tx("hr.net")}</TableHead>
-              <TableHead />
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {items.map((i) => (
-              <TableRow key={i.id}>
-                <TableCell>{i.employee_name}</TableCell>
-                <TableCell data-numeric>
-                  <Money amount={Number(i.basic_salary)} currency="AED" />
-                </TableCell>
-                <TableCell data-numeric>
-                  {fmt(
-                    String(
-                      Number(i.housing_allowance) +
-                        Number(i.transport_allowance) +
-                        Number(i.other_allowance)
-                    )
-                  )}
-                </TableCell>
-                {showOvertime && (
-                  <TableCell data-numeric>
-                    <Money amount={Number(i.overtime)} currency="AED" />
-                  </TableCell>
-                )}
-                {showUnpaidLeave && (
-                  <TableCell data-numeric>
-                    {Number(i.unpaid_leave_days) > 0
-                      ? `${i.unpaid_leave_days} · ${fmt(i.unpaid_leave_deduction)}`
-                      : "—"}
-                  </TableCell>
-                )}
-                {showPension && (
-                  <TableCell data-numeric>
-                    <Money amount={Number(i.pension_employee)} currency="AED" />
-                  </TableCell>
-                )}
-                {showDeductions && (
-                  <TableCell data-numeric>
-                    <Money amount={Number(i.deductions)} currency="AED" />
-                  </TableCell>
-                )}
-                <TableCell data-numeric className="font-medium">
-                  <Money amount={Number(i.net_salary)} currency="AED" />
-                </TableCell>
-                <TableCell>
-                  {editable && (
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => {
-                        setEditing(i);
-                        setForm({
-                          overtimeHours: i.overtime_hours ?? "0",
-                          deductions: i.deductions,
-                          deductionNotes: i.deduction_notes ?? "",
-                          unpaidLeaveDays: i.unpaid_leave_days,
-                          paidLeaveDays: i.paid_leave_days,
-                        });
-                      }}
-                    >
-                      {tx("hr.edit")}
-                    </Button>
-                  )}
-                </TableCell>
+      <CardContent className="space-y-6">
+        <div className="overflow-x-auto">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>{tx("hr.field.fullName")}</TableHead>
+                <TableHead data-numeric>{tx("hr.field.basicSalary")}</TableHead>
+                <TableHead data-numeric>{tx("hr.allowances")}</TableHead>
+                {showOvertime && <TableHead data-numeric>{tx("hr.overtime")}</TableHead>}
+                {showUnpaidLeave && <TableHead data-numeric>{tx("hr.unpaidLeave")}</TableHead>}
+                {showPension && <TableHead data-numeric>{tx("hr.pension")}</TableHead>}
+                {showDeductions && <TableHead data-numeric>{tx("hr.deductions")}</TableHead>}
+                <TableHead data-numeric>{tx("hr.net")}</TableHead>
+                <TableHead />
               </TableRow>
-            ))}
-          </TableBody>
-        </Table>
+            </TableHeader>
+            <TableBody>
+              {items.map((i) => (
+                <TableRow key={i.id}>
+                  <TableCell>{i.employee_name}</TableCell>
+                  <TableCell data-numeric>
+                    <Money amount={Number(i.basic_salary)} currency="AED" />
+                  </TableCell>
+                  <TableCell data-numeric>
+                    {fmt(
+                      String(
+                        Number(i.housing_allowance) +
+                          Number(i.transport_allowance) +
+                          Number(i.other_allowance)
+                      )
+                    )}
+                  </TableCell>
+                  {showOvertime && (
+                    <TableCell data-numeric>
+                      <Money amount={Number(i.overtime)} currency="AED" />
+                    </TableCell>
+                  )}
+                  {showUnpaidLeave && (
+                    <TableCell data-numeric>
+                      {Number(i.unpaid_leave_days) > 0
+                        ? `${i.unpaid_leave_days} · ${fmt(i.unpaid_leave_deduction)}`
+                        : "—"}
+                    </TableCell>
+                  )}
+                  {showPension && (
+                    <TableCell data-numeric>
+                      <Money amount={Number(i.pension_employee)} currency="AED" />
+                    </TableCell>
+                  )}
+                  {showDeductions && (
+                    <TableCell data-numeric>
+                      <Money amount={Number(i.deductions)} currency="AED" />
+                    </TableCell>
+                  )}
+                  <TableCell data-numeric className="font-medium">
+                    <Money amount={Number(i.net_salary)} currency="AED" />
+                  </TableCell>
+                  <TableCell>
+                    {editable && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => {
+                          setEditing(i);
+                          setForm({
+                            overtimeHours: i.overtime_hours ?? "0",
+                            deductions: i.deductions,
+                            deductionNotes: i.deduction_notes ?? "",
+                            unpaidLeaveDays: i.unpaid_leave_days,
+                            paidLeaveDays: i.paid_leave_days,
+                          });
+                        }}
+                      >
+                        {tx("hr.edit")}
+                      </Button>
+                    )}
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </div>
+        {(run.status === "approved" || run.status === "paid") && (
+          <div className="space-y-4 border-t pt-6">
+            <div>
+              <h3 className="text-base font-semibold">{tx("hr.tab.payslips")}</h3>
+              <p className="text-sm text-muted-foreground">{tx("hr.payslipsHint")}</p>
+            </div>
+            <RunPayslips key={run.id} run={run} />
+          </div>
+        )}
       </CardContent>
 
       <Dialog open={!!editing} onOpenChange={(o) => !o && setEditing(null)}>

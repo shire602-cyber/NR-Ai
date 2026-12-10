@@ -125,21 +125,18 @@ const retryButton = (scope: ParentNode = node!) =>
 
 describe.each(["en", "ar"] as const)("Firm, anomaly and debit note load errors (%s)", (locale) => {
   it("firm health: failed clients query shows an error, not 'no clients'", async () => {
-    const { default: FirmHealth } = await import("../../client/src/pages/firm/FirmHealth");
-    await mount(FirmHealth as never, {}, locale, (p) =>
+    const { FirmHealthTable } = await import("../../client/src/components/firm/FirmHealthTable");
+    await mount(FirmHealthTable as never, {}, locale, (p) =>
       p === "/api/firm/health" ? "fail" : ok({ deadlines: [] })
     );
     expect(tid("firm-health-load-error")).not.toBeNull();
-    expect(tid("firm-deadlines-load-error")).toBeNull();
     expect(node!.textContent).not.toContain("Server exploded");
     expect(retryButton(tid("firm-health-load-error")!)).toBeDefined();
   });
 
-  it("firm health: failed deadlines query never shows the green all-clear", async () => {
-    const { default: FirmHealth } = await import("../../client/src/pages/firm/FirmHealth");
-    const client = await mount(FirmHealth as never, {}, locale, (p) =>
-      p === "/api/firm/health" ? ok({ clients: [], summary: null }) : "fail"
-    );
+  it("firm deadlines: failed query never shows the green all-clear", async () => {
+    const { FirmDeadlinesCard } = await import("../../client/src/components/firm/FirmDeadlines");
+    const client = await mount(FirmDeadlinesCard as never, {}, locale, () => "fail");
     const panel = tid("firm-deadlines-load-error");
     expect(panel).not.toBeNull();
     expect(node!.querySelector(".text-success.w-8")).toBeNull();
@@ -147,12 +144,15 @@ describe.each(["en", "ar"] as const)("Firm, anomaly and debit note load errors (
     expect(client.getQueryState(["/api/firm/health/deadlines"])?.status).toBe("error");
   });
 
-  it("firm health: succeeding queries still show the real empty states", async () => {
-    const { default: FirmHealth } = await import("../../client/src/pages/firm/FirmHealth");
-    await mount(FirmHealth as never, {}, locale, (p) =>
-      p === "/api/firm/health" ? ok({ clients: [], summary: null }) : ok({ deadlines: [] })
-    );
+  it("firm health: a succeeding query shows no error", async () => {
+    const { FirmHealthTable } = await import("../../client/src/components/firm/FirmHealthTable");
+    await mount(FirmHealthTable as never, {}, locale, () => ok({ clients: [], summary: null }));
     expect(tid("firm-health-load-error")).toBeNull();
+  });
+
+  it("firm deadlines: an empty list shows the real all-clear", async () => {
+    const { FirmDeadlinesCard } = await import("../../client/src/components/firm/FirmDeadlines");
+    await mount(FirmDeadlinesCard as never, {}, locale, () => ok({ deadlines: [] }));
     expect(tid("firm-deadlines-load-error")).toBeNull();
     expect(node!.querySelector(".text-success.w-8")).not.toBeNull();
   });
@@ -385,7 +385,8 @@ describe.each(["en", "ar"] as const)("Firm, anomaly and debit note load errors (
   });
 
   it("firm health: failed summary shows an em dash with a screen-reader label, not zeros", async () => {
-    const { default: FirmHealth } = await import("../../client/src/pages/firm/FirmHealth");
+    const { FirmHealthTable: FirmHealth } =
+      await import("../../client/src/components/firm/FirmHealthTable");
     await mount(FirmHealth as never, {}, locale, (p) =>
       p === "/api/firm/health" ? "fail" : ok({ deadlines: [] })
     );

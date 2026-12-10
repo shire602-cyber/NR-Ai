@@ -210,8 +210,9 @@ export interface ReverseResult {
 export interface PostDraftOptions {
   /**
    * Maker-checker: when the entry's total debit (fils) exceeds this and the
-   * entry is not approved, the creator gets 409 APPROVAL_REQUIRED; a different
-   * user posting approves and posts in the same statement.
+   * entry is not approved, the creator gets 409 APPROVAL_REQUIRED (it needs approval by
+   * another person); a different user posting approves and posts in the same statement. Callers
+   * that post system-generated drafts pass no threshold: only manual journals are made pending.
    */
   approvalThresholdFils?: number | null;
   /**
