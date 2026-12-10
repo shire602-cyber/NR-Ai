@@ -40,27 +40,6 @@ export const reportStatusMeta: Record<
   },
 };
 
-export const roadmapImpactMeta = {
-  high: {
-    get label() {
-      return translateNow("reportCenter.impactHigh");
-    },
-    variant: "warning",
-  },
-  medium: {
-    get label() {
-      return translateNow("reportCenter.impactMedium");
-    },
-    variant: "info",
-  },
-  low: {
-    get label() {
-      return translateNow("reportCenter.impactLow");
-    },
-    variant: "neutral",
-  },
-} as const satisfies Record<string, { label: string; variant: BadgeProps["variant"] }>;
-
 export const triggerSeverityMeta = {
   critical: {
     get label() {

@@ -61,7 +61,6 @@ type UseReportsAutomationOverviewDeps = Pick<
   | "reportWorkflowContextSearchLabel"
   | "setReportAutomationHealthHistory"
   | "visibleReportQuickAccessSummaries"
-  | "visibleReportSavedViewSummaries"
   | "visibleReportSuiteSummaries"
   | "workspaceSummaries"
 >;
@@ -81,7 +80,6 @@ export function useReportsAutomationOverview({
   reportWorkflowContextSearchLabel,
   setReportAutomationHealthHistory,
   visibleReportQuickAccessSummaries,
-  visibleReportSavedViewSummaries,
   visibleReportSuiteSummaries,
   workspaceSummaries,
 }: UseReportsAutomationOverviewDeps) {
@@ -202,15 +200,6 @@ export function useReportsAutomationOverview({
       };
     });
   }, [workspaceSummaries]);
-  const visibleReportRoadmap = useMemo(() => {
-    return reportRoadmap.filter((item) =>
-      matchesReportPersona([item.workspace.persona], personaFilter)
-    );
-  }, [personaFilter, reportRoadmap]);
-  const visiblePlannedReportCount = visibleReportRoadmap.reduce(
-    (sum, item) => sum + item.plannedReportCount,
-    0
-  );
   const localReportProductDepthAreas = useMemo<ReportCatalogDiscovery["productDepthAreas"]>(() => {
     return reportProductDepthAreas.map((area) => ({
       ...area,
@@ -731,7 +720,6 @@ export function useReportsAutomationOverview({
       .slice(0, 6);
   }, [visibleReportQuickAccessSummaries]);
   const reportHomeSuites = visibleReportSuiteSummaries.slice(0, personaFilter === "all" ? 3 : 2);
-  const reportHomeSavedViews = visibleReportSavedViewSummaries.slice(0, 3);
   const reportHomeAutomationOperation = visibleReportAutomationOperations[0] ?? null;
   const reportAccountantHandoffSummaries = useMemo(() => {
     return visibleReportAutomationOperations.map((item) => {
@@ -883,8 +871,6 @@ export function useReportsAutomationOverview({
     visibleReportPackAutomation,
     visibleAutomationCoverage,
     reportRoadmap,
-    visibleReportRoadmap,
-    visiblePlannedReportCount,
     visibleReportProductDepthAreas,
     visibleReportProductDepthSubgoalCount,
     personaReportRecommendations,
@@ -900,7 +886,6 @@ export function useReportsAutomationOverview({
     reportAutomationOperationsNeedingReview,
     reportHomeQuickReports,
     reportHomeSuites,
-    reportHomeSavedViews,
     reportHomeAutomationOperation,
     reportAccountantHandoffSummaries,
     reportDeliveryHandoffPreviewByPersona,

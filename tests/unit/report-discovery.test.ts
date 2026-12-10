@@ -2221,8 +2221,6 @@ describe("report discoverability", () => {
     expect(reportsSource).toContain("Report bundle coverage");
     expect(reportsSource).toContain("reportPackDeliveryReadiness");
     expect(reportsSource).toContain("reportRoadmap");
-    expect(reportsSource).toContain("visibleReportRoadmap");
-    expect(reportsSource).toContain("visiblePlannedReportCount");
     expect(reportsSource).toContain("plannedAutomationHooks");
     expect(reportsSource).toContain("plannedWorkflowDependencies");
     expect(reportsSource).toContain("prerequisiteCount");
@@ -2233,7 +2231,6 @@ describe("report discoverability", () => {
     expect(reportsSource).toContain("Roadmap prerequisites");
     expect(reportsSource).toContain("Roadmap status");
     expect(reportsSource).toContain("Top roadmap priority");
-    expect(reportsSource).toContain("roadmapImpactMeta");
     expect(reportsSource).toContain("Priority Score");
     expect(reportsSource).toContain("Persona Impact");
     expect(reportsSource).toContain("Priority Rationale");
@@ -2241,13 +2238,7 @@ describe("report discoverability", () => {
     expect(reportsSource).toContain("Data Source Needed");
     expect(reportsSource).toContain("Workflow Dependency");
     expect(reportsSource).toContain("Automation Rule Needed");
-    expect(reportsSource).toContain("report-roadmap-${workspace.persona}");
-    expect(reportsSource).toContain("Next report unlocks");
-    expect(reportsSource).toContain("Automation unlocks");
-    expect(reportsSource).toContain("Workflow dependencies");
-    expect(reportsSource).toContain("Data source:");
-    expect(reportsSource).toContain("Automation rule:");
-    expect(reportsSource).toContain("Open next workflow");
+    expect(reportsSource).not.toContain("report-roadmap-${workspace.persona}");
     expect(reportsSource).toContain("visibleReportPackReadiness");
     expect(reportsSource).toContain("reportPackReadinessNeedingReview");
     expect(reportsSource).toContain("calculateReportAutomationHealth");
