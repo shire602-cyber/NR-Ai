@@ -132,10 +132,8 @@ import {
   OAuthIdentityError,
   type OAuthIdentityProfile,
 } from "../services/oauth.service";
-import {
-  afterUnverifiedScrub,
-  type UnverifiedScrubResult,
-} from "../services/unverified-account-scrub";
+import { afterUnverifiedScrub } from "../services/unverified-account-recovery";
+import type { UnverifiedScrubResult } from "../services/unverified-account-scrub";
 import {
   consumeMicrosoftMailboxChallenge,
   OAUTH_MAILBOX_TTL_MS,

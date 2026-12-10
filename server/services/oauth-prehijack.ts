@@ -12,8 +12,8 @@ import { and, eq, isNull, sql } from "drizzle-orm";
 import { db } from "../db";
 import { refreshSessions, users } from "../../shared/schema";
 import { linkAuthIdentity, type OAuthIdentityProfile } from "./oauth.service";
+import { afterUnverifiedScrub } from "./unverified-account-recovery";
 import {
-  afterUnverifiedScrub,
   NOTHING_SCRUBBED,
   scrubUnverifiedAccount,
   type UnverifiedScrubResult,

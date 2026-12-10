@@ -11,20 +11,11 @@
  *   - MFA enrolment and company memberships are KEPT; memberships granted through invitations the
  *     user sent are listed for review in the security event and the per-company audit rows.
  * The caller's transaction must already hold the users row lock. Sockets and audit rows follow
- * the commit (`afterUnverifiedScrub`).
+ * the commit (`afterUnverifiedScrub` in unverified-account-recovery.ts). This module imports only
+ * the database layer: storage imports it, so it must not reach services that import storage.
  */
 import { sql } from "drizzle-orm";
 import { rowsFromResult } from "../db";
-import { recordAudit } from "./audit.service";
-import { disconnectUserSockets } from "./socket-revocation";
-import { createLogger } from "../config/logger";
-import { getEnv } from "../config/env";
-import { db } from "../db";
-import { eq } from "drizzle-orm";
-import { users } from "../../shared/schema";
-import { buildAccountRecoveryNoticeEmail, sendEmail } from "./email.service";
-
-const log = createLogger("unverified-scrub");
 
 /** A drizzle transaction; only `execute` is used. */
 export interface ScrubExecutor {
@@ -184,55 +175,4 @@ export async function scrubUnverifiedAccount(
     membershipsToReview,
     audit,
   };
-}
-
-/** Email the owner that integrations were paused (outbox; only when something was suspended). */
-async function notifySuspension(userId: string): Promise<void> {
-  const [user] = await db
-    .select({ email: users.email, name: users.name })
-    .from(users)
-    .where(eq(users.id, userId));
-  if (!user) return;
-  const env = getEnv();
-  const base = (env.FRONTEND_URL || env.AUTH_PUBLIC_URL || "").replace(/\/+$/, "");
-  const built = buildAccountRecoveryNoticeEmail(`${base}/developer-settings`, user.name);
-  await sendEmail(user.email, built.subject, built.text, {
-    html: built.html,
-    category: "security",
-    relatedEntityType: "user",
-    relatedEntityId: userId,
-  });
-}
-
-/** After the commit: drop live sockets, write the per-company audit rows and the notice (best effort). */
-export async function afterUnverifiedScrub(
-  userId: string,
-  result: UnverifiedScrubResult,
-  reason: string
-): Promise<void> {
-  disconnectUserSockets(userId);
-  for (const entry of result.audit) {
-    try {
-      await recordAudit({
-        userId: null,
-        companyId: entry.companyId,
-        action: entry.action,
-        entityType: entry.entityType,
-        entityId: entry.entityId ?? undefined,
-        extra: { ...entry.extra, reason, accountId: userId },
-      });
-    } catch (error) {
-      log.error({ error, action: entry.action }, "audit write failed after account recovery");
-    }
-  }
-  if (
-    result.apiKeysSuspended + result.webhooksSuspended + result.reportSubscriptionsSuspended >
-    0
-  ) {
-    try {
-      await notifySuspension(userId);
-    } catch (error) {
-      log.error({ error }, "suspension notice failed after account recovery");
-    }
-  }
 }
