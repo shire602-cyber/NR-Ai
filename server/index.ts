@@ -17,6 +17,7 @@ import { validateEnv, isDevelopment } from "./config/env";
 import { createLogger } from "./config/logger";
 import { activeProviderName } from "./outbox/providers";
 import { logBillingEnforcementStatus } from "./middleware/featureGate";
+import { checkStripeTaxConfigAtStartup } from "./services/stripe.service";
 import { initSocketServer } from "./services/socket.service";
 import { setupVite, serveStatic } from "./vite";
 import { initScheduler } from "./services/scheduler.service";
@@ -190,6 +191,7 @@ async function bootstrap() {
     // Provider names only, never key values or prefixes.
     for (const line of aiBootSummaryLines(env)) log.info(`✓ ${line}`);
     logBillingEnforcementStatus();
+    checkStripeTaxConfigAtStartup();
     const emailProvider = activeProviderName();
     if (emailProvider) {
       log.info(`✓ Email provider: ${emailProvider}`);

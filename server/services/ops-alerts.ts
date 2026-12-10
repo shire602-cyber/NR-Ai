@@ -251,7 +251,12 @@ export interface OpsAlertSummary {
  * user input, and no pattern-based scrub catches all of that. Detail stays in the server log.
  */
 export const OPS_TEST_INCIDENT_MESSAGE = "Controlled test incident (no action needed)";
-const STATIC_MESSAGES = new Set([OPS_TEST_INCIDENT_MESSAGE, "Email outbox row dead"]);
+const STATIC_MESSAGES = new Set([
+  OPS_TEST_INCIDENT_MESSAGE,
+  "Email outbox row dead",
+  // MISSING_TAX_MESSAGE in stripe.service.ts.
+  "No Stripe tax is configured: subscription checkouts will charge no VAT. Set STRIPE_TAX_RATE_VAT or STRIPE_AUTOMATIC_TAX=true.",
+]);
 
 function hasCause(error: unknown): boolean {
   return error instanceof Error && (error as { cause?: unknown }).cause !== undefined;
