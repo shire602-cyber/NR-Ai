@@ -15,8 +15,11 @@ export function useUnsavedChangesGuard(dirty: boolean) {
   const [, navigate] = useLocation();
   const [pending, setPending] = useState<null | { href?: string; action?: () => void }>(null);
   const dirtyRef = useRef(dirty);
+  // The latest `dirty` prop, so the guard can be switched back on after an in-page Leave.
+  const latestDirtyRef = useRef(dirty);
   useEffect(() => {
     dirtyRef.current = dirty;
+    latestDirtyRef.current = dirty;
   }, [dirty]);
 
   useEffect(() => {
@@ -60,8 +63,11 @@ export function useUnsavedChangesGuard(dirty: boolean) {
     const held = pending;
     setPending(null);
     dirtyRef.current = false;
-    if (held?.action) held.action();
-    else if (held?.href) navigate(held.href);
+    if (held?.action) {
+      held.action();
+      // An in-page action keeps this component mounted: guard again if it is still dirty.
+      dirtyRef.current = latestDirtyRef.current;
+    } else if (held?.href) navigate(held.href);
   }, [navigate, pending]);
 
   const cancel = useCallback(() => setPending(null), []);

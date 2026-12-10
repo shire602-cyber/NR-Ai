@@ -367,6 +367,25 @@ function SourceIcon({ method, label }: { method: VatWorkpaperRow["sourceMethod"]
  * The VAT workpaper body, rendered by the /firm/clients/:companyId/vat-workpaper page. The picked
  * workpaper lives in the page's query string (`?workpaper=`), so a refresh keeps it.
  */
+/** The row form with every typed value cleared (category, box and emirate are kept). */
+function blankRowForm<T extends { status: string; sourceMethod: string }>(form: T): T {
+  return {
+    ...form,
+    status: "approved",
+    sourceMethod: "manual",
+    invoiceNumber: "",
+    documentDate: todayInput(),
+    counterpartyName: "",
+    counterpartyTrn: "",
+    taxableAmount: "",
+    vatAmount: "",
+    adjustmentAmount: "",
+    grossAmount: "",
+    notes: "",
+    auditReason: "",
+  } as T;
+}
+
 export function VatWorkspaceView({
   client,
   ops,
@@ -392,6 +411,9 @@ export function VatWorkspaceView({
   const [evidenceInputKey, setEvidenceInputKey] = useState(0);
   const [workspaceTab, setWorkspaceTab] = useState("grid");
   const [editingRowId, setEditingRowId] = useState<string | null>(null);
+  // The new row's emirate: the user's choice, else the client's. Kept apart from the edited
+  // row's own emirate (in rowForm) so Edit/Save/Clear never changes what a new row will use.
+  const [chosenNewRowEmirate, setChosenNewRowEmirate] = useState<string | null>(null);
   const [rowForm, setRowForm] = useState({
     rowCategory: "standard_sale" as VatRowCategory,
     vat201Box: "box1bDubaiAmount",
@@ -416,8 +438,11 @@ export function VatWorkspaceView({
     setPeriodStart(inputDate(ops?.vat.periodStart) || uaeMonthBounds().start);
     setPeriodEnd(inputDate(ops?.vat.periodEnd) || uaeMonthBounds().end);
     setDueDate(inputDate(ops?.vat.dueDate));
-    setRowForm((form) => ({ ...form, emirate: client.emirate ?? "dubai" }));
   }, [client, ops?.vat.dueDate, ops?.vat.periodEnd, ops?.vat.periodStart]);
+
+  const clientEmirate = client.emirate ?? "dubai";
+  const newRowEmirate = chosenNewRowEmirate ?? clientEmirate;
+  const formEmirate = editingRowId ? rowForm.emirate : newRowEmirate;
 
   const workpapersQuery = useQuery<{ workpapers: VatWorkpaperSummary[] }>({
     queryKey: ["/api/firm/vat-workpapers", client.id],
@@ -449,6 +474,34 @@ export function VatWorkspaceView({
   useEffect(() => {
     if (pickedIsStale) onPickWorkpaper(selectedWorkpaperId);
   }, [pickedIsStale, selectedWorkpaperId, onPickWorkpaper]);
+
+  // The form belongs to one client and one workpaper. When either really changes (not on a
+  // background reload, nor when the first workpaper merely loads) the typed row, the row being
+  // edited and the pasted rows are dropped, and a save that finishes later is ignored.
+  const [scope, setScope] = useState({ clientId: client.id, workpaperId: null as string | null });
+  const [scopeVersion, setScopeVersion] = useState(0);
+  const scopeVersionRef = useRef(0);
+  useEffect(() => {
+    scopeVersionRef.current = scopeVersion;
+  }, [scopeVersion]);
+  const clientChanged = scope.clientId !== client.id;
+  const workpaperChanged =
+    !clientChanged &&
+    selectedWorkpaperId !== null &&
+    scope.workpaperId !== null &&
+    scope.workpaperId !== selectedWorkpaperId;
+  if (clientChanged || workpaperChanged) {
+    setScope({ clientId: client.id, workpaperId: clientChanged ? null : selectedWorkpaperId });
+    setScopeVersion((v) => v + 1);
+    setEditingRowId(null);
+    setRowForm((form) => blankRowForm(form));
+    setPastedVatRows("");
+    setEvidenceFile(null);
+    setEvidenceInputKey((key) => key + 1);
+    if (clientChanged) setChosenNewRowEmirate(null);
+  } else if (selectedWorkpaperId !== null && scope.workpaperId === null) {
+    setScope({ clientId: client.id, workpaperId: selectedWorkpaperId });
+  }
 
   const detailQuery = useQuery<VatWorkpaperDetail>({
     queryKey: ["/api/firm/vat-workpapers/detail", selectedWorkpaperId],
@@ -519,7 +572,7 @@ export function VatWorkspaceView({
     documentDate: rowForm.documentDate || null,
     counterpartyName: rowForm.counterpartyName || null,
     counterpartyTrn: rowForm.counterpartyTrn || null,
-    emirate: rowForm.emirate || null,
+    emirate: formEmirate || null,
     taxableAmount: evaluateAmountExpression(rowForm.taxableAmount), // validated by assertAmountsValid
     vatAmount: evaluateAmountExpression(rowForm.vatAmount), // validated by assertAmountsValid
     adjustmentAmount: evaluateAmountExpression(rowForm.adjustmentAmount), // validated by assertAmountsValid
@@ -532,22 +585,10 @@ export function VatWorkspaceView({
 
   const resetRowForm = () => {
     setEditingRowId(null);
-    setRowForm((form) => ({
-      ...form,
-      status: "approved",
-      sourceMethod: "manual",
-      invoiceNumber: "",
-      documentDate: todayInput(),
-      counterpartyName: "",
-      counterpartyTrn: "",
-      taxableAmount: "",
-      vatAmount: "",
-      adjustmentAmount: "",
-      grossAmount: "",
-      notes: "",
-      auditReason: "",
-    }));
+    setRowForm((form) => blankRowForm(form));
   };
+  // A request that finishes after the workpaper or client changed must not touch the new form.
+  const sameScope = (started: number | undefined) => started === scopeVersionRef.current;
 
   const formFromRow = (row: VatWorkpaperRow) => ({
     rowCategory: row.rowCategory,
@@ -585,9 +626,10 @@ export function VatWorkspaceView({
         })
       );
     },
-    onSuccess: () => {
+    onMutate: () => scopeVersionRef.current,
+    onSuccess: (_data, _vars, started) => {
       invalidateWorkspace();
-      resetRowForm();
+      if (sameScope(started)) resetRowForm();
     },
     onError: (e: any) =>
       toast({
@@ -607,9 +649,10 @@ export function VatWorkspaceView({
         rowPayload()
       );
     },
-    onSuccess: () => {
+    onMutate: () => scopeVersionRef.current,
+    onSuccess: (_data, _vars, started) => {
       invalidateWorkspace();
-      resetRowForm();
+      if (sameScope(started)) resetRowForm();
       toast({ title: translateNow("toasts.vatRowUpdated") });
     },
     onError: (e: any) =>
@@ -623,10 +666,10 @@ export function VatWorkspaceView({
   // The form's category applies only when the paste has no category column.
   const pastePreviewRows = useMemo(
     () =>
-      parseVatPasteRows(pastedVatRows, rowForm.emirate, {
+      parseVatPasteRows(pastedVatRows, newRowEmirate, {
         fallbackCategory: rowForm.rowCategory,
       }),
-    [pastedVatRows, rowForm.emirate, rowForm.rowCategory]
+    [pastedVatRows, newRowEmirate, rowForm.rowCategory]
   );
 
   const pasteBadAmountRows = vatIssueRows(pastePreviewRows, "invalid_amount");
@@ -664,9 +707,10 @@ export function VatWorkspaceView({
       );
       return typeof result?.created === "number" ? result.created : rowsToImport.length;
     },
-    onSuccess: (count: number) => {
+    onMutate: () => scopeVersionRef.current,
+    onSuccess: (count: number, _vars, started) => {
       invalidateWorkspace();
-      setPastedVatRows("");
+      if (sameScope(started)) setPastedVatRows("");
       toast({
         title: translateNow("toasts.vatRowsImported2"),
         description: formatMessage(translateNow("toasts.rowsAddedAsApproved"), { count }),
@@ -715,11 +759,14 @@ export function VatWorkspaceView({
         }),
       });
     },
-    onSuccess: () => {
+    onMutate: () => scopeVersionRef.current,
+    onSuccess: (_data, _vars, started) => {
       invalidateWorkspace();
-      resetRowForm();
-      setEvidenceFile(null);
-      setEvidenceInputKey((key) => key + 1);
+      if (sameScope(started)) {
+        resetRowForm();
+        setEvidenceFile(null);
+        setEvidenceInputKey((key) => key + 1);
+      }
       toast({ title: translateNow("toasts.ocrDraftRowLoggedForReview") });
     },
     onError: (e: any) =>
@@ -747,9 +794,10 @@ export function VatWorkspaceView({
   const deleteRowMutation = useMutation({
     mutationFn: (rowId: string) =>
       apiRequest("DELETE", `/api/firm/vat-workpapers/${selectedWorkpaperId}/rows/${rowId}`),
-    onSuccess: (_data, rowId) => {
+    onMutate: () => scopeVersionRef.current,
+    onSuccess: (_data, rowId, started) => {
       invalidateWorkspace();
-      if (editingRowId === rowId) resetRowForm();
+      if (sameScope(started) && editingRowId === rowId) resetRowForm();
       toast({ title: translateNow("toasts.vatRowDeleted") });
     },
     onError: (e: any) =>
@@ -858,7 +906,11 @@ export function VatWorkspaceView({
           (loadedForm as Record<string, unknown>)[field]
       )
     : TEXT_FIELDS.some((field) => rowForm[field] !== "");
-  const leaveGuard = useUnsavedChangesGuard(rowFormDirty || pastedVatRows.trim() !== "");
+  const leaveGuard = useUnsavedChangesGuard(
+    rowFormDirty || pastedVatRows.trim() !== "" || evidenceFile !== null
+  );
+  // Edit and Clear touch only the row form, so pasted rows alone never make them ask.
+  const guardRowForm = (action: () => void) => (rowFormDirty ? leaveGuard.guard(action) : action());
   const selectedSummary = workpapers.find((workpaper) => workpaper.id === selectedWorkpaperId);
 
   const downloadAttachment = async (attachment: VatWorkpaperAttachment) => {
@@ -969,7 +1021,7 @@ export function VatWorkspaceView({
       return apiRequest("POST", `/api/firm/vat-workpapers/${selectedWorkpaperId}/import-file`, {
         fileName: file.name,
         fileDataBase64,
-        defaultEmirate: rowForm.emirate,
+        defaultEmirate: newRowEmirate,
       });
     },
     onSuccess: (result: { created: number }) => {
@@ -1096,7 +1148,10 @@ export function VatWorkspaceView({
               <Label>
                 <T k="pages.workpaper" />
               </Label>
-              <Select value={selectedWorkpaperId ?? ""} onValueChange={setSelectedWorkpaperId}>
+              <Select
+                value={selectedWorkpaperId ?? ""}
+                onValueChange={(id) => leaveGuard.guard(() => setSelectedWorkpaperId(id))}
+              >
                 <SelectTrigger>
                   <SelectValue placeholder={vx("Select workpaper")} />
                 </SelectTrigger>
@@ -1113,7 +1168,7 @@ export function VatWorkspaceView({
           </div>
           <div className="flex items-end gap-2">
             <Button
-              onClick={() => createMutation.mutate()}
+              onClick={() => leaveGuard.guard(() => createMutation.mutate())}
               disabled={readOnly || !periodStart || !periodEnd || createMutation.isPending}
             >
               <Plus className="w-4 h-4 me-2" />
@@ -1379,10 +1434,12 @@ export function VatWorkspaceView({
                             </TableCell>
                             <TableCell>
                               <Select
-                                value={rowForm.emirate}
-                                onValueChange={(value) =>
-                                  setRowForm((form) => ({ ...form, emirate: value }))
-                                }
+                                value={formEmirate}
+                                onValueChange={(value) => {
+                                  if (editingRowId)
+                                    setRowForm((form) => ({ ...form, emirate: value }));
+                                  else setChosenNewRowEmirate(value);
+                                }}
                               >
                                 <SelectTrigger className="h-8 min-w-32">
                                   <SelectValue />
@@ -1496,7 +1553,11 @@ export function VatWorkspaceView({
                                     {vx("Add")}
                                   </Button>
                                 )}
-                                <Button size="sm" variant="outline" onClick={resetRowForm}>
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={() => guardRowForm(resetRowForm)}
+                                >
                                   <T k="pages.clear" />
                                 </Button>
                               </div>
@@ -1573,7 +1634,7 @@ export function VatWorkspaceView({
                                       size="sm"
                                       variant="outline"
                                       disabled={readOnly}
-                                      onClick={() => editVatRow(row)}
+                                      onClick={() => guardRowForm(() => editVatRow(row))}
                                     >
                                       {vx("Edit")}
                                     </Button>
@@ -1953,7 +2014,7 @@ export function VatWorkspaceView({
                                     size="sm"
                                     variant="outline"
                                     disabled={readOnly}
-                                    onClick={() => editVatRow(row)}
+                                    onClick={() => guardRowForm(() => editVatRow(row))}
                                   >
                                     {vx("Edit")}
                                   </Button>
