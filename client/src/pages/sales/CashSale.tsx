@@ -20,6 +20,10 @@ import {
 } from "@/components/ui/select";
 import { ErrorState } from "@/components/ui/error-state";
 import { useToast } from "@/hooks/use-toast";
+import { useSubmitGate } from "@/hooks/use-submit-gate";
+import { useUnconfirmedSave } from "@/hooks/use-unconfirmed-save";
+import { UnconfirmedSaveNotice } from "@/components/UnconfirmedSaveNotice";
+import { isNoAnswerError } from "@/lib/submit-guard";
 import { useDefaultCompany } from "@/hooks/useDefaultCompany";
 import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { formatMessage, useTranslation } from "@/lib/i18n";
@@ -139,6 +143,9 @@ export default function CashSale() {
   const setLine = (i: number, patch: Partial<CashLine>) =>
     setLines(lines.map((l, j) => (j === i ? { ...l, ...patch } : l)));
 
+  const submitGate = useSubmitGate();
+  const unconfirmed = useUnconfirmedSave(`cash-sale:${companyId ?? "default"}`);
+
   const record = useMutation({
     mutationFn: () =>
       apiRequest("POST", `/api/companies/${companyId}/cash-sales`, {
@@ -160,6 +167,7 @@ export default function CashSale() {
         })),
       }),
     onSuccess: (inv: { number: string }) => {
+      unconfirmed.settled();
       void queryClient.invalidateQueries({ queryKey: ["/api/companies", companyId, "invoices"] });
       void queryClient.invalidateQueries({ queryKey: numberingKey });
       toast({
@@ -168,20 +176,34 @@ export default function CashSale() {
       });
       navigate("/invoices");
     },
-    onError: (error: Error) =>
+    onError: (error: Error) => {
+      if (isNoAnswerError(error)) {
+        unconfirmed.markNoAnswer();
+        void queryClient.invalidateQueries({ queryKey: ["/api/companies", companyId, "invoices"] });
+        void queryClient.invalidateQueries({ queryKey: numberingKey });
+        return;
+      }
       toast({
         variant: "destructive",
         title: t["invoices.cashSale.failed"],
         description: error?.message,
-      }),
+      });
+    },
   });
+
+  const handleRecord = () => {
+    if (!submitGate.begin()) return;
+    unconfirmed.setConfirmed(false);
+    record.mutate(undefined, { onSettled: () => submitGate.end() });
+  };
 
   const canSubmit =
     linesValid &&
     !!accountId &&
     (!needsPlace || !!emirate) &&
     can("ledger.post") &&
-    !record.isPending;
+    !record.isPending &&
+    unconfirmed.canSubmit;
 
   const accountBlocker = accountsLoading
     ? t["invoices.cashSale.loadingAccounts"]
@@ -257,7 +279,7 @@ export default function CashSale() {
             type="button"
             disabled={!canSubmit}
             aria-describedby="cash-sale-blocker"
-            onClick={() => record.mutate()}
+            onClick={handleRecord}
             data-testid="button-record-cash-sale"
           >
             {record.isPending ? t["forms.saving"] : t["invoices.cashSale.submit"]}
@@ -516,6 +538,13 @@ export default function CashSale() {
           </div>
         </div>
       </FormSection>
+      {unconfirmed.unconfirmed && (
+        <UnconfirmedSaveNotice
+          noun="sales"
+          confirmed={unconfirmed.confirmed}
+          onConfirmedChange={unconfirmed.setConfirmed}
+        />
+      )}
     </EditorShell>
   );
 }

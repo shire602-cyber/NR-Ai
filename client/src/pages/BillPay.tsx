@@ -68,6 +68,10 @@ import {
 import { PurchaseAccountOptions } from "@/components/accounts/PurchaseAccountOptions";
 import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 import { useToast } from "@/hooks/use-toast";
+import { useSubmitGate } from "@/hooks/use-submit-gate";
+import { useUnconfirmedSave } from "@/hooks/use-unconfirmed-save";
+import { UnconfirmedSaveNotice } from "@/components/UnconfirmedSaveNotice";
+import { clearUnconfirmedSave, isNoAnswerError, markUnconfirmedSave } from "@/lib/submit-guard";
 import { useDisabledFeatures } from "@/hooks/useDisabledFeatures";
 import { formatMessage, useTranslation, translateNow } from "@/lib/i18n";
 import { Link, useLocation, useSearch } from "wouter";
@@ -822,6 +826,11 @@ export default function BillPay() {
     },
   });
 
+  const submitGate = useSubmitGate();
+  const paymentUnconfirmed = useUnconfirmedSave(
+    paymentDialogOpen && payingBillId ? `bill-payment:${payingBillId}` : ""
+  );
+
   const recordPaymentMutation = useMutation({
     mutationFn: ({ billId, data }: { billId: string; data: PaymentFormData; currency: string }) => {
       const payload = {
@@ -836,7 +845,9 @@ export default function BillPay() {
       return apiRequest("POST", `/api/bills/${billId}/payments`, payload);
     },
     onMutate: () => ({ companyId }),
-    onSuccess: (result: any, { currency }, ctx) => {
+    onSuccess: (result: any, { billId, currency }, ctx) => {
+      clearUnconfirmedSave(`bill-payment:${billId}`);
+      if (payingBillId === billId) paymentUnconfirmed.settled();
       invalidateBills();
       if (ctx?.companyId) markCompanyFiguresStale(queryClient, ctx.companyId);
       toast({
@@ -856,7 +867,14 @@ export default function BillPay() {
         notes: "",
       });
     },
-    onError: (error: any) => {
+    onError: (error: any, { billId }, ctx) => {
+      if (isNoAnswerError(error)) {
+        markUnconfirmedSave(`bill-payment:${billId}`);
+        if (payingBillId === billId) paymentUnconfirmed.markNoAnswer();
+        invalidateBills();
+        if (ctx?.companyId) markCompanyFiguresStale(queryClient, ctx.companyId);
+        return;
+      }
       toast({
         variant: "destructive",
         title: translateNow("toasts.failedToRecordPayment"),
@@ -1028,19 +1046,28 @@ export default function BillPay() {
   };
 
   const onPaymentSubmit = (data: PaymentFormData) => {
-    if (!payingBill) return;
+    if (!submitGate.begin()) return;
+    if (!payingBill) {
+      submitGate.end();
+      return;
+    }
     if (Math.round(data.amount * 100) > Math.round(payingBill.open_balance * 100)) {
+      submitGate.end();
       paymentForm.setError("amount", {
         type: "validate",
         message: "forms.errors.paymentExceedsBalance",
       });
       return;
     }
-    recordPaymentMutation.mutate({
-      billId: payingBill.id,
-      data,
-      currency: payingBill.currency || "AED",
-    });
+    paymentUnconfirmed.setConfirmed(false);
+    recordPaymentMutation.mutate(
+      {
+        billId: payingBill.id,
+        data,
+        currency: payingBill.currency || "AED",
+      },
+      { onSettled: () => submitGate.end() }
+    );
   };
 
   // Watch line items for live total calculation
@@ -2649,6 +2676,13 @@ export default function BillPay() {
                   </FormItem>
                 )}
               />
+              {paymentUnconfirmed.unconfirmed && (
+                <UnconfirmedSaveNotice
+                  noun="payments"
+                  confirmed={paymentUnconfirmed.confirmed}
+                  onConfirmedChange={paymentUnconfirmed.setConfirmed}
+                />
+              )}
               <DialogFooter>
                 <Button
                   type="button"
@@ -2660,7 +2694,12 @@ export default function BillPay() {
                 >
                   <T k="pages.cancel" />
                 </Button>
-                <Button type="submit" disabled={recordPaymentMutation.isPending || !payingBill}>
+                <Button
+                  type="submit"
+                  disabled={
+                    recordPaymentMutation.isPending || !payingBill || !paymentUnconfirmed.canSubmit
+                  }
+                >
                   {recordPaymentMutation.isPending ? "Recording..." : t["pages.recordPayment"]}
                 </Button>
               </DialogFooter>
