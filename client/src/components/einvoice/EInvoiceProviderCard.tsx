@@ -70,13 +70,7 @@ function NotConnectedCard({ info }: { info: ProviderInfoView | undefined }) {
           body={t["einvoicing.providerNotConnectedBody"]}
           subject={t["einvoicing.requestConnectionSubjectNeutral"]}
         />
-        {info && (
-          <ProviderFacts
-            prefix="provider"
-            goLiveDate={info.goLive.goLiveDate}
-            registerUrl={info.registerUrl}
-          />
-        )}
+        {info && <ProviderFacts prefix="provider" registerUrl={info.registerUrl} />}
         <Disclosure
           title={t["einvoicing.guideTitle"]}
           defaultOpen={false}

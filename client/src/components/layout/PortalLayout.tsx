@@ -156,6 +156,9 @@ export function PortalLayout({ children }: { children: React.ReactNode }) {
       ? companyError.body.supplierName
       : null) || getRemovedPortalSupplier();
 
+  const pageOwnsHeading =
+    location.startsWith("/client-portal/account") ||
+    NAV_ITEMS.some((n) => location.startsWith(n.href));
   const title =
     t[
       NAV_ITEMS.find((n) => location.startsWith(n.href))?.labelKey ??
@@ -272,7 +275,7 @@ export function PortalLayout({ children }: { children: React.ReactNode }) {
                 >
                   {companyName}
                 </span>
-                {!removed && <span className="hidden md:inline">{title}</span>}
+                {!removed && !pageOwnsHeading && <span className="hidden md:inline">{title}</span>}
               </p>
             </div>
             <div className="flex min-w-0 shrink-0 items-center gap-1 sm:gap-2">

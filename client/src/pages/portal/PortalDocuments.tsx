@@ -90,7 +90,7 @@ export default function PortalDocuments() {
       qc.invalidateQueries({ queryKey: ["portal-documents"] });
       toast({
         title: translateNow("toasts.documentUploaded"),
-        description: translateNow("toasts.nrAccountingCanNowSeeYourFile"),
+        description: translateNow("portal.uploaded"),
       });
     },
     onError: (e: any) =>

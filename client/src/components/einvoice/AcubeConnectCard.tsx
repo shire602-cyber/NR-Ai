@@ -53,7 +53,6 @@ export interface AcubeConnectionView {
   goLive: {
     goLiveDate: string | null;
     appointAspBy: string | null;
-    band: string | null;
     timeline: Record<string, { appointAspBy: string; goLive: string }>;
     reportWindowDays?: number;
   };
@@ -373,7 +372,6 @@ export function AcubeConnectCard({ companyId }: { companyId: string }) {
         {v && (
           <ProviderFacts
             prefix="acube"
-            goLiveDate={v.goLive.goLiveDate}
             accreditationLabel={t["einvoicing.accreditation"]}
             accreditationNumber={v.accreditationNumber}
             registerUrl={v.registerUrl}

@@ -123,6 +123,7 @@ import { ReceiptAutomation } from "./ReceiptAutopilot";
 import type { ExtractedData, ProcessedReceipt } from "@/lib/receipt-draft-types";
 import { useReceiptQueue } from "@/components/receipts/ReceiptQueueProvider";
 import { ReceiptLinesDialog, type ReceiptForSplit } from "@/components/receipts/ReceiptLinesDialog";
+import { ReceiptCategorySelect } from "@/components/receipts/ReceiptCategorySelect";
 import { SiGooglesheets } from "react-icons/si";
 import { VirtualList } from "@/components/VirtualList";
 import { formatCurrency, formatDate } from "@/lib/format";
@@ -2315,57 +2316,16 @@ function CompanyReceipts({
                               <Label className="text-xs">
                                 <T k="pages.category" />
                               </Label>
-                              <Select
+                              <ReceiptCategorySelect
                                 value={receipt.data.category}
                                 onValueChange={(value) =>
                                   updateReceiptData(receipt.id, { category: value })
                                 }
-                              >
-                                <SelectTrigger
-                                  className="min-h-10"
-                                  data-testid={`select-category-${index}`}
-                                >
-                                  <SelectValue placeholder={t["forms.claim.category"]} />
-                                </SelectTrigger>
-                                <SelectContent>
-                                  <SelectItem value="Office Supplies">
-                                    <T k="pageLabels.officeSupplies" />
-                                  </SelectItem>
-                                  <SelectItem value="Meals">
-                                    {t["pages.receiptsCategoryMeals"]}
-                                  </SelectItem>
-                                  <SelectItem value="Travel">
-                                    <T k="pages.travel" />
-                                  </SelectItem>
-                                  <SelectItem value="Utilities">
-                                    <T k="pages.utilities" />
-                                  </SelectItem>
-                                  <SelectItem value="Marketing">
-                                    <T k="pageLabels.marketing" />
-                                  </SelectItem>
-                                  <SelectItem value="Equipment">
-                                    <T k="pages.equipment" />
-                                  </SelectItem>
-                                  <SelectItem value="Communication">
-                                    <T k="pageLabels.communication" />
-                                  </SelectItem>
-                                  <SelectItem value="Professional Services">
-                                    <T k="pages.professionalServices" />
-                                  </SelectItem>
-                                  <SelectItem value="Insurance">
-                                    <T k="pages.insurance" />
-                                  </SelectItem>
-                                  <SelectItem value="Maintenance">
-                                    <T k="pages.maintenance" />
-                                  </SelectItem>
-                                  <SelectItem value="Rent">
-                                    {t["pages.receiptsCategoryRent"]}
-                                  </SelectItem>
-                                  <SelectItem value="Other">
-                                    <T k="pages.other" />
-                                  </SelectItem>
-                                </SelectContent>
-                              </Select>
+                                triggerTestId={`select-category-${index}`}
+                                placeholder={t["forms.claim.category"]}
+                                className="min-h-10"
+                                t={t}
+                              />
                             </div>
 
                             {receipt.data.lineItems && receipt.data.lineItems.length > 0 && (
@@ -2923,36 +2883,14 @@ function CompanyReceipts({
                       <FormLabel>
                         <T k="pages.category" />
                       </FormLabel>
-                      <Select onValueChange={field.onChange} value={field.value ?? undefined}>
-                        <FormControl>
-                          <SelectTrigger data-testid="select-edit-category">
-                            <SelectValue placeholder={t["screens.selectCategory"]} />
-                          </SelectTrigger>
-                        </FormControl>
-                        <SelectContent>
-                          <SelectItem value="Office Supplies">
-                            <T k="pageLabels.officeSupplies" />
-                          </SelectItem>
-                          <SelectItem value="Meals & Entertainment">
-                            <T k="pageLabels.mealsEntertainment" />
-                          </SelectItem>
-                          <SelectItem value="Travel">
-                            <T k="pages.travel" />
-                          </SelectItem>
-                          <SelectItem value="Utilities">
-                            <T k="pages.utilities" />
-                          </SelectItem>
-                          <SelectItem value="Marketing">
-                            <T k="pageLabels.marketing" />
-                          </SelectItem>
-                          <SelectItem value="Software">
-                            <T k="pageLabels.software" />
-                          </SelectItem>
-                          <SelectItem value="Other">
-                            <T k="pages.other" />
-                          </SelectItem>
-                        </SelectContent>
-                      </Select>
+                      <ReceiptCategorySelect
+                        value={field.value}
+                        onValueChange={field.onChange}
+                        triggerTestId="select-edit-category"
+                        placeholder={t["screens.selectCategory"]}
+                        t={t}
+                        withinFormControl
+                      />
                       <FormMessage />
                     </FormItem>
                   )}

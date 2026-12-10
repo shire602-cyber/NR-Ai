@@ -421,7 +421,6 @@
   "toasts.nrAccountingWillRespondShortly": "سيرد فريق NR للمحاسبة قريبًا.",
   "toasts.messageSent": "تم إرسال الرسالة",
   "toasts.uploadFailed2": "فشل الرفع",
-  "toasts.nrAccountingCanNowSeeYourFile": "يستطيع فريق NR للمحاسبة الآن الاطلاع على ملفك.",
   "toasts.documentUploaded": "تم رفع المستند",
   "toasts.rowsPulledFromBooks": "تم سحب {created} صف من الدفاتر",
   "toasts.booksUpToDate": "الدفاتر محدّثة",

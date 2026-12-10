@@ -66,6 +66,7 @@
   "corporateTax.workpaperDescription": "Enter revenue and expense lines exactly like the Excel schedule used before filing. These rows support the draft return and do not mark anything as submitted.",
   "corporateTax.workpaperProfitLoss": "PROFIT / LOSS (Revenue - Expense)",
   "corporateTax.workpaperDisclaimer": "This is a corporate tax support schedule. It creates a draft return only; it does not submit to the FTA and it does not post accounting entries.",
+  "corporateTax.workpaperInUse": "Manual workpaper in use",
   "corporateTax.calculatorDescription": "Calculate corporate tax from your journal entries for a given period",
   "corporateTax.workpaperYear": "Year {year}",
   "corporateTax.fileDialogTitle": "Record this return as filed?",

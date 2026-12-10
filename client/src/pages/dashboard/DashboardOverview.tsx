@@ -14,7 +14,7 @@ import type { DashboardModel } from "./useCustomerDashboardModel";
 /**
  * KPI strips (D2b, CTO 4): one performance strip for the selected period and one
  * position strip as of today. Each figure appears once: Outstanding is the Receivables
- * tile (with its invoice count sub-line), VAT and the corporate-tax estimate share a tile.
+ * tile (with its invoice count sub-line).
  */
 export function DashboardOverview({ m }: { m: DashboardModel }) {
   const {
@@ -35,10 +35,6 @@ export function DashboardOverview({ m }: { m: DashboardModel }) {
     [recentInvoices, stats?.asOf]
   );
   const vsPrior = tt["dashboard.vsPriorPeriod"];
-  const margin = stats?.margin ?? null;
-  // Net margin moves in percentage points against the prior period.
-  const priorMargin = stats?.prior.margin ?? null;
-  const marginDelta = margin !== null && priorMargin !== null ? margin - priorMargin : undefined;
 
   return (
     <>
@@ -79,7 +75,7 @@ export function DashboardOverview({ m }: { m: DashboardModel }) {
           {tt["dashboard.performanceHeading"]}
         </h2>
         {/* ── Performance (selected period) ─────────────────────────────── */}
-        <div className="mobile-keep-cols grid grid-cols-2 gap-3 sm:gap-stack xl:grid-cols-4">
+        <div className="mobile-keep-cols grid grid-cols-2 gap-3 sm:gap-stack sm:grid-cols-3">
           <KpiCard
             label={tt["dashboard.kpiRevenue"]}
             value={<Money amount={stats?.revenue ?? 0} data-testid="text-revenue" />}
@@ -118,44 +114,23 @@ export function DashboardOverview({ m }: { m: DashboardModel }) {
             href={stats?.links.expenses}
             isLoading={statsLoading}
           />
-          <KpiCard
-            label={tt["dashboard.kpiNetProfit"]}
-            value={<Money amount={profit} tone="auto" data-testid="text-profit" />}
-            delta={sparks.profit.delta}
-            trend={
-              sparks.profit.delta === undefined
-                ? undefined
-                : sparks.profit.delta >= 0
-                  ? "up"
-                  : "down"
-            }
-            deltaContext={vsPrior}
-            href={stats?.links.netProfit}
-            isLoading={statsLoading}
-          />
-          <KpiCard
-            label={tt["dashboard.kpiNetMargin"]}
-            value={
-              <span
-                className={margin !== null && margin < 0 ? "money text-negative" : "money"}
-                dir="ltr"
-                data-testid="text-net-margin"
-              >
-                {margin === null ? "—" : `${margin < 0 ? "−" : ""}${Math.abs(margin).toFixed(1)}%`}
-              </span>
-            }
-            delta={marginDelta}
-            deltaLabel={
-              marginDelta === undefined
-                ? undefined
-                : formatMessage(tt["dashboard.marginDeltaPts"], {
-                    value: `${marginDelta > 0 ? "+" : marginDelta < 0 ? "−" : ""}${Math.abs(marginDelta).toFixed(1)}`,
-                  })
-            }
-            trend={marginDelta === undefined ? undefined : marginDelta >= 0 ? "up" : "down"}
-            deltaContext={vsPrior}
-            isLoading={statsLoading}
-          />
+          <div className="col-span-2 sm:col-span-1">
+            <KpiCard
+              label={tt["dashboard.kpiNetProfit"]}
+              value={<Money amount={profit} tone="auto" data-testid="text-profit" />}
+              delta={sparks.profit.delta}
+              trend={
+                sparks.profit.delta === undefined
+                  ? undefined
+                  : sparks.profit.delta >= 0
+                    ? "up"
+                    : "down"
+              }
+              deltaContext={vsPrior}
+              href={stats?.links.netProfit}
+              isLoading={statsLoading}
+            />
+          </div>
         </div>
       </section>
       <section className="space-y-stack" aria-labelledby="dashboard-position-heading">
@@ -226,22 +201,7 @@ export function DashboardOverview({ m }: { m: DashboardModel }) {
           <KpiCard
             label={tt["dashboard.kpiVatAccountBalance"]}
             value={<Money amount={stats?.vat.vatAccountBalance ?? 0} />}
-            hint={
-              stats ? (
-                <span data-testid="tile-corporate-tax">
-                  {stats.corporateTax.estimatedLiability == null ? (
-                    formatMessage(tt["dashboard.ctNeedsAed"], {
-                      currency: stats.corporateTax.estimateUnavailable?.baseCurrency ?? "",
-                    })
-                  ) : (
-                    <>
-                      {formatMessage(tt["dashboard.vatHint"], { amount: "" })}
-                      <Money amount={stats.corporateTax.estimatedLiability} />
-                    </>
-                  )}
-                </span>
-              ) : undefined
-            }
+            hint={tt["dashboard.cashFromLedger"]}
             href={stats?.links.vat}
             testId="tile-vat"
             isLoading={statsLoading}

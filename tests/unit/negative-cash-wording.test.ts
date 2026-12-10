@@ -24,6 +24,7 @@ import {
 import { loadLocale, t as catalogs, useI18n } from "../../client/src/lib/i18n";
 import { currencyFractionDigits } from "../../client/src/lib/format-money";
 import { DashboardOverview } from "../../client/src/pages/dashboard/DashboardOverview";
+import { CompliancePanel } from "../../client/src/pages/dashboard/DashboardPlanning";
 import {
   cashBalanceLabel,
   cashBalanceState,
@@ -492,36 +493,24 @@ describe("P2 dashboard cash position KPI", () => {
 });
 
 describe("T-377 dashboard corporate tax hint for a non-AED base", () => {
-  const series = { series: [] as number[], delta: undefined };
   const model = (corporateTax: unknown, locale: "en" | "ar") =>
     ({
       t: catalogs[locale],
-      stats: {
-        cashPosition: 10,
-        cashRunway: null,
-        revenue: 0,
-        expenses: 0,
-        otherIncome: 0,
-        outstanding: 0,
-        outstandingPayables: 0,
-        dpo: null,
-        margin: null,
-        prior: { margin: null },
-        vat: { vatAccountBalance: 0 },
-        corporateTax,
-        links: {},
+      locale,
+      compliance: {
+        auditReadiness: { score: 80, issues: [] },
+        vatStatus: { filingStatus: "up_to_date" },
+        corporateTaxStatus: { status: "up_to_date" },
       },
-      statsLoading: false,
-      recentInvoices: [],
-      invoicesLoading: false,
-      sparks: { revenue: series, expenses: series, profit: series },
-      profit: 0,
+      stats: {
+        corporateTax,
+      },
     }) as any;
 
   for (const locale of ["en", "ar"] as const) {
     it(`shows a note with the currency, not 0 or NaN (${locale})`, async () => {
       useI18n.setState({ locale });
-      await renderPage(DashboardOverview, {
+      await renderPage(CompliancePanel, {
         m: model(
           {
             estimatedLiability: null,
