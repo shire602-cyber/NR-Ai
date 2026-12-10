@@ -83,7 +83,7 @@ jobs:
           NODE_OPTIONS: --max-old-space-size=6144
         run: npm run build
 
-      # These read dist/public, so they cannot run in the earlier "Unit tests" step; with
+      # These read dist/public, so they cannot run in the earlier "Unit tests + coverage ratchet" step; with
       # REQUIRE_BUILD_OUTPUT=1 a missing build fails instead of skipping.
       - name: Build-output tests (first-load chunks, i18n code split)
         env:

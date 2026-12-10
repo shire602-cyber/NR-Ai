@@ -113,7 +113,7 @@ describe("R20-15: CI gates", () => {
   const ci = read(".github/workflows/ci.yml");
   it.each([
     ["typecheck", "npm run check"],
-    ["unit tests", "npm test"],
+    ["unit tests", "npm run test:coverage"],
     ["db harness", "npm run test:db"],
     ["lint", "npm run lint"],
     ["build", "npm run build"],
@@ -122,7 +122,9 @@ describe("R20-15: CI gates", () => {
     ["perf budget", "npm run perf:budget"],
     ["bundle budget", "npm run bundle:budget"],
   ])("runs %s", (_name, cmd) => {
-    expect(ci).toContain(cmd);
+    // Match a real workflow line, not a YAML comment that merely mentions the command.
+    const live = ci.split(/\r?\n/).filter((l) => !l.trim().startsWith("#"));
+    expect(live.some((l) => l.includes(cmd))).toBe(true);
   });
 
   it("runs the DB job against a Postgres 16 service", () => {
