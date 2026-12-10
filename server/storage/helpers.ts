@@ -66,7 +66,9 @@ export function describeAuditLog(row: AuditLog): string {
     details.before && typeof details.before === "object"
       ? (details.before as Record<string, unknown>)
       : {};
+  const isJournalReversal = row.action === "journal.void" || row.action === "journal.reverse";
   const documentNumber =
+    (isJournalReversal ? before.entryNumber : undefined) ||
     after.number ||
     after.entryNumber ||
     after.code ||
