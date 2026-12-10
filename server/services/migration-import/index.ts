@@ -54,13 +54,16 @@ import { frequencyOf, periodContaining } from "../../tax/vat-periods";
 import { resolveNrClientVatPeriodStartMonth } from "../firm-clients.service";
 import { companyIdsEligibleForNrTable } from "../firm/nr-vat-group-scope";
 import { syncOpeningGratuity } from "../payroll/opening-gratuity";
+import { MAX_OPEN_DOCUMENT_ROWS } from "../../../shared/migration-factory";
 import { isSubTypeForType } from "../../../shared/validators/accounts";
 import {
   csvEscape,
   mapAccountType,
   moneyToFils,
   parseImportCsv,
-  parseImportDate,
+  parseImportDateDetailed,
+  moneySide,
+  scientificHint,
   REQUIRED_FIELDS,
   splitCodeAndName,
   type ImportKind,
@@ -175,6 +178,10 @@ export async function getImportJob(companyId: string, jobId: string): Promise<Im
 
 const clean = (v: unknown) => (typeof v === "string" ? v.trim() : "");
 
+/** "Total", "Grand total", "Totals:" only; "Total Energies" is a name. */
+const isTotalLabel = (v: unknown) => /^(grand\s+)?totals?:?$/i.test(clean(v));
+const TOTAL_ROW_MESSAGE = "This looks like a total row from the report; delete it from the file";
+
 function normaliseRows(
   kind: ImportKind,
   system: SourceSystem,
@@ -182,6 +189,10 @@ function normaliseRows(
   issues: ImportIssue[]
 ): Array<Record<string, unknown>> {
   const out: Array<Record<string, unknown>> = [];
+  // Trial balance rows the file lists that are not posted as lines (T-1074A): the user is told.
+  const firstRowOfCode = new Map<string, number>();
+  const noAmountRows: number[] = [];
+  const skippedTotals: Array<{ row: number; label: string; debit: number; credit: number }> = [];
   records.forEach((r, i) => {
     const row = i + 1;
     const err = (code: string, message: string) =>
@@ -217,29 +228,81 @@ function normaliseRows(
         let debitFils = Math.abs(debit) * (debit < 0 ? 0 : 1) + (credit < 0 ? Math.abs(credit) : 0);
         let creditFils =
           Math.abs(credit) * (credit < 0 ? 0 : 1) + (debit < 0 ? Math.abs(debit) : 0);
-        if (!r.debit && !r.credit && r.balance) {
-          const b = moneyToFils(r.balance) ?? 0;
+        const useBalance = !r.debit && !r.credit && !!r.balance;
+        if (useBalance) {
+          let b = moneyToFils(r.balance) ?? 0;
+          // A Cr / Dr marker decides the side of a single balance column ("1,000.00 Cr").
+          const side = moneySide(r.balance);
+          if (side) b = side === "cr" ? -Math.abs(b) : Math.abs(b);
           debitFils = b > 0 ? b : 0;
           creditFils = b < 0 ? -b : 0;
         }
-        if (/^total/i.test(split.code) || /^total/i.test(split.name)) return; // report footer
+        // A report footer has no code of its own, or its code cell reads "Total ..."; an account
+        // that has a code and a name such as "Total Energies" is a real account.
+        if (/^total/i.test(split.code) || (!split.code && /^total/i.test(split.name))) {
+          skippedTotals.push({
+            row,
+            label: split.code || split.name,
+            debit: debitFils,
+            credit: creditFils,
+          });
+          return; // report footer; checked against the rows imported below
+        }
         if (!split.code) {
           err("CODE_REQUIRED", "Account code is required");
           return;
         }
+        let invalid = false;
         if (
           (r.debit && moneyToFils(r.debit) === null) ||
-          (r.credit && moneyToFils(r.credit) === null)
+          (r.credit && moneyToFils(r.credit) === null) ||
+          (useBalance && moneyToFils(r.balance) === null)
         ) {
-          err("INVALID_AMOUNT", "Debit/credit must be amounts with at most 2 decimals");
+          invalid = true;
+          err(
+            "INVALID_AMOUNT",
+            "Debit/credit must be amounts with at most 2 decimals, written like 1,234.50 (no European 1.234,50)" +
+              scientificHint(`${r.debit ?? ""} ${r.credit ?? ""} ${r.balance ?? ""}`)
+          );
         }
-        if (debitFils === 0 && creditFils === 0) return;
+        if (
+          (r.debit && moneySide(r.debit) === "cr") ||
+          (r.credit && moneySide(r.credit) === "dr")
+        ) {
+          invalid = true;
+          err(
+            "INVALID_AMOUNT",
+            "The Dr/Cr marker on the amount contradicts its Debit/Credit column"
+          );
+        }
+        if (debitFils === 0 && creditFils === 0) {
+          if (!invalid && !r.debit && !r.credit && !r.balance) noAmountRows.push(row);
+          return;
+        }
+        const first = firstRowOfCode.get(split.code);
+        if (first !== undefined) {
+          warn(
+            "DUPLICATE_ACCOUNT",
+            `Account ${split.code} already appears on row ${first}; the amounts are added together`
+          );
+        } else firstRowOfCode.set(split.code, row);
         out.push({ code: split.code, name: split.name, debitFils, creditFils });
         break;
       }
       case "customers":
       case "vendors": {
         const name = clean(r.name);
+        if (
+          isTotalLabel(name) &&
+          !clean(r.email) &&
+          !clean(r.phone) &&
+          !clean(r.trn) &&
+          !clean(r.address) &&
+          !clean(r.iban)
+        ) {
+          err("TOTAL_ROW", TOTAL_ROW_MESSAGE);
+          return;
+        }
         if (!name) {
           err("NAME_REQUIRED", "Name is required");
           return;
@@ -263,14 +326,25 @@ function normaliseRows(
       }
       case "items": {
         const name = clean(r.name);
+        if (isTotalLabel(name) && !clean(r.sku)) {
+          err("TOTAL_ROW", TOTAL_ROW_MESSAGE);
+          return;
+        }
         if (!name) {
           err("NAME_REQUIRED", "Item name is required");
           return;
         }
+        if (moneySide(r.salePrice) || moneySide(r.costPrice)) {
+          err("INVALID_AMOUNT", "A Dr/Cr marker does not belong on a price or cost; remove it");
+        }
         const sale = moneyToFils(r.salePrice);
         const cost = moneyToFils(r.costPrice);
-        if (r.salePrice && sale === null) err("INVALID_AMOUNT", "Sales price is not an amount");
-        if (r.costPrice && cost === null) err("INVALID_AMOUNT", "Cost is not an amount");
+        if (r.salePrice && sale === null)
+          err("INVALID_AMOUNT", "Sales price is not an amount" + scientificHint(r.salePrice));
+        if (r.costPrice && cost === null)
+          err("INVALID_AMOUNT", "Cost is not an amount" + scientificHint(r.costPrice));
+        if ((sale ?? 0) < 0 || (cost ?? 0) < 0)
+          warn("NEGATIVE_PRICE", "A negative price or cost is imported as 0");
         const service = /service|non-?inventory/i.test(clean(r.type));
         out.push({
           name: name.slice(0, 300),
@@ -285,16 +359,65 @@ function normaliseRows(
       case "open_invoices":
       case "open_bills": {
         const number = clean(r.number);
-        const date = parseImportDate(r.date, system);
-        const dueDate = r.dueDate ? parseImportDate(r.dueDate, system) : null;
+        if (isTotalLabel(number) || (!number && isTotalLabel(r.contactName))) {
+          err("TOTAL_ROW", TOTAL_ROW_MESSAGE);
+          return;
+        }
+        // "Cr" on an invoice / "Dr" on a bill is a credit or advance, not an open document.
+        const wrongSide = kind === "open_invoices" ? "cr" : "dr";
+        for (const [label, v] of [
+          ["Total", r.total],
+          ["Amount due", r.amountDue],
+        ] as const) {
+          if (moneySide(v) === wrongSide) {
+            const invoice = kind === "open_invoices";
+            err(
+              "INVALID_AMOUNT",
+              `${label} "${clean(v)}" is marked ${wrongSide === "cr" ? "Cr" : "Dr"}: this is a credit or advance, not an open ${invoice ? "invoice" : "bill"}. Open ${invoice ? "invoices must equal A/R" : "bills must equal A/P"} in the trial balance: remove the row, make ${invoice ? "A/R" : "A/P"} in the trial balance equal the total of the open ${invoice ? "invoices" : "bills"}, and put the credit or advance in a ${invoice ? "customer" : "supplier"} advances account`
+            );
+            return;
+          }
+        }
+        const parsedDate = parseImportDateDetailed(r.date, system);
+        const parsedDue = r.dueDate
+          ? parseImportDateDetailed(r.dueDate, system)
+          : { date: null, ambiguous: false };
+        const date = parsedDate.date;
+        const dueDate = parsedDue.date;
+        for (const [label, p, rawDate] of [
+          ["Date", parsedDate, r.date],
+          ["Due date", parsedDue, r.dueDate],
+        ] as const) {
+          if (p.ambiguous && p.date) {
+            warn(
+              "AMBIGUOUS_DATE",
+              `${label} "${clean(rawDate)}" could be day/month or month/day; read as ${p.date}. Write it as ${p.date} if that is wrong`
+            );
+          }
+        }
         const total = moneyToFils(r.total);
-        const due = r.amountDue ? moneyToFils(r.amountDue) : total;
+        const dueRaw = clean(r.amountDue);
+        const due = dueRaw ? moneyToFils(dueRaw) : total;
+        if (r.amountDue !== undefined && !dueRaw && total !== null && total > 0) {
+          warn(
+            "AMOUNT_DUE_DEFAULTED",
+            `Amount due is blank; the full total ${fromFils(total)} is imported as outstanding`
+          );
+        }
         const currency = (clean(r.currency) || "AED").toUpperCase();
         if (!number) err("NUMBER_REQUIRED", "Document number is required");
         if (!date) err("INVALID_DATE", `Unrecognised date "${clean(r.date)}"`);
         if (r.dueDate && !dueDate) warn("INVALID_DUE_DATE", "Due date not recognised; left blank");
         if (!clean(r.contactName)) err("CONTACT_REQUIRED", "Customer / vendor name is required");
-        if (total === null || total <= 0) err("INVALID_TOTAL", "Total must be a positive amount");
+        if (total === null || total <= 0)
+          err("INVALID_TOTAL", "Total must be a positive amount" + scientificHint(r.total));
+        if (dueRaw && due === null) {
+          err(
+            "INVALID_AMOUNT",
+            `Amount due "${dueRaw}" is not a valid amount (use 1,234.50)${scientificHint(dueRaw)}`
+          );
+          return;
+        }
         if (due === null || due <= 0) {
           warn("NOTHING_DUE", "Nothing outstanding; row skipped");
           return;
@@ -327,6 +450,32 @@ function normaliseRows(
       }
     }
   });
+  if (kind === "trial_balance") {
+    if (noAmountRows.length) {
+      const shown = noAmountRows.slice(0, 20).join(", ");
+      const more = noAmountRows.length > 20 ? ` and ${noAmountRows.length - 20} more` : "";
+      issues.push({
+        row: null,
+        level: "warning",
+        code: "ZERO_AMOUNT_ROWS",
+        message: `Rows with no amount were skipped (nothing to post): ${shown}${more}`,
+      });
+    }
+    // A footer "Total" row is expected and dropped; one that does not match the rows imported
+    // means a line is missing or a real account is named "Total ...".
+    const sumD = out.reduce((n, o) => n + Number(o.debitFils), 0);
+    const sumC = out.reduce((n, o) => n + Number(o.creditFils), 0);
+    for (const t of skippedTotals) {
+      if ((t.debit || t.credit) && (t.debit !== sumD || t.credit !== sumC)) {
+        issues.push({
+          row: t.row,
+          level: "warning",
+          code: "TOTAL_ROW_SKIPPED",
+          message: `Row ${t.row} "${t.label}" was skipped as a report total, but its amounts (${fromFils(t.debit)} / ${fromFils(t.credit)}) differ from the rows imported (${fromFils(sumD)} / ${fromFils(sumC)}): check that no account row is missing`,
+        });
+      }
+    }
+  }
   return out;
 }
 
@@ -341,6 +490,49 @@ export interface PreviewInput {
   fileName?: string | null;
   cutOverDate?: string | null;
   arApMode?: "balance" | "documents" | null;
+}
+
+export { MAX_OPEN_DOCUMENT_ROWS };
+
+const AMOUNT_FIELDS = [
+  "debit",
+  "credit",
+  "balance",
+  "total",
+  "amountDue",
+  "salePrice",
+  "costPrice",
+];
+
+/**
+ * "1.000" is read as 1.00 (a decimal point). In files that use the dot as a thousands separator
+ * that is a thousandfold error, so the user is told which cells were read that way.
+ */
+function threeDecimalWarning(
+  parsed: { records: Array<Record<string, string>> },
+  issues: ImportIssue[]
+) {
+  const hits: Array<{ row: number; raw: string }> = [];
+  parsed.records.forEach((rec, i) => {
+    for (const f of AMOUNT_FIELDS) {
+      const raw = clean(rec[f]);
+      if (/^\D*\d{1,3}(\.\d{3})+\D*$/.test(raw) && moneyToFils(raw) !== null) {
+        hits.push({ row: i + 1, raw });
+        break;
+      }
+    }
+  });
+  if (!hits.length) return;
+  const eg = hits
+    .slice(0, 3)
+    .map((h) => `row ${h.row}: "${h.raw}"`)
+    .join(", ");
+  issues.push({
+    row: null,
+    level: "warning",
+    code: "THREE_DECIMAL_AMOUNTS",
+    message: `${hits.length} amount(s) are written with three decimals (${eg}) and were read with a decimal point (1.000 as 1.00, 2.500 as 2.50). If your file uses the dot as a thousands separator (1.000 = one thousand), correct the file before importing`,
+  });
 }
 
 export async function previewImport(input: PreviewInput): Promise<ImportJobView> {
@@ -363,9 +555,35 @@ export async function previewImport(input: PreviewInput): Promise<ImportJobView>
       message: `No column found for "${f}". Headers seen: ${parsed.headers.join(", ")}`,
     });
   }
-  const rows = missing.length
-    ? []
-    : normaliseRows(input.kind, input.sourceSystem, parsed.records, issues);
+  const tooLarge =
+    (input.kind === "open_invoices" || input.kind === "open_bills") &&
+    parsed.records.length > MAX_OPEN_DOCUMENT_ROWS;
+  if (tooLarge) {
+    issues.push({
+      row: null,
+      level: "error",
+      code: "FILE_TOO_LARGE",
+      message: `The file has ${parsed.records.length} rows; at most ${MAX_OPEN_DOCUMENT_ROWS} open documents can be imported at once (they post together, all or nothing). Split the file into smaller files and import them one after another, before the opening trial balance.`,
+    });
+  }
+  const rows =
+    missing.length || tooLarge
+      ? []
+      : normaliseRows(input.kind, input.sourceSystem, parsed.records, issues);
+  threeDecimalWarning(parsed, issues);
+  if (
+    !missing.length &&
+    (input.kind === "open_invoices" || input.kind === "open_bills") &&
+    !parsed.mapping.amountDue
+  ) {
+    issues.push({
+      row: null,
+      level: "warning",
+      code: "AMOUNT_DUE_COLUMN_MISSING",
+      message:
+        "No amount due column was found: the full total of every document is imported as outstanding",
+    });
+  }
   if (!missing.length && !rows.length) {
     issues.push({
       row: null,
@@ -1213,7 +1431,8 @@ export async function commitImport(
     return view(done[0]);
   } catch (err) {
     await pq(
-      `UPDATE import_jobs SET status = 'failed', result = $3 WHERE id = $1 AND company_id = $2`,
+      `UPDATE import_jobs SET status = 'failed', result = $3
+        WHERE id = $1 AND company_id = $2 AND status <> 'committed'`,
       [jobId, companyId, JSON.stringify({ error: (err as Error).message })]
     );
     throw err;
@@ -1512,6 +1731,55 @@ async function contactIdFor(companyId: string, name: string): Promise<string> {
   return c.id;
 }
 
+/**
+ * First step of the open-document transaction (T-1074A): serialise every open-document commit of
+ * the company on one advisory lock, then repeat the duplicate-number check on this transaction. A
+ * second commit of the same job (or of another file with the same numbers) that validated before
+ * the first finished is refused here instead of posting every document twice.
+ */
+export async function assertOpenDocumentNumbersFree(
+  tx: LedgerTx,
+  companyId: string,
+  kind: "open_invoices" | "open_bills",
+  rows: Array<{ number?: unknown }>
+): Promise<void> {
+  await txRows(tx, `SELECT pg_advisory_xact_lock(hashtext('import-open-docs'), hashtext($1))`, [
+    companyId,
+  ]);
+  const taken = new Set(
+    (kind === "open_invoices"
+      ? await txRows<{ n: string }>(tx, `SELECT number AS n FROM invoices WHERE company_id = $1`, [
+          companyId,
+        ])
+      : await txRows<{ n: string }>(
+          tx,
+          `SELECT COALESCE(origin_ref, bill_number) AS n FROM vendor_bills
+            WHERE company_id = $1 AND NOT (status = 'void' AND origin = 'import')`,
+          [companyId]
+        )
+    ).map((x) => String(x.n))
+  );
+  const issues: ImportIssue[] = [];
+  rows.forEach((r, i) => {
+    if (taken.has(String(r.number))) {
+      issues.push({
+        row: i + 1,
+        level: "error",
+        code: "V_DUPLICATE_NUMBER",
+        message: `Document ${r.number} already exists`,
+      });
+    }
+  });
+  if (issues.length) {
+    throw new DomainError(
+      "IMPORT_HAS_ERRORS",
+      422,
+      { issues },
+      "Some of these documents were imported meanwhile; validate the file again"
+    );
+  }
+}
+
 async function commitOpenInvoices(
   companyId: string,
   cutOver: string,
@@ -1522,89 +1790,100 @@ async function commitOpenInvoices(
   onDocument?: OpenDocumentHook
 ) {
   const { control, obe } = await controlAccounts(companyId, "receivable");
-  let created = 0;
-  let totalFils = 0;
+  // Contacts first (find-or-create is idempotent, so a leftover one is harmless); every document
+  // and journal below then posts in ONE transaction: a failing row leaves nothing behind and the
+  // file can be imported again with no duplicates (T-1074A).
+  const contactIds = new Map<string, string>();
   for (const r of rows) {
-    const contactId = await contactIdFor(companyId, String(r.contactName));
-    const due = Number(r.amountDueFils);
-    const fx = docFx(r);
-    const dueBase = fx.dueBaseFils;
-    const date = new Date(`${r.date}T00:00:00.000Z`);
-    await withLedgerTx(async (tx) => {
-      const [inv] = await tx
-        .insert(invoices)
-        .values({
-          companyId,
-          number: String(r.number),
-          contactId,
-          customerName: String(r.contactName),
-          date,
-          dueDate: r.dueDate ? new Date(`${r.dueDate}T00:00:00.000Z`) : null,
-          currency: fx.currency,
-          exchangeRate: fx.rate,
-          subtotal: Number(fromFils(due)),
-          vatAmount: 0,
-          total: Number(fromFils(due)),
-          baseCurrencyAmount: Number(fromFils(dueBase)),
-          status: "sent",
-          invoiceType: "invoice",
-          issuedAt: date,
-          notes: `Opening balance imported from ${system} (original total ${fx.currency} ${fromFils(Number(r.totalFils))}, outstanding ${fx.currency} ${fromFils(due)} at ${cutOver}${fx.foreign ? `, rate ${fx.rate}` : ""}).`,
-        } as typeof invoices.$inferInsert)
-        .returning();
-      await tx.insert(invoiceLines).values({
-        invoiceId: inv.id,
-        description: `Opening balance for invoice ${r.number}`,
-        quantity: 1,
-        unitPrice: Number(fromFils(due)),
-        vatRate: 0,
-        vatSupplyType: "out_of_scope",
-        discountAmount: 0,
-        netAmount: Number(fromFils(due)),
-      } as typeof invoiceLines.$inferInsert);
-      await postJournal(
-        {
-          companyId,
-          date: cutOver,
-          ...journalMemo("openingReceivable", { ref: r.number, party: r.contactName }),
-          source: "invoice",
-          sourceId: inv.id,
-          idempotencyKey: `import:opening-invoice:${inv.id}`,
-          status: "posted",
-          kind: "opening",
-          lines: [
-            {
-              accountId: control.id,
-              debitFils: dueBase,
-              controlLeg: "receivables",
-              ...journalLine("openingAr", { ref: r.number }),
-              ...fx.debitLine(due),
-            },
-            {
-              accountId: obe.id,
-              creditFils: dueBase,
-              ...journalLine("openingAr", { ref: r.number }),
-            },
-          ],
-        },
-        { actorId: userId, tx }
-      );
-      await onDocument?.(tx, {
-        kind: "invoice",
-        number: String(r.number),
-        id: inv.id,
-        jobId,
-      });
-    });
-    created++;
-    totalFils += dueBase;
+    const key = String(r.contactName).toLowerCase();
+    if (!contactIds.has(key)) {
+      contactIds.set(key, await contactIdFor(companyId, String(r.contactName)));
+    }
   }
-  // Imported numbers bypass the allocator: move the invoice counter past them so the next
-  // invoice does not collide (the allocator also skips any number already taken).
-  await withLedgerTx(async (tx) => {
+  return withLedgerTx(async (tx) => {
+    await assertOpenDocumentNumbersFree(tx, companyId, "open_invoices", rows);
+    let created = 0;
+    let totalFils = 0;
+    for (const r of rows) {
+      const contactId = contactIds.get(String(r.contactName).toLowerCase())!;
+      const due = Number(r.amountDueFils);
+      const fx = docFx(r);
+      const dueBase = fx.dueBaseFils;
+      const date = new Date(`${r.date}T00:00:00.000Z`);
+      {
+        const [inv] = await tx
+          .insert(invoices)
+          .values({
+            companyId,
+            number: String(r.number),
+            contactId,
+            customerName: String(r.contactName),
+            date,
+            dueDate: r.dueDate ? new Date(`${r.dueDate}T00:00:00.000Z`) : null,
+            currency: fx.currency,
+            exchangeRate: fx.rate,
+            subtotal: Number(fromFils(due)),
+            vatAmount: 0,
+            total: Number(fromFils(due)),
+            baseCurrencyAmount: Number(fromFils(dueBase)),
+            status: "sent",
+            invoiceType: "invoice",
+            issuedAt: date,
+            notes: `Opening balance imported from ${system} (original total ${fx.currency} ${fromFils(Number(r.totalFils))}, outstanding ${fx.currency} ${fromFils(due)} at ${cutOver}${fx.foreign ? `, rate ${fx.rate}` : ""}).`,
+          } as typeof invoices.$inferInsert)
+          .returning();
+        await tx.insert(invoiceLines).values({
+          invoiceId: inv.id,
+          description: `Opening balance for invoice ${r.number}`,
+          quantity: 1,
+          unitPrice: Number(fromFils(due)),
+          vatRate: 0,
+          vatSupplyType: "out_of_scope",
+          discountAmount: 0,
+          netAmount: Number(fromFils(due)),
+        } as typeof invoiceLines.$inferInsert);
+        await postJournal(
+          {
+            companyId,
+            date: cutOver,
+            ...journalMemo("openingReceivable", { ref: r.number, party: r.contactName }),
+            source: "invoice",
+            sourceId: inv.id,
+            idempotencyKey: `import:opening-invoice:${inv.id}`,
+            status: "posted",
+            kind: "opening",
+            lines: [
+              {
+                accountId: control.id,
+                debitFils: dueBase,
+                controlLeg: "receivables",
+                ...journalLine("openingAr", { ref: r.number }),
+                ...fx.debitLine(due),
+              },
+              {
+                accountId: obe.id,
+                creditFils: dueBase,
+                ...journalLine("openingAr", { ref: r.number }),
+              },
+            ],
+          },
+          { actorId: userId, tx }
+        );
+        await onDocument?.(tx, {
+          kind: "invoice",
+          number: String(r.number),
+          id: inv.id,
+          jobId,
+        });
+      }
+      created++;
+      totalFils += dueBase;
+    }
+    // Imported numbers bypass the allocator: move the invoice counter past them so the next
+    // invoice does not collide (the allocator also skips any number already taken).
     await reserveIssuedNumbers(companyId, "invoice", tx);
+    return { documentsCreated: created, controlTotalFils: totalFils };
   });
-  return { documentsCreated: created, controlTotalFils: totalFils };
 }
 
 /** Rate and base amount resolved by validateImport (resolveDocumentRates). */
@@ -1648,12 +1927,12 @@ async function commitOpenBills(
   onDocument?: OpenDocumentHook
 ) {
   const { control, obe } = await controlAccounts(companyId, "payable");
-  let created = 0;
-  let totalFils = 0;
+  // Vendors first (idempotent find-or-create), then every bill and journal in ONE transaction
+  // (all or nothing; a rerun creates no duplicates).
+  const vendorIds = new Map<string, string>();
   for (const r of rows) {
-    const due = Number(r.amountDueFils);
-    const fx = docFx(r);
-    const dueBase = fx.dueBaseFils;
+    const key = String(r.contactName).toLowerCase();
+    if (vendorIds.has(key)) continue;
     const { rows: vendor } = await pq<{ id: string }>(
       `SELECT id FROM vendors WHERE company_id = $1 AND lower(name) = lower($2) LIMIT 1`,
       [companyId, r.contactName]
@@ -1667,66 +1946,78 @@ async function commitOpenBills(
       vendorId = v[0].id;
       emitDomainEvent("contact.created", { companyId, entityId: vendorId, kind: "vendor" });
     }
-    await withLedgerTx(async (tx) => {
-      const [bill] = await txRows<{ id: string }>(
-        tx,
-        `INSERT INTO vendor_bills (company_id, vendor_id, vendor_name, bill_number, bill_date, due_date,
+    vendorIds.set(key, vendorId);
+  }
+  return withLedgerTx(async (tx) => {
+    await assertOpenDocumentNumbersFree(tx, companyId, "open_bills", rows);
+    let created = 0;
+    let totalFils = 0;
+    for (const r of rows) {
+      const due = Number(r.amountDueFils);
+      const fx = docFx(r);
+      const dueBase = fx.dueBaseFils;
+      const vendorId = vendorIds.get(String(r.contactName).toLowerCase())!;
+      {
+        const [bill] = await txRows<{ id: string }>(
+          tx,
+          `INSERT INTO vendor_bills (company_id, vendor_id, vendor_name, bill_number, bill_date, due_date,
             currency, exchange_rate, subtotal, vat_amount, total_amount, amount_paid, status, notes,
             origin, origin_ref, created_by, approved_by, approved_at)
          VALUES ($1, $2, $3, $4, $5, $6, $10, $11, $7, 0, $7, 0, 'approved', $8, 'import', $4, $9, $9, now())
          RETURNING id`,
-        [
-          companyId,
-          vendorId,
-          r.contactName,
-          r.number,
-          r.date,
-          r.dueDate ?? null,
-          fromFils(due),
-          `Opening balance imported from ${system} (original total ${fx.currency} ${fromFils(Number(r.totalFils))}, outstanding ${fx.currency} ${fromFils(due)} at ${cutOver}${fx.foreign ? `, rate ${fx.rate}` : ""}).`,
-          userId,
-          fx.currency,
-          String(fx.rate),
-        ]
-      );
-      await postJournal(
-        {
-          companyId,
-          date: cutOver,
-          ...journalMemo("openingPayable", { ref: r.number, party: r.contactName }),
-          source: "bill",
-          sourceId: bill.id,
-          idempotencyKey: `import:opening-bill:${bill.id}`,
-          status: "posted",
-          kind: "opening",
-          lines: [
-            {
-              accountId: obe.id,
-              debitFils: dueBase,
-              ...journalLine("openingAp", { ref: r.number }),
-            },
-            {
-              accountId: control.id,
-              creditFils: dueBase,
-              controlLeg: "payables",
-              ...journalLine("openingAp", { ref: r.number }),
-              ...fx.creditLine(due),
-            },
-          ],
-        },
-        { actorId: userId, tx }
-      );
-      await onDocument?.(tx, {
-        kind: "bill",
-        number: String(r.number),
-        id: bill.id,
-        jobId,
-      });
-    });
-    created++;
-    totalFils += dueBase;
-  }
-  return { documentsCreated: created, controlTotalFils: totalFils };
+          [
+            companyId,
+            vendorId,
+            r.contactName,
+            r.number,
+            r.date,
+            r.dueDate ?? null,
+            fromFils(due),
+            `Opening balance imported from ${system} (original total ${fx.currency} ${fromFils(Number(r.totalFils))}, outstanding ${fx.currency} ${fromFils(due)} at ${cutOver}${fx.foreign ? `, rate ${fx.rate}` : ""}).`,
+            userId,
+            fx.currency,
+            String(fx.rate),
+          ]
+        );
+        await postJournal(
+          {
+            companyId,
+            date: cutOver,
+            ...journalMemo("openingPayable", { ref: r.number, party: r.contactName }),
+            source: "bill",
+            sourceId: bill.id,
+            idempotencyKey: `import:opening-bill:${bill.id}`,
+            status: "posted",
+            kind: "opening",
+            lines: [
+              {
+                accountId: obe.id,
+                debitFils: dueBase,
+                ...journalLine("openingAp", { ref: r.number }),
+              },
+              {
+                accountId: control.id,
+                creditFils: dueBase,
+                controlLeg: "payables",
+                ...journalLine("openingAp", { ref: r.number }),
+                ...fx.creditLine(due),
+              },
+            ],
+          },
+          { actorId: userId, tx }
+        );
+        await onDocument?.(tx, {
+          kind: "bill",
+          number: String(r.number),
+          id: bill.id,
+          jobId,
+        });
+      }
+      created++;
+      totalFils += dueBase;
+    }
+    return { documentsCreated: created, controlTotalFils: totalFils };
+  });
 }
 
 // ─── COA export ──────────────────────────────────────────────────────────────

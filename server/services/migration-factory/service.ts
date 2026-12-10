@@ -17,6 +17,7 @@ import {
   MIGRATION_SCOPE_FILES,
   AVAILABLE_MIGRATION_SCOPES,
   buildMigrationChecklist,
+  MAX_OPEN_DOCUMENT_ROWS,
   scopeAcceptsFile,
   type ControlDiscrepancy,
   type MigrationBatchStatus,
@@ -407,6 +408,13 @@ export function analyseFile(
   }
   if (table.rows.length > MIGRATION_MAX_ROWS) {
     throw new DomainError("MIGRATION_FILE_TOO_LARGE", 422, { maxRows: MIGRATION_MAX_ROWS });
+  }
+  // Open documents post in one transaction: refuse here, at load, what posting would refuse later.
+  if (
+    (fileType === "open_invoices" || fileType === "open_bills") &&
+    table.rows.length > MAX_OPEN_DOCUMENT_ROWS
+  ) {
+    throw new DomainError("MIGRATION_FILE_TOO_LARGE", 422, { maxRows: MAX_OPEN_DOCUMENT_ROWS });
   }
   const m = resolveMapping(fileType, table.headers, explicit);
   for (const f of m.missing)

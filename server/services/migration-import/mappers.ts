@@ -169,22 +169,74 @@ export function parseImportCsv(kind: ImportKind, text: string): ParsedFile {
   return { headers, mapping, unmapped, records };
 }
 
-/** "1,234.50", "(1,234.50)", "AED 1234.5", "-12" -> fils (integer). null when blank/invalid. */
+/** Arabic-Indic / Persian digits and Arabic separators -> ASCII, so "١٬٢٣٤٫٥٠" reads as 1,234.50. */
+export function asciiDigits(raw: string): string {
+  return raw
+    .replace(/[\u0660-\u0669]/g, (d) => String(d.charCodeAt(0) - 0x660))
+    .replace(/[\u06f0-\u06f9]/g, (d) => String(d.charCodeAt(0) - 0x6f0))
+    .replace(/\u066b/g, ".")
+    .replace(/\u066c/g, ",");
+}
+
+/** "Dr" / "Cr" marker on an amount ("1,000.00 Cr"), or null. */
+export function moneySide(raw: string | undefined | null): "dr" | "cr" | null {
+  if (raw == null) return null;
+  const m = /(?:^|[^A-Za-z])(dr|cr)\.?(?![A-Za-z])/i.exec(String(raw));
+  return m ? (m[1].toLowerCase() as "dr" | "cr") : null;
+}
+
+const DASHES = /^[-\u2010-\u2015\u2212]$/;
+/** Currency names and symbols that may sit around an amount. Nothing else is stripped. */
+const CURRENCY_WORDS =
+  /(?<![A-Za-z])(?:aed|dhs?|dirhams?|usd|eur|gbp|sar|inr)(?![A-Za-z])(?:\.(?!\d))?|[$\u20ac\u00a3]|\u062f\.\u0625|\u062f\u0631\u0647\u0645/gi;
+const SIDE_MARKER = /(?<![A-Za-z])(?:dr|cr)(?![A-Za-z])(?:\.(?!\d))?/gi;
+
+/** True for "1.5E+06" style text, which Excel writes for long numbers. */
+export const looksScientific = (raw: unknown): boolean =>
+  /\d\s*e\s*[+-]?\s*\d/i.test(String(raw ?? ""));
+
+/** Hint appended to an invalid-amount message when the text looks like scientific notation. */
+export const scientificHint = (raw: unknown): string =>
+  looksScientific(raw)
+    ? ` ("${String(raw).trim()}" looks like scientific notation: in Excel, format the column as a number with 2 decimals, then save the file again)`
+    : "";
+
+/**
+ * "1,234.50", "(1,234.50)", "AED 1234.5", "Dhs. 10", "-12", "١٬٢٣٤٫٥٠" -> fils (integer); a lone
+ * dash (Excel's accounting zero, also "AED -") is 0. null when blank or not safely readable:
+ * anything other than digits, separators, one sign, brackets, spaces, apostrophes, currency
+ * names or symbols and a Dr/Cr marker ("1.5E+3", "1/2", "100%", "12abc3"), a minus inside
+ * brackets, commas that are not thousands groups ("1,5", European "1.000,00"), or more
+ * precision than fils. A Dr/Cr marker is not read here (see moneySide).
+ */
 export function moneyToFils(raw: string | undefined | null): number | null {
   if (raw == null) return null;
-  let s = String(raw).trim();
-  if (!s || s === "-") return null;
+  let s = asciiDigits(String(raw)).trim();
+  if (!s) return null;
+  if (/\d\s*[A-Za-z]+\s*\d/.test(s)) return null;
+  s = s
+    .replace(CURRENCY_WORDS, "")
+    .replace(SIDE_MARKER, "")
+    .replace(/[\s\u00a0\u2009'\u2019]/g, "");
+  if (!s) return null;
+  if (DASHES.test(s)) return 0;
   let neg = false;
   if (/^\(.*\)$/.test(s)) {
     neg = true;
     s = s.slice(1, -1);
   }
-  s = s.replace(/[A-Za-z\s,]/g, "").replace(/[^\d.-]/g, "");
+  s = s.replace(/^[\u2212\u2013\u2014]/, "-");
+  if (!/^[+-]?[\d,]*\.?\d*$/.test(s) || !/\d/.test(s)) return null;
+  if (neg && /^[+-]/.test(s)) return null; // "(-100)" is ambiguous
+  if (s.includes(",")) {
+    if (!/^[+-]?\d{1,3}(,\d{3})+(\.\d+)?$/.test(s)) return null;
+    s = s.replace(/,/g, "");
+  }
   if (s.startsWith("-")) {
     neg = !neg;
     s = s.slice(1);
-  }
-  if (!/^\d+(\.\d+)?$/.test(s)) return null;
+  } else if (s.startsWith("+")) s = s.slice(1);
+  if (!/^(\d+(\.\d+)?|\.\d+)$/.test(s)) return null;
   const [whole, frac = ""] = s.split(".");
   if (frac.length > 2 && /[1-9]/.test(frac.slice(2))) return null; // more precision than fils
   const fils = Number(whole) * 100 + Number((frac + "00").slice(0, 2));
@@ -211,21 +263,34 @@ const MONTHS: Record<string, number> = {
  * day first), 01/31/2026 (QuickBooks US, month first), 31 Jan 2026, 31-Jan-2026.
  */
 export function parseImportDate(raw: string | undefined, system: SourceSystem): string | null {
-  if (!raw) return null;
-  const s = raw.trim();
+  return parseImportDateDetailed(raw, system).date;
+}
+
+/**
+ * Same as parseImportDate, also saying when day and month could be swapped (both 12 or less and
+ * different): the reading chosen is then a guess the user has to be told about.
+ */
+export function parseImportDateDetailed(
+  raw: string | undefined,
+  system: SourceSystem
+): { date: string | null; ambiguous: boolean } {
+  if (!raw) return { date: null, ambiguous: false };
+  const s = asciiDigits(raw).trim();
   let m = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(s);
-  if (m) return iso(+m[1], +m[2], +m[3]);
-  m = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})$/.exec(s);
+  if (m) return { date: iso(+m[1], +m[2], +m[3]), ambiguous: false };
+  m = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4}|\d{2})$/.exec(s);
   if (m) {
     const a = +m[1];
     const b = +m[2];
-    const y = +m[3] < 100 ? 2000 + +m[3] : +m[3];
+    const y = +m[3] < 100 && m[3].length === 2 ? 2000 + +m[3] : +m[3];
     const monthFirst = system === "quickbooks" ? a <= 12 : a <= 12 && b > 12;
-    return monthFirst ? iso(y, a, b) : iso(y, b, a);
+    const date = monthFirst ? iso(y, a, b) : iso(y, b, a);
+    return { date, ambiguous: date !== null && a <= 12 && b <= 12 && a !== b };
   }
   m = /^(\d{1,2})[\s-]([A-Za-z]{3})[A-Za-z]*[\s-,]+(\d{4})$/.exec(s);
-  if (m && MONTHS[m[2].toLowerCase()]) return iso(+m[3], MONTHS[m[2].toLowerCase()], +m[1]);
-  return null;
+  if (m && MONTHS[m[2].toLowerCase()])
+    return { date: iso(+m[3], MONTHS[m[2].toLowerCase()], +m[1]), ambiguous: false };
+  return { date: null, ambiguous: false };
 }
 
 function iso(y: number, mo: number, d: number): string | null {

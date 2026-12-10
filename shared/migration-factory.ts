@@ -18,6 +18,12 @@ export const MIGRATION_FILE_TYPES = [
   "invoice_payments",
   "opening_stock",
 ] as const;
+/**
+ * Most open invoices / bills one file may hold. They post together in one transaction (all or
+ * nothing) and about 6,000 exhaust the database's locks; the import and the factory share this.
+ */
+export const MAX_OPEN_DOCUMENT_ROWS = 2000;
+
 export type MigrationFileType = (typeof MIGRATION_FILE_TYPES)[number];
 
 /** Order in which a batch posts its files (stock first: the trial balance checks it). */
