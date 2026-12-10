@@ -141,3 +141,16 @@ describe("WPS SIF (R09-03 / R09-18): CBUAE comma-separated EDR/SCR", () => {
     expect(parsed.edrs[0].fixedFils + parsed.edrs[0].variableFils).toBe(50_000);
   });
 });
+
+describe("T-1090 net salary rule", () => {
+  const field = (netFils: number) =>
+    prevalidateSif(input({ lines: [{ ...input().lines[0], netFils }] })).filter(
+      (i) => i.field === "netSalary"
+    );
+
+  it("refuses a negative net; zero is handled before validation (the line is omitted)", () => {
+    expect(field(-1)).toHaveLength(1);
+    expect(field(0)).toHaveLength(0);
+    expect(field(1)).toHaveLength(0);
+  });
+});

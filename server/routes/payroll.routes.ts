@@ -1239,7 +1239,8 @@ export function registerPayrollRoutes(app: Express) {
           .json({ message: "Employee join date is not set", code: "JOIN_DATE_REQUIRED" });
 
       const joinDate = new Date(employee.join_date as string);
-      const endDate = terminationDate ? new Date(terminationDate) : new Date();
+      // No date given: today in Dubai (the UTC day is wrong in the early morning).
+      const endDate = new Date(`${terminationDate ?? todayDubai()}T00:00:00.000Z`);
       if (!isValidDate(joinDate)) {
         return res
           .status(400)
