@@ -694,6 +694,8 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 
 - T-1052 | ready | P1 | reporting | SPEED: each dashboard visit loads every invoice (?all=true) and every journal entry to show a few rows and counts; serve recent rows and counts from the server, settlement-rule figures identical (dashboard-01) | client/src/pages/dashboard/useCustomerDashboardModel.tsx, server/services/dashboard-stats.service.ts | #1342 #1335 | by: builder | fable
 
+- T-1053 | building (builder, PC2) | P1 | reporting | Report delivery replays every missed window, one per hourly scan: a subscription resumed after a long pause may send a customer many back-dated packs (Fable, from code; prove with a test first). Schedule only the latest missed window; never send a duplicate or skip the current one | server/services/report-delivery-scheduler.service.ts | #1359 | by: builder | fable
+
 ## PR pipeline
 
 <!-- PRs adopted as merge-ready or waiting on CI: #n | department | status | note -->
@@ -3122,3 +3124,5 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - 2026-12-10 | HOLD (Gemini review findings, fixers confirming): #1322 #1325 #1326 #1327 #1328 #1330 #1331 #1342. OK: #1324 #1329. In review: #1317 #1319 #1320 #1321 #1332
 - 2026-12-10 | Holds released: #1325 (a509b0333), #1326 (071a2ff7e). Reviewed, nothing blocking: #1317 #1319 #1320 #1321 #1332 (minor: #1317 double error, #1321 dead calculation). New: #1355 T-1048. Still held: #1322 #1327 #1328 #1330 #1331 #1342
 - 2026-12-10 | PC2 ready: #1347 #1348 #1349; with Fable: #1344 #1345. #1327 moves to /reports/cash-flow: Fable to check access for managed clients and plans before merge. banking-07 dropped (server part only)
+- 2026-12-10 | Owner: ALL CI MOVES TO THE MAC. Not live: needs fork-PR approval tightened (now first_time_contributors, repo public), an isolated Linux VM on the Mac, the owner registering runners, then variable CI_RUNNER. Until then GitHub runs CI. ci.yml is already wired. Told PC2, A-Cube session and local builders
+- 2026-12-10 | PC2 ready: #1343 #1345 #1350 #1353 #1357 (watch e2e in #1353 #1357). Owner: merge Train 12 when green
