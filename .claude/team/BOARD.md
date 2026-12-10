@@ -699,6 +699,9 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - T-1054 | building (builder, PC2) | P1 | reporting | A report pack sent late covers the wrong month: the period comes from scan time, not the due date (Fable, from code; prove first) | server/services/report-delivery-scheduler.service.ts | #1361 | by: builder | fable
 - T-1055 | ready | P1 | reporting | Overlapping scans may send the same report pack twice: no unique run per subscription and due date. Migration with a safe plan for existing duplicate rows, claim before send; prove with a concurrency test first | shared/schema/report-delivery.ts, migrations/, server/storage/report-delivery.ts | #1361 T-1054 | by: builder | fable
 
+- T-1056 | building (builder, PC2) | P1 | firm | VAT workpaper: a data reload during a row edit can reset the emirate to the client default, so saving stores the wrong emirate; also warn before switching period or row drops unsaved edits (prove first) | client/src/pages/firm/portfolio/VatWorkspace.tsx | #1322 | by: builder | fable
+- T-1057 | building (builder, PC2) | P1 | reporting | Retrying a failed report pack later uses today, so it covers the wrong month; use the original due date (prove first) | server/routes/report-delivery.routes.ts | #1362 | by: builder | fable
+
 ## PR pipeline
 
 <!-- PRs adopted as merge-ready or waiting on CI: #n | department | status | note -->
@@ -3133,3 +3136,4 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - 2026-12-10 | Holds released: #1327 (55a397eed; Fable access check still needed before merge), #1330 (15e6b91a5), #1328 (117daeb57, merge before #1342), #1342. Ready: #1338. Still held: #1322 #1331
 - 2026-12-10 | PC2 ready: #1344 (with #1357: books e2e overlap), #1359 (changed after Fable's approval: re-check before merge), #1324 (cb9604127, bank rec; extra fixes after Fable: re-check). With Fable: #1356 #1358. #1360 approved, small fixes going in. T-1042 #1335 ready (f93abed95)
 - 2026-12-10 | Owner: run Neon on PC1 too. 18 Gemini reviews started (4 at a time, low memory) for Train 13. PC2 ready: #1346 #1354 #1358 #1360. T-1054 (PC2), T-1055 (PC1) added
+- 2026-12-10 | Holds released: #1322 (86c8f4543), #1331 (39ee8e574); none held. Ready: #1339 #1340 #1361. T-1054 #1362 with Fable. T-1056, T-1057 to PC2
