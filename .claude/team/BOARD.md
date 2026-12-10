@@ -685,7 +685,7 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - T-1044 | ready | P1 | tax | Check first: e-invoice submit may hold a DB transaction and row locks while calling the provider (tax-05); if true, release before the call with no double-send. pm-tax plan, then builder | server/services/einvoice/workflow.ts | - | by: builder | fable
 - T-1045 | ready | P2 | tax | SPEED: VAT 201 resolves FX per row and the effective date 3x; batch once per run, figures identical (tax-01, -02, -06) | server/tax/vat-engine.ts | - | by: builder | fable
 - T-1046 | ready | P2 | tax | SPEED: e-invoice event polling re-polls old documents without bound (tax-03, -04) | server/services/einvoice/provider-events.ts | T-1044 | by: builder | fable
-- T-1047 | building (builder, PC1) | P1 | platform | SPEED CI: build once and share it, cache the browser, drop the duplicate unit run and unused dev server, parallel verify; every check kept (ci-pipeline-01..06) | .github/workflows/ci.yml | - | by: builder | fable
+- T-1047 | fable_review PR #1337 | P1 | platform | SPEED CI: build once and share it, cache the browser, drop the duplicate unit run and unused dev server, parallel verify; every check kept (ci-pipeline-01..06) | .github/workflows/ci.yml | - | by: builder | fable
 - T-1048 | ready | P2 | platform | SPEED local: incremental tsc, eslint cache, parallel asset compression (ci-pipeline-07, -08) | tsconfig.json, package.json, scripts/precompress-assets.mjs | T-1047 | by: gemini
 - T-1049 | ready | P2 | platform | SPEED: missing indexes found by the audits, one migration after the Mac's db-indexes report (banking-03, purchases-lists-07, ledger-08) | migrations/, shared/schema/ | PC2 db-indexes report | by: builder | fable
 
@@ -3107,3 +3107,4 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - 2026-12-10 | Core lane handed over from the Video analysis session; this session is the only board writer. Verified: prod on 2c2b29dd and ready 200, T-2006 done, #1322 keeps WorkpaperWarnings. Main CI 48493681135 still queued
 - 2026-12-10 | Owner: huge Gemini speed swarm. 18 audit areas (9 PC1 + ci-pipeline done, 80 findings; 8 handed to PC2). Tickets T-1031 to T-1049
 - 2026-12-10 | Speed swarm finished: 18 areas, 144 findings, in .claude/team/speed-findings.jsonl (leads, unverified). PC2 fixes from it; PRs #1335 #1336 #1337 open here
+- 2026-12-10 | T-1047 #1337 -> fable_review. CI is limited by GitHub's concurrent-job cap (about 12 jobs per run, waits up to 48 min). 15 runs queued
