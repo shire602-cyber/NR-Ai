@@ -711,6 +711,11 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - T-1065 | building | P1 | frontend | LAUNCH BLOCKER: public copy says e-invoices are sent live through an accredited provider; neutralise it (sandbox only today) | client/src/locales | - | by: gemini | -
 - T-1066 | ready | P1 | tax | LAUNCH BLOCKER (owner 2026-12-10: launch on the A-Cube sandbox): customers must see clearly, in both languages, that a sandbox e-invoice is a test and not legally sent | e-invoice screens (list from T-1065) | T-1065 | by: gemini | fable
 - T-1067 | building | P0 | ledger | LAUNCH BLOCKER: payroll audit (7 possible bugs: foreign-currency final settlement, partial-month unpaid leave, reconciled payment reversal, gratuity 2036 ties, approver access) | server/services/payroll/ | - | by: builder | fable
+- T-1068 | building | P0 | platform | LAUNCH: harden account recovery (details with the chief, not here) | server/routes/auth.routes.ts | - | by: builder | fable
+- T-1069 | building | P0 | tax | LAUNCH BLOCKER: VAT audit (settlement refusal, pre-registration bills, group returns) | server/tax | - | by: builder | fable
+- T-1070 | building | P0 | platform | LAUNCH BLOCKER: subscription billing audit (checkout lockout, VAT on our invoices, unpaid access, late payment, multi-company, storage) | server/services/stripe.service.ts | - | by: pc2 | fable
+- T-1071 | building | P0 | ledger | LAUNCH BLOCKER: banking audit (dropped import rows, transfers, reconciliation statement, linked drafts, excluded lines) | server/services/bank-* | - | by: pc2 | fable
+- T-1072 | building | P0 | ledger | LAUNCH BLOCKER: invoicing audit (receive payment credit, settlement vs 2055, credit note fields, API currency, CN numbers) | server/routes/sales-receipts.routes.ts | - | by: pc2 | fable
 
 ## PR pipeline
 
