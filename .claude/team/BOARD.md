@@ -3155,3 +3155,4 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - 2026-12-10 | RELEASE NOTE: 0183 (#1367) blocks writes to its tables while it runs, so release at a quiet time. Later, optional: idx_journal_entries_company_entry_number (0027) duplicates the unique constraint
 - 2026-12-10 | Train 13 PR #1371 open (21 PRs, head 1ca2d583d), CI running. Local: tsc clean, unit suite only known Windows failures plus 3 that pass alone
 - 2026-12-10 | Closed #1370 (T-1041)
+- 2026-12-10 | Neon approves #1367 (index migration), minor notes: the 30s statement timeout covers all 8 indexes together, and a busy moment could deadlock and abort it (safe to re-run). Same release note: quiet time
