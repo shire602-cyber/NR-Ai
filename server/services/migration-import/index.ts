@@ -60,7 +60,8 @@ import {
   mapAccountType,
   moneyToFils,
   parseImportCsv,
-  parseImportDate,
+  parseImportDateDetailed,
+  moneySide,
   REQUIRED_FIELDS,
   splitCodeAndName,
   type ImportKind,
@@ -182,6 +183,10 @@ function normaliseRows(
   issues: ImportIssue[]
 ): Array<Record<string, unknown>> {
   const out: Array<Record<string, unknown>> = [];
+  // Trial balance rows the file lists that are not posted as lines (T-1074A): the user is told.
+  const firstRowOfCode = new Map<string, number>();
+  const noAmountRows: number[] = [];
+  const skippedTotals: Array<{ row: number; label: string; debit: number; credit: number }> = [];
   records.forEach((r, i) => {
     const row = i + 1;
     const err = (code: string, message: string) =>
@@ -217,23 +222,61 @@ function normaliseRows(
         let debitFils = Math.abs(debit) * (debit < 0 ? 0 : 1) + (credit < 0 ? Math.abs(credit) : 0);
         let creditFils =
           Math.abs(credit) * (credit < 0 ? 0 : 1) + (debit < 0 ? Math.abs(debit) : 0);
-        if (!r.debit && !r.credit && r.balance) {
-          const b = moneyToFils(r.balance) ?? 0;
+        const useBalance = !r.debit && !r.credit && !!r.balance;
+        if (useBalance) {
+          let b = moneyToFils(r.balance) ?? 0;
+          // A Cr / Dr marker decides the side of a single balance column ("1,000.00 Cr").
+          const side = moneySide(r.balance);
+          if (side) b = side === "cr" ? -Math.abs(b) : Math.abs(b);
           debitFils = b > 0 ? b : 0;
           creditFils = b < 0 ? -b : 0;
         }
-        if (/^total/i.test(split.code) || /^total/i.test(split.name)) return; // report footer
+        if (/^total/i.test(split.code) || /^total/i.test(split.name)) {
+          skippedTotals.push({
+            row,
+            label: split.code || split.name,
+            debit: debitFils,
+            credit: creditFils,
+          });
+          return; // report footer; checked against the rows imported below
+        }
         if (!split.code) {
           err("CODE_REQUIRED", "Account code is required");
           return;
         }
+        let invalid = false;
         if (
           (r.debit && moneyToFils(r.debit) === null) ||
-          (r.credit && moneyToFils(r.credit) === null)
+          (r.credit && moneyToFils(r.credit) === null) ||
+          (useBalance && moneyToFils(r.balance) === null)
         ) {
-          err("INVALID_AMOUNT", "Debit/credit must be amounts with at most 2 decimals");
+          invalid = true;
+          err(
+            "INVALID_AMOUNT",
+            "Debit/credit must be amounts with at most 2 decimals, written like 1,234.50 (no European 1.234,50)"
+          );
         }
-        if (debitFils === 0 && creditFils === 0) return;
+        if (
+          (r.debit && moneySide(r.debit) === "cr") ||
+          (r.credit && moneySide(r.credit) === "dr")
+        ) {
+          invalid = true;
+          err(
+            "INVALID_AMOUNT",
+            "The Dr/Cr marker on the amount contradicts its Debit/Credit column"
+          );
+        }
+        if (debitFils === 0 && creditFils === 0) {
+          if (!invalid && !r.debit && !r.credit && !r.balance) noAmountRows.push(row);
+          return;
+        }
+        const first = firstRowOfCode.get(split.code);
+        if (first !== undefined) {
+          warn(
+            "DUPLICATE_ACCOUNT",
+            `Account ${split.code} already appears on row ${first}; the amounts are added together`
+          );
+        } else firstRowOfCode.set(split.code, row);
         out.push({ code: split.code, name: split.name, debitFils, creditFils });
         break;
       }
@@ -271,6 +314,8 @@ function normaliseRows(
         const cost = moneyToFils(r.costPrice);
         if (r.salePrice && sale === null) err("INVALID_AMOUNT", "Sales price is not an amount");
         if (r.costPrice && cost === null) err("INVALID_AMOUNT", "Cost is not an amount");
+        if ((sale ?? 0) < 0 || (cost ?? 0) < 0)
+          warn("NEGATIVE_PRICE", "A negative price or cost is imported as 0");
         const service = /service|non-?inventory/i.test(clean(r.type));
         out.push({
           name: name.slice(0, 300),
@@ -285,16 +330,42 @@ function normaliseRows(
       case "open_invoices":
       case "open_bills": {
         const number = clean(r.number);
-        const date = parseImportDate(r.date, system);
-        const dueDate = r.dueDate ? parseImportDate(r.dueDate, system) : null;
+        const parsedDate = parseImportDateDetailed(r.date, system);
+        const parsedDue = r.dueDate
+          ? parseImportDateDetailed(r.dueDate, system)
+          : { date: null, ambiguous: false };
+        const date = parsedDate.date;
+        const dueDate = parsedDue.date;
+        for (const [label, p, rawDate] of [
+          ["Date", parsedDate, r.date],
+          ["Due date", parsedDue, r.dueDate],
+        ] as const) {
+          if (p.ambiguous && p.date) {
+            warn(
+              "AMBIGUOUS_DATE",
+              `${label} "${clean(rawDate)}" could be day/month or month/day; read as ${p.date}. Write it as ${p.date} if that is wrong`
+            );
+          }
+        }
         const total = moneyToFils(r.total);
-        const due = r.amountDue ? moneyToFils(r.amountDue) : total;
+        const dueRaw = clean(r.amountDue);
+        const due = dueRaw ? moneyToFils(dueRaw) : total;
+        if (r.amountDue !== undefined && !dueRaw && total !== null && total > 0) {
+          warn(
+            "AMOUNT_DUE_DEFAULTED",
+            `Amount due is blank; the full total ${fromFils(total)} is imported as outstanding`
+          );
+        }
         const currency = (clean(r.currency) || "AED").toUpperCase();
         if (!number) err("NUMBER_REQUIRED", "Document number is required");
         if (!date) err("INVALID_DATE", `Unrecognised date "${clean(r.date)}"`);
         if (r.dueDate && !dueDate) warn("INVALID_DUE_DATE", "Due date not recognised; left blank");
         if (!clean(r.contactName)) err("CONTACT_REQUIRED", "Customer / vendor name is required");
         if (total === null || total <= 0) err("INVALID_TOTAL", "Total must be a positive amount");
+        if (dueRaw && due === null) {
+          err("INVALID_AMOUNT", `Amount due "${dueRaw}" is not a valid amount (use 1,234.50)`);
+          return;
+        }
         if (due === null || due <= 0) {
           warn("NOTHING_DUE", "Nothing outstanding; row skipped");
           return;
@@ -327,6 +398,32 @@ function normaliseRows(
       }
     }
   });
+  if (kind === "trial_balance") {
+    if (noAmountRows.length) {
+      const shown = noAmountRows.slice(0, 20).join(", ");
+      const more = noAmountRows.length > 20 ? ` and ${noAmountRows.length - 20} more` : "";
+      issues.push({
+        row: null,
+        level: "warning",
+        code: "ZERO_AMOUNT_ROWS",
+        message: `Rows with no amount were skipped (nothing to post): ${shown}${more}`,
+      });
+    }
+    // A footer "Total" row is expected and dropped; one that does not match the rows imported
+    // means a line is missing or a real account is named "Total ...".
+    const sumD = out.reduce((n, o) => n + Number(o.debitFils), 0);
+    const sumC = out.reduce((n, o) => n + Number(o.creditFils), 0);
+    for (const t of skippedTotals) {
+      if ((t.debit || t.credit) && (t.debit !== sumD || t.credit !== sumC)) {
+        issues.push({
+          row: t.row,
+          level: "warning",
+          code: "TOTAL_ROW_SKIPPED",
+          message: `Row ${t.row} "${t.label}" was skipped as a report total, but its amounts (${fromFils(t.debit)} / ${fromFils(t.credit)}) differ from the rows imported (${fromFils(sumD)} / ${fromFils(sumC)}): check that no account row is missing`,
+        });
+      }
+    }
+  }
   return out;
 }
 
@@ -366,6 +463,19 @@ export async function previewImport(input: PreviewInput): Promise<ImportJobView>
   const rows = missing.length
     ? []
     : normaliseRows(input.kind, input.sourceSystem, parsed.records, issues);
+  if (
+    !missing.length &&
+    (input.kind === "open_invoices" || input.kind === "open_bills") &&
+    !parsed.mapping.amountDue
+  ) {
+    issues.push({
+      row: null,
+      level: "warning",
+      code: "AMOUNT_DUE_COLUMN_MISSING",
+      message:
+        "No amount due column was found: the full total of every document is imported as outstanding",
+    });
+  }
   if (!missing.length && !rows.length) {
     issues.push({
       row: null,
