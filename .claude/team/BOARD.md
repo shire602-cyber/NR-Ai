@@ -727,6 +727,8 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - T-1081 | train 15 PR #1376 | P0 | platform | RELEASE: migration rehearsal script can't start (no FRONTEND_URL); same in self-hosting compose | docs/release/rehearsal | - | by: pc2 | -
 - T-1082 | building | P0 | tax | LAUNCH: A-Cube sandbox sends always get 409 EINVOICE_APPOINTMENT_REQUIRED; waive only for explicit sandbox | server/services/einvoice-appointment.service.ts | - | by: A-Cube session | fable
 - T-1083 | later | P2 | reporting | AFTER LAUNCH: invoice paid, fully credited to 2055, then payment reversed: aging shows 0 but GL 1040 does not (settlement.ts:104) | server/reporting/settlement.ts | - | by: pc2 | fable
+- T-1084 | building | P0 | platform | RELEASE: restore and rehearsal tools use Postgres 16 but production is 17 | scripts/rehearsal/run.mjs, docs/BACKUP_RESTORE_DRILL.md | #1378 | by: pc2 (gemini) | -
+- T-1085 | later | P2 | platform | AFTER LAUNCH: run CI databases on Postgres 17 like production | .github/workflows/ci.yml | - | by: builder | -
 
 ## PR pipeline
 
