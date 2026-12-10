@@ -505,10 +505,11 @@ async function signedInContext(browser, viewport, lang, account) {
 
 /**
  * Open `url` in `ctx`, run the generic checks. opts: name, lang, viewport, errorsOk (the state
- * intends failing calls), intercept(page) (route interception before navigation), errorSelector
- * (confirmed error testid to wait for instead of a fixed retry sleep), act(page) (interaction
- * before the checks), expect(page, info) (state assertions), notFound (an in-app not-found page
- * is the expected state), anyH1.
+ * intends failing calls), intercept(page) (route interception before navigation), errorTestId
+ * (required error testid to wait for and assert visible), hits ({ count, pattern } counter
+ * incremented by the intercept handler), act(page) (interaction before the checks),
+ * expect(page, info) (state assertions), notFound (an in-app not-found page is the expected
+ * state), anyH1.
  */
 async function openScreen(ctx, url, opts) {
   if (ONLY.length && !ONLY.some((p) => opts.name.startsWith(p))) return null;
@@ -527,18 +528,26 @@ async function openScreen(ctx, url, opts) {
     if (!isIgnorableRequestFailure(r.failure()?.errorText))
       bad.push(`${u.slice(0, 90)} ${r.failure()?.errorText}`);
   });
-  if (opts.intercept) await opts.intercept(page);
+  if (opts.intercept) {
+    if (opts.hits) opts.hits.count = 0;
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Network.clearBrowserCache");
+    await opts.intercept(page);
+  }
   const response = await page.goto(BASE + url, { waitUntil: "load" });
   await page.waitForLoadState("networkidle", { timeout: 15000 }).catch(() => undefined);
   await page.waitForTimeout(500);
-  // A failing read is retried with back-off before the page shows its error state; wait on a
-  // confirmed error selector where one exists, otherwise keep the fixed 8500 ms sleep.
-  if (opts.intercept) {
-    if (opts.errorSelector) {
-      await page.waitForSelector(opts.errorSelector, { timeout: 25000 }).catch(() => undefined);
-    } else {
-      await page.waitForTimeout(8500);
-    }
+  // A failing read is retried with back-off before the page shows its error state.
+  let errorShown = false;
+  if (opts.intercept && opts.errorTestId) {
+    errorShown = await page
+      .locator(`[data-testid="${opts.errorTestId}"]`)
+      .first()
+      .waitFor({ state: "visible", timeout: 25000 })
+      .then(
+        () => true,
+        () => false
+      );
   }
   if (opts.act) await opts.act(page);
   // Skip the repeat wait when neither act nor intercept ran: nothing changed since first idle.
@@ -678,6 +687,14 @@ async function openScreen(ctx, url, opts) {
     });
     check(violations.length === 0, `${opts.name}: axe serious/critical`, violations);
   }
+  if (opts.intercept) {
+    check(errorShown, `${opts.name}: error state [data-testid=${opts.errorTestId}] is shown`);
+    check(
+      (opts.hits?.count ?? 0) > 0,
+      `${opts.name}: the failing request was intercepted`,
+      opts.hits?.pattern
+    );
+  }
   if (opts.expect) await opts.expect(page, info);
   await shot(page, opts.name.replace(/\W+/g, "-"));
   await page.close();
@@ -693,14 +710,26 @@ async function screens(browser, viewport, lang, data) {
   const ownerCtx = await signedInContext(browser, viewport, lang, data.owner);
   const emptyCtx = await signedInContext(browser, viewport, lang, data.empty);
   const adminCtx = await signedInContext(browser, viewport, lang, data.admin);
-  const failApi = (pattern) => async (page) => {
-    await page.route(pattern, (route) =>
-      route.fulfill({
-        status: 500,
-        contentType: "application/json",
-        body: JSON.stringify({ message: "SQL error at line 4 internal-boom", code: "INTERNAL" }),
-      })
-    );
+  const failApi = (pattern, errorTestId) => {
+    if (!errorTestId) throw new Error(`failApi(${String(pattern)}) requires errorTestId`);
+    const hits = { count: 0, pattern: String(pattern) };
+    return {
+      errorTestId,
+      hits,
+      intercept: async (page) => {
+        await page.route(pattern, (route) => {
+          hits.count += 1;
+          return route.fulfill({
+            status: 500,
+            contentType: "application/json",
+            body: JSON.stringify({
+              message: "SQL error at line 4 internal-boom",
+              code: "INTERNAL",
+            }),
+          });
+        });
+      },
+    };
   };
   const noInternals = (page, info) =>
     check(
@@ -734,9 +763,8 @@ async function screens(browser, viewport, lang, data) {
     ...base,
     name: "journal api failure",
     errorsOk: true,
-    // Keep 8500 ms sleep: Journal.tsx fetches /api/companies/:id/journal (no ?), so this
-    // intercept pattern does not trigger journal-load-error.
-    intercept: failApi("**/api/companies/*/journal?*"),
+    // Journal.tsx fetches /api/companies/:id/journal (no query) and renders journal-load-error.
+    ...failApi(/\/api\/companies\/[^/]+\/journal(\?|$)/, "journal-load-error"),
     expect: async (page, info) => {
       noInternals(page, info);
       check(!anyText(info, /JV-0/), "journal api failure: no stale rows");
@@ -773,9 +801,8 @@ async function screens(browser, viewport, lang, data) {
     name: "journal entry api failure",
     errorsOk: true,
     anyH1: true,
-    intercept: failApi("**/api/journal/*"),
     // JournalEntryDetail renders journal-entry-load-error when GET /api/journal/:id fails.
-    errorSelector: "[data-testid=journal-entry-load-error]",
+    ...failApi("**/api/journal/*", "journal-entry-load-error"),
     expect: noInternals,
   });
 
@@ -801,9 +828,8 @@ async function screens(browser, viewport, lang, data) {
     name: "account ledger api failure",
     errorsOk: true,
     anyH1: true,
-    // Keep 8500 ms sleep: AccountLedger.tsx fetches /api/accounts/:id/ledger, so this
-    // intercept pattern does not trigger error-ledger.
-    intercept: failApi("**/api/companies/*/accounts/*/ledger*"),
+    // AccountLedger.tsx fetches /api/accounts/:id/ledger and renders error-ledger on failure.
+    ...failApi(/\/api\/accounts\/[^/]+\/ledger(\?|$)/, "error-ledger"),
     expect: noInternals,
   });
 
@@ -835,18 +861,16 @@ async function screens(browser, viewport, lang, data) {
     ...base,
     name: "bank reconciliation api failure",
     errorsOk: true,
-    intercept: failApi("**/api/companies/*/bank-statements/**"),
     // BankReconciliation renders error-bank-summary when /bank-statements/report fails.
-    errorSelector: "[data-testid=error-bank-summary]",
+    ...failApi("**/api/companies/*/bank-statements/**", "error-bank-summary"),
     expect: noInternals,
   });
   await openScreen(ownerCtx, "/bank-reconciliation?tab=rules", {
     ...base,
     name: "bank reconciliation rules api failure",
     errorsOk: true,
-    intercept: failApi("**/api/companies/*/reconciliation-rules*"),
     // ReconciliationRulesPanel renders rules-load-error when /reconciliation-rules fails.
-    errorSelector: "[data-testid=rules-load-error]",
+    ...failApi("**/api/companies/*/reconciliation-rules*", "rules-load-error"),
     expect: noInternals,
   });
 
@@ -863,12 +887,9 @@ async function screens(browser, viewport, lang, data) {
     const short = url.replace(/&persona=\w+/, "").replace(/^\/(reports\?tab=)?/, "");
     await openScreen(ownerCtx, url, { ...base, name: `report ${short}`, anyH1: true });
   }
-  for (const [url, errorSelector] of [
-    ["/reports?tab=pl&report=profit-loss&persona=owner", "[data-testid=report-pl-load-error]"],
-    [
-      "/reports?tab=trial&report=trial-balance&persona=accountant",
-      "[data-testid=report-trial-load-error]",
-    ],
+  for (const [url, errorTestId] of [
+    ["/reports?tab=pl&report=profit-loss&persona=owner", "report-pl-load-error"],
+    ["/reports?tab=trial&report=trial-balance&persona=accountant", "report-trial-load-error"],
   ]) {
     const short = url.replace(/&persona=\w+/, "").replace(/^\/(reports\?tab=)?/, "");
     await openScreen(emptyCtx, url, { ...base, name: `report ${short} empty`, anyH1: true });
@@ -877,9 +898,8 @@ async function screens(browser, viewport, lang, data) {
       name: `report ${short} api failure`,
       errorsOk: true,
       anyH1: true,
-      intercept: failApi("**/api/companies/*/reports/**"),
       // ReportBody renders `<testId>-load-error` once the report query (retry: 1) fails.
-      errorSelector,
+      ...failApi("**/api/companies/*/reports/**", errorTestId),
       expect: noInternals,
     });
   }
@@ -927,9 +947,8 @@ async function screens(browser, viewport, lang, data) {
     ...base,
     name: "admin documents api failure",
     errorsOk: true,
-    intercept: failApi("**/api/admin/**"),
     // AdminDocuments renders admin-documents-companies-error when /api/admin/documents/companies fails.
-    errorSelector: "[data-testid=admin-documents-companies-error]",
+    ...failApi("**/api/admin/**", "admin-documents-companies-error"),
     expect: noInternals,
   });
   // A non-admin never sees the admin page: they land on the dashboard with a notice.
