@@ -15,6 +15,12 @@ import pg from "pg";
 import { gunzipSync } from "node:zlib";
 import { assertReleaseCompleted } from "../../docs/release/rehearsal/check-release-log.mjs";
 
+const pgClientMajor = process.env.PG_CLIENT_MAJOR || "17";
+if (!/^[0-9]+$/.test(pgClientMajor)) {
+  console.error("PG_CLIENT_MAJOR must be whole digits, the PostgreSQL major (default 17)");
+  process.exit(1);
+}
+
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, "../..");
 const migrationsFolder = path.join(root, "migrations");
@@ -96,7 +102,7 @@ const currentInvoiceProvenance = [
   [false, true],
 ];
 const files = readMigrationFiles({ migrationsFolder });
-const image = "postgres:16-bookworm";
+const image = "postgres:" + pgClientMajor + "-bookworm";
 const name = "nr-migration-rehearsal-" + randomBytes(8).toString("hex");
 const password = randomBytes(24).toString("hex");
 const archive = "/tmp/rehearsal.dump";
@@ -228,7 +234,7 @@ async function startPostgres() {
         expected,
         "Expected the disposable PostgreSQL cluster"
       );
-      assert.match(actual.current_setting, /^16\./);
+      assert.match(actual.current_setting, new RegExp("^" + pgClientMajor + "\\."));
       clusterId = actual.system_identifier;
       console.log("PostgreSQL " + actual.current_setting);
       return;

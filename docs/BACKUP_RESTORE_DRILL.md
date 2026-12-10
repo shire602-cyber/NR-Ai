@@ -104,9 +104,10 @@ ALTER ROLE backup_ro CONNECTION LIMIT 3;
 The same role feeds the nightly dump below. Drop it (`DROP OWNED BY backup_ro;
 DROP ROLE backup_ro;`) if the URL leaks.
 
-**2. Scratch database.** An empty PostgreSQL 16 database that is **not** the live
-one: for example a throwaway second Postgres service in the same Railway project
-and region (delete it afterwards), or a local PG16. Customer data is restored
+**2. Scratch database.** An empty PostgreSQL database of the same major as production
+(PG_CLIENT_MAJOR, now 17) that is **not** the live one: for example a throwaway second
+Postgres service in the same Railway project and region (delete it afterwards), or a
+local PostgreSQL 17 server. Customer data is restored
 into it, so keep it inside the UAE-resident footprint and delete it, and the dump
 (the script removes it on exit unless `DRILL_KEEP_DUMP=1`), when the drill is done.
 **The machine that runs the drill holds plaintext customer data** (the dump and
@@ -115,15 +116,18 @@ deletes the dump and the scratch database afterwards. The script keeps the sourc
 server's own error messages in a local file and prints only a scrubbed first
 line, because Actions and terminal logs can be shared.
 
-**3. Run.** From a machine with the PostgreSQL 16 client tools (`pg_dump`,
-`pg_restore`, `psql`; a PG16 `pg_dump` is needed for a PG16 server):
+**3. Run.** From a machine with the PostgreSQL client tools of the same major as
+production (PG_CLIENT_MAJOR, now 17; each tool must be at least the server's major):
 
 ```
 SOURCE_DATABASE_URL='<read-only role public URL>' \
-SCRATCH_DATABASE_URL='<scratch PG16 URL>' \
+SCRATCH_DATABASE_URL='<scratch database URL, same major>' \
 DRILL_EVIDENCE_FILE=drill-evidence.txt \
 bash scripts/ops/railway-restore-drill.sh
 ```
+
+Set PG_CLIENT_MAJOR only to change the major (for example 16 for a self-hosted server
+still on 16); the script refuses a client older than the source or the scratch server.
 
 It refuses when the scratch host and database equal the source, when the scratch
 database is not empty, or when the client or scratch version is older than the
@@ -248,15 +252,15 @@ on a local directory.
 multipart uploads counted against the bucket. Keep R2's default **abort incomplete
 multipart uploads** lifecycle rule on the bucket, and do not remove it.
 
-**Restore from the bucket** (on a machine with `age`, the PG16 client and the
-identity file):
+**Restore from the bucket** (on a machine with `age`, the PostgreSQL client tools
+of the same major as production (PG_CLIENT_MAJOR, now 17) and the identity file):
 
 ```
 aws s3 cp --endpoint-url "$ENDPOINT" "s3://$BUCKET/muhasib/db/<ts>.dump.age" .
 aws s3 cp --endpoint-url "$ENDPOINT" "s3://$BUCKET/muhasib/db/<ts>.dump.age.sha256" .
 sha256sum -c <ts>.dump.age.sha256
 age -d -i muhasib-backup.key -o restore.dump <ts>.dump.age
-pg_restore --no-owner --no-privileges --exit-on-error -d "$EMPTY_PG16_URL" restore.dump
+pg_restore --no-owner --no-privileges --exit-on-error -d "$EMPTY_PG_URL" restore.dump
 ```
 
 Then run the verification checklist. Delete `restore.dump` afterwards.
