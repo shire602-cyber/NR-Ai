@@ -47,6 +47,22 @@ export const FIELD_ALIASES: Record<ImportKind, FieldAliases> = {
     debit: ["debit", "debitytd", "debityeartodate", "debitbalance", "dr", "netdebit"],
     credit: ["credit", "creditytd", "credityeartodate", "creditbalance", "cr", "netcredit"],
     balance: ["balance", "netbalance", "closingbalance"],
+    // T-1087: optional, for a bank account held in a foreign currency. A plain "Currency" column
+    // that only repeats the company currency changes nothing.
+    currency: ["currency", "currencycode", "accountcurrency", "bankcurrency", "foreigncurrency"],
+    foreignDebit: ["foreigndebit", "debitforeign", "debitinforeigncurrency", "foreigncurrencydebit"],
+    foreignCredit: [
+      "foreigncredit",
+      "creditforeign",
+      "creditinforeigncurrency",
+      "foreigncurrencycredit",
+    ],
+    foreignAmount: [
+      "foreignamount",
+      "foreignbalance",
+      "amountinforeigncurrency",
+      "foreigncurrencyamount",
+    ],
   },
   customers: {
     name: ["contactname", "displayname", "customer", "customername", "name", "companyname"],
@@ -379,7 +395,15 @@ export const csvEscape = (v: unknown): string => csvCell(v);
 export function templateCsv(kind: ImportKind): string {
   const headers: Record<ImportKind, string[]> = {
     chart_of_accounts: ["Code", "Name", "Name (Arabic)", "Type", "Description"],
-    trial_balance: ["Account Code", "Account Name", "Debit", "Credit"],
+    trial_balance: [
+      "Account Code",
+      "Account Name",
+      "Debit",
+      "Credit",
+      "Currency",
+      "Foreign Debit",
+      "Foreign Credit",
+    ],
     customers: ["Name", "Email", "Phone", "TRN", "Address", "City", "Country"],
     vendors: ["Name", "Email", "Phone", "TRN", "Address", "IBAN"],
     items: ["Name", "SKU", "Sales Price", "Cost", "Description", "Type"],
