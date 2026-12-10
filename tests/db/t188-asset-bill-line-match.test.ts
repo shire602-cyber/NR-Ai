@@ -118,6 +118,9 @@ describe("T-188 fixed assets match bill lines by id", () => {
     });
     expect(voided.status, voided.text).toBe(409);
     expect(voided.body.code).toBe("DEBIT_NOTE_ASSET_RECOSTED");
+    expect(voided.body.error ?? voided.body.message).toBe(
+      "This debit note cannot be voided because it changed the cost of a fixed asset. Contact support."
+    );
     expect(await cost(desk.id)).toBe(5000);
   });
 

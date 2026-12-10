@@ -3232,7 +3232,7 @@ export async function voidDebitNote(args: {
         "DEBIT_NOTE_ASSET_RECOSTED",
         409,
         undefined,
-        "This debit note re-costed a fixed asset; adjust the asset before voiding it"
+        "This debit note cannot be voided because it changed the cost of a fixed asset. Contact support."
       );
     }
     // Stocktakes hold their product locks while taking the journal-number lock.
