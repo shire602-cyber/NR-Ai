@@ -18,7 +18,7 @@ import { recordAudit } from "./audit.service";
 import { assertPeriodNotLocked, lockPeriodPolicy } from "./period-lock.service";
 import { allocateInvoiceNumber } from "./invoice-numbering.service";
 import { claimInvoiceSlot } from "./billing/invoice-quota";
-import { salesLinesSchema, type SalesLineInput } from "../../shared/validators/invoices";
+import { invoiceLinesSchema, type InvoiceLineInput } from "../../shared/validators/invoices";
 import { dueDateFromTerms, prepareSalesLines, termsFromDays } from "./invoice-lifecycle";
 import { issueInvoice, resolveCustomerHeader } from "./invoice-posting.service";
 import { getRate } from "./fx/rates";
@@ -830,9 +830,9 @@ export async function generateDueRecurringInvoices(): Promise<number> {
           (periodsThisTick.get(template.id) ?? 0) + 1 < MAX_CATCH_UP_PERIODS_PER_TICK;
         const catchUpPeriod = hasLaterPeriod ? runDay : null;
 
-        let parsedLines: SalesLineInput[];
+        let parsedLines: InvoiceLineInput[];
         try {
-          parsedLines = salesLinesSchema.parse(JSON.parse(template.linesJson));
+          parsedLines = invoiceLinesSchema.parse(JSON.parse(template.linesJson));
         } catch (err) {
           log.error(
             { err, templateId: template.id },
@@ -853,6 +853,10 @@ export async function generateDueRecurringInvoices(): Promise<number> {
               discountValue: l.discountValue ?? null,
               productId: l.productId ?? null,
               costCenterId: l.costCenterId ?? null,
+              // T-1080: the template keeps the source invoice's income account and margin scheme.
+              revenueAccountId: l.revenueAccountId ?? null,
+              marginScheme: l.marginScheme ?? false,
+              marginPurchaseCost: l.marginScheme ? (l.marginPurchaseCost ?? null) : null,
             }))
           );
         } catch (err) {
@@ -976,6 +980,9 @@ export async function generateDueRecurringInvoices(): Promise<number> {
             netAmount: r.netAmount,
             productId: r.productId,
             costCenterId: r.costCenterId,
+            revenueAccountId: r.revenueAccountId,
+            marginScheme: r.marginScheme,
+            marginPurchaseCost: r.marginPurchaseCost,
           });
         }
 
