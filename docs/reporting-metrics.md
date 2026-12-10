@@ -333,7 +333,10 @@ Moved verbatim from AGENTS.md (indexed there). Lines are normative engineering n
   settlement rule in `server/reporting/settlement.ts` (payments, issued credit-note invoices,
   applied customer credits, vendor-credit applications; floored at zero). A part-paid document
   counts at its remaining balance and a document settled by a credit note or credit application is
-  not open even if its status is still `sent`/`approved`. An invoice/bill is "open" when its server
+  not open even if its status is still `sent`/`approved`. A credit note raised on an already paid
+  invoice credits 2055 (customer credit), not A/R: that excess does not settle the invoice (T-1083),
+  so if the payment is later reversed the invoice is open again, as in GL 1040, and the credit stays
+  the customer's until applied or refunded. An invoice/bill is "open" when its server
   open balance is above zero (credit-note invoices are never open); status is only a fallback for
   payloads without the balance fields;
   `overdue-receivables` uses unpaid non-draft invoices due by the comparison period end,

@@ -6,7 +6,10 @@
  * Receivables (document currency)
  *   open = max(0, total − settled), settled =
  *     invoice_payments                       (Cr A/R at the invoice rate; any excess went to 2050)
- *   + issued credit-note invoices on it      (Cr A/R up to the open balance; excess went to 2055)
+ *   + issued credit-note invoices on it      (Cr A/R up to the open balance; the excess went to 2055
+ *     as a customer credit and is NOT counted here: it reduced no receivable, so it settles this
+ *     invoice only if the customer later applies it (below). T-1083: otherwise reversing the
+ *     payment that had settled the invoice left aging at 0 while GL 1040 carried it again.)
  *   + applied customer credits               (Dr 2055/2050, Cr A/R)
  *   + legacy `credit_notes` rows that were posted but never consolidated into a credit-note
  *     invoice (rows migrated by 0081 are counted once, through their invoice row).
@@ -98,7 +101,11 @@ export function receivableSettlementPartsSql(i: string, opts: SettlementOptions 
                         "sp.date",
                         opts
                       )}), 0)`,
-    credited: `(COALESCE((SELECT SUM(-scn.total) FROM invoices scn
+    credited: `(COALESCE((SELECT SUM(-scn.total - COALESCE((SELECT SUM(scc.amount) FROM customer_credits scc
+                                                            WHERE scc.company_id = scn.company_id
+                                                              AND scc.source_type = 'credit_note'
+                                                              AND scc.source_id = scn.id), 0))
+                           FROM invoices scn
                            WHERE scn.original_invoice_id = ${i}.id
                              AND scn.company_id = ${i}.company_id
                              AND scn.invoice_type = 'credit_note'
