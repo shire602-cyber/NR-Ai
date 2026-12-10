@@ -97,13 +97,15 @@ export function handlePostAiReconcile({ getAI }: Pick<AiHandlerContext, "getAI">
       }
 
       const bankTransactions = await storage.getUnreconciledBankTransactions(companyId);
-      const invoices = await storage.getInvoicesByCompanyId(companyId);
-      const receipts = await storage.getReceiptsByCompanyId(companyId);
-      const _journalEntries = await storage.getJournalEntriesByCompanyId(companyId);
 
       if (bankTransactions.length === 0) {
         return res.json({ matches: [], message: "No unreconciled transactions" });
       }
+
+      const [invoices, receipts] = await Promise.all([
+        storage.getInvoicesForReconcileScan(companyId),
+        storage.getUnpostedReceiptsForReconcileScan(companyId),
+      ]);
 
       // Prepare data for AI matching
       const bankData = capNewestFirst(
@@ -117,25 +119,21 @@ export function handlePostAiReconcile({ getAI }: Pick<AiHandlerContext, "getAI">
         (kept) => JSON.stringify(kept, null, 2).length <= RECONCILE_BLOCK_BUDGET
       );
 
-      const invoiceRows = invoices
-        .filter((i) => i.status === "sent" || i.status === "paid")
-        .map((i) => ({
-          id: i.id,
-          type: "invoice",
-          customerName: i.customerName,
-          amount: i.total,
-          date: i.date,
-          number: i.number,
-        }));
-      const receiptRows = receipts
-        .filter((r) => !r.posted)
-        .map((r) => ({
-          id: r.id,
-          type: "receipt",
-          merchant: r.merchant,
-          amount: r.amount,
-          date: r.date,
-        }));
+      const invoiceRows = invoices.map((i) => ({
+        id: i.id,
+        type: "invoice",
+        customerName: i.customerName,
+        amount: i.total,
+        date: i.date,
+        number: i.number,
+      }));
+      const receiptRows = receipts.map((r) => ({
+        id: r.id,
+        type: "receipt",
+        merchant: r.merchant,
+        amount: r.amount,
+        date: r.date,
+      }));
       // Half the budget each, so neither list can starve the other.
       const half = RECONCILE_BLOCK_BUDGET / 2;
       const ledgerData = {

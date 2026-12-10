@@ -49,7 +49,7 @@ import { ACCOUNT_CODES } from "../constants";
 import { allocatePayment, buildPaymentJournalLines } from "../services/invoice-lifecycle";
 import { getCustomerCreditAccount, invoiceVatEventTime } from "../services/invoice-posting.service";
 import { deleteDraft, isForeignCurrency, loadBaseCurrency, postJournal } from "../ledger";
-import type { InvoiceSummary } from "./types";
+import type { InvoiceSummary, ReconcileScanInvoice } from "./types";
 import { DEFAULT_LIST_LIMIT } from "./helpers";
 import {
   findKeyedPayment,
@@ -83,6 +83,21 @@ export class SalesStorage extends LedgerStorage {
       .select()
       .from(invoices)
       .where(eq(invoices.companyId, companyId))
+      .orderBy(desc(invoices.date));
+  }
+
+  /** Narrow invoice projection for AI reconcile (sent/paid only, newest first; no SQL row cap). */
+  async getInvoicesForReconcileScan(companyId: string): Promise<ReconcileScanInvoice[]> {
+    return await db
+      .select({
+        id: invoices.id,
+        customerName: invoices.customerName,
+        total: invoices.total,
+        date: invoices.date,
+        number: invoices.number,
+      })
+      .from(invoices)
+      .where(and(eq(invoices.companyId, companyId), inArray(invoices.status, ["sent", "paid"])))
       .orderBy(desc(invoices.date));
   }
 
