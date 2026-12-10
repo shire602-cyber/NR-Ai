@@ -101,6 +101,7 @@ import { automationWritesAllowed } from "../../server/platform/company-automatio
 import { executeReportDeliveryRun } from "../../server/services/report-render/delivery";
 import { createAndEmitNotification } from "../../server/services/socket.service";
 import { getReportDeliveryPlans } from "../../server/services/report-delivery.service";
+import { deliveryPeriod } from "../../server/services/report-render/pack";
 import {
   getReportDeliveryScheduleDecision,
   scanDueReportDeliveries,
@@ -325,6 +326,118 @@ describe("report delivery scheduler", () => {
         shouldQueue: true,
         scheduledFor: new Date("2026-06-19T08:00:00.000Z"),
       });
+    });
+  });
+
+  describe("T-1054 the pack period follows the window it is queued for", () => {
+    const [base] = getReportDeliveryPlans({
+      persona: "owner",
+      now: new Date("2026-06-22T09:00:00.000Z"),
+    });
+    const seedRun = (scheduledFor: string) => {
+      mockRunStore.runs = [
+        {
+          id: "prev-run",
+          companyId,
+          subscriptionId: base.id,
+          status: "sent",
+          readinessStatus: "ready",
+          notificationId: null,
+          retriedFromRunId: null,
+          errorMessage: null,
+          scheduledFor: new Date(scheduledFor),
+          queuedBy: userId,
+          channel: "Google Sheets plus email summary",
+          format: "Management pack workbook",
+          recipients: "Owner",
+          deliveryGuardrail: "Review guardrail",
+          reportCount: 6,
+          readyReportCount: 6,
+          triggerRuleCount: 2,
+          snapshot: {},
+          createdAt: new Date(scheduledFor),
+          updatedAt: new Date(scheduledFor),
+        } as any,
+      ];
+    };
+    /** Scans once with the cadence forced on the plan; returns the real pack period. */
+    const scanPeriod = async (cadence: string, last: string | null, now: string) => {
+      vi.mocked(storage.getReportDeliverySubscriptionSettings).mockResolvedValueOnce([
+        {
+          subscriptionId: base.id,
+          enabled: true,
+          cadenceOverride: cadence,
+          channelOverride: null,
+          formatOverride: null,
+          recipientsOverride: null,
+          deliveryGuardrailOverride: null,
+          updatedAt: new Date("2026-01-01T00:00:00.000Z"),
+        } as any,
+      ]);
+      if (last) seedRun(last);
+      await scanDueReportDeliveries(new Date(now));
+      const call = vi
+        .mocked(executeReportDeliveryRun)
+        .mock.calls.map(([a]: any[]) => a)
+        .find((a: any) => a.plan.id === base.id);
+      expect(call, "the subscription was queued").toBeTruthy();
+      return deliveryPeriod(call.plan.cadence, call.now);
+    };
+
+    it("tax-deadline window due Jun 15 first scanned Jul 5 covers May", async () => {
+      expect(
+        await scanPeriod("Tax deadline", "2026-05-15T08:00:00.000Z", "2026-07-05T09:00:00.000Z")
+      ).toEqual({ from: "2026-05-01", to: "2026-05-31" });
+    });
+
+    it("month-end window scanned after UAE midnight still covers the month ending", async () => {
+      // Window 17:00 UTC on Jan 31; scan 21:00 UTC is already Feb 1 in the UAE.
+      expect(
+        await scanPeriod("Month-end close", "2025-12-31T17:00:00.000Z", "2026-01-31T21:00:00.000Z")
+      ).toEqual({ from: "2026-01-01", to: "2026-01-31" });
+    });
+
+    it("first-ever month-end run scanned after UAE midnight covers the month ending", async () => {
+      expect(await scanPeriod("Month-end close", null, "2026-01-31T21:00:00.000Z")).toEqual({
+        from: "2026-01-01",
+        to: "2026-01-31",
+      });
+    });
+
+    it("on-time packs cover what they always did", async () => {
+      expect(
+        await scanPeriod("Tax deadline", "2026-05-15T08:00:00.000Z", "2026-06-15T09:00:00.000Z")
+      ).toEqual({ from: "2026-05-01", to: "2026-05-31" });
+    });
+
+    it("monthly window due Jun 1 first scanned Jun 30 covers May, not June", async () => {
+      expect(
+        await scanPeriod("Monthly", "2026-05-01T08:00:00.000Z", "2026-06-30T09:00:00.000Z")
+      ).toEqual({
+        from: "2026-05-01",
+        to: "2026-05-31",
+      });
+    });
+
+    it("year end: a Dec 31 month-end window scanned after UAE midnight covers December", async () => {
+      expect(
+        await scanPeriod("Month-end close", "2026-11-30T17:00:00.000Z", "2026-12-31T21:00:00.000Z")
+      ).toEqual({ from: "2026-12-01", to: "2026-12-31" });
+    });
+
+    it("year end: the Jan 1 monthly window covers December", async () => {
+      expect(
+        await scanPeriod("Monthly", "2026-12-01T08:00:00.000Z", "2027-01-01T09:00:00.000Z")
+      ).toEqual({
+        from: "2026-12-01",
+        to: "2026-12-31",
+      });
+    });
+
+    it("weekly keeps the scan-time period when the window is only late", async () => {
+      expect(
+        await scanPeriod("Weekly on Monday", "2026-06-15T08:00:00.000Z", "2026-06-22T11:00:00.000Z")
+      ).toEqual({ from: "2026-06-01", to: "2026-06-22" });
     });
   });
 
