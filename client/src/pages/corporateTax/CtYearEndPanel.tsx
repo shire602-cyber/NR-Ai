@@ -73,8 +73,8 @@ export function CtYearEndPanel({ companyId }: { companyId: string }) {
     data?: readonly unknown[];
   }) => {
     if (query.isPending) return t["corporateTax.optionsLoading"];
-    if (query.isError) return t["corporateTax.optionsLoadFailed"];
     const count = query.data?.length ?? 0;
+    if (query.isError && count === 0) return t["corporateTax.optionsLoadFailed"];
     return count > 0
       ? formatMessage(t["corporateTax.optionsRecordedCount"], { count })
       : t["corporateTax.optionsNoneRecorded"];
@@ -175,6 +175,7 @@ export function CtYearEndPanel({ companyId }: { companyId: string }) {
               </span>
             </span>
           }
+          headingLevel={3}
           forceOpen={externalQuery.isPending || externalQuery.isError || external.length > 0}
           latchOpen={extHasInput}
           contentClassName="space-y-3"
@@ -286,6 +287,7 @@ export function CtYearEndPanel({ companyId }: { companyId: string }) {
               </span>
             </span>
           }
+          headingLevel={3}
           forceOpen={deferredQuery.isPending || deferredQuery.isError || deferred.length > 0}
           latchOpen={dtHasInput}
           contentClassName="space-y-3"

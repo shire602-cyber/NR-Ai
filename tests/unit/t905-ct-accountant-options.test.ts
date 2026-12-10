@@ -5,12 +5,15 @@ import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { toast } = vi.hoisted(() => ({ toast: vi.fn() }));
+const { toast, companyState } = vi.hoisted(() => ({
+  toast: vi.fn(),
+  companyState: { companyId: "c1" },
+}));
 
 vi.mock("@/hooks/useDefaultCompany", () => ({
   useDefaultCompany: () => ({
     company: { fiscalYearStartMonth: 1, baseCurrency: "AED" },
-    companyId: "c1",
+    companyId: companyState.companyId,
     isLoading: false,
   }),
 }));
@@ -155,16 +158,23 @@ function typeValue(input: HTMLInputElement, value: string) {
   input.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
-const disclosure = (id: string) => container.querySelector<HTMLElement>(`[data-testid="${id}"]`);
-const trigger = (id: string) =>
-  container.querySelector<HTMLButtonElement>(`[data-testid="${id}"] > button`);
+// Last match: after a keyed remount (company switch) the harness can keep the stale node first in DOM order.
+const lastOf = <E extends Element>(sel: string) => {
+  const all = container.querySelectorAll<E>(sel);
+  return all[all.length - 1] ?? null;
+};
+const disclosure = (id: string) => lastOf<HTMLElement>(`[data-testid="${id}"]`);
+const trigger = (id: string) => lastOf<HTMLButtonElement>(`[data-testid="${id}"] > h3 > button`);
+const chevronSvg = (id: string) =>
+  Array.from(trigger(id)?.children ?? []).find((el) => el.tagName.toLowerCase() === "svg") ?? null;
 const region = (id: string) =>
   disclosure(id)?.querySelector<HTMLElement>('[role="region"]') ?? null;
-const badge = (id: string) => container.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+const badge = (id: string) => lastOf<HTMLElement>(`[data-testid="${id}"]`);
 
 describe("T-905: corporate tax accountant options disclosures", () => {
   beforeEach(async () => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    companyState.companyId = "c1";
     useI18n.setState({ locale: "en" });
     await loadLocale("en");
     toast.mockClear();
@@ -178,6 +188,7 @@ describe("T-905: corporate tax accountant options disclosures", () => {
     await act(async () => root.unmount());
     container.remove();
     testQueryClient.clear();
+    useI18n.setState({ locale: "en" });
     vi.unstubAllGlobals();
   });
 
@@ -238,20 +249,16 @@ describe("T-905: corporate tax accountant options disclosures", () => {
       expect(badge("ct-options-state-related")!.textContent?.trim()).toBe(oneRecorded);
     });
 
-    // External and deferred affect tax due, so they cannot be collapsed while rows exist.
+    // Recorded rows force all three sections open so they cannot be collapsed while rows exist.
     await act(async () => {
       trigger("ct-options-external")!.click();
       trigger("ct-options-deferred")!.click();
+      trigger("ct-options-related")!.click();
     });
     expect(trigger("ct-options-external")!.getAttribute("aria-expanded")).toBe("true");
     expect(trigger("ct-options-deferred")!.getAttribute("aria-expanded")).toBe("true");
-
-    // Related parties may still be collapsed by the user even when rows exist.
-    await act(async () => {
-      trigger("ct-options-related")!.click();
-    });
-    expect(trigger("ct-options-related")!.getAttribute("aria-expanded")).toBe("false");
-    expect(region("ct-options-related")!.hasAttribute("hidden")).toBe(true);
+    expect(trigger("ct-options-related")!.getAttribute("aria-expanded")).toBe("true");
+    expect(region("ct-options-related")!.hasAttribute("hidden")).toBe(false);
   });
 
   it("keeps year-end sections open and shows error and retry on HTTP 500", async () => {
@@ -348,7 +355,7 @@ describe("T-905: corporate tax accountant options disclosures", () => {
     });
     expect(trigger("ct-options-external")!.getAttribute("aria-expanded")).toBe("true");
 
-    const lossInput = container.querySelector<HTMLInputElement>("#ct-ext-loss")!;
+    const lossInput = lastOf<HTMLInputElement>("#ct-ext-loss")!;
     expect(lossInput).not.toBeNull();
     await act(async () => {
       typeValue(lossInput, "45000");
@@ -366,7 +373,7 @@ describe("T-905: corporate tax accountant options disclosures", () => {
     });
     expect(trigger("ct-options-external")!.getAttribute("aria-expanded")).toBe("true");
     expect(region("ct-options-external")!.hasAttribute("hidden")).toBe(false);
-    expect(container.querySelector<HTMLInputElement>("#ct-ext-loss")!.value).toBe("45000");
+    expect(lastOf<HTMLInputElement>("#ct-ext-loss")!.value).toBe("45000");
   });
 
   it("opens empty closed sections when late data arrives on refetch", async () => {
@@ -405,7 +412,7 @@ describe("T-905: corporate tax accountant options disclosures", () => {
     });
   });
 
-  it("keeps related parties closed when collapsed before late rows arrive", async () => {
+  it("opens related parties when late rows arrive even if the user collapsed it earlier", async () => {
     let hasRows = false;
     stubFetch({
       related: () => json(hasRows ? SAMPLE_RELATED : []),
@@ -438,9 +445,15 @@ describe("T-905: corporate tax accountant options disclosures", () => {
     await waitForUi(() => {
       expect(testQueryClient.isFetching()).toBe(0);
       expect(badge("ct-options-state-related")!.textContent?.trim()).toBe(oneRecorded);
+      expect(trigger("ct-options-related")!.getAttribute("aria-expanded")).toBe("true");
+      expect(trigger("ct-options-related")!.getAttribute("aria-disabled")).toBe("true");
+      expect(region("ct-options-related")!.hasAttribute("hidden")).toBe(false);
     });
-    expect(trigger("ct-options-related")!.getAttribute("aria-expanded")).toBe("false");
-    expect(region("ct-options-related")!.hasAttribute("hidden")).toBe(true);
+
+    await act(async () => {
+      trigger("ct-options-related")!.click();
+    });
+    expect(trigger("ct-options-related")!.getAttribute("aria-expanded")).toBe("true");
   });
 
   it("renders adviser banners outside disclosures when review is pending", async () => {
@@ -470,6 +483,301 @@ describe("T-905: corporate tax accountant options disclosures", () => {
       expect(pendingBanner!.closest("[hidden]")).toBeNull();
       expect(pendingBanner!.closest('[role="region"]')).toBeNull();
       expect(pendingBanner!.closest('[data-testid^="ct-options-"]')).toBeNull();
+    });
+  });
+
+  it("resets disclosure state and typed inputs when switching companies", async () => {
+    stubFetch();
+    await renderNode(createElement(CorporateTax));
+
+    const profileTab = container.querySelector<HTMLButtonElement>(
+      '[data-testid="tab-ct-profile"]'
+    )!;
+    expect(profileTab).not.toBeNull();
+    await act(async () => {
+      profileTab.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }));
+    });
+    expect(profileTab.getAttribute("data-state")).toBe("active");
+
+    const noneRecorded = translateNow("corporateTax.optionsNoneRecorded");
+    await waitForUi(() => {
+      expect(testQueryClient.isFetching()).toBe(0);
+      expect(trigger("ct-options-external")!.getAttribute("aria-expanded")).toBe("false");
+      expect(trigger("ct-options-deferred")!.getAttribute("aria-expanded")).toBe("false");
+      expect(trigger("ct-options-related")!.getAttribute("aria-expanded")).toBe("false");
+    });
+
+    // Open external, type a loss, then collapse it; also open deferred and type in related parties.
+    await act(async () => {
+      trigger("ct-options-external")!.click();
+      trigger("ct-options-deferred")!.click();
+      trigger("ct-options-related")!.click();
+    });
+    const lossInput = lastOf<HTMLInputElement>("#ct-ext-loss")!;
+    const partyInput = region("ct-options-related")!.querySelector<HTMLInputElement>(
+      `input[aria-label="${translateNow("corporateTax.partyName")}"]`
+    )!;
+    await act(async () => {
+      typeValue(lossInput, "45000");
+      typeValue(partyInput, "Alpha Holdings");
+    });
+    expect(lossInput.value).toBe("45000");
+    expect(partyInput.value).toBe("Alpha Holdings");
+
+    await act(async () => {
+      trigger("ct-options-external")!.click();
+    });
+    expect(trigger("ct-options-external")!.getAttribute("aria-expanded")).toBe("false");
+    expect(trigger("ct-options-deferred")!.getAttribute("aria-expanded")).toBe("true");
+    expect(trigger("ct-options-related")!.getAttribute("aria-expanded")).toBe("true");
+
+    // Switch to company c2 and re-render CorporateTax so panels remount cleanly.
+    companyState.companyId = "c2";
+    await renderNode(createElement(CorporateTax));
+
+    await waitForUi(() => {
+      expect(testQueryClient.isFetching()).toBe(0);
+      expect(badge("ct-options-state-external")!.textContent?.trim()).toBe(noneRecorded);
+      expect(trigger("ct-options-external")!.getAttribute("aria-expanded")).toBe("false");
+      expect(region("ct-options-external")!.hasAttribute("hidden")).toBe(true);
+      expect(trigger("ct-options-deferred")!.getAttribute("aria-expanded")).toBe("false");
+      expect(trigger("ct-options-related")!.getAttribute("aria-expanded")).toBe("false");
+      expect(lastOf<HTMLInputElement>("#ct-ext-loss")!.value).toBe("");
+      expect(
+        region("ct-options-related")!.querySelector<HTMLInputElement>(
+          `input[aria-label="${translateNow("corporateTax.partyName")}"]`
+        )!.value
+      ).toBe("");
+    });
+  });
+
+  it("opens and locks closed sections when late rows arrive on refetch", async () => {
+    let hasRows = false;
+    stubFetch({
+      external: () => json(hasRows ? SAMPLE_EXTERNAL : []),
+      deferred: () => json(hasRows ? SAMPLE_DEFERRED : []),
+      related: () => json(hasRows ? SAMPLE_RELATED : []),
+    });
+    await renderNode(
+      createElement(
+        Fragment,
+        null,
+        createElement(CtCompliancePanel, { companyId: "c1" }),
+        createElement(CtYearEndPanel, { companyId: "c1" })
+      )
+    );
+
+    const ids = ["ct-options-external", "ct-options-deferred", "ct-options-related"] as const;
+    await waitForUi(() => {
+      expect(testQueryClient.isFetching()).toBe(0);
+      for (const id of ids) {
+        expect(trigger(id)!.getAttribute("aria-expanded")).toBe("false");
+        expect(trigger(id)!.hasAttribute("aria-disabled")).toBe(false);
+        expect(chevronSvg(id)).not.toBeNull();
+      }
+    });
+
+    hasRows = true;
+    await act(async () => {
+      await testQueryClient.refetchQueries();
+    });
+
+    await waitForUi(() => {
+      expect(testQueryClient.isFetching()).toBe(0);
+      for (const id of ids) {
+        expect(trigger(id)!.getAttribute("aria-expanded")).toBe("true");
+        expect(trigger(id)!.getAttribute("aria-disabled")).toBe("true");
+        expect(chevronSvg(id)).toBeNull();
+      }
+    });
+
+    await act(async () => {
+      for (const id of ids) trigger(id)!.click();
+    });
+    for (const id of ids) {
+      expect(trigger(id)!.getAttribute("aria-expanded")).toBe("true");
+      expect(region(id)!.hasAttribute("hidden")).toBe(false);
+    }
+  });
+
+  it("locks triggers with aria-disabled and hides the chevron only when rows force them open", async () => {
+    const ids = ["ct-options-external", "ct-options-deferred", "ct-options-related"] as const;
+    stubFetch();
+    await renderNode(
+      createElement(
+        Fragment,
+        null,
+        createElement(CtCompliancePanel, { companyId: "c1" }),
+        createElement(CtYearEndPanel, { companyId: "c1" })
+      )
+    );
+
+    await waitForUi(() => {
+      expect(testQueryClient.isFetching()).toBe(0);
+      for (const id of ids) {
+        expect(trigger(id)!.getAttribute("aria-expanded")).toBe("false");
+        expect(trigger(id)!.hasAttribute("aria-disabled")).toBe(false);
+        expect(chevronSvg(id)).not.toBeNull();
+      }
+    });
+
+    await act(async () => root.unmount());
+    testQueryClient.clear();
+    root = createRoot(container);
+
+    stubFetch({
+      external: () => json(SAMPLE_EXTERNAL),
+      deferred: () => json(SAMPLE_DEFERRED),
+      related: () => json(SAMPLE_RELATED),
+    });
+    await renderNode(
+      createElement(
+        Fragment,
+        null,
+        createElement(CtCompliancePanel, { companyId: "c1" }),
+        createElement(CtYearEndPanel, { companyId: "c1" })
+      )
+    );
+
+    await waitForUi(() => {
+      expect(testQueryClient.isFetching()).toBe(0);
+      for (const id of ids) {
+        expect(trigger(id)!.getAttribute("aria-expanded")).toBe("true");
+        expect(trigger(id)!.getAttribute("aria-disabled")).toBe("true");
+        expect(chevronSvg(id)).toBeNull();
+      }
+    });
+
+    await act(async () => {
+      for (const id of ids) trigger(id)!.click();
+    });
+    for (const id of ids) {
+      expect(trigger(id)!.getAttribute("aria-expanded")).toBe("true");
+      expect(region(id)!.hasAttribute("hidden")).toBe(false);
+    }
+  });
+
+  it("keeps count badges and shows refresh error copy when refetch fails with cached rows", async () => {
+    let fail = false;
+    stubFetch({
+      external: () => (fail ? json({ error: "Server error" }, 500) : json(SAMPLE_EXTERNAL)),
+      deferred: () => (fail ? json({ error: "Server error" }, 500) : json(SAMPLE_DEFERRED)),
+      related: () => (fail ? json({ error: "Server error" }, 500) : json(SAMPLE_RELATED)),
+    });
+    await renderNode(
+      createElement(
+        Fragment,
+        null,
+        createElement(CtCompliancePanel, { companyId: "c1" }),
+        createElement(CtYearEndPanel, { companyId: "c1" })
+      )
+    );
+
+    const oneRecorded = formatMessage(translateNow("corporateTax.optionsRecordedCount"), {
+      count: 1,
+    });
+    const loadFailed = translateNow("corporateTax.optionsLoadFailed");
+
+    await waitForUi(() => {
+      expect(testQueryClient.isFetching()).toBe(0);
+      expect(badge("ct-options-state-external")!.textContent?.trim()).toBe(oneRecorded);
+      expect(badge("ct-options-state-deferred")!.textContent?.trim()).toBe(oneRecorded);
+      expect(badge("ct-options-state-related")!.textContent?.trim()).toBe(oneRecorded);
+    });
+
+    fail = true;
+    await act(async () => {
+      await testQueryClient.refetchQueries();
+    });
+
+    await waitForUi(() => {
+      expect(testQueryClient.isFetching()).toBe(0);
+      expect(badge("ct-options-state-external")!.textContent?.trim()).toBe(oneRecorded);
+      expect(badge("ct-options-state-external")!.textContent?.trim()).not.toBe(loadFailed);
+      expect(badge("ct-options-state-deferred")!.textContent?.trim()).toBe(oneRecorded);
+      expect(badge("ct-options-state-deferred")!.textContent?.trim()).not.toBe(loadFailed);
+      expect(badge("ct-options-state-related")!.textContent?.trim()).toBe(oneRecorded);
+      expect(badge("ct-options-state-related")!.textContent?.trim()).not.toBe(loadFailed);
+
+      const yearEndRefreshAlert = container.querySelector<HTMLElement>(
+        '[data-testid="ct-yearend-refresh-error"]'
+      );
+      expect(yearEndRefreshAlert).not.toBeNull();
+
+      const relatedAlert =
+        region("ct-options-related")!.querySelector<HTMLElement>('[role="alert"]');
+      expect(relatedAlert).not.toBeNull();
+      expect(relatedAlert!.closest("[hidden]")).toBeNull();
+      expect(relatedAlert!.textContent).toContain(
+        translateNow("corporateTax.optionsRefreshFailed")
+      );
+      expect(relatedAlert!.textContent).not.toContain(
+        translateNow("corporateTax.relatedPartiesLoadError")
+      );
+      const retryBtn = relatedAlert!.querySelector("button");
+      expect(retryBtn).not.toBeNull();
+      expect(retryBtn!.textContent?.trim()).toBe(translateNow("components.errorTryAgain"));
+    });
+  });
+
+  it("renders the related parties badge in Arabic with consistent مسجّل spelling", async () => {
+    await loadLocale("ar");
+    await act(async () => {
+      useI18n.setState({ locale: "ar" });
+    });
+
+    let hasRows = false;
+    stubFetch({
+      related: () => json(hasRows ? SAMPLE_RELATED : []),
+    });
+    await renderNode(createElement(CtCompliancePanel, { companyId: "c1" }));
+
+    await waitForUi(() => {
+      expect(testQueryClient.isFetching()).toBe(0);
+      expect(badge("ct-options-state-related")!.textContent?.trim()).toBe("لا يوجد شيء مسجّل");
+    });
+
+    hasRows = true;
+    await act(async () => {
+      await testQueryClient.refetchQueries();
+    });
+
+    await waitForUi(() => {
+      expect(testQueryClient.isFetching()).toBe(0);
+      expect(badge("ct-options-state-related")!.textContent?.trim()).toBe("1 مسجّل");
+    });
+  });
+
+  it("renders each of the three disclosure titles inside an h3 heading", async () => {
+    stubFetch();
+    await renderNode(
+      createElement(
+        Fragment,
+        null,
+        createElement(CtCompliancePanel, { companyId: "c1" }),
+        createElement(CtYearEndPanel, { companyId: "c1" })
+      )
+    );
+
+    const sections = [
+      ["ct-options-external", "corporateTax.externalTitle", "ct-options-state-external"],
+      ["ct-options-deferred", "corporateTax.deferredTitle", "ct-options-state-deferred"],
+      ["ct-options-related", "corporateTax.relatedPartiesTitle", "ct-options-state-related"],
+    ] as const;
+
+    await waitForUi(() => {
+      expect(testQueryClient.isFetching()).toBe(0);
+      for (const [id, titleKey, badgeId] of sections) {
+        const heading = Array.from(disclosure(id)!.children).find(
+          (el) => el.tagName.toLowerCase() === "h3"
+        );
+        expect(heading).toBeDefined();
+        const btn = heading!.querySelector("button");
+        expect(btn).not.toBeNull();
+        expect(btn!.textContent).toContain(translateNow("corporateTax.accountantOptions"));
+        expect(btn!.textContent).toContain(translateNow(titleKey));
+        expect(btn!.querySelector(`[data-testid="${badgeId}"]`)).not.toBeNull();
+      }
     });
   });
 });

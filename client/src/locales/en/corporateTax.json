@@ -94,6 +94,7 @@
   "corporateTax.optionsRecordedCount": "{count} recorded",
   "corporateTax.optionsLoading": "Loading…",
   "corporateTax.optionsLoadFailed": "Could not load",
+  "corporateTax.optionsRefreshFailed": "Could not refresh. Showing the last loaded data.",
   "corporateTax.externalTitle": "Returns filed outside Ticked",
   "corporateTax.externalHint": "Enter the tax loss carried forward from each return filed before go-live (FDL 47/2022 Art. 37). The next return in Ticked brings it forward.",
   "corporateTax.periodStart": "Period start",

@@ -1742,8 +1742,8 @@ export default function CorporateTax() {
           forceMount
           className="mt-0 space-y-6 data-[state=inactive]:hidden"
         >
-          <CtCompliancePanel companyId={companyId} />
-          <CtYearEndPanel companyId={companyId} />
+          <CtCompliancePanel key={companyId} companyId={companyId} />
+          <CtYearEndPanel key={companyId} companyId={companyId} />
         </TabsContent>
       </Tabs>
 
@@ -2173,7 +2173,6 @@ export function CtCompliancePanel({ companyId }: { companyId: string }) {
   const [partyName, setPartyName] = useState("");
   const [partyValue, setPartyValue] = useState("");
   const [partyKind, setPartyKind] = useState<RelatedParty["relationship"]>("related_party");
-  const [relatedClosedByUser, setRelatedClosedByUser] = useState(false);
 
   const onError = (e: Error) =>
     toast({ variant: "destructive", title: t["corporateTax.saveFailed"], description: e.message });
@@ -2229,7 +2228,7 @@ export function CtCompliancePanel({ companyId }: { companyId: string }) {
   const relatedHasInput = partyName.trim() !== "" || partyValue !== "";
   const relatedStateText = partiesQuery.isPending
     ? t["corporateTax.optionsLoading"]
-    : partiesQuery.isError
+    : partiesQuery.isError && parties.length === 0
       ? t["corporateTax.optionsLoadFailed"]
       : parties.length > 0
         ? formatMessage(t["corporateTax.optionsRecordedCount"], { count: parties.length })
@@ -2365,9 +2364,9 @@ export function CtCompliancePanel({ companyId }: { companyId: string }) {
               </span>
             </span>
           }
-          forceOpen={partiesQuery.isPending || partiesQuery.isError}
-          latchOpen={relatedHasInput || (!relatedClosedByUser && parties.length > 0)}
-          onOpenChange={(open) => setRelatedClosedByUser(!open)}
+          headingLevel={3}
+          forceOpen={partiesQuery.isPending || partiesQuery.isError || parties.length > 0}
+          latchOpen={relatedHasInput}
           contentClassName="space-y-3"
         >
           {partiesQuery.isError && (
@@ -2376,7 +2375,11 @@ export function CtCompliancePanel({ companyId }: { companyId: string }) {
               data-testid="ct-related-parties-error"
               className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm"
             >
-              <span>{t["corporateTax.relatedPartiesLoadError"]}</span>
+              <span>
+                {parties.length > 0
+                  ? t["corporateTax.optionsRefreshFailed"]
+                  : t["corporateTax.relatedPartiesLoadError"]}
+              </span>
               <Button
                 type="button"
                 variant="outline"
