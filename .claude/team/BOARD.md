@@ -726,6 +726,7 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - T-1080 | ready | P0 | ledger | LAUNCH: 'Make recurring' drops discounts, stock links, cost centre and margin scheme, so repeat invoices overbill | client/src/pages/RecurringInvoices.tsx | T-1063 (same file) | by: pc2 | fable
 - T-1081 | train 15 PR #1376 | P0 | platform | RELEASE: migration rehearsal script can't start (no FRONTEND_URL); same in self-hosting compose | docs/release/rehearsal | - | by: pc2 | -
 - T-1082 | building | P0 | tax | LAUNCH: A-Cube sandbox sends always get 409 EINVOICE_APPOINTMENT_REQUIRED; waive only for explicit sandbox | server/services/einvoice-appointment.service.ts | - | by: A-Cube session | fable
+- T-1083 | later | P2 | reporting | AFTER LAUNCH: invoice paid, fully credited to 2055, then payment reversed: aging shows 0 but GL 1040 does not (settlement.ts:104) | server/reporting/settlement.ts | - | by: pc2 | fable
 
 ## PR pipeline
 
@@ -3196,3 +3197,4 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - 2026-12-10 | PC2 launch audit complete (17 areas). Owner to settle: non-AED base currency at launch; tax adviser and legal checks; restore test; rehearsal of 0160-0182 on a production copy
 - 2026-12-10 | AFTER LAUNCH: A-Cube needs_link recovery; never re-POST, split 'not found' from 'lookup failed' in lookupAcubeSubmission first
 - 2026-12-10 | AFTER LAUNCH (T-1064): Revenue by customer counts imported opening invoices; 'top customer share' still includes VAT; report sheets say AED for other base currencies
+- 2026-12-10 | OWNER ASKED: extra companies covered up to plan limit? failed payment = 7 days then read-only? (T-1070). T-1070 and T-1072 with Fable
