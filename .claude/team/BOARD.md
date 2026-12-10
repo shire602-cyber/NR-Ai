@@ -696,6 +696,9 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 
 - T-1053 | building (builder, PC2) | P1 | reporting | Report delivery replays every missed window, one per hourly scan: a subscription resumed after a long pause may send a customer many back-dated packs (Fable, from code; prove with a test first). Schedule only the latest missed window; never send a duplicate or skip the current one | server/services/report-delivery-scheduler.service.ts | #1359 | by: builder | fable
 
+- T-1054 | building (builder, PC2) | P1 | reporting | A report pack sent late covers the wrong month: the period comes from scan time, not the due date (Fable, from code; prove first) | server/services/report-delivery-scheduler.service.ts | #1361 | by: builder | fable
+- T-1055 | ready | P1 | reporting | Overlapping scans may send the same report pack twice: no unique run per subscription and due date. Migration with a safe plan for existing duplicate rows, claim before send; prove with a concurrency test first | shared/schema/report-delivery.ts, migrations/, server/storage/report-delivery.ts | #1361 T-1054 | by: builder | fable
+
 ## PR pipeline
 
 <!-- PRs adopted as merge-ready or waiting on CI: #n | department | status | note -->
@@ -3129,3 +3132,4 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - 2026-12-10 | PC2 CI check: Mac is 14 cores/24 GB (not 24 cores), about 2 CI jobs at once, est. 40-65 min a run vs GitHub up to 20 jobs; advises against moving all CI. Recommending full CI only on ready PRs and trains; CI_RUNNER stays unset. Waiting for owner
 - 2026-12-10 | Holds released: #1327 (55a397eed; Fable access check still needed before merge), #1330 (15e6b91a5), #1328 (117daeb57, merge before #1342), #1342. Ready: #1338. Still held: #1322 #1331
 - 2026-12-10 | PC2 ready: #1344 (with #1357: books e2e overlap), #1359 (changed after Fable's approval: re-check before merge), #1324 (cb9604127, bank rec; extra fixes after Fable: re-check). With Fable: #1356 #1358. #1360 approved, small fixes going in. T-1042 #1335 ready (f93abed95)
+- 2026-12-10 | Owner: run Neon on PC1 too. 18 Gemini reviews started (4 at a time, low memory) for Train 13. PC2 ready: #1346 #1354 #1358 #1360. T-1054 (PC2), T-1055 (PC1) added
