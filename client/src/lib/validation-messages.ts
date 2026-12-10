@@ -321,9 +321,19 @@ export function localizeApiErrorByStatus(status: number, message: string): strin
   return tr(`forms.serverErrors.status.${bucket}`);
 }
 
-/** Load the `forms` and `serverErrors` catalogs for the active language on demand. */
+/** A stalled catalog request must not hold an error message forever: the message falls back after this. */
+const SERVER_ERROR_COPY_WAIT_MS = 3000;
+
+/** Load the `forms` and `serverErrors` catalogs for the active language on demand, waiting at most a few seconds. */
 export function ensureServerErrorCopy(): Promise<void> {
-  return loadNamespaces(useI18n.getState().locale, SERVER_ERROR_NAMESPACES).catch(() => undefined);
+  const load = loadNamespaces(useI18n.getState().locale, SERVER_ERROR_NAMESPACES).catch(
+    () => undefined
+  );
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, SERVER_ERROR_COPY_WAIT_MS);
+  });
+  return Promise.race([load, timeout]).finally(() => clearTimeout(timer));
 }
 
 /**
