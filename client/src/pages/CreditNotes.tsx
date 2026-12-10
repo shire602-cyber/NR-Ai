@@ -58,6 +58,10 @@ import {
 } from "@/components/ui/select";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { useToast } from "@/hooks/use-toast";
+import { useSubmitGate } from "@/hooks/use-submit-gate";
+import { useUnconfirmedSave } from "@/hooks/use-unconfirmed-save";
+import { UnconfirmedSaveNotice } from "@/components/UnconfirmedSaveNotice";
+import { clearUnconfirmedSave, isNoAnswerError, markUnconfirmedSave } from "@/lib/submit-guard";
 import { formatMessage, useTranslation, translateNow } from "@/lib/i18n";
 import { isolateLtrText } from "@/lib/format-bidi";
 import { useDefaultCompany } from "@/hooks/useDefaultCompany";
@@ -224,7 +228,12 @@ export default function CreditNotes() {
     name: "lines",
   });
 
+  const submitGate = useSubmitGate();
+  const unconfirmedKey = `credit-note:${selectedCompanyId ?? "draft"}`;
+  const createUnconfirmed = useUnconfirmedSave(editorOpen || editor ? unconfirmedKey : "");
+
   const createMutation = useMutation({
+    networkMode: "always",
     // R03-21: standalone credit notes are created as drafts against an issued
     // invoice (strict contract: no number / companyId / customer fields).
     mutationFn: (data: CreditNoteFormData) =>
@@ -236,6 +245,8 @@ export default function CreditNotes() {
         lines: data.lines.map((l) => creditLinePayload(l, creditLineVat(l))),
       }),
     onSuccess: () => {
+      clearUnconfirmedSave(unconfirmedKey);
+      createUnconfirmed.settled();
       queryClient.invalidateQueries({
         queryKey: ["/api/companies", selectedCompanyId, "credit-notes"],
       });
@@ -246,6 +257,14 @@ export default function CreditNotes() {
       leaveEditor();
     },
     onError: (error: any) => {
+      if (isNoAnswerError(error)) {
+        markUnconfirmedSave(unconfirmedKey);
+        createUnconfirmed.markNoAnswer();
+        queryClient.invalidateQueries({
+          queryKey: ["/api/companies", selectedCompanyId, "credit-notes"],
+        });
+        return;
+      }
       toast({
         variant: "destructive",
         title: translateNow("toasts.failedToCreateCreditNote"),
@@ -376,6 +395,7 @@ export default function CreditNotes() {
   }, [editor, selectedCompanyId]);
 
   const onSubmit = async (data: CreditNoteFormData) => {
+    if (!createUnconfirmed.canSubmit || !submitGate.begin()) return;
     const noteData = {
       ...data,
       companyId: selectedCompanyId!,
@@ -384,7 +404,8 @@ export default function CreditNotes() {
       lines: fields.map((_, index) => data.lines[index]),
     };
 
-    createMutation.mutate(noteData);
+    createUnconfirmed.setConfirmed(false);
+    createMutation.mutate(noteData, { onSettled: () => submitGate.end() });
   };
 
   const watchLines = form.watch("lines");
@@ -450,7 +471,7 @@ export default function CreditNotes() {
             type="submit"
             form="credit-note-editor-form"
             className="sm:min-w-32"
-            disabled={createMutation.isPending}
+            disabled={createMutation.isPending || !createUnconfirmed.canSubmit}
             data-testid="button-submit-credit-note"
           >
             {createMutation.isPending ? t["forms.saving"] : t.save}
@@ -873,6 +894,13 @@ export default function CreditNotes() {
               }}
             />
           </FormSection>
+          {createUnconfirmed.unconfirmed && (
+            <UnconfirmedSaveNotice
+              noun="creditNotes"
+              confirmed={createUnconfirmed.confirmed}
+              onConfirmedChange={createUnconfirmed.setConfirmed}
+            />
+          )}
         </form>
       </Form>
     </EditorShell>

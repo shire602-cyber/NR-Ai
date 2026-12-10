@@ -246,7 +246,7 @@ describe("comparison render", () => {
   it("renders Arabic copy with Western digits", async () => {
     await mount("ar");
     expect(container.querySelector("h2")?.textContent).toBe(
-      "الفوترة الإلكترونية مشمولة في كل باقات محاسب."
+      "الفوترة الإلكترونية مشمولة في كل باقات Ticked."
     );
     const entry = container.querySelector('tr[data-row="entry"]')!;
     expect(entry.querySelector('td[data-column="muhasib"]')?.textContent).toBe(

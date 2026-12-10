@@ -26,6 +26,10 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { useToast } from "@/hooks/use-toast";
+import { useSubmitGate } from "@/hooks/use-submit-gate";
+import { useUnconfirmedSave } from "@/hooks/use-unconfirmed-save";
+import { UnconfirmedSaveNotice } from "@/components/UnconfirmedSaveNotice";
+import { isNoAnswerError } from "@/lib/submit-guard";
 import { useDefaultCompany } from "@/hooks/useDefaultCompany";
 import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { formatMessage, useTranslation } from "@/lib/i18n";
@@ -209,7 +213,13 @@ export default function ReceivePayment() {
     [open, applied]
   );
 
+  const submitGate = useSubmitGate();
+  const unconfirmed = useUnconfirmedSave(
+    `invoice-payment:receive:${companyId ?? "default"}:${contactId || "none"}`
+  );
+
   const record = useMutation({
+    networkMode: "always",
     mutationFn: () =>
       apiRequest("POST", `/api/companies/${companyId}/receive-payments`, {
         contactId,
@@ -223,6 +233,7 @@ export default function ReceivePayment() {
       }),
     onMutate: () => ({ companyId }),
     onSuccess: (r: { customerCredit: string }, _vars, ctx) => {
+      unconfirmed.settled();
       void queryClient.invalidateQueries({ queryKey: ["/api/companies", companyId, "invoices"] });
       void queryClient.invalidateQueries({
         queryKey: ["/api/companies", companyId, "customer-credits"],
@@ -240,13 +251,33 @@ export default function ReceivePayment() {
       });
       navigate("/invoices");
     },
-    onError: (error: Error) =>
+    onError: (error: Error, _vars, ctx) => {
+      if (isNoAnswerError(error)) {
+        unconfirmed.markNoAnswer();
+        // The open-invoices list on this page lives under "receive-payments", not "invoices".
+        void queryClient.invalidateQueries({
+          queryKey: ["/api/companies", companyId, "receive-payments"],
+        });
+        void queryClient.invalidateQueries({ queryKey: ["/api/companies", companyId, "invoices"] });
+        void queryClient.invalidateQueries({
+          queryKey: ["/api/companies", companyId, "customer-credits"],
+        });
+        if (ctx?.companyId) markCompanyFiguresStale(queryClient, ctx.companyId);
+        return;
+      }
       toast({
         variant: "destructive",
         title: t["invoices.receive.failed"],
         description: error?.message,
-      }),
+      });
+    },
   });
+
+  const handleRecord = () => {
+    if (!unconfirmed.canSubmit || !submitGate.begin()) return;
+    unconfirmed.setConfirmed(false);
+    record.mutate(undefined, { onSettled: () => submitGate.end() });
+  };
 
   const canSubmit =
     !!contactId &&
@@ -258,7 +289,8 @@ export default function ReceivePayment() {
     !creditNeedsSettled &&
     !feeTooHigh &&
     can("ledger.post") &&
-    !record.isPending;
+    !record.isPending &&
+    unconfirmed.canSubmit;
 
   return (
     <EditorShell
@@ -297,7 +329,7 @@ export default function ReceivePayment() {
           <Button
             type="button"
             disabled={!canSubmit}
-            onClick={() => record.mutate()}
+            onClick={handleRecord}
             data-testid="button-record-receipt"
           >
             {t["invoices.receive.submit"]}
@@ -541,6 +573,13 @@ export default function ReceivePayment() {
           </p>
         )}
       </FormSection>
+      {unconfirmed.unconfirmed && (
+        <UnconfirmedSaveNotice
+          noun="payments"
+          confirmed={unconfirmed.confirmed}
+          onConfirmedChange={unconfirmed.setConfirmed}
+        />
+      )}
     </EditorShell>
   );
 }

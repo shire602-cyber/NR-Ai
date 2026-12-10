@@ -89,7 +89,7 @@
   "screens.account": "الحساب",
   "screens.billNotesPlaceholder": "ملاحظات اختيارية حول هذه الفاتورة",
   "screens.updateBill": "تحديث الفاتورة",
-  "screens.createBill": "إنشاء الفاتورة",
+  "screens.createBill": "إنشاء فاتورة مورّد",
   "screens.paymentAmount": "مبلغ الدفعة",
   "screens.paymentReferenceOptional": "مرجع الدفعة (اختياري)",
   "screens.optionalNotes": "ملاحظات اختيارية",

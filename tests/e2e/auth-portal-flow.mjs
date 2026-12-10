@@ -573,7 +573,7 @@ async function signedOutScreens(browser, viewport, lang, member) {
       ? [
           "باقة المؤسسات من Ticked",
           "باقة المكاتب المحاسبية من Ticked",
-          "باقة محاسب + الفريق المالي من Ticked",
+          "باقة Ticked + الفريق المالي من Ticked",
           "باقة الفوترة الإلكترونية من Ticked",
         ]
       : [

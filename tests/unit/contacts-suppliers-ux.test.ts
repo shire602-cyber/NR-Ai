@@ -225,6 +225,14 @@ const settle = async () => {
   for (let i = 0; i < 8; i++) await act(async () => new Promise((r) => setTimeout(r, 0)));
 };
 
+// Waits, bounded and inside act, until `check` stops throwing. Use it for every positive expectation
+// that depends on a fetch. Negative expectations (not.toContain, toBeNull) run only after a positive anchor.
+const waitUntil = async (check: () => void) => {
+  await act(async () => {
+    await vi.waitFor(check, { timeout: 2000, interval: 10 });
+  });
+};
+
 async function mount(Page: ComponentType, locale: "en" | "ar" = "en") {
   await act(async () => useI18n.getState().setLocale(locale));
   await act(async () => {
@@ -244,6 +252,7 @@ const refresh = async () => {
 const goOffline = () => act(async () => onlineManager.setOnline(false));
 const dialog = () => $('[role="dialog"]')!;
 const openStatement = async (label = "Statement") => {
+  await waitUntil(() => expect($(`button[aria-label="${label}"]`)).toBeTruthy());
   await click($(`button[aria-label="${label}"]`));
   await settle();
 };
@@ -282,15 +291,17 @@ describe.each(PAGES)("$name query states", ({ Page, key, row, empty, search, noM
   it("shows a loading skeleton, not an empty list, during the first fetch", async () => {
     replies[key] = "hang";
     await mount(Page);
-    expect($('[data-testid="table-skeleton"]')).toBeTruthy();
+    await waitUntil(() => expect($('[data-testid="table-skeleton"]')).toBeTruthy());
     expect(text()).not.toContain(empty);
   });
 
   it("waits honestly when the first fetch is paused", async () => {
     await goOffline();
     await mount(Page);
+    await waitUntil(() =>
+      expect($('[data-testid="query-waiting"]')?.textContent).toContain("Waiting to load")
+    );
     const waiting = $('[data-testid="query-waiting"]')!;
-    expect(waiting.textContent).toContain("Waiting to load");
     // Neutral: a paused request is not necessarily an offline one.
     expect(waiting.textContent).not.toMatch(/offline|connection/i);
     expect(waiting.querySelector("svg.lucide-wifi-off")).toBeNull();
@@ -302,7 +313,7 @@ describe.each(PAGES)("$name query states", ({ Page, key, row, empty, search, noM
     company.id = undefined;
     company.paused = true;
     await mount(Page);
-    expect($('[data-testid="query-waiting"]')).toBeTruthy();
+    await waitUntil(() => expect($('[data-testid="query-waiting"]')).toBeTruthy());
     expect($('[data-testid="query-no-company"]')).toBeNull();
     expect(text()).not.toContain(empty);
   });
@@ -310,44 +321,51 @@ describe.each(PAGES)("$name query states", ({ Page, key, row, empty, search, noM
   it("shows an error with a working retry when the first fetch fails", async () => {
     replies[key] = "fail";
     await mount(Page);
-    expect($('[role="alert"]')).toBeTruthy();
+    await waitUntil(() => expect($('[role="alert"]')).toBeTruthy());
     expect(text()).not.toContain(empty);
     replies[key] = key === "vendors" ? [SUPPLIER] : [CONTACT];
     await click(
       [...document.querySelectorAll("button")].find((b) => b.textContent === "Try again")!
     );
     await settle();
-    expect(text()).toContain(row);
+    await waitUntil(() => expect(text()).toContain(row));
   });
 
   it("shows the empty state only after a successful empty answer", async () => {
     replies[key] = [];
     await mount(Page);
-    expect(text()).toContain(empty);
+    await waitUntil(() => expect(text()).toContain(empty));
     expect($('[data-testid^="query-stale"]')).toBeNull();
   });
 
   it("shows no-match for a search that filters a fresh list to nothing", async () => {
     await mount(Page);
+    await waitUntil(() => expect(text()).toContain(row));
     await type($(`[data-testid="${search}"]`), "zzz");
-    expect(text()).toContain(noMatch);
+    await waitUntil(() => expect(text()).toContain(noMatch));
   });
 
   it("keeps saved rows and reports a failed refresh", async () => {
     await mount(Page);
+    await waitUntil(() => expect(text()).toContain(row));
     replies[key] = "fail";
     await refresh();
-    expect(text()).toContain(row);
-    expect($('[data-testid="query-stale-error"]')?.textContent).toContain("Couldn't refresh");
+    await waitUntil(() => {
+      expect(text()).toContain(row);
+      expect($('[data-testid="query-stale-error"]')?.textContent).toContain("Couldn't refresh");
+    });
   });
 
   it("keeps saved rows and reports a paused refresh", async () => {
     await mount(Page);
+    await waitUntil(() => expect(text()).toContain(row));
     await goOffline();
     await refresh();
-    expect(text()).toContain(row);
+    await waitUntil(() => {
+      expect(text()).toContain(row);
+      expect($('[data-testid="query-stale-paused"]')?.textContent).toContain("Refresh is paused");
+    });
     const notice = $('[data-testid="query-stale-paused"]')!;
-    expect(notice.textContent).toContain("Refresh is paused");
     expect(notice.textContent).not.toMatch(/offline|online|connection/i);
   });
 
@@ -362,18 +380,24 @@ describe.each(PAGES)("$name query states", ({ Page, key, row, empty, search, noM
       const contactsTab = () => $('[data-testid="tab-contacts-list"]')!.textContent;
       replies[key] = [];
       await mount(Page);
-      if (key === "contacts") expect(contactsTab()).toContain("Contacts (0)");
+      await waitUntil(() => {
+        expect(text()).toContain(empty);
+        if (key === "contacts") expect(contactsTab()).toContain("Contacts (0)");
+      });
       await stale();
-      if (key === "contacts") expect(contactsTab()).toBe("Contacts");
-      expect(text()).toContain("Nothing in the last saved copy");
+      await waitUntil(() => {
+        if (key === "contacts") expect(contactsTab()).toBe("Contacts");
+        expect(text()).toContain("Nothing in the last saved copy");
+      });
       expect(text()).not.toContain(empty);
 
       await act(async () => onlineManager.setOnline(true));
       replies[key] = key === "vendors" ? [SUPPLIER] : [CONTACT];
       await refresh();
+      await waitUntil(() => expect(text()).toContain(row));
       await type($(`[data-testid="${search}"]`), "zzz");
       await stale();
-      expect(text()).toContain("No matches in the last saved copy");
+      await waitUntil(() => expect(text()).toContain("No matches in the last saved copy"));
       expect(text()).not.toContain(noMatch);
     }
   );
@@ -381,17 +405,22 @@ describe.each(PAGES)("$name query states", ({ Page, key, row, empty, search, noM
   it("speaks Arabic in the waiting state", async () => {
     await goOffline();
     await mount(Page, "ar");
+    await waitUntil(() =>
+      expect($('[data-testid="query-waiting"]')?.textContent).toContain("بانتظار التحميل")
+    );
     const waiting = $('[data-testid="query-waiting"]')!;
-    expect(waiting.textContent).toContain("بانتظار التحميل");
     expect(waiting.textContent).not.toContain("الاتصال");
   });
 
   it("speaks Arabic, neutrally, in the paused-refresh notice", async () => {
     await mount(Page, "ar");
+    await waitUntil(() => expect(text()).toContain(row));
     await goOffline();
     await refresh();
+    await waitUntil(() =>
+      expect($('[data-testid="query-stale-paused"]')?.textContent).toContain("التحديث متوقف مؤقتًا")
+    );
     const notice = $('[data-testid="query-stale-paused"]')!;
-    expect(notice.textContent).toContain("التحديث متوقف مؤقتًا");
     expect(notice.textContent).not.toContain("الاتصال");
   });
 });
@@ -400,26 +429,33 @@ describe("contacts tab count", () => {
   const tab = () => $('[data-testid="tab-contacts-list"]')!.textContent;
   it("shows the count only for a current, successful answer", async () => {
     await mount(CustomerContacts);
-    expect(tab()).toContain("Contacts (1)");
+    await waitUntil(() => expect(tab()).toContain("Contacts (1)"));
   });
   it("hides the count while there is no data", async () => {
     replies.contacts = "hang";
     await mount(CustomerContacts);
-    expect(tab()).toBe("Contacts");
+    await waitUntil(() => expect($('[data-testid="table-skeleton"]')).toBeTruthy());
+    await waitUntil(() => expect(tab()).toBe("Contacts"));
   });
   it("hides the count after a failed refresh, keeping the saved rows", async () => {
     await mount(CustomerContacts);
+    await waitUntil(() => expect(text()).toContain("Noor Traders"));
     replies.contacts = "fail";
     await refresh();
-    expect(text()).toContain("Noor Traders");
-    expect(tab()).toBe("Contacts");
+    await waitUntil(() => {
+      expect(text()).toContain("Noor Traders");
+      expect(tab()).toBe("Contacts");
+    });
   });
   it("hides the count while the refresh is paused", async () => {
     await mount(CustomerContacts);
+    await waitUntil(() => expect(text()).toContain("Noor Traders"));
     await goOffline();
     await refresh();
-    expect(text()).toContain("Noor Traders");
-    expect(tab()).toBe("Contacts");
+    await waitUntil(() => {
+      expect(text()).toContain("Noor Traders");
+      expect(tab()).toBe("Contacts");
+    });
   });
 });
 
@@ -429,17 +465,21 @@ describe("list reads carry the query's AbortSignal", () => {
     ["contact list", CustomerContacts, "/customer-contacts"],
   ] as const)("%s", async (_n, Page, suffix) => {
     await mount(Page);
-    const get = calls.find((c) => c.method === "GET" && c.url.endsWith(suffix));
-    expect(get?.signal).toBeInstanceOf(AbortSignal);
+    await waitUntil(() => {
+      const get = calls.find((c) => c.method === "GET" && c.url.endsWith(suffix));
+      expect(get?.signal).toBeInstanceOf(AbortSignal);
+    });
   });
 
   it("aging and the supplier statement", async () => {
     await mount(Vendors);
     await openStatement();
-    for (const suffix of ["/vendors/aging", "/statement"]) {
-      const get = calls.find((c) => c.method === "GET" && c.url.endsWith(suffix));
-      expect(get?.signal, suffix).toBeInstanceOf(AbortSignal);
-    }
+    await waitUntil(() => {
+      for (const suffix of ["/vendors/aging", "/statement"]) {
+        const get = calls.find((c) => c.method === "GET" && c.url.endsWith(suffix));
+        expect(get?.signal, suffix).toBeInstanceOf(AbortSignal);
+      }
+    });
   });
 });
 
@@ -451,7 +491,7 @@ describe("supplier aging query states", () => {
     replies.aging = reply;
     await mount(Vendors);
     await openAging();
-    expect($(sel)).toBeTruthy();
+    await waitUntil(() => expect($(sel)).toBeTruthy());
     expect(text()).not.toContain("Nothing owed to suppliers");
   });
 
@@ -459,18 +499,20 @@ describe("supplier aging query states", () => {
     await goOffline();
     await mount(Vendors);
     await openAging();
-    expect($('[data-testid="query-waiting"]')).toBeTruthy();
+    await waitUntil(() => expect($('[data-testid="query-waiting"]')).toBeTruthy());
     expect(text()).not.toContain("Nothing owed to suppliers");
   });
 
   it("shows empty on success, then a saved-copy state after a failed refresh", async () => {
     await mount(Vendors);
     await openAging();
-    expect(text()).toContain("Nothing owed to suppliers");
+    await waitUntil(() => expect(text()).toContain("Nothing owed to suppliers"));
     replies.aging = "fail";
     await refresh();
-    expect($('[data-testid="query-stale-error"]')).toBeTruthy();
-    expect(text()).toContain("Nothing in the last saved copy");
+    await waitUntil(() => {
+      expect($('[data-testid="query-stale-error"]')).toBeTruthy();
+      expect(text()).toContain("Nothing in the last saved copy");
+    });
     expect(text()).not.toContain("Nothing owed to suppliers");
   });
 });
@@ -488,15 +530,19 @@ describe("supplier aging footer", () => {
       };
       await mount(Vendors);
       await openAging();
-      expect(text()).toContain("Unapplied supplier credits");
-      expect(text()).toContain("Reconciled to GL 2010");
+      await waitUntil(() => {
+        expect(text()).toContain("Unapplied supplier credits");
+        expect(text()).toContain("Reconciled to GL 2010");
+      });
 
       if (how === "fail") replies.aging = "fail";
       else await goOffline();
       await refresh();
 
-      expect(text()).toContain("Aging Cached Co");
-      expect($(`[data-testid="${noticeId}"]`)?.textContent).toContain(copy);
+      await waitUntil(() => {
+        expect(text()).toContain("Aging Cached Co");
+        expect($(`[data-testid="${noticeId}"]`)?.textContent).toContain(copy);
+      });
       expect(text()).not.toContain("Unapplied supplier credits");
       expect(text()).not.toContain("Reconciled to GL 2010");
     }
@@ -526,36 +572,40 @@ describe("supplier aging after it expires", () => {
     vi.useRealTimers();
   });
 
-  const expectExpired = () => {
+  const expectExpired = async () => {
     // Idle expiry alone: rows stay, the current-only facts go, and the age is shown.
-    expect(text()).toContain("Aging Cached Co");
+    await waitUntil(() => {
+      expect(text()).toContain("Aging Cached Co");
+      expect(notice()?.textContent).toContain("Last updated 26 Nov 2026, 10:00");
+      expect(agingGets()).toHaveLength(1);
+    });
     expect(text()).not.toContain("Unapplied supplier credits");
     expect(text()).not.toContain("Reconciled to GL 2010");
-    expect(notice()!.textContent).toContain("Last updated 26 Nov 2026, 10:00");
-    expect(agingGets()).toHaveLength(1);
   };
 
   /** Expires while the aging tab is already open. */
   const mountExpired = async () => {
     await mount(Vendors);
     await openAging();
+    await waitUntil(() => expect(text()).toContain("Unapplied supplier credits"));
     expect(notice()).toBeNull();
-    expect(text()).toContain("Unapplied supplier credits");
     await expire();
-    expectExpired();
+    await expectExpired();
   };
 
   it("restores the footer after a refresh, opening the tab only after expiry", async () => {
     await mount(Vendors);
     await expire();
     await openAging();
-    expectExpired();
+    await expectExpired();
     await click(noticeButton());
     await settle();
-    expect(agingGets()).toHaveLength(2);
+    await waitUntil(() => {
+      expect(agingGets()).toHaveLength(2);
+      expect(text()).toContain("Unapplied supplier credits");
+      expect(text()).toContain("Reconciled to GL 2010");
+    });
     expect(notice()).toBeNull();
-    expect(text()).toContain("Unapplied supplier credits");
-    expect(text()).toContain("Reconciled to GL 2010");
   });
 
   it("calls an expired empty result a saved copy", async () => {
@@ -563,8 +613,10 @@ describe("supplier aging after it expires", () => {
     await mount(Vendors);
     await expire();
     await openAging();
-    expect(notice()).toBeTruthy();
-    expect(text()).toContain("Nothing in the last saved copy");
+    await waitUntil(() => {
+      expect(notice()).toBeTruthy();
+      expect(text()).toContain("Nothing in the last saved copy");
+    });
     expect(text()).not.toContain("Nothing owed to suppliers");
   });
 
@@ -577,8 +629,10 @@ describe("supplier aging after it expires", () => {
     else await goOffline();
     await click(noticeButton());
     await settle();
-    expect(text()).toContain("Aging Cached Co");
-    expect($(`[data-testid="${noticeId}"]`)).toBeTruthy();
+    await waitUntil(() => {
+      expect(text()).toContain("Aging Cached Co");
+      expect($(`[data-testid="${noticeId}"]`)).toBeTruthy();
+    });
     expect(notice()).toBeNull();
     expect(text()).not.toContain("Unapplied supplier credits");
   });
@@ -590,17 +644,19 @@ describe("delete-all-contacts dialog counts", () => {
   const alert = () => $('[role="alertdialog"]')!;
   const previewGets = () => calls.filter((c) => c.url.endsWith("/clear-preview"));
   const openClearAll = async () => {
+    await waitUntil(() => expect($('[data-testid="button-contacts-more"]')).toBeTruthy());
     await act(async () => {
       $('[data-testid="button-contacts-more"]')!.dispatchEvent(
         new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })
       );
     });
     await settle();
+    await waitUntil(() => expect($('[data-testid="button-clear-all-contacts"]')).toBeTruthy());
     await click($('[data-testid="button-clear-all-contacts"]'));
     await settle();
   };
-  const expectCountFree = (body = UNVERIFIED) => {
-    expect(alert().querySelector("p")!.textContent).toBe(body);
+  const expectCountFree = async (body = UNVERIFIED) => {
+    await waitUntil(() => expect(alert().querySelector("p")!.textContent).toBe(body));
     expect(alert().textContent).not.toMatch(/\d+ (contacts?|invoices?)/);
     expect(alert().textContent).not.toContain("linked to these contacts");
   };
@@ -608,8 +664,10 @@ describe("delete-all-contacts dialog counts", () => {
   it("shows the server preview counts, not the cached list length", async () => {
     await mount(CustomerContacts);
     await openClearAll();
-    expect(alert().textContent).toContain("permanently delete 7 contacts");
-    expect(alert().textContent).toContain("3 invoices are linked to these contacts.");
+    await waitUntil(() => {
+      expect(alert().textContent).toContain("permanently delete 7 contacts");
+      expect(alert().textContent).toContain("3 invoices are linked to these contacts.");
+    });
   });
 
   it.each(["hang", "fail", "paused"] as const)(
@@ -619,8 +677,8 @@ describe("delete-all-contacts dialog counts", () => {
       if (how === "paused") await goOffline();
       else replies.clearPreview = how;
       await openClearAll();
-      expect(previewGets()).toHaveLength(how === "paused" ? 0 : 1);
-      expectCountFree();
+      await expectCountFree();
+      await waitUntil(() => expect(previewGets()).toHaveLength(how === "paused" ? 0 : 1));
     }
   );
 
@@ -629,13 +687,15 @@ describe("delete-all-contacts dialog counts", () => {
     async (how) => {
       await mount(CustomerContacts);
       await openClearAll();
-      expect(alert().textContent).toContain("permanently delete 7 contacts");
-      expect(alert().textContent).toContain("3 invoices are linked");
+      await waitUntil(() => {
+        expect(alert().textContent).toContain("permanently delete 7 contacts");
+        expect(alert().textContent).toContain("3 invoices are linked");
+      });
 
       if (how === "fail") replies.clearPreview = "fail";
       else await goOffline();
       await refresh();
-      expectCountFree();
+      await expectCountFree();
     }
   );
 
@@ -650,6 +710,9 @@ describe("delete-all-contacts dialog counts", () => {
     return { promise, resolve };
   };
   const deleteRow = async () => {
+    await waitUntil(() =>
+      expect($('[data-testid="row-contact-k-1"] button[aria-haspopup="menu"]')).toBeTruthy()
+    );
     await act(async () => {
       $('[data-testid="row-contact-k-1"] button[aria-haspopup="menu"]')!.dispatchEvent(
         new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })
@@ -667,17 +730,17 @@ describe("delete-all-contacts dialog counts", () => {
   it("asks again on every opening, count-free until that opening succeeds", async () => {
     await mount(CustomerContacts);
     await openClearAll();
-    expect(alert().textContent).toContain("permanently delete 7 contacts");
+    await waitUntil(() => expect(alert().textContent).toContain("permanently delete 7 contacts"));
     await closeClearAll();
 
     const second = deferred();
     replies.clearPreview = second.promise;
     await openClearAll();
-    expect(previewGets()).toHaveLength(2);
-    expectCountFree();
+    await waitUntil(() => expect(previewGets()).toHaveLength(2));
+    await expectCountFree();
     await act(async () => second.resolve(NEXT));
     await settle();
-    expect(alert().textContent).toContain("permanently delete 9 contacts");
+    await waitUntil(() => expect(alert().textContent).toContain("permanently delete 9 contacts"));
   });
 
   it("aborts on close and ignores a late answer to an earlier opening", async () => {
@@ -686,15 +749,15 @@ describe("delete-all-contacts dialog counts", () => {
     await mount(CustomerContacts);
     await openClearAll();
     await closeClearAll();
-    expect(previewGets()[0].signal!.aborted).toBe(true);
+    await waitUntil(() => expect(previewGets()[0].signal!.aborted).toBe(true));
 
     replies.clearPreview = "hang";
     await openClearAll();
     await act(async () => first.resolve(PREVIEW));
     await settle();
-    expect(previewGets()).toHaveLength(2);
+    await waitUntil(() => expect(previewGets()).toHaveLength(2));
+    await expectCountFree();
     expect(previewGets()[1].signal!.aborted).toBe(false);
-    expectCountFree();
   });
 
   it.each(["hang", "answered"] as const)(
@@ -706,14 +769,16 @@ describe("delete-all-contacts dialog counts", () => {
       await mount(CustomerContacts);
       await deleteRow();
       await openClearAll();
-      expect(previewGets()).toHaveLength(1);
+      await waitUntil(() => expect(previewGets()).toHaveLength(1));
 
       replies.clearPreview = NEXT;
       await act(async () => removal.resolve({}));
       await settle();
-      expect(previewGets()).toHaveLength(2);
-      if (how === "hang") expect(previewGets()[0].signal!.aborted).toBe(true);
-      expect(alert().textContent).toContain("permanently delete 9 contacts");
+      await waitUntil(() => {
+        expect(previewGets()).toHaveLength(2);
+        if (how === "hang") expect(previewGets()[0].signal!.aborted).toBe(true);
+        expect(alert().textContent).toContain("permanently delete 9 contacts");
+      });
     }
   );
 
@@ -721,8 +786,10 @@ describe("delete-all-contacts dialog counts", () => {
     replies.clearPreview = "hang";
     await mount(CustomerContacts, "ar");
     await openClearAll();
-    expect(alert().querySelector("p")!.textContent).toBe(
-      "سيؤدي هذا إلى حذف جميع جهات الاتصال لهذه الشركة نهائيًا. لا يمكن التراجع عن هذا الإجراء."
+    await waitUntil(() =>
+      expect(alert().querySelector("p")!.textContent).toBe(
+        "سيؤدي هذا إلى حذف جميع جهات الاتصال لهذه الشركة نهائيًا. لا يمكن التراجع عن هذا الإجراء."
+      )
     );
   });
 });
@@ -735,7 +802,7 @@ describe("supplier statement dialog query states", () => {
     replies.statement = reply;
     await mount(Vendors);
     await openStatement();
-    expect(dialog().querySelector(sel)).toBeTruthy();
+    await waitUntil(() => expect(dialog().querySelector(sel)).toBeTruthy());
     expect(dialog().textContent).not.toContain("No transactions");
   });
 
@@ -743,19 +810,25 @@ describe("supplier statement dialog query states", () => {
     await mount(Vendors);
     await goOffline();
     await openStatement();
-    expect(dialog().querySelector('[data-testid="query-waiting"]')).toBeTruthy();
+    await waitUntil(() =>
+      expect(dialog().querySelector('[data-testid="query-waiting"]')).toBeTruthy()
+    );
     expect(dialog().querySelector("table")).toBeNull();
   });
 
   it("shows an empty statement without a header-only table, then marks it saved", async () => {
     await mount(Vendors);
     await openStatement();
-    expect(dialog().textContent).toContain("No transactions for this supplier yet");
+    await waitUntil(() =>
+      expect(dialog().textContent).toContain("No transactions for this supplier yet")
+    );
     expect(dialog().querySelector("table")).toBeNull();
     replies.statement = "fail";
     await refresh();
-    expect(dialog().querySelector('[data-testid="query-stale-error"]')).toBeTruthy();
-    expect(dialog().textContent).toContain("No transactions in the last saved copy");
+    await waitUntil(() => {
+      expect(dialog().querySelector('[data-testid="query-stale-error"]')).toBeTruthy();
+      expect(dialog().textContent).toContain("No transactions in the last saved copy");
+    });
     expect(dialog().textContent).not.toContain("No transactions for this supplier yet");
   });
 
@@ -763,10 +836,13 @@ describe("supplier statement dialog query states", () => {
     replies.statement = { lines: [line("bill", 0)], closingBalance: 1 };
     await mount(Vendors);
     await openStatement();
+    await waitUntil(() => expect(dialog().textContent).toContain("REF-0"));
     await goOffline();
     await refresh();
-    expect(dialog().textContent).toContain("REF-0");
-    expect(dialog().querySelector('[data-testid="query-stale-paused"]')).toBeTruthy();
+    await waitUntil(() => {
+      expect(dialog().textContent).toContain("REF-0");
+      expect(dialog().querySelector('[data-testid="query-stale-paused"]')).toBeTruthy();
+    });
   });
 
   it.each([
@@ -784,10 +860,12 @@ describe("supplier statement dialog query states", () => {
     replies.statement = { lines: STATEMENT_TYPES.map(line), closingBalance: 6 };
     await mount(Vendors, locale);
     await openStatement(label);
-    const types = [...dialog().querySelectorAll("tbody tr")].map(
-      (tr) => tr.querySelectorAll("td")[1].textContent
-    );
-    expect(types).toEqual(expected);
+    await waitUntil(() => {
+      const types = [...dialog().querySelectorAll("tbody tr")].map(
+        (tr) => tr.querySelectorAll("td")[1].textContent
+      );
+      expect(types).toEqual(expected);
+    });
   });
 });
 
@@ -814,7 +892,7 @@ describe("new supplier dialog (loaded on demand)", () => {
 
     await click(button("Save"));
     await settle();
-    expect(name()).toBeNull();
+    await waitUntil(() => expect(name()).toBeNull());
 
     await openForm();
     expect(name()!.value).toBe("");
@@ -828,7 +906,7 @@ describe("new supplier dialog (loaded on demand)", () => {
       calls.filter((c) => c.method === "GET" && c.url.endsWith("/api/companies/c-1/vendors"));
     replies.vendors = "hang";
     await mount(Vendors);
-    expect(listGets()).toHaveLength(1);
+    await waitUntil(() => expect(listGets()).toHaveLength(1));
     const first = listGets()[0].signal!;
     expect(first.aborted).toBe(false);
 
@@ -840,11 +918,13 @@ describe("new supplier dialog (loaded on demand)", () => {
     await click(button("Save"));
     await settle();
 
-    expect(first.aborted).toBe(true);
-    expect(listGets().length).toBeGreaterThanOrEqual(2);
+    await waitUntil(() => {
+      expect(first.aborted).toBe(true);
+      expect(listGets().length).toBeGreaterThanOrEqual(2);
+      expect(text()).toContain("Atlas Office Supplies");
+    });
     expect(listGets().at(-1)!.signal!.aborted).toBe(false);
     expect(name()).toBeNull(); // the dialog closed without waiting for the refetch
-    expect(text()).toContain("Atlas Office Supplies");
     expect($('[data-testid="query-stale-error"]')).toBeNull();
   });
 });
@@ -856,7 +936,9 @@ describe("no company and saved data after a failed refresh", () => {
   ] as const)("%s says no company is selected, never an empty list", async (_n, Page, empty) => {
     company.id = undefined;
     await mount(Page);
-    expect($('[data-testid="query-no-company"]')?.textContent).toContain("No company selected");
+    await waitUntil(() =>
+      expect($('[data-testid="query-no-company"]')?.textContent).toContain("No company selected")
+    );
     expect(text()).not.toContain(empty);
     expect($('[data-testid="query-waiting"]')).toBeNull();
   });
@@ -868,21 +950,25 @@ describe("no company and saved data after a failed refresh", () => {
     };
     await mount(Vendors);
     await openAging();
-    expect(text()).toContain("Aging Cached Co");
+    await waitUntil(() => expect(text()).toContain("Aging Cached Co"));
     replies.aging = "fail";
     await refresh();
-    expect(text()).toContain("Aging Cached Co");
-    expect($('[data-testid="query-stale-error"]')).toBeTruthy();
+    await waitUntil(() => {
+      expect(text()).toContain("Aging Cached Co");
+      expect($('[data-testid="query-stale-error"]')).toBeTruthy();
+    });
   });
 
   it("keeps cached statement lines through a failed refresh", async () => {
     replies.statement = { lines: [line("bill", 0)], closingBalance: 1 };
     await mount(Vendors);
     await openStatement();
-    expect(dialog().textContent).toContain("REF-0");
+    await waitUntil(() => expect(dialog().textContent).toContain("REF-0"));
     replies.statement = "fail";
     await refresh();
-    expect(dialog().textContent).toContain("REF-0");
-    expect(dialog().querySelector('[data-testid="query-stale-error"]')).toBeTruthy();
+    await waitUntil(() => {
+      expect(dialog().textContent).toContain("REF-0");
+      expect(dialog().querySelector('[data-testid="query-stale-error"]')).toBeTruthy();
+    });
   });
 });
