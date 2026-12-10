@@ -51,12 +51,15 @@ export function NeedsYouStrip({
   invoices,
   compliance,
   complianceQuery,
+  hideEinvoiceChip = false,
 }: {
   companyId: string | null | undefined;
   invoices: InvoiceLike[] | undefined;
   compliance: { vatStatus?: VatStatusLike | null } | null | undefined;
   /** State of the compliance (VAT) query; a failure there must not read as "nothing needs you". */
   complianceQuery?: LoadState;
+  /** Hide the e-invoicing readiness chip while Getting started is showing the same step. */
+  hideEinvoiceChip?: boolean;
 }) {
   const stripRef = useRef<HTMLElement>(null);
   const fade = useEdgeFade(stripRef);
@@ -98,9 +101,11 @@ export function NeedsYouStrip({
     payroll: useRetainedError(payroll.error),
     compliance: useRetainedError(complianceQuery?.error),
   };
+  const attentionShown = readiness.attention !== null && !readiness.failed && !hideEinvoiceChip;
+  const attentionHidden = readiness.attention !== null && !readiness.failed && hideEinvoiceChip;
   if (!companyId) return null;
   if (invoices === undefined) {
-    if (readiness.attention === null && !readiness.failed) return null;
+    if (!attentionShown && !readiness.failed) return null;
     return (
       <nav
         ref={stripRef}
@@ -156,8 +161,8 @@ export function NeedsYouStrip({
     },
     tt
   );
-  const attentionShown = readiness.attention !== null && !readiness.failed;
   const total = chips.length + (attentionShown ? 1 : 0);
+  if (total === 0 && !failedRead && !loading && attentionHidden) return null;
 
   return (
     // Phones: one scrolling row with a fade on the clipped edge (spec 3.6 / G4).
