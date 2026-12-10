@@ -50,14 +50,10 @@ export async function getDashboardInvoiceSummary(
       [companyId, OPEN_STATUSES]
     ),
   ]);
-  const balances = await getInvoiceBalances(
-    companyId,
-    openRows.rows.filter((r) => r.invoice_type !== "credit_note").map((r) => String(r.id))
-  );
-  const recentBalances = await getInvoiceBalances(
-    companyId,
-    recentRows.map((r) => r.id)
-  );
+  const balanceIds = new Set<string>(recentRows.map((r) => r.id));
+  for (const r of openRows.rows) if (r.invoice_type !== "credit_note") balanceIds.add(String(r.id));
+  const balances = await getInvoiceBalances(companyId, [...balanceIds]);
+  const recentBalances = balances;
 
   let openCount = 0;
   let overdueCount = 0;

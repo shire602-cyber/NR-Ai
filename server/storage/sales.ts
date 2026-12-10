@@ -130,7 +130,7 @@ export class SalesStorage extends LedgerStorage {
       })
       .from(invoices)
       .where(eq(invoices.companyId, companyId))
-      .orderBy(desc(invoices.date))
+      .orderBy(desc(invoices.date), desc(invoices.createdAt), desc(invoices.id))
       .limit(limit)
       .offset(offset);
   }

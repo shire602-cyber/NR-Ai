@@ -350,6 +350,10 @@ describe("T-841 DashboardOverview and DashboardRecent cards", () => {
     noRevenue.stats = { ...noRevenue.stats, revenue: 0 };
     await mount(DashboardOverview, { m: noRevenue });
     expect(tid("card-draft-not-revenue")!.textContent).toMatch(/3/);
+    // Loading or failed summary: no hint, never "No open invoices".
+    const failed = { ...noRevenue, invoiceSummary: undefined, invoicesLoading: false };
+    await mount(DashboardOverview, { m: failed });
+    expect(tid("tile-receivables")!.textContent).not.toMatch(/no open invoices/i);
     // While the summary loads there is no alert and no count.
     const loading = { ...noRevenue, invoiceSummary: undefined, invoicesLoading: true };
     await mount(DashboardOverview, { m: loading });

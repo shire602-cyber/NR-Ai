@@ -169,12 +169,14 @@ export function DashboardOverview({ m }: { m: DashboardModel }) {
             label={tt["dashboard.kpiReceivables"]}
             value={<Money amount={stats?.outstanding ?? 0} data-testid="text-outstanding" />}
             hint={
-              counts.open === 0
-                ? tt["dashboard.receivablesHintNone"]
-                : formatMessage(tt["dashboard.receivablesHint"], {
-                    open: counts.open,
-                    overdue: counts.overdue,
-                  })
+              !invoiceSummary
+                ? undefined
+                : counts.open === 0
+                  ? tt["dashboard.receivablesHintNone"]
+                  : formatMessage(tt["dashboard.receivablesHint"], {
+                      open: counts.open,
+                      overdue: counts.overdue,
+                    })
             }
             href={stats?.links.outstanding}
             testId="tile-receivables"

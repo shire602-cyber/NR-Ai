@@ -102,6 +102,15 @@ beforeAll(async () => {
   expect(v.status, v.text).toBeLessThan(300);
   await issue(a, cid); // draft
   await issue(a, cid); // draft
+  // Dubai day boundary: due 20:00Z on the day before today is still "today" in Dubai (not overdue).
+  const boundary = await issue(a, cid, {
+    dueDate: new Date(Date.now() - DAY).toISOString().slice(0, 10) + "T20:00:00.000Z",
+  });
+  await send(a, boundary);
+  // Date ties: two invoices share a date so only the tiebreak orders them.
+  const tieDate = daysAgo(1);
+  await issue(a, cid, { date: tieDate });
+  await issue(a, cid, { date: tieDate });
 
   // A second company with its own sent, overdue invoice: must never leak into A's summary.
   const bc = await b.as.post(`/api/companies/${b.company.id}/customer-contacts`, {
@@ -129,15 +138,12 @@ describe("T-1052 dashboard summary equals the old full-list computation", () => 
     // Sanity: the scenario really exercises every branch.
     expect(s.openCount).toBeGreaterThan(2);
     expect(s.overdueCount).toBeGreaterThan(0);
-    expect(s.draftCount).toBe(2);
+    expect(s.draftCount).toBe(4);
 
     expect(s.recent).toHaveLength(4);
-    const ids = new Set(list.map((i) => i.id));
-    for (const row of s.recent) {
-      const same = list.find((i) => i.id === row.id);
-      expect(ids.has(row.id)).toBe(true);
-      expect(row).toEqual(same);
-    }
+    // The first four of the old list, in the same order (ties broken by created_at, id).
+    expect(s.recent.map((r: any) => r.id)).toEqual(list.slice(0, 4).map((i) => i.id));
+    for (const row of s.recent) expect(row).toEqual(list.find((i) => i.id === row.id));
     // Same order as the list: the dates never rise down the rows.
     const stamps = s.recent.map((r: any) => new Date(r.date).getTime());
     expect([...stamps].sort((x, y) => y - x)).toEqual(stamps);
