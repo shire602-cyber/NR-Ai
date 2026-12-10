@@ -91,6 +91,18 @@ export async function exportToExcel(
   await triggerBlobDownload(blob, downloadedFilename);
 }
 
+/** Toast props for a failed export: the server's own sentence where it gave one, else a plain one. */
+export function exportFailureToast(error: unknown) {
+  return {
+    variant: "destructive" as const,
+    title: translateNow("toasts.exportFailed"),
+    description:
+      error instanceof Error && error.message
+        ? error.message
+        : translateNow("toasts.exportCouldNotRetry"),
+  };
+}
+
 export async function exportToGoogleSheets(
   data: ExportData[],
   title: string,
@@ -168,22 +180,30 @@ async function postForBlob(
   }
 
   assertActive?.();
-  const res = await fetch(apiUrl(url), {
-    method: "POST",
-    credentials: "include",
-    headers,
-    body: payload,
-  });
+  let res: Response;
+  try {
+    res = await fetch(apiUrl(url), {
+      method: "POST",
+      credentials: "include",
+      headers,
+      body: payload,
+    });
+  } catch {
+    // Offline or blocked: the browser's own text ("Failed to fetch") is English only.
+    throw new Error(translateNow("toasts.exportCouldNotRetry"));
+  }
 
   if (!res.ok) {
-    let message = `${res.status} ${res.statusText}`;
+    // The body may be a blob-typed response; read it as JSON, never show it raw.
+    const fallback = translateNow("toasts.exportCouldNotRetry");
     let errorBody: unknown;
+    let message = fallback;
     try {
       errorBody = await res.json();
       const json = errorBody as { message?: string; error?: string };
       message = json.message || json.error || message;
     } catch {
-      /* binary body — keep status */
+      /* not JSON: use the plain sentence */
     }
     throw new Error(await failedResponseMessage(res.status, errorBody, message));
   }

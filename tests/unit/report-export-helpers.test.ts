@@ -301,10 +301,13 @@ describe("report export helpers", () => {
       () => Response.json({ message: "Try another workbook" }, { status: 422 }),
       "Try another workbook",
     ],
-    [() => Response.json({}, { status: 418, statusText: "Unavailable" }), "418 Unavailable"],
+    [
+      () => Response.json({}, { status: 418, statusText: "Unavailable" }),
+      "Couldn't export. Try again.",
+    ],
     [
       () => new Response("unavailable", { status: 418, statusText: "Unavailable" }),
-      "418 Unavailable",
+      "Couldn't export. Try again.",
     ],
   ] as const)(
     "reports a rejected workbook response without downloading",

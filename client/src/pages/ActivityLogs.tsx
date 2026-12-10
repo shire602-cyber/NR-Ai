@@ -57,7 +57,8 @@ import type { ActivityLog, AuditLog, User as UserType, Company } from "@shared/s
 import { useTranslation } from "@/lib/i18n";
 import { freshChunkUrl, retryToken } from "@/lib/dialogChunk";
 import { loadWithChunkRetry } from "@/lib/lazyWithReload";
-import { exportActivityLogs, exportToExcel } from "@/lib/export";
+import { exportActivityLogs, exportFailureToast, exportToExcel } from "@/lib/export";
+import { useToast } from "@/hooks/use-toast";
 import type { AuditChainResult } from "./activity-logs/ActivityLogAuditChain";
 
 type AuditChainModule = typeof import("./activity-logs/ActivityLogAuditChain");
@@ -142,6 +143,7 @@ export default function ActivityLogs() {
   const [auditAction, setAuditAction] = useState<string>("all");
   const [expandedLog, setExpandedLog] = useState<string | null>(null);
   const { t, locale } = useTranslation();
+  const { toast } = useToast();
   // W5-E: verify the account-level ("global") tamper-evident audit chain.
   const [chainResult, setChainResult] = useState<AuditChainResult | null>(null);
   const [chainState, setChainState] = useState<"idle" | "checking" | "failed">("idle");
@@ -280,7 +282,7 @@ export default function ActivityLogs() {
               <Button
                 variant="outline"
                 className="w-full sm:w-auto"
-                onClick={() => void exportAuditLogs()}
+                onClick={() => void exportAuditLogs().catch((e) => toast(exportFailureToast(e)))}
                 disabled={shownAuditLogs.length === 0}
                 data-testid="button-export-audit"
               >
@@ -291,7 +293,11 @@ export default function ActivityLogs() {
               <Button
                 variant="outline"
                 className="w-full sm:w-auto"
-                onClick={() => void exportActivityLogs(filteredLogs, users, t, locale)}
+                onClick={() =>
+                  void exportActivityLogs(filteredLogs, users, t, locale).catch((e) =>
+                    toast(exportFailureToast(e))
+                  )
+                }
                 disabled={filteredLogs.length === 0}
                 data-testid="button-export-logs"
               >

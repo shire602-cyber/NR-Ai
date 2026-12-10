@@ -33,6 +33,10 @@ function isTrialRecoveryRequest(method: string, path: string): boolean {
   // Only the create route is lifted; restore, clone and delete stay locked, and the route keeps
   // its own auth, backups.manage RBAC and tenant checks.
   if (method === "POST" && /^\/companies\/[^/]+\/backups$/i.test(path)) return true;
+  // The generic Excel export is a stateless converter: it turns the rows the browser sends into a
+  // file and reads or writes no company data. It is a POST only because of the body size. Exact
+  // match (path is already lower-cased and trailing-slash-stripped); the route keeps its auth.
+  if (method === "POST" && path === "/export/excel") return true;
   if (
     /^\/(auth|billing|admin|firm|nra|client-portal|portal-invitations|public|payslips|team-invitations|invitations)(\/|$)/i.test(
       path
