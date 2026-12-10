@@ -10,12 +10,11 @@ import { storage } from "../storage";
 import {
   accounts as accountTable,
   receipts,
-  vendorBills,
   type Account,
   type InsertJournalLine,
   type Receipt,
 } from "../../shared/schema";
-import { and, eq, notInArray } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { db } from "../db";
 import { DomainError } from "../errors";
 import { filsToNumber, mulRate, sumFils, toFils } from "../../shared/money";
@@ -491,29 +490,6 @@ export async function postReceipt(
         409,
         { receiptId: current.id, journalEntryId: current.journalEntryId },
         "Receipt has already been posted"
-      );
-    }
-    // T-1073: a receipt turned into a bill is booked by that bill; posting it too would book the
-    // same purchase twice. A voided or rejected bill frees the receipt. Same row lock as
-    // POST /bills/from-receipt, so the two cannot both win.
-    const [billed] = await tx
-      .select({ id: vendorBills.id })
-      .from(vendorBills)
-      .where(
-        and(
-          eq(vendorBills.companyId, current.companyId),
-          eq(vendorBills.origin, "receipt"),
-          eq(vendorBills.originRef, current.id),
-          notInArray(vendorBills.status, ["void", "rejected", "cancelled"])
-        )
-      )
-      .limit(1);
-    if (billed) {
-      throw new DomainError(
-        "RECEIPT_HAS_BILL",
-        409,
-        { billId: billed.id },
-        "This receipt has a bill. Approve that bill instead of posting the receipt"
       );
     }
     const expenseAccountId = input.accountId ?? current.accountId;

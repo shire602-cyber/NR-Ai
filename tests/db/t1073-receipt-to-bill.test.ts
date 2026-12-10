@@ -108,4 +108,59 @@ describe("T-1073 receipt to bill", () => {
     expect(r.status, r.text).toBe(201);
     expect(Number(r.body.exchange_rate)).toBeCloseTo(3.6725, 3);
   });
+
+  it("a rejected bill does not free the receipt (it can be resubmitted); only a void bill does", async () => {
+    const t = await h.createTenant();
+    const id = await receipt(t);
+    const created = await fromReceipt(t, id);
+    expect(created.status, created.text).toBe(201);
+    const pay = await accountByCode(t, "1020");
+    const post = () => t.as.post(`/api/receipts/${id}/post`, { paymentAccountId: pay.id });
+    expect((await t.as.post(`/api/bills/${created.body.id}/submit`, {})).status).toBe(200);
+    expect(
+      (await t.as.post(`/api/bills/${created.body.id}/reject`, { reason: "Check" })).status
+    ).toBe(200);
+    const refused = await post();
+    expect(refused.status, refused.text).toBe(409);
+    expect(refused.body.code).toBe("RECEIPT_HAS_BILL");
+    expect((await t.as.post(`/api/bills/${created.body.id}/submit`, {})).status).toBe(200);
+    expect((await t.as.post(`/api/bills/${created.body.id}/approve`, {})).status).toBe(200);
+    expect((await post()).status).toBe(409);
+    // Exactly one live purchase: the bill's.
+    const entries = await h.sql(
+      `SELECT source FROM journal_entries WHERE company_id = $1 AND source IN ('receipt','bill') AND status = 'posted'`,
+      [t.company.id]
+    );
+    expect(entries.map((e: { source: string }) => e.source)).toEqual(["bill"]);
+  });
+
+  it("posting the receipt and billing it at once never books both", async () => {
+    const t = await h.createTenant();
+    const id = await receipt(t);
+    const pay = await accountByCode(t, "1020");
+    const [a, b] = await Promise.all([
+      fromReceipt(t, id),
+      t.as.post(`/api/receipts/${id}/post`, { paymentAccountId: pay.id }),
+    ]);
+    expect([a.status, b.status].filter((s) => s < 300)).toHaveLength(1);
+    const bills = await h.sql(
+      `SELECT 1 FROM vendor_bills WHERE company_id = $1 AND origin = 'receipt'`,
+      [t.company.id]
+    );
+    const posted = await h.sql(`SELECT posted FROM receipts WHERE id = $1`, [id]);
+    expect(bills.length + (posted[0].posted ? 1 : 0)).toBe(1);
+  });
+
+  it("split lines that do not add up to the receipt are a clear 422", async () => {
+    const t = await h.createTenant();
+    const a = await accountByCode(t, "5010");
+    const id = await receipt(t, {
+      amount: 200,
+      vat: 5,
+      lines: [{ accountId: a.id, amount: 150, vatAmount: 5 }],
+    });
+    const r = await fromReceipt(t, id);
+    expect(r.status, r.text).toBe(422);
+    expect(r.body.code).toBe("RECEIPT_LINES_MISMATCH");
+  });
 });

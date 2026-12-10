@@ -28,7 +28,6 @@ import {
   postJournal,
   transitionRow,
   withLedgerTx,
-  type LedgerTx,
 } from "../ledger";
 import {
   BILL_PAYMENT_JE_SOURCE,
@@ -130,27 +129,6 @@ async function loadBill(req: Request) {
   return bill;
 }
 
-/**
- * T-1073: a live (not voided) supplier debit note on the bill already reversed part of its
- * expense, VAT and A/P. Voiding or revising the bill under it would reverse the same amounts a
- * second time, so the note is voided first. Runs under the bill's row lock.
- */
-async function assertNoLiveDebitNotes(tx: LedgerTx, billId: string, companyId: string) {
-  const notes = await txRows(
-    tx,
-    `SELECT 1 FROM vendor_debit_notes WHERE bill_id = $1 AND company_id = $2 AND status <> 'void' LIMIT 1`,
-    [billId, companyId]
-  );
-  if (notes.length) {
-    throw new DomainError(
-      "DEBIT_NOTE_ON_BILL",
-      409,
-      undefined,
-      "This bill has a supplier debit note. Void the debit note first"
-    );
-  }
-}
-
 /** T-1073: VAT a receipt states may differ from the bill's per-line 5% by this much per line. */
 const RECEIPT_VAT_ROUNDING_FILS = 5;
 
@@ -175,6 +153,20 @@ function receiptBillLines(receipt: typeof receipts.$inferSelect) {
           },
         ];
   if (source.some((l) => l.net <= 0)) return [];
+  if (split.length > 0) {
+    const netSum = source.reduce((n, l) => n + l.net, 0);
+    const vatSum = source.reduce((n, l) => n + l.vat, 0);
+    const netFils = toFils(String(receipt.amount ?? 0), { rounding: "halfUp" });
+    const vatFils = toFils(String(receipt.vatAmount ?? 0), { rounding: "halfUp" });
+    if (netSum !== netFils || vatSum !== vatFils) {
+      throw new DomainError(
+        "RECEIPT_LINES_MISMATCH",
+        422,
+        { receiptNet: fromFils(netFils), linesNet: fromFils(netSum) },
+        "The receipt's split lines do not add up to its amount. Fix the split, then create the bill"
+      );
+    }
+  }
   return source.map((l) => ({
     description: l.description,
     unitPrice: l.net,
@@ -208,9 +200,16 @@ function displayStatus(bill: Record<string, unknown>): {
 async function billWithLines(billId: string) {
   const [b, l, p] = await Promise.all([
     pool.query("SELECT * FROM vendor_bills WHERE id = $1", [billId]),
-    pool.query("SELECT * FROM bill_line_items WHERE bill_id = $1 ORDER BY created_at ASC", [
-      billId,
-    ]),
+    // T-1073: stock_item / product_cogs_account_id tell the debit note screen which lines move stock.
+    pool.query(
+      `SELECT bli.*,
+              (p.product_type = 'inventory' AND p.track_inventory IS NOT FALSE) AS stock_item,
+              p.cogs_account_id AS product_cogs_account_id
+         FROM bill_line_items bli
+         LEFT JOIN products p ON p.id = bli.product_id
+        WHERE bli.bill_id = $1 ORDER BY bli.created_at ASC`,
+      [billId]
+    ),
     pool.query(
       "SELECT * FROM bill_payments WHERE bill_id = $1 ORDER BY payment_date DESC, created_at DESC",
       [billId]
@@ -613,7 +612,6 @@ export function registerBillPayRoutes(app: Express) {
             undefined,
             "Void the bill's payments first"
           );
-        await assertNoLiveDebitNotes(tx, bill.id, bill.company_id);
         // Lock old movements' products and the new lines' products together, before the reversal.
         const prepared = await prepareBillRevision(bill.company_id, locked, changes, tx);
         const reversals = await reverseBillJournal(tx, locked, actor.id, {
@@ -707,7 +705,6 @@ export function registerBillPayRoutes(app: Express) {
             "Void the bill's payments first"
           );
         }
-        await assertNoLiveDebitNotes(tx, bill.id, bill.company_id);
         const reversals = await reverseBillJournal(tx, locked, actor.id, { void: true, reason });
         const row = await transitionRow(
           tx,

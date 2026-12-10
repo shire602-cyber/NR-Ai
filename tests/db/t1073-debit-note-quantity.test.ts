@@ -105,4 +105,55 @@ describe("T-1073 debit note quantity on a stocked bill", () => {
     const again = await note(t, bill.id, p.id, 8, 800);
     expect(again.status, again.text).toBe(201);
   });
+
+  it("a service line is not capped or rounded: 0.5 and 2.5 hours can be credited", async () => {
+    const t = await h.createTenant();
+    const svc = await t.as.post(`${base(t)}/products`, {
+      name: "Consulting",
+      productType: "service",
+      unitPrice: 100,
+      costPrice: 0,
+    });
+    expect(svc.status, svc.text).toBe(200);
+    const office = await accountByCode(t, "5010");
+    const b = await t.as.post(`${base(t)}/bills`, {
+      vendor_name: "Advisers LLC",
+      vendor_trn: "100000000000003",
+      bill_number: "SVC-1",
+      bill_date: today(),
+      line_items: [
+        {
+          description: "Hours",
+          quantity: 2.5,
+          unit_price: 100,
+          vat_rate: 5,
+          product_id: svc.body.id,
+          account_id: office.id,
+        },
+      ],
+    });
+    expect(b.status, b.text).toBe(200);
+    expect((await t.as.post(`/api/bills/${b.body.id}/approve`, {})).status).toBe(200);
+    const half = await note(t, b.body.id, svc.body.id, 0.5, 50);
+    expect(half.status, half.text).toBe(201);
+    const rest = await note(t, b.body.id, svc.body.id, 2.5, 200);
+    expect(rest.status, rest.text).toBe(201);
+  });
+
+  it("price reduction only: no product sent, stock unchanged, credit goes to the account chosen", async () => {
+    const t = await h.createTenant();
+    const p = await product(t);
+    const bill = await stockedBill(t, p.id, 10);
+    const cogs = await accountByCode(t, "5000");
+    const dn = await t.as.post(`${base(t)}/debit-notes`, {
+      bill_id: bill.id,
+      note_date: today(),
+      reason: "Price reduction",
+      lines: [{ description: "Widgets", amount: 200, vat_rate: 5, account_id: cogs.id }],
+    });
+    expect(dn.status, dn.text).toBe(201);
+    expect(await stock(p.id)).toEqual({ qty: 10, value: 1000 });
+    expect(await bal(t, "1070")).toBe(100_000);
+    expect(await bal(t, "5000")).toBe(-20_000);
+  });
 });

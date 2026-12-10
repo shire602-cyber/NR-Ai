@@ -31,6 +31,10 @@ export interface DebitNoteDraftLine {
   billedQuantity: number;
   /** The bill line's net amount in fils, so the credit follows the quantity returned. */
   billedAmountFils: number;
+  /** Price reduction only: nothing goes back, stock does not move (no product sent). */
+  priceOnly: boolean;
+  /** The item's cost of sales account, the default for a price-only credit. */
+  cogsAccountId: string | null;
 }
 
 // A UI preview: plain integer fils (shared/money would pull decimal.js into the page chunk).
@@ -50,6 +54,9 @@ export function linesFromBill(
     account_id: string | null;
     product_id?: string | null;
     quantity?: string | number | null;
+    /** True only for a stock item; services and untracked items are plain expense lines. */
+    stock_item?: boolean | null;
+    product_cogs_account_id?: string | null;
   }>
 ): DebitNoteDraftLine[] {
   return lines.map((l) => ({
@@ -61,10 +68,13 @@ export function linesFromBill(
         ? 0
         : 5,
     accountId: l.account_id ?? "",
-    productId: l.product_id ?? null,
+    // Only a stock item goes back by units; a service line (0.5 hours) is credited by amount.
+    productId: l.stock_item === true ? (l.product_id ?? null) : null,
     quantity: Math.max(1, Math.round(Number(l.quantity) || 1)),
     billedQuantity: Math.max(1, Math.round(Number(l.quantity) || 1)),
     billedAmountFils: filsOrZero(l.amount),
+    priceOnly: false,
+    cogsAccountId: l.product_cogs_account_id ?? null,
   }));
 }
 
@@ -73,17 +83,28 @@ export function linesFromBill(
  * user may still edit it), so a part return never takes the whole line's amount. Stock lines only.
  */
 export function withReturnQuantity(line: DebitNoteDraftLine, raw: string): DebitNoteDraftLine {
-  if (!line.productId) return line;
+  if (!line.productId || line.priceOnly) return line;
   const n = Math.floor(Number(raw));
   const quantity = Number.isFinite(n) ? Math.min(Math.max(n, 1), line.billedQuantity) : 1;
   const amountFils = Math.round((line.billedAmountFils * quantity) / line.billedQuantity);
   return { ...line, quantity, amount: fromFils(amountFils) };
 }
 
+/**
+ * Price reduction only on a stock line: no product is sent, so stock does not move, and the credit
+ * goes to the item's cost of sales account (blank: the server's general expense), which the user
+ * may change. Switching it off puts the line back to a return.
+ */
+export function withPriceOnly(line: DebitNoteDraftLine, on: boolean): DebitNoteDraftLine {
+  if (!line.productId) return line;
+  return { ...line, priceOnly: on, accountId: on ? (line.cogsAccountId ?? "") : "" };
+}
+
 /** A stock line returns a whole number of units, 1 to what the bill billed. */
 export function returnQuantityValid(line: DebitNoteDraftLine): boolean {
   return (
     !line.productId ||
+    line.priceOnly ||
     (Number.isInteger(line.quantity) && line.quantity >= 1 && line.quantity <= line.billedQuantity)
   );
 }
@@ -95,7 +116,7 @@ export function debitNoteRequestLines(lines: readonly DebitNoteDraftLine[]) {
     amount: l.amount,
     vat_rate: l.vatRate,
     account_id: l.accountId || null,
-    ...(l.productId ? { product_id: l.productId, quantity: l.quantity } : {}),
+    ...(l.productId && !l.priceOnly ? { product_id: l.productId, quantity: l.quantity } : {}),
   }));
 }
 

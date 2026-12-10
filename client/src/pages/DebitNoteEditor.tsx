@@ -34,6 +34,7 @@ import {
   debitNoteTotals,
   linesFromBill,
   returnQuantityValid,
+  withPriceOnly,
   withReturnQuantity,
   PAYABLE_BILL_STATUSES,
   type DebitNoteBill,
@@ -49,6 +50,8 @@ interface BillDetail extends DebitNoteBill {
     account_id: string | null;
     product_id?: string | null;
     quantity: string;
+    stock_item?: boolean | null;
+    product_cogs_account_id?: string | null;
   }>;
 }
 
@@ -66,6 +69,8 @@ const blankLine = (): DebitNoteDraftLine => ({
   quantity: 1,
   billedQuantity: 1,
   billedAmountFils: 0,
+  priceOnly: false,
+  cogsAccountId: null,
 });
 
 export default function DebitNoteEditor() {
@@ -417,20 +422,41 @@ export default function DebitNoteEditor() {
               </div>
               {l.productId && (
                 <div className="space-y-1.5 sm:col-span-6">
-                  <Label htmlFor={`dn-qty-${i}`}>{t["purchases.debitNote.returnQuantity"]}</Label>
-                  <Input
-                    id={`dn-qty-${i}`}
-                    ltr
-                    inputMode="numeric"
-                    value={String(l.quantity)}
-                    onChange={(e) => setLine(i, withReturnQuantity(l, e.target.value))}
-                    data-testid={`debit-note-quantity-${i}`}
-                  />
-                  <p className="text-xs text-muted-foreground">
-                    {formatMessage(t["purchases.debitNote.returnQuantityHint"], {
-                      n: l.billedQuantity,
-                    })}
-                  </p>
+                  <div className="flex items-center gap-2 text-sm">
+                    <Checkbox
+                      id={`dn-price-only-${i}`}
+                      checked={l.priceOnly}
+                      onCheckedChange={(v) => setLine(i, withPriceOnly(l, v === true))}
+                      data-testid={`debit-note-price-only-${i}`}
+                    />
+                    <Label htmlFor={`dn-price-only-${i}`} className="font-normal">
+                      {t["purchases.debitNote.priceOnly"]}
+                    </Label>
+                  </div>
+                  {l.priceOnly ? (
+                    <p className="text-xs text-muted-foreground">
+                      {t["purchases.debitNote.priceOnlyHint"]}
+                    </p>
+                  ) : (
+                    <>
+                      <Label htmlFor={`dn-qty-${i}`}>
+                        {t["purchases.debitNote.returnQuantity"]}
+                      </Label>
+                      <Input
+                        id={`dn-qty-${i}`}
+                        ltr
+                        inputMode="numeric"
+                        value={String(l.quantity)}
+                        onChange={(e) => setLine(i, withReturnQuantity(l, e.target.value))}
+                        data-testid={`debit-note-quantity-${i}`}
+                      />
+                      <p className="text-xs text-muted-foreground">
+                        {formatMessage(t["purchases.debitNote.returnQuantityHint"], {
+                          n: l.billedQuantity,
+                        })}
+                      </p>
+                    </>
+                  )}
                 </div>
               )}
               <div className="space-y-1.5 sm:col-span-3">
@@ -438,12 +464,14 @@ export default function DebitNoteEditor() {
                 <Select
                   value={l.accountId || ""}
                   onValueChange={(v) => setLine(i, { accountId: v })}
-                  disabled={!!l.productId}
+                  disabled={!!l.productId && !l.priceOnly}
                 >
                   <SelectTrigger>
                     <SelectValue
                       placeholder={
-                        l.productId ? t["purchases.debitNote.stockReturn"] : t["screens.account"]
+                        l.productId && !l.priceOnly
+                          ? t["purchases.debitNote.stockReturn"]
+                          : t["screens.account"]
                       }
                     />
                   </SelectTrigger>

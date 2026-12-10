@@ -8,6 +8,7 @@ import {
   debitNoteRequestLines,
   linesFromBill,
   returnQuantityValid,
+  withPriceOnly,
   withReturnQuantity,
 } from "../../client/src/lib/debit-note-form";
 
@@ -19,6 +20,8 @@ const stocked = () =>
       vat_rate: "5",
       account_id: "acc-1",
       product_id: "prod-1",
+      stock_item: true,
+      product_cogs_account_id: "cogs-1",
       quantity: "10",
     },
   ])[0];
@@ -58,5 +61,34 @@ describe("T-1073 debit note return quantity", () => {
     expect(returnQuantityValid({ ...stocked(), quantity: 11 })).toBe(false);
     expect(returnQuantityValid({ ...stocked(), quantity: 0 })).toBe(false);
     expect(returnQuantityValid({ ...stocked(), quantity: 1.5 })).toBe(false);
+  });
+
+  it("a service or untracked line keeps its fractional quantity and is not a stock return", () => {
+    const [svc] = linesFromBill([
+      {
+        description: "Consulting",
+        amount: "250.00",
+        vat_rate: "5",
+        account_id: "acc-2",
+        product_id: "svc-1",
+        stock_item: false,
+        quantity: "2.5",
+      },
+    ]);
+    expect(svc.productId).toBeNull();
+    expect(debitNoteRequestLines([svc])[0]).not.toHaveProperty("product_id");
+    expect(debitNoteRequestLines([svc])[0]).not.toHaveProperty("quantity");
+    expect(returnQuantityValid(svc)).toBe(true);
+  });
+
+  it("price reduction only sends no product, so stock does not move, and defaults to cost of sales", () => {
+    const l = withPriceOnly(stocked(), true);
+    expect(l.accountId).toBe("cogs-1");
+    const [req] = debitNoteRequestLines([{ ...l, amount: "200.00" }]);
+    expect(req).not.toHaveProperty("product_id");
+    expect(req).toMatchObject({ amount: "200.00", account_id: "cogs-1" });
+    expect(returnQuantityValid({ ...l, quantity: 99 })).toBe(true);
+    expect(withPriceOnly(l, false).accountId).toBe("");
+    expect(withReturnQuantity(l, "2").quantity).toBe(10);
   });
 });

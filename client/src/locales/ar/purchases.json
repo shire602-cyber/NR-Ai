@@ -201,6 +201,8 @@
   "purchases.debitNote.returnQuantity": "عدد الوحدات المرتجعة إلى المورد",
   "purchases.debitNote.returnQuantityHint": "من أصل {n} مفوترة. يتبع الخصم الكمية، ويمكنك تعديل المبلغ.",
   "purchases.debitNote.quantityInvalid": "يجب أن تكون الوحدات المرتجعة عددًا صحيحًا من 1 حتى الكمية المفوترة.",
+  "purchases.debitNote.priceOnly": "تخفيض سعر فقط، دون إرجاع بضاعة",
+  "purchases.debitNote.priceOnlyHint": "يبقى المخزون وقيمته كما هما. يُسجَّل الخصم في حساب تكلفة المبيعات أدناه، ويمكنك تغييره.",
   "purchases.debitNote.removeLine": "حذف البند {n}",
   "purchases.debitNote.total": "الإجمالي",
   "purchases.debitNote.remaining": "المتبقي للتطبيق",

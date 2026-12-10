@@ -83,6 +83,7 @@ import {
   lockDocumentProducts,
   planPurchaseReturnStock,
 } from "./inventory/documents";
+import { isStocked } from "./inventory/store";
 import { clearApprovalDecisions } from "./approval-rules.service";
 import {
   DEBIT_NOTE_VAT_FIX_SOURCE,
@@ -1906,6 +1907,20 @@ async function assertReturnWithinBilled(
     wanted.set(l.product_id, (wanted.get(l.product_id) ?? 0) + Math.abs(Number(l.quantity ?? 1)));
   }
   for (const [productId, qty] of wanted) {
+    // Only stock items are returned in whole units; a service line's quantity (0.5 hours) is not capped.
+    const prod = await txRows<{ product_type: string; track_inventory: boolean | null }>(
+      tx,
+      `SELECT product_type, track_inventory FROM products WHERE id = $1 AND company_id = $2`,
+      [productId, companyId]
+    );
+    if (
+      !prod[0] ||
+      !isStocked({
+        product_type: prod[0].product_type,
+        track_inventory: prod[0].track_inventory !== false,
+      })
+    )
+      continue;
     const r = await txRows<{ billed: string; returned: string }>(
       tx,
       `SELECT COALESCE((SELECT SUM(quantity) FROM bill_line_items
