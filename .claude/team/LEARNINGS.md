@@ -242,3 +242,4 @@ practical, non-obvious things that rules don't say.
 - 2026-12-10: Measure an "N+1" speed finding before fixing it: a subquery on an indexed column is often already cheap (aged payables gained nothing).
 - 2026-12-10: An equivalence test against frozen SQL doesn't stop two live forms of a rule drifting; pin live form to live form.
 - 2026-12-10: einvoice_documents.updated_at is now also the poll clock: don't add housekeeping writes through upsertEInvoiceDocument to in-flight rows.
+- 2026-12-10: wouter keeps a page mounted when only :id changes; a page with drafts, files or saves needs key={id} or a reset.
