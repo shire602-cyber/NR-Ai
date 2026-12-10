@@ -373,7 +373,7 @@ function normaliseRows(
             const invoice = kind === "open_invoices";
             err(
               "INVALID_AMOUNT",
-              `${label} "${clean(v)}" is marked ${wrongSide === "cr" ? "Cr" : "Dr"}: this is a credit or advance, not an open ${invoice ? "invoice" : "bill"}. Remove the row and enter it as a ${invoice ? "credit note" : "debit note"} after importing`
+              `${label} "${clean(v)}" is marked ${wrongSide === "cr" ? "Cr" : "Dr"}: this is a credit or advance, not an open ${invoice ? "invoice" : "bill"}. Open ${invoice ? "invoices must equal A/R" : "bills must equal A/P"} in the trial balance: remove the row, make ${invoice ? "A/R" : "A/P"} in the trial balance equal the total of the open ${invoice ? "invoices" : "bills"}, and put the credit or advance in a ${invoice ? "customer" : "supplier"} advances account`
             );
             return;
           }

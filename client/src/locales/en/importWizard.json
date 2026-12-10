@@ -82,7 +82,7 @@
   "importWizard.issue.CODE_REQUIRED": "Account code is required",
   "importWizard.issue.NAME_REQUIRED": "Name is required",
   "importWizard.issue.UNKNOWN_ACCOUNT_TYPE": "Unrecognised account type",
-  "importWizard.issue.INVALID_AMOUNT": "Invalid amount: check debit and credit, sales price or cost (at most 2 decimals, written like 1,234.50; a Dr/Cr marker must match its column; a Cr on an invoice or Dr on a bill is a credit or advance: remove the row and enter it as a credit note or debit note after importing)",
+  "importWizard.issue.INVALID_AMOUNT": "Invalid amount: check debit and credit, sales price or cost (at most 2 decimals, written like 1,234.50; a Dr/Cr marker must match its column; a Cr on an invoice or Dr on a bill is a credit or advance: remove the row, make A/R (or A/P) in the trial balance equal the open invoices (or bills), and put the credit or advance in a customer (or supplier) advances account)",
   "importWizard.issue.INVALID_TRN": "TRN is not 15 digits and will be left blank",
   "importWizard.issue.NUMBER_REQUIRED": "Document number is required",
   "importWizard.issue.INVALID_DATE": "Unrecognised date",
