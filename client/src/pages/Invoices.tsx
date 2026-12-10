@@ -92,6 +92,7 @@ import { statusLabelKey } from "@/components/ui/status-meta";
 import { formatCurrency, formatDate } from "@/lib/format";
 import { isolateLtrText } from "@/lib/format-bidi";
 import { ApiError, apiRequest, queryClient, refreshAfterWrite } from "@/lib/queryClient";
+import { markCompanyFiguresStale } from "@/lib/company-figures";
 import {
   einvoiceFieldHint,
   einvoiceIssueDetailKey,
@@ -758,6 +759,7 @@ export default function Invoices() {
       apiRequest("POST", `/api/companies/${selectedCompanyId}/invoices`, data),
     onSuccess: (created: any) => {
       refreshAfterWrite(["/api/companies", selectedCompanyId, "invoices"]);
+      if (selectedCompanyId) markCompanyFiguresStale(queryClient, selectedCompanyId);
       toast({
         title: t["invoices.toastCreated"],
         description: t["invoices.toastCreatedBody"],
@@ -789,6 +791,7 @@ export default function Invoices() {
       apiRequest("PUT", `/api/invoices/${id}`, data),
     onSuccess: () => {
       refreshAfterWrite(["/api/companies", selectedCompanyId, "invoices"]);
+      if (selectedCompanyId) markCompanyFiguresStale(queryClient, selectedCompanyId);
       toast({
         title: t["invoices.toastUpdated"],
         description: t["invoices.toastUpdatedBody"],
@@ -832,6 +835,7 @@ export default function Invoices() {
     },
     onSuccess: () => {
       refreshAfterWrite(["/api/companies", selectedCompanyId, "invoices"]);
+      if (selectedCompanyId) markCompanyFiguresStale(queryClient, selectedCompanyId);
       toast({
         title: t["invoices.toastStatusUpdated"],
         description: t["invoices.toastStatusUpdatedBody"],
@@ -922,6 +926,7 @@ export default function Invoices() {
       ),
     onSuccess: (result) => {
       refreshAfterWrite(["/api/companies", selectedCompanyId, "invoices"]);
+      if (selectedCompanyId) markCompanyFiguresStale(queryClient, selectedCompanyId);
       toast({
         title: t["invoices.toastPaymentRecorded"],
         description: formatMessage(t["invoices.toastPaymentRecordedBody"], {

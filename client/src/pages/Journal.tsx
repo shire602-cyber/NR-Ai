@@ -59,6 +59,7 @@ import { useDefaultCompany } from "@/hooks/useDefaultCompany";
 import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { formatDate, formatInteger, formatNumber } from "@/lib/format";
 import { apiRequest, queryClient } from "@/lib/queryClient";
+import { markCompanyFiguresStale } from "@/lib/company-figures";
 import { evidenceSourceHref } from "@/lib/evidenceLinks";
 import {
   Plus,
@@ -364,6 +365,7 @@ export default function Journal() {
       apiRequest("POST", `/api/companies/${selectedCompanyId}/journal`, data),
     onSuccess: (res: { status?: string; approvalStatus?: string | null }) => {
       queryClient.invalidateQueries({ queryKey: ["/api/companies", selectedCompanyId, "journal"] });
+      if (selectedCompanyId) markCompanyFiguresStale(queryClient, selectedCompanyId);
       toast(
         res?.approvalStatus === "pending"
           ? { title: t["journal.sentForApproval"], description: t["journal.sentForApprovalBody"] }
@@ -392,6 +394,7 @@ export default function Journal() {
       apiRequest("PUT", `/api/journal/${id}`, data),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/companies", selectedCompanyId, "journal"] });
+      if (selectedCompanyId) markCompanyFiguresStale(queryClient, selectedCompanyId);
       toast({
         title: translateNow("toasts.draftEntryUpdated"),
         description: translateNow("toasts.yourJournalEntryHasBeenUpdated"),
@@ -418,6 +421,7 @@ export default function Journal() {
     mutationFn: (id: string) => apiRequest("POST", `/api/journal/${id}/post`, {}),
     onSuccess: (res: { code?: string }) => {
       queryClient.invalidateQueries({ queryKey: ["/api/companies", selectedCompanyId, "journal"] });
+      if (selectedCompanyId) markCompanyFiguresStale(queryClient, selectedCompanyId);
       toast(
         res?.code === "APPROVAL_REQUIRED"
           ? { title: t["journal.sentForApproval"], description: t["journal.sentForApprovalBody"] }
@@ -444,6 +448,7 @@ export default function Journal() {
       }),
     onSuccess: (data: { reversalNumber?: string }) => {
       queryClient.invalidateQueries({ queryKey: ["/api/companies", selectedCompanyId, "journal"] });
+      if (selectedCompanyId) markCompanyFiguresStale(queryClient, selectedCompanyId);
       setReverseDate("");
       setReverseReason("");
       toast({
@@ -467,6 +472,7 @@ export default function Journal() {
       apiRequest("POST", `/api/journal/${id}/void`, { reason: reason || null }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/companies", selectedCompanyId, "journal"] });
+      if (selectedCompanyId) markCompanyFiguresStale(queryClient, selectedCompanyId);
       setReverseReason("");
       toast({ title: t["journal.voidedToast"] });
     },
