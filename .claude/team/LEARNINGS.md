@@ -235,3 +235,4 @@ practical, non-obvious things that rules don't say.
 - 2026-12-10: A lock held across an outbound POST can be deliberate (e-invoice submit orders permission revocation before sending). Read the comment and claim/lease logic before ticketing 'move the call out'.
 - 2026-12-10: Windows PC1: the Arabic PDF title DB test t551 fails on the base too. Run DB tests with --config tests/db/vitest.config.ts (there is no vitest.db.config.ts).
 - 2026-12-10: Briefs with a stop condition (small gain, unsafe) must be obeyed: stop and report, do not widen scope. Filter journal dates with the settlement.ts helpers; ENTRY_LOCAL_DATE_SQL is for SELECT/GROUP BY only.
+- 2026-12-10: Before fixing an e-invoice provider hazard, check which providers production can resolve (only A-Cube) and its capabilities. A new 409 from refreshAndPersist silently drops webhook events.
