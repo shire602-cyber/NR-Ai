@@ -124,9 +124,9 @@ describe("T-1101 Part 4: three Arabic labels", () => {
     const purchasesAr = readLocale("ar", "purchases");
     const screensAr = readLocale("ar", "screens");
 
-    expect(purchasesAr["purchases.debitNote.listTitle"]).toBe("إشعارات مدينة من الموردين");
+    expect(purchasesAr["purchases.debitNote.listTitle"]).toBe("إشعارات مدينة للموردين");
     expect(purchasesAr["purchases.debitNote.savedNotApplied"]).toContain(
-      "«إشعارات مدينة من الموردين»"
+      "«إشعارات مدينة للموردين»"
     );
     expect(purchasesAr["purchases.debitNote.savedNotApplied"]).not.toContain(
       "«إشعارات دائنة من الموردين»"
