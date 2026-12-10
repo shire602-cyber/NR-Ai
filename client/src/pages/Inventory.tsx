@@ -204,15 +204,15 @@ export default function Inventory() {
   const { data: movementsList = [], isLoading: isLoadingMovements } = useQuery<InventoryMovement[]>(
     {
       queryKey: [`/api/companies/${companyId}/inventory-movements`],
-      enabled: !!companyId,
+      enabled: !!companyId && activeTab === "movements",
     }
   );
 
-  const { data: ledgerAccounts = [] } = useQuery<
+  const { data: ledgerAccounts = [], isLoading: isLoadingAccounts } = useQuery<
     Array<{ id: string; code: string; nameEn: string; nameAr?: string | null; type: string }>
   >({
     queryKey: ["/api/companies", companyId, "accounts"],
-    enabled: !!companyId,
+    enabled: !!companyId && addStockDialogOpen,
   });
   const paymentAccounts = postablePaymentAccounts(ledgerAccounts);
 
@@ -540,6 +540,7 @@ export default function Inventory() {
 
         <InventoryAccountingTabs
           companyId={companyId}
+          activeTab={activeTab}
           products={productsList}
           c={c}
           locale={locale}
@@ -1208,20 +1209,28 @@ export default function Inventory() {
                       <FormLabel>
                         <T k="inventory.paidFrom" /> *
                       </FormLabel>
-                      <Select onValueChange={field.onChange} value={field.value ?? ""}>
-                        <FormControl>
-                          <SelectTrigger data-testid="select-movement-paid-from">
-                            <SelectValue placeholder={t["inventory.paidFrom"]} />
-                          </SelectTrigger>
-                        </FormControl>
-                        <SelectContent>
-                          {paymentAccounts.map((a) => (
-                            <SelectItem key={a.id} value={a.id}>
-                              {a.code} {locale === "ar" && a.nameAr ? a.nameAr : a.nameEn}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
+                      {isLoadingAccounts ? (
+                        <div
+                          className="h-9 w-full animate-pulse rounded-md bg-muted"
+                          aria-busy="true"
+                          data-testid="movement-accounts-loading"
+                        />
+                      ) : (
+                        <Select onValueChange={field.onChange} value={field.value ?? ""}>
+                          <FormControl>
+                            <SelectTrigger data-testid="select-movement-paid-from">
+                              <SelectValue placeholder={t["inventory.paidFrom"]} />
+                            </SelectTrigger>
+                          </FormControl>
+                          <SelectContent>
+                            {paymentAccounts.map((a) => (
+                              <SelectItem key={a.id} value={a.id}>
+                                {a.code} {locale === "ar" && a.nameAr ? a.nameAr : a.nameEn}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      )}
                       <p className="text-xs text-muted-foreground">
                         <T k="inventory.paidFromHelp" />
                       </p>
@@ -1523,6 +1532,7 @@ interface StocktakeRow {
 
 function InventoryAccountingTabs({
   companyId,
+  activeTab,
   products,
   c,
   locale,
@@ -1530,6 +1540,7 @@ function InventoryAccountingTabs({
   onCostingOpenChange,
 }: {
   companyId: string;
+  activeTab: string;
   products: Product[];
   c: InventoryCopy;
   locale: string;
@@ -1542,13 +1553,29 @@ function InventoryAccountingTabs({
   const [reorderOpen, setReorderOpen] = useState(false);
   const { toast } = useToast();
   const base = `/api/companies/${companyId}`;
-  const valuation = useQuery<ValuationReport>({ queryKey: [`${base}/inventory/valuation`] });
-  const ageing = useQuery<AgeingReport>({ queryKey: [`${base}/inventory/ageing`] });
-  const reorder = useQuery<ReorderRow[]>({ queryKey: [`${base}/inventory/reorder`] });
-  const warehousesQ = useQuery<WarehouseRow[]>({ queryKey: [`${base}/warehouses`] });
-  const stocktakesQ = useQuery<StocktakeRow[]>({ queryKey: [`${base}/stocktakes`] });
+  const valuation = useQuery<ValuationReport>({
+    queryKey: [`${base}/inventory/valuation`],
+    enabled: activeTab === "valuation",
+  });
+  const ageing = useQuery<AgeingReport>({
+    queryKey: [`${base}/inventory/ageing`],
+    enabled: activeTab === "valuation" && ageingOpen,
+  });
+  const reorder = useQuery<ReorderRow[]>({
+    queryKey: [`${base}/inventory/reorder`],
+    enabled: activeTab === "valuation",
+  });
+  const warehousesQ = useQuery<WarehouseRow[]>({
+    queryKey: [`${base}/warehouses`],
+    enabled: activeTab === "warehouses",
+  });
+  const stocktakesQ = useQuery<StocktakeRow[]>({
+    queryKey: [`${base}/stocktakes`],
+    enabled: activeTab === "stocktake",
+  });
   const settingsQ = useQuery<{ costingMethod: string; allowNegativeStock: boolean }>({
     queryKey: [`${base}/inventory/settings`],
+    enabled: costingOpen,
   });
   const stocked = products.filter(
     (p) => (p as Product & { productType?: string }).productType !== "service"
@@ -1969,27 +1996,36 @@ function InventoryAccountingTabs({
             <DialogTitle>{c.costingMethod}</DialogTitle>
             <DialogDescription>{c.costingHint}</DialogDescription>
           </DialogHeader>
-          <div className="space-y-4">
-            <Select
-              value={settingsQ.data?.costingMethod ?? "weighted_average"}
-              onValueChange={(costingMethod) => saveSettings.mutate({ costingMethod })}
-            >
-              <SelectTrigger aria-label={c.costingMethod}>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="weighted_average">{c.weightedAverage}</SelectItem>
-                <SelectItem value="fifo">{c.fifo}</SelectItem>
-              </SelectContent>
-            </Select>
-            <label className="flex min-h-11 items-center justify-between gap-3 text-small">
-              {c.allowNegative}
-              <Switch
-                checked={settingsQ.data?.allowNegativeStock === true}
-                onCheckedChange={(checked) => saveSettings.mutate({ allowNegativeStock: checked })}
-              />
-            </label>
-          </div>
+          {settingsQ.isLoading ? (
+            <div className="space-y-4" aria-busy="true" data-testid="costing-settings-loading">
+              <div className="h-9 w-full animate-pulse rounded-md bg-muted" />
+              <div className="h-11 w-full animate-pulse rounded-md bg-muted" />
+            </div>
+          ) : (
+            <div className="space-y-4">
+              <Select
+                value={settingsQ.data?.costingMethod ?? "weighted_average"}
+                onValueChange={(costingMethod) => saveSettings.mutate({ costingMethod })}
+              >
+                <SelectTrigger aria-label={c.costingMethod}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="weighted_average">{c.weightedAverage}</SelectItem>
+                  <SelectItem value="fifo">{c.fifo}</SelectItem>
+                </SelectContent>
+              </Select>
+              <label className="flex min-h-11 items-center justify-between gap-3 text-small">
+                {c.allowNegative}
+                <Switch
+                  checked={settingsQ.data?.allowNegativeStock === true}
+                  onCheckedChange={(checked) =>
+                    saveSettings.mutate({ allowNegativeStock: checked })
+                  }
+                />
+              </label>
+            </div>
+          )}
         </DialogContent>
       </Dialog>
 
