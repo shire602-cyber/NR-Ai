@@ -727,7 +727,7 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - T-1081 | train 15 PR #1376 | P0 | platform | RELEASE: migration rehearsal script can't start (no FRONTEND_URL); same in self-hosting compose | docs/release/rehearsal | - | by: pc2 | -
 - T-1082 | building | P0 | tax | LAUNCH: A-Cube sandbox sends always get 409 EINVOICE_APPOINTMENT_REQUIRED; waive only for explicit sandbox | server/services/einvoice-appointment.service.ts | - | by: A-Cube session | fable
 - T-1083 | later | P2 | reporting | AFTER LAUNCH: invoice paid, fully credited to 2055, then payment reversed: aging shows 0 but GL 1040 does not (settlement.ts:104) | server/reporting/settlement.ts | - | by: pc2 | fable
-- T-1084 | building | P0 | platform | RELEASE: restore and rehearsal tools use Postgres 16 but production is 17 | scripts/rehearsal/run.mjs, docs/BACKUP_RESTORE_DRILL.md | #1378 | by: pc2 (gemini) | -
+- T-1084 | train 16 pc2/t1084-restore-tools-pg17 (628449663) | P0 | platform | RELEASE: restore and rehearsal tools use Postgres 16 but production is 17 | scripts/rehearsal/run.mjs, docs/BACKUP_RESTORE_DRILL.md | #1378 | by: pc2 (gemini) | -
 - T-1085 | later | P2 | platform | AFTER LAUNCH: run CI databases on Postgres 17 like production | .github/workflows/ci.yml | - | by: builder | -
 - T-1086 | later | P2 | frontend | AFTER LAUNCH: a save still running when the user moves to another record can send them back to the list and lose the new draft (add mounted check) | Quotes, PurchaseOrders, BillPay, RecurringInvoices, Invoices | - | by: gemini | fable
 - T-1087 | ready | P1 | ledger | LAUNCH if approved by Mon 14 Dec noon: imported opening balance on a foreign-currency bank blocks its reconciliation | server/services/migration-import | T-1071 | by: pc2 | fable
@@ -3209,3 +3209,4 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - 2026-12-10 | Train 14 head now f9c181db5: backup rehearsal used Postgres 16 with PG_CLIENT_MAJOR=17; fixed, CI rerunning
 - 2026-12-10 | RELEASE NOTE (T-1071): customers whose bank imports dropped rows must re-import those statements; only missing rows are added
 - 2026-12-10 | Train 15 = PR #1383 (4eac7f397: #1373 #1374 #1375 #1376 #1377 #1380) in CI. Train 16 so far: #1381, #1382 (in review), pc2/t1060-vat-lost-reply, #1349
+- 2026-12-10 | RELEASE CHECKLIST: run PG_CLIENT_MAJOR=17 npm run test:migration-rehearsal on a Docker machine before Tuesday (CI rehearses migrations on 16; CI backup rehearsal does restore on 17 since f9c181db5)
