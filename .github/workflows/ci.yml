@@ -14,8 +14,12 @@ on:
 concurrency:
   # Event in the key: a push run and a PR run never share a group, so neither cancels the other.
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: true
+  # Pushes finish: a merge waits for the run before it (only the newest waits), so the test branch
+  # really gets its full browser run instead of every merge cancelling the last one.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# Browser suites (the e2e* jobs) run on pushes to the branches above, on train/* and release/* PRs and
+# on every PR into main. On any other PR they are skipped: a browser bug shows up at the batch stage.
 jobs:
   # Cheap gate: every other job waits for it, so a push that is replaced within minutes, or that
   # fails the typecheck, lint or audit, costs one runner instead of twelve. A failed gate skips the
@@ -247,6 +251,7 @@ jobs:
   e2e:
     name: Browser E2E · full route crawl
     needs: gate
+    if: ${{ github.event_name == 'push' || github.base_ref == 'main' || startsWith(github.head_ref, 'train/') || startsWith(github.head_ref, 'release/') }}
     # Pinned: Playwright has no Chromium build for ubuntu-latest (26.04) yet.
     runs-on: ${{ vars.CI_RUNNER && fromJSON(vars.CI_RUNNER) || 'ubuntu-24.04' }}
     timeout-minutes: 45
@@ -440,6 +445,7 @@ jobs:
   e2e-flows-books:
     name: Browser E2E · books pages (flows part 1/2)
     needs: gate
+    if: ${{ github.event_name == 'push' || github.base_ref == 'main' || startsWith(github.head_ref, 'train/') || startsWith(github.head_ref, 'release/') }}
     runs-on: ${{ vars.CI_RUNNER && fromJSON(vars.CI_RUNNER) || 'ubuntu-24.04' }}
     # successful runs take 17-20 min; 25 timed out under load
     timeout-minutes: 35
@@ -552,6 +558,7 @@ jobs:
   e2e-flows-links:
     name: Browser E2E · customer links, e-invoice client, dialog retry (flows part 2/2)
     needs: gate
+    if: ${{ github.event_name == 'push' || github.base_ref == 'main' || startsWith(github.head_ref, 'train/') || startsWith(github.head_ref, 'release/') }}
     runs-on: ${{ vars.CI_RUNNER && fromJSON(vars.CI_RUNNER) || 'ubuntu-24.04' }}
     timeout-minutes: 25
 
@@ -702,7 +709,7 @@ jobs:
     needs: [e2e-flows-books, e2e-flows-links]
     # Not plain always(): a superseded PR run would keep waiting for a runner just to run this job,
     # and its replacement cannot start until it has. Runs that guard main still report a failure.
-    if: ${{ !cancelled() || github.base_ref == 'main' || github.ref == 'refs/heads/main' }}
+    if: ${{ (github.event_name == 'push' || github.base_ref == 'main' || startsWith(github.head_ref, 'train/') || startsWith(github.head_ref, 'release/')) && (!cancelled() || github.base_ref == 'main' || github.ref == 'refs/heads/main') }}
     runs-on: ${{ vars.CI_RUNNER && fromJSON(vars.CI_RUNNER) || 'ubuntu-24.04' }}
     timeout-minutes: 5
     steps:
@@ -721,6 +728,7 @@ jobs:
   e2e-sweep:
     name: Browser E2E · broken-path sweep (trial and owner, English)
     needs: gate
+    if: ${{ github.event_name == 'push' || github.base_ref == 'main' || startsWith(github.head_ref, 'train/') || startsWith(github.head_ref, 'release/') }}
     runs-on: ${{ vars.CI_RUNNER && fromJSON(vars.CI_RUNNER) || 'ubuntu-24.04' }}
     timeout-minutes: 35
 
