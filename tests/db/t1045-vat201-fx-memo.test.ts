@@ -6,6 +6,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { useHarness } from "./harness";
+import { DomainError } from "../../server/errors";
 
 const h = useHarness();
 const FROM = "2026-01-01";
@@ -61,6 +62,106 @@ async function invoices(
   }
 }
 
+type Fx = typeof import("../../server/services/fx");
+type ConvertResult = Awaited<ReturnType<Fx["convert"]>>;
+type VatFxWarningCode = "VAT_FX_RATE_STALE" | "VAT_FX_RATE_UNOFFICIAL";
+const VAT_FILING_CURRENCY = "AED";
+
+/**
+ * toVatFilingCurrency exactly as it was on the base (commit 4d261698c), pasted here so the "old"
+ * path shares no code with the new converter. It still calls the shared getRate/convert/findRow.
+ */
+async function baseToVatFilingCurrency(
+  fx: Fx,
+  companyId: string,
+  baseFils: number,
+  documentDate: Date | string,
+  tx?: any
+): Promise<any> {
+  const { getCompanyBaseCurrency, toIsoDate, convert, isPeggedPair, PEG_SOURCE } = fx;
+  const VAT_OFFICIAL_RATE_MAX_AGE_DAYS = fx.VAT_OFFICIAL_RATE_MAX_AGE_DAYS;
+  const VAT_OFFICIAL_RATE_QUIET_DAYS = fx.VAT_OFFICIAL_RATE_QUIET_DAYS;
+  const baseCurrency = await getCompanyBaseCurrency(companyId, tx);
+  const asOfIso = toIsoDate(documentDate, "date");
+  if (baseCurrency === VAT_FILING_CURRENCY) {
+    return {
+      filingCurrency: VAT_FILING_CURRENCY,
+      fils: baseFils,
+      rate: "1.000000",
+      baseCurrency,
+      basis: "identity",
+      rateDate: asOfIso,
+      rateSource: "identity",
+      rateAgeDays: 0,
+      rateScope: "identity",
+    };
+  }
+  const maxAgeDays = VAT_OFFICIAL_RATE_MAX_AGE_DAYS;
+  const isOfficial = (r: ConvertResult) =>
+    r.scope === "system" && (r.source === "cbuae" || r.source === "fta" || r.source === PEG_SOURCE);
+  const pegged = isPeggedPair(baseCurrency, VAT_FILING_CURRENCY);
+
+  let oldOfficial: ConvertResult | null = null;
+  let c: ConvertResult | null = null;
+  let warn: VatFxWarningCode | undefined;
+  try {
+    const r = await convert(companyId, baseFils, baseCurrency, VAT_FILING_CURRENCY, asOfIso, {
+      tx,
+      officialOnly: true,
+      maxAgeDays,
+    });
+    if (!r.stale) {
+      c = r;
+      // The dirham is fixed to the dollar, so a dated USD/AED row is never "stale".
+      warn = pegged || r.ageDays <= VAT_OFFICIAL_RATE_QUIET_DAYS ? undefined : "VAT_FX_RATE_STALE";
+    } else {
+      oldOfficial = r;
+    }
+  } catch (err) {
+    if (!(err instanceof DomainError) || err.code !== "NO_EXCHANGE_RATE") throw err;
+  }
+  if (!c) {
+    let other: ConvertResult | null = null;
+    try {
+      other = await convert(companyId, baseFils, baseCurrency, VAT_FILING_CURRENCY, asOfIso, {
+        tx,
+        maxAgeDays,
+      });
+    } catch (err) {
+      if (!(err instanceof DomainError) || err.code !== "NO_EXCHANGE_RATE") throw err;
+    }
+    if (other && other.scope === "company" && !other.stale) {
+      c = other;
+      warn = "VAT_FX_RATE_UNOFFICIAL";
+    } else if (oldOfficial) {
+      c = oldOfficial;
+      warn = "VAT_FX_RATE_STALE";
+    } else if (other) {
+      c = other;
+      warn = isOfficial(other) ? "VAT_FX_RATE_STALE" : "VAT_FX_RATE_UNOFFICIAL";
+    } else {
+      throw new DomainError(
+        "NO_EXCHANGE_RATE",
+        422,
+        { from: baseCurrency, to: VAT_FILING_CURRENCY, date: asOfIso, rateType: "spot" },
+        `No ${baseCurrency}→${VAT_FILING_CURRENCY} exchange rate on or before ${asOfIso}`
+      );
+    }
+  }
+  return {
+    filingCurrency: VAT_FILING_CURRENCY,
+    fils: c.convertedFils,
+    rate: c.rateText,
+    baseCurrency,
+    basis: isOfficial(c) ? "official" : "company",
+    rateDate: c.date,
+    rateSource: c.source,
+    rateAgeDays: c.ageDays,
+    rateScope: c.scope,
+    ...(warn ? { warningCode: warn } : {}),
+  };
+}
+
 /** The pre-T-1045 behaviour: every conversion is its own toVatFilingCurrency call. */
 async function compute(companyId: string, mode: "old" | "new") {
   const { provide } = await import("../../server/platform/service-registry");
@@ -72,7 +173,7 @@ async function compute(companyId: string, mode: "old" | "new") {
     provide(
       "fx.createVatFilingConverter",
       ((cid: string, tx?: any) => (fils: number, date: Date | string) =>
-        fx.toVatFilingCurrency(cid, fils, date, tx)) as typeof real,
+        baseToVatFilingCurrency(fx, cid, fils, date, tx)) as typeof real,
       { replace: true }
     );
   }
@@ -165,6 +266,41 @@ describe("T-1045 VAT 201 FX memo equals the per-row conversion", () => {
     expect(ra.boxesFils).not.toEqual(rb.boxesFils);
   });
 
+  it("a stored-inverse rate (AED to EUR row) and negative amounts convert identically", async () => {
+    const t = await company("InvMemo", "EUR");
+    const c = t.company.id;
+    await h.sql(
+      `INSERT INTO exchange_rates (company_id, base_currency, target_currency, rate, date, source)
+       VALUES (NULL, 'AED', 'EUR', 0.243902, '2026-02-02', 'cbuae')`
+    );
+    await invoices(c, "EUR", [
+      { n: "I-1", date: "2026-02-03", sub: 12_345 },
+      { n: "I-2", date: "2026-02-05", type: "credit_note", sub: 7_001 },
+      { n: "I-3", date: "2026-02-05", sub: 999_999 },
+    ]);
+    const res = await expectSame(c);
+    expect(res.err).toBeUndefined();
+    // Direct, including negative and zero amounts, old function vs new converter.
+    const fx = await import("../../server/services/fx");
+    const conv = fx.createVatFilingConverter(c);
+    for (const date of ["2026-02-03", "2026-02-05", "2026-02-03"]) {
+      for (const amt of [-12_345, -1, 0, 1, 7, 999_999]) {
+        expect(await conv(amt, date)).toEqual(await baseToVatFilingCurrency(fx, c, amt, date));
+      }
+    }
+  });
+
+  it("a USD company files at the peg with no rate rows", async () => {
+    const t = await company("UsdMemo", "USD");
+    await invoices(t.company.id, "USD", [
+      { n: "U-1", date: "2026-02-03" },
+      { n: "U-2", date: "2026-02-04", sub: 4_321 },
+    ]);
+    const r = (await expectSame(t.company.id)).ok!;
+    expect(r.currency.converted).toBe(true);
+    expect(r.currency.rates.length).toBeGreaterThan(0);
+  });
+
   it("an AED company is untouched", async () => {
     const t = await company("AedMemo", "AED");
     await invoices(t.company.id, "AED", [{ n: "A-1", date: "2026-02-03" }]);
@@ -208,6 +344,8 @@ describe("T-1045 VAT 201 FX memo equals the per-row conversion", () => {
     const small = await count(50);
     const large = await count(400);
     // Old path: about 2 queries per document (hundreds more). New: only one per distinct date.
+    expect(small).toBeGreaterThan(0);
+    expect(large).toBeGreaterThan(0);
     expect(large).toBeLessThanOrEqual(small + 70);
     expect(large).toBeLessThan(200);
   }, 300000);

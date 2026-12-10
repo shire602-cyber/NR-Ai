@@ -45,7 +45,7 @@ import { isForeignCurrency, loadBaseCurrency, type LedgerTx } from "../ledger";
 import { ledgerQueryable } from "../ledger/tx";
 import { loadVatGroupForRepresentative, type VatGroupInfo } from "../ledger/vat-group-scope";
 import { has, resolve } from "../platform/service-registry";
-import type { FxCreateVatFilingConverter, FxToVatFilingCurrency } from "../services/fx";
+import type { FxCreateVatFilingConverter } from "../services/fx";
 import {
   addDelta,
   boxesToAed,
@@ -676,13 +676,15 @@ const VAT_FILING_CURRENCY = "AED";
  * date, so a return with thousands of documents asks the database a handful of times; every amount
  * is still converted on its own with the FX service's rounding. Never share it across calls.
  */
-async function resolveToAed(companyId: string, tx?: LedgerTx): Promise<FxToVatFilingCurrency> {
+async function resolveToAed(
+  companyId: string,
+  tx?: LedgerTx
+): Promise<ReturnType<FxCreateVatFilingConverter>> {
   if (!has("fx.createVatFilingConverter")) {
     const fx = await import("../services/fx");
     fx.registerFxServices();
   }
-  const convert = resolve<FxCreateVatFilingConverter>("fx.createVatFilingConverter")(companyId, tx);
-  return (_companyId, baseFils, documentDate) => convert(baseFils, documentDate);
+  return resolve<FxCreateVatFilingConverter>("fx.createVatFilingConverter")(companyId, tx);
 }
 
 /**
@@ -717,7 +719,7 @@ async function convertToFilingCurrency(
       const reconBoxes: BoxDelta = {};
       try {
         for (const [key, value] of Object.entries(c.boxes) as Array<[Vat201Key, number]>) {
-          if (value) reconBoxes[key] = (await toAed(companyId, value, c.date, tx)).fils;
+          if (value) reconBoxes[key] = (await toAed(value, c.date)).fils;
         }
         c.reconBoxes = reconBoxes;
       } catch (err) {
@@ -732,7 +734,7 @@ async function convertToFilingCurrency(
     try {
       for (const [key, value] of Object.entries(c.boxes) as Array<[Vat201Key, number]>) {
         if (!value) continue;
-        const r = await toAed(companyId, value, c.date, tx);
+        const r = await toAed(value, c.date);
         converted[key] = r.fils;
         rates.set(c.date, {
           rate: r.rate,
@@ -2567,8 +2569,8 @@ async function groupMemberLedgerInAed(
   for (const row of ledgerByDate.get(part) ?? []) {
     if (missing.has(row.date)) continue;
     try {
-      const output = row.output ? (await toAed(part.companyId, row.output, row.date, tx)).fils : 0;
-      const input = row.input ? (await toAed(part.companyId, row.input, row.date, tx)).fils : 0;
+      const output = row.output ? (await toAed(row.output, row.date)).fils : 0;
+      const input = row.input ? (await toAed(row.input, row.date)).fils : 0;
       const agg = m.get(row.category) ?? { output: 0, input: 0 };
       agg.output += output;
       agg.input += input;
