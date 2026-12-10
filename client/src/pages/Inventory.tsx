@@ -1671,6 +1671,7 @@ function InventoryAccountingTabs({
     q.data === undefined && (q.isLoadingError || q.fetchStatus === "paused");
   const renderLoadError = (
     testId: string,
+    // i18n-ignore: TypeScript type, not UI text
     q: { error: unknown; fetchStatus: string; refetch: () => Promise<unknown> }
   ) => (
     <LoadErrorState

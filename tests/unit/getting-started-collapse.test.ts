@@ -265,7 +265,9 @@ describe("companyActivity", () => {
       companyActivity(makeModel({}, { stats: undefined, statsError: new Error("failed") }))
     ).toBe("none");
     expect(
-      companyActivity(makeModel({}, { stats: ZERO_STATS, recentInvoices: [], hasJournalEntries: false }))
+      companyActivity(
+        makeModel({}, { stats: ZERO_STATS, recentInvoices: [], hasJournalEntries: false })
+      )
     ).toBe("none");
     expect(
       companyActivity(
@@ -300,9 +302,9 @@ describe("companyActivity", () => {
     expect(
       companyActivity(makeModel({}, { stats: ZERO_STATS, recentInvoices: [{ id: "inv-1" }] }))
     ).toBe("active");
-    expect(
-      companyActivity(makeModel({}, { stats: ZERO_STATS, hasJournalEntries: true }))
-    ).toBe("active");
+    expect(companyActivity(makeModel({}, { stats: ZERO_STATS, hasJournalEntries: true }))).toBe(
+      "active"
+    );
     for (const key of [
       "revenue",
       "expenses",
@@ -882,8 +884,12 @@ describe("T-844 Getting started collapse, dismiss and e-invoice chip", () => {
         });
       },
     });
-    expect(client.getQueryState(["/api/companies", "c1", "journal", "has-entries"])?.status).toBe("pending");
-    expect(client.getQueryState(["/api/companies", "c1", "journal", "has-entries"])?.fetchStatus).toBe("fetching");
+    expect(client.getQueryState(["/api/companies", "c1", "journal", "has-entries"])?.status).toBe(
+      "pending"
+    );
+    expect(
+      client.getQueryState(["/api/companies", "c1", "journal", "has-entries"])?.fetchStatus
+    ).toBe("fetching");
     expect(tid("card-first-invoice-guide")).toBeNull();
     expect(checklistPaths(fetchedPaths)).toEqual([]);
   });
@@ -909,7 +915,9 @@ describe("T-844 Getting started collapse, dismiss and e-invoice chip", () => {
         });
       },
     });
-    expect(client.getQueryState(["/api/companies", "c1", "journal", "has-entries"])?.status).toBe("error");
+    expect(client.getQueryState(["/api/companies", "c1", "journal", "has-entries"])?.status).toBe(
+      "error"
+    );
     expect(tid("card-first-invoice-guide")).not.toBeNull();
     expect(tid("button-toggle-getting-started")).toBeNull();
     expect(node!.querySelectorAll("ol li").length).toBeGreaterThanOrEqual(5);

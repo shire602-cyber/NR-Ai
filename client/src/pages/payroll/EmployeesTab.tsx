@@ -316,6 +316,7 @@ interface EmployeeFormDialogProps {
   serverErrors: FieldMessages;
   clearServerError: (field: string) => void;
   onOpenChange: (open: boolean) => void;
+  // i18n-ignore: TypeScript type, not UI text
   onSubmit: (form: FormState) => Promise<unknown>;
   isSaving: boolean;
 }

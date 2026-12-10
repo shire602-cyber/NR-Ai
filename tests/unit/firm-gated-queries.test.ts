@@ -52,7 +52,7 @@ describe("role-gated queries", () => {
   it("the dashboard strip does not request payroll runs for a bookkeeper", async () => {
     setFixtures({ [ACCESS_PATH]: BOOKKEEPER });
     const { NeedsYouStrip } = await import("../../client/src/pages/dashboard/NeedsYouStrip");
-    await renderPage(NeedsYouStrip, { companyId: COMPANY_ID, invoices: [], compliance: null });
+    await renderPage(NeedsYouStrip, { companyId: COMPANY_ID, overdueInvoices: 0, compliance: null });
     await flush(20);
     expect(urls().some((u) => u.includes("/payroll-runs"))).toBe(false);
   });
@@ -60,7 +60,7 @@ describe("role-gated queries", () => {
   it("the dashboard strip still requests payroll runs for an owner", async () => {
     setFixtures({ [ACCESS_PATH]: OWNER });
     const { NeedsYouStrip } = await import("../../client/src/pages/dashboard/NeedsYouStrip");
-    await renderPage(NeedsYouStrip, { companyId: COMPANY_ID, invoices: [], compliance: null });
+    await renderPage(NeedsYouStrip, { companyId: COMPANY_ID, overdueInvoices: 0, compliance: null });
     await flush(20);
     expect(urls().some((u) => u.includes("/payroll-runs"))).toBe(true);
   });
