@@ -392,6 +392,7 @@ export function VatWorkspaceView({
   const [evidenceInputKey, setEvidenceInputKey] = useState(0);
   const [workspaceTab, setWorkspaceTab] = useState("grid");
   const [editingRowId, setEditingRowId] = useState<string | null>(null);
+  const [emirateChosen, setEmirateChosen] = useState(false);
   const [rowForm, setRowForm] = useState({
     rowCategory: "standard_sale" as VatRowCategory,
     vat201Box: "box1bDubaiAmount",
@@ -416,8 +417,20 @@ export function VatWorkspaceView({
     setPeriodStart(inputDate(ops?.vat.periodStart) || uaeMonthBounds().start);
     setPeriodEnd(inputDate(ops?.vat.periodEnd) || uaeMonthBounds().end);
     setDueDate(inputDate(ops?.vat.dueDate));
-    setRowForm((form) => ({ ...form, emirate: client.emirate ?? "dubai" }));
   }, [client, ops?.vat.dueDate, ops?.vat.periodEnd, ops?.vat.periodStart]);
+
+  const clientEmirate = client.emirate ?? "dubai";
+  useEffect(() => {
+    // A row being edited keeps its own emirate; so does a new row whose emirate the user chose.
+    if (editingRowId || emirateChosen) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- hydrates new-row emirate from client
+    setRowForm((form) => ({ ...form, emirate: clientEmirate }));
+  }, [clientEmirate, editingRowId, emirateChosen]);
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- a new client starts with no chosen emirate
+    setEmirateChosen(false);
+  }, [client.id]);
 
   const workpapersQuery = useQuery<{ workpapers: VatWorkpaperSummary[] }>({
     queryKey: ["/api/firm/vat-workpapers", client.id],
@@ -1096,7 +1109,10 @@ export function VatWorkspaceView({
               <Label>
                 <T k="pages.workpaper" />
               </Label>
-              <Select value={selectedWorkpaperId ?? ""} onValueChange={setSelectedWorkpaperId}>
+              <Select
+                value={selectedWorkpaperId ?? ""}
+                onValueChange={(id) => leaveGuard.guard(() => setSelectedWorkpaperId(id))}
+              >
                 <SelectTrigger>
                   <SelectValue placeholder={vx("Select workpaper")} />
                 </SelectTrigger>
@@ -1380,9 +1396,10 @@ export function VatWorkspaceView({
                             <TableCell>
                               <Select
                                 value={rowForm.emirate}
-                                onValueChange={(value) =>
-                                  setRowForm((form) => ({ ...form, emirate: value }))
-                                }
+                                onValueChange={(value) => {
+                                  if (!editingRowId) setEmirateChosen(true);
+                                  setRowForm((form) => ({ ...form, emirate: value }));
+                                }}
                               >
                                 <SelectTrigger className="h-8 min-w-32">
                                   <SelectValue />
@@ -1496,7 +1513,11 @@ export function VatWorkspaceView({
                                     {vx("Add")}
                                   </Button>
                                 )}
-                                <Button size="sm" variant="outline" onClick={resetRowForm}>
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={() => leaveGuard.guard(resetRowForm)}
+                                >
                                   <T k="pages.clear" />
                                 </Button>
                               </div>
@@ -1573,7 +1594,7 @@ export function VatWorkspaceView({
                                       size="sm"
                                       variant="outline"
                                       disabled={readOnly}
-                                      onClick={() => editVatRow(row)}
+                                      onClick={() => leaveGuard.guard(() => editVatRow(row))}
                                     >
                                       {vx("Edit")}
                                     </Button>
@@ -1953,7 +1974,7 @@ export function VatWorkspaceView({
                                     size="sm"
                                     variant="outline"
                                     disabled={readOnly}
-                                    onClick={() => editVatRow(row)}
+                                    onClick={() => leaveGuard.guard(() => editVatRow(row))}
                                   >
                                     {vx("Edit")}
                                   </Button>
