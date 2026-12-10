@@ -5,8 +5,8 @@
 //     ONE ledger transaction: either every invoice is settled or none is (7.6);
 //   * open balances come from the one settlement rule (server/reporting/settlement.ts via
 //     getInvoiceBalances); an allocation above an invoice's open balance is a 422;
-//   * the amount above the allocations becomes a customer credit (2055) on the last invoice's
-//     payment (the payment service's allowCredit path); a bank fee is posted through the ledger
+//   * the amount above the allocations becomes a customer credit (2055) on the payment of the last
+//     invoice the receipt settles in full (the payment service's allowCredit path); a bank fee is posted through the ledger
 //     kernel: Dr 5110 Bank charges / Cr the bank account, so the bank receives amount - fee;
 //   * a cash sale creates, issues (revenue entry) and pays the invoice in one transaction
 //     (7.7); the customer is optional and the paid-through cash/bank account is required.
@@ -219,6 +219,26 @@ export function registerSalesReceiptRoutes(app: Express) {
       const appliedFils = body.allocations.reduce((s, a) => s + a.amount, 0);
       const creditFils = body.amount - appliedFils;
       const feeFils = body.bankFee ?? 0;
+      // The unapplied amount becomes customer credit on the payment of an invoice this receipt
+      // settles in full. On a part-paid invoice the payment service would absorb it as more A/R
+      // settlement (only the part above the open balance is credit), contradicting the
+      // customerCredit this route reports. So the host is the last fully settled allocation.
+      let creditHostIndex = -1;
+      body.allocations.forEach((a, i) => {
+        if (
+          a.amount === toFils(balances.get(a.invoiceId)?.openBalance ?? 0, { rounding: "halfUp" })
+        )
+          creditHostIndex = i;
+      });
+      if (creditFils > 0 && creditHostIndex < 0) {
+        throw new DomainError(
+          "CREDIT_NEEDS_SETTLED_INVOICE",
+          422,
+          { fields: { amount: [`${fromFils(creditFils)} is not applied to any invoice`] } },
+          `${fromFils(creditFils)} of the payment is not applied. Apply it to the open invoices, ` +
+            `or settle at least one invoice in full so the rest is kept as customer credit`
+        );
+      }
       if (feeFils > 0) {
         const baseCurrency = await loadBaseCurrency(companyId);
         const bankCur = (await bankCurrencyOf(companyId, body.paymentAccountId)) ?? baseCurrency;
@@ -241,8 +261,8 @@ export function registerSalesReceiptRoutes(app: Express) {
         }> = [];
         for (let i = 0; i < body.allocations.length; i++) {
           const a = body.allocations[i];
-          const last = i === body.allocations.length - 1;
-          const amountFils = last ? a.amount + creditFils : a.amount;
+          const host = i === creditHostIndex;
+          const amountFils = host ? a.amount + creditFils : a.amount;
           const r = await recordInvoicePayment({
             invoiceId: a.invoiceId,
             companyId,
@@ -254,7 +274,7 @@ export function registerSalesReceiptRoutes(app: Express) {
             paymentAccountId: body.paymentAccountId,
             paymentExchangeRate: body.exchangeRate ?? null,
             createdBy: userId,
-            allowCredit: last && creditFils > 0,
+            allowCredit: host && creditFils > 0,
             tx,
           });
           payments.push({
