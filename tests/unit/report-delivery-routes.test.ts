@@ -81,7 +81,6 @@ vi.mock("../../server/services/report-render/delivery", () => ({
   })),
   refreshReportDeliveryRuns: vi.fn(async (runs: any[]) => runs),
   recoverInterruptedReportDeliveryRuns: vi.fn(async () => 0),
-  cancelPendingRunEmails: vi.fn(async () => undefined),
   parseRecipientEmails: (value: string) =>
     (value.match(/[^\s,;]+@[^\s,;]+\.[^\s,;]+/g) ?? []).map((e) => e.toLowerCase()),
   listRunArtifacts: vi.fn(async () => []),

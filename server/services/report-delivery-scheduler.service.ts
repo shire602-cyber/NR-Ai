@@ -412,6 +412,8 @@ export async function scanDueReportDeliveries(
               claimKey,
             },
             expectedLatestRunId: latestRun?.id ?? null,
+            // Newest first, so the first summary is the newest run the scan read.
+            newestRunSeenAt: recentRuns[0]?.createdAt ?? null,
             windowStart,
           });
           if (claim.outcome !== "claimed") {

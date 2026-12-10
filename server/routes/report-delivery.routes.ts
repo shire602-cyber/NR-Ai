@@ -25,7 +25,6 @@ import {
   type ReportDeliveryPlan,
 } from "../services/report-delivery.service";
 import {
-  cancelPendingRunEmails,
   executeReportDeliveryRun,
   recoverInterruptedReportDeliveryRuns,
   getRunArtifact,
@@ -94,12 +93,14 @@ async function executeAndNotify(input: {
   scheduledFor?: Date;
   /** Clock the pack period is taken from; omitted means the real clock. */
   periodNow?: Date;
+  skipRecipients?: string[];
 }): Promise<{ run: CompanyReportDeliveryRun; notification: unknown }> {
   const executed = await executeReportDeliveryRun({
     companyId: input.companyId,
     runId: input.run.id,
     plan: input.plan,
     now: input.periodNow,
+    skipRecipients: input.skipRecipients,
   });
   let notification: { id?: string } | null = null;
   try {
@@ -378,6 +379,9 @@ export function registerReportDeliveryRoutes(app: Express) {
         });
       }
 
+      // A run cut off by a crash is failed before the latest run is read, so it is shown to the
+      // handoff review (acknowledgement) and never blocks a new send for ever.
+      await recoverInterruptedReportDeliveryRuns(companyId);
       const latestRuns = await storage.getReportDeliveryRuns(companyId, {
         subscriptionId,
         limit: 1,
@@ -396,8 +400,6 @@ export function registerReportDeliveryRoutes(app: Express) {
       }
 
       const sendClock = new Date();
-      // A run cut off by a crash must not block a new send for ever.
-      await recoverInterruptedReportDeliveryRuns(companyId);
       // T-1055: a double click (or a send while the scheduler is sending) is refused while
       // another run of this subscription is still being sent. Sequential sends are unchanged.
       const claim = await storage.claimReportDeliveryRun({
@@ -445,6 +447,8 @@ export function registerReportDeliveryRoutes(app: Express) {
       const hasAccess = await storage.hasCompanyAccess(userId, companyId);
       if (!hasAccess) throw new DomainError("NOT_FOUND", 404, undefined, "Company not found");
 
+      // A run cut off by a crash becomes failed (so retryable) before its status is read.
+      await recoverInterruptedReportDeliveryRuns(companyId);
       const failedRun = await storage.getReportDeliveryRun(companyId, runId);
       if (!failedRun)
         return res
@@ -487,10 +491,6 @@ export function registerReportDeliveryRoutes(app: Express) {
         });
       }
 
-      // A run cut off by a crash is failed (and so retryable) before the family is checked.
-      await recoverInterruptedReportDeliveryRuns(companyId);
-      // A manual retry supersedes the outbox's own retries of the old run (no double send).
-      await cancelPendingRunEmails(failedRun);
       // T-1057: a retry covers the period of the run it retries, however late.
       const periodNow =
         readReportDeliveryPeriodClock(failedRun.snapshot) ??
@@ -533,6 +533,8 @@ export function registerReportDeliveryRoutes(app: Express) {
         run: queuedRun,
         scheduledFor: new Date(),
         periodNow,
+        // Recipients who already got the pack from an earlier attempt are not emailed again.
+        skipRecipients: claim.alreadySentRecipients,
       });
 
       res.status(201).json({

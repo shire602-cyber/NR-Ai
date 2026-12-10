@@ -39,6 +39,7 @@ vi.mock("../../server/storage", () => {
               readyReportCount: run.readyReportCount,
               reportCount: run.reportCount,
               blockedReason: run.blockedReason ?? null,
+              createdAt: run.createdAt,
             })
           );
       }
@@ -97,7 +98,6 @@ vi.mock("../../server/services/report-render/delivery", () => ({
   })),
   recoverInterruptedReportDeliveryRuns: vi.fn(async () => 0),
   refreshReportDeliveryRuns: vi.fn(async (runs: any[]) => runs),
-  cancelPendingRunEmails: vi.fn(async () => undefined),
   parseRecipientEmails: (value: string) =>
     (value.match(/[^\s,;]+@[^\s,;]+\.[^\s,;]+/g) ?? []).map((e) => e.toLowerCase()),
   listRunArtifacts: vi.fn(async () => []),

@@ -265,11 +265,17 @@ export type ReportDeliveryRunSummary = Pick<
   | "readyReportCount"
   | "reportCount"
   | "blockedReason"
+  | "createdAt"
 >;
 
 /** How a claim on a report delivery run ended (T-1055). */
 export type ReportDeliveryRunClaim =
-  | { outcome: "claimed"; run: CompanyReportDeliveryRun }
+  | {
+      outcome: "claimed";
+      run: CompanyReportDeliveryRun;
+      /** retry: recipients (lower case) that already have this pack from an earlier attempt of the family. */
+      alreadySentRecipients?: string[];
+    }
   /** The claim key is already used: this window or retry attempt has its run. */
   | { outcome: "duplicate" }
   /** The subscription's latest run changed after the scan read it; the next scan decides again. */
@@ -284,6 +290,13 @@ export interface ReportDeliveryRunClaimInput {
   run: InsertCompanyReportDeliveryRun;
   /** scheduled: the newest run the scan decided from; a different newest run makes the claim stale. */
   expectedLatestRunId?: string | null;
+  /**
+   * scheduled, when the scan saw no run of the subscription: the newest `createdAt` among the
+   * company runs it read (null: it read none). A run of the subscription created at or after it
+   * appeared since the scan read, which makes the claim stale. Runs older than that (beyond the
+   * scan's window) do not.
+   */
+  newestRunSeenAt?: Date | null;
   /** scheduled: the window start; a run (not a retry) already stored for it blocks the claim. */
   windowStart?: Date;
 }

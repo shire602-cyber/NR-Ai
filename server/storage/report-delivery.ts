@@ -4,6 +4,7 @@
 
 import {
   companyReportAutomationPreferences,
+  emailOutbox,
   companyReportDeliveryRuns,
   companyReportDeliverySchedulerScans,
   companyReportDeliverySubscriptions,
@@ -17,7 +18,7 @@ import {
   type InsertCompanyReportDeliverySubscription,
 } from "@shared/schema";
 import { db } from "../db";
-import { and, desc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import { CompanyStorage } from "./companies";
 import type {
   ReportDeliveryRunClaim,
@@ -160,7 +161,7 @@ export class ReportDeliveryStorage extends CompanyStorage {
       .select()
       .from(companyReportDeliveryRuns)
       .where(whereClause)
-      .orderBy(desc(companyReportDeliveryRuns.createdAt))
+      .orderBy(desc(companyReportDeliveryRuns.createdAt), desc(companyReportDeliveryRuns.id))
       .limit(options.limit ?? 20);
   }
 
@@ -179,10 +180,11 @@ export class ReportDeliveryStorage extends CompanyStorage {
         readyReportCount: companyReportDeliveryRuns.readyReportCount,
         reportCount: companyReportDeliveryRuns.reportCount,
         blockedReason: companyReportDeliveryRuns.blockedReason,
+        createdAt: companyReportDeliveryRuns.createdAt,
       })
       .from(companyReportDeliveryRuns)
       .where(eq(companyReportDeliveryRuns.companyId, companyId))
-      .orderBy(desc(companyReportDeliveryRuns.createdAt))
+      .orderBy(desc(companyReportDeliveryRuns.createdAt), desc(companyReportDeliveryRuns.id))
       .limit(options.limit ?? 200);
   }
 
@@ -199,7 +201,7 @@ export class ReportDeliveryStorage extends CompanyStorage {
           eq(companyReportDeliveryRuns.subscriptionId, subscriptionId)
         )
       )
-      .orderBy(desc(companyReportDeliveryRuns.createdAt))
+      .orderBy(desc(companyReportDeliveryRuns.createdAt), desc(companyReportDeliveryRuns.id))
       .limit(1);
     return row?.scheduledFor ?? null;
   }
@@ -250,6 +252,7 @@ export class ReportDeliveryStorage extends CompanyStorage {
         eq(runs.subscriptionId, subscriptionId)
       );
       let values: InsertCompanyReportDeliveryRun = input.run;
+      let alreadySentRecipients: string[] | undefined;
 
       if (kind === "scheduled") {
         if (input.expectedLatestRunId) {
@@ -260,6 +263,17 @@ export class ReportDeliveryStorage extends CompanyStorage {
             .orderBy(desc(runs.createdAt), desc(runs.id))
             .limit(1);
           if (latest?.id !== input.expectedLatestRunId) return { outcome: "stale" };
+        } else if (input.newestRunSeenAt !== undefined) {
+          const [appeared] = await tx
+            .select({ id: runs.id })
+            .from(runs)
+            .where(
+              input.newestRunSeenAt
+                ? and(subscriptionRuns, gte(runs.createdAt, input.newestRunSeenAt))
+                : subscriptionRuns
+            )
+            .limit(1);
+          if (appeared) return { outcome: "stale" };
         }
         if (input.windowStart) {
           const [stored] = await tx
@@ -328,6 +342,54 @@ export class ReportDeliveryStorage extends CompanyStorage {
           if (r.status === "sent") return { outcome: "already_sent", runId: r.id };
           if (IN_FLIGHT_STATUSES.includes(r.status)) return { outcome: "in_progress", runId: r.id };
         }
+        // Pending emails of the family are cancelled here, under the lock and before the retry
+        // exists, so an old message cannot go out beside the retry; one that is being sent right now
+        // cannot be taken back, so the retry waits.
+        const familyIds = [...family];
+        const messages = await tx
+          .select({
+            id: emailOutbox.id,
+            status: emailOutbox.status,
+            to: emailOutbox.toAddress,
+            lockedUntil: emailOutbox.lockedUntil,
+            runId: emailOutbox.relatedEntityId,
+          })
+          .from(emailOutbox)
+          .where(
+            and(
+              eq(emailOutbox.companyId, companyId),
+              eq(emailOutbox.relatedEntityType, "report_delivery_run"),
+              inArray(emailOutbox.relatedEntityId, familyIds)
+            )
+          );
+        const nowMs = Date.now();
+        const beingSent = messages.find(
+          (m) =>
+            m.status === "sending" && (!m.lockedUntil || new Date(m.lockedUntil).getTime() > nowMs)
+        );
+        if (beingSent) return { outcome: "in_progress", runId: beingSent.runId ?? failedId };
+        const pending = messages
+          .filter((m) =>
+            ["queued", "retrying", "blocked_no_provider", "sending"].includes(m.status)
+          )
+          .map((m) => m.id);
+        if (pending.length) {
+          await tx
+            .update(emailOutbox)
+            .set({
+              status: "cancelled",
+              lastError: "Superseded by a manual report delivery retry",
+              updatedAt: new Date(),
+            })
+            .where(inArray(emailOutbox.id, pending));
+        }
+        alreadySentRecipients = [
+          ...new Set(
+            messages
+              .filter((m) => m.status === "sent" || m.status === "delivered")
+              .map((m) => m.to.toLowerCase())
+          ),
+        ];
         const attempt = retries.filter((r) => r.from === failedId).length + 1;
         // The retry keeps the scheduler's place: the scheduledFor of the newest run, read here
         // under the lock so a scan that claimed a window a moment ago is not undone.
@@ -349,7 +411,13 @@ export class ReportDeliveryStorage extends CompanyStorage {
         .values(values)
         .onConflictDoNothing({ target: [runs.companyId, runs.claimKey] })
         .returning();
-      return row ? { outcome: "claimed", run: row } : { outcome: "duplicate" };
+      return row
+        ? {
+            outcome: "claimed",
+            run: row,
+            ...(alreadySentRecipients ? { alreadySentRecipients } : {}),
+          }
+        : { outcome: "duplicate" };
     });
   }
 
