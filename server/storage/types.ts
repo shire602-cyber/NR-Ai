@@ -363,6 +363,11 @@ export interface IStorage {
     companyId: string,
     options?: { limit?: number }
   ): Promise<ReportDeliveryRunSummary[]>;
+  /** `scheduledFor` of the subscription's most recently created run (the scheduler's latest run). */
+  getLatestReportDeliveryRunScheduledFor(
+    companyId: string,
+    subscriptionId: string
+  ): Promise<Date | null>;
   getReportDeliveryRun(
     companyId: string,
     runId: string

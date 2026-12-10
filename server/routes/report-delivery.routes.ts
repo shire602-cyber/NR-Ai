@@ -6,6 +6,7 @@ import { asyncHandler } from "../middleware/errorHandler";
 import { storage } from "../storage";
 import { DomainError } from "../errors";
 import { createAndEmitNotification } from "../services/socket.service";
+import { retryPeriodClock } from "../services/report-delivery-scheduler.service";
 import { strictBody } from "../http/strict-body";
 import { requirePermission } from "../middleware/companyRolePolicy";
 import { requireReportCompanyScope } from "../reporting/http";
@@ -16,6 +17,7 @@ import {
   buildReportDeliveryNotificationForPlan,
   buildReportDeliveryNotificationInput,
   buildReportDeliveryRunInput,
+  readReportDeliveryPeriodClock,
   getReportDeliveryPlan,
   getReportDeliveryPlans,
   isReportDeliveryPersona,
@@ -89,11 +91,14 @@ async function executeAndNotify(input: {
   plan: ReportDeliveryPlan;
   run: CompanyReportDeliveryRun;
   scheduledFor?: Date;
+  /** Clock the pack period is taken from; omitted means the real clock. */
+  periodNow?: Date;
 }): Promise<{ run: CompanyReportDeliveryRun; notification: unknown }> {
   const executed = await executeReportDeliveryRun({
     companyId: input.companyId,
     runId: input.run.id,
     plan: input.plan,
+    now: input.periodNow,
   });
   let notification: { id?: string } | null = null;
   try {
@@ -389,12 +394,14 @@ export function registerReportDeliveryRoutes(app: Express) {
         });
       }
 
+      const sendClock = new Date();
       const queuedRun = await storage.createReportDeliveryRun(
         buildReportDeliveryRunInput({
           companyId,
           queuedBy: userId,
           plan: delivery.plan,
           scheduledFor: new Date(),
+          periodClock: sendClock,
         })
       );
       const { run, notification } = await executeAndNotify({
@@ -403,6 +410,7 @@ export function registerReportDeliveryRoutes(app: Express) {
         plan: delivery.plan,
         run: queuedRun,
         scheduledFor: new Date(),
+        periodNow: sendClock,
       });
 
       res.status(201).json({
@@ -468,13 +476,28 @@ export function registerReportDeliveryRoutes(app: Express) {
 
       // A manual retry supersedes the outbox's own retries of the old run (no double send).
       await cancelPendingRunEmails(failedRun);
+      // T-1057: a retry covers the period of the run it retries, however late.
+      const periodNow =
+        readReportDeliveryPeriodClock(failedRun.snapshot) ??
+        (await retryPeriodClock(delivery.plan.cadence, failedRun, (id) =>
+          storage.getReportDeliveryRun(companyId, id)
+        ));
+      // The retry must not move the scheduler's place: it keeps the `scheduledFor` of the
+      // subscription's latest run (read before the retry exists), so a held window still goes
+      // out next and retrying an old run cannot make the scheduler skip or resend a window.
+      const retryScheduledFor =
+        (await storage.getLatestReportDeliveryRunScheduledFor(
+          companyId,
+          failedRun.subscriptionId
+        )) ?? failedRun.scheduledFor;
       const queuedRun = await storage.createReportDeliveryRun(
         buildReportDeliveryRunInput({
           companyId,
           queuedBy: userId,
           plan: delivery.plan,
           retriedFromRunId: failedRun.id,
-          scheduledFor: new Date(),
+          scheduledFor: retryScheduledFor,
+          periodClock: periodNow,
         })
       );
       const { run, notification } = await executeAndNotify({
@@ -483,6 +506,7 @@ export function registerReportDeliveryRoutes(app: Express) {
         plan: delivery.plan,
         run: queuedRun,
         scheduledFor: new Date(),
+        periodNow,
       });
 
       res.status(201).json({

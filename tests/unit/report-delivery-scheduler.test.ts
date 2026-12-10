@@ -434,6 +434,35 @@ describe("report delivery scheduler", () => {
       });
     });
 
+    it("stores the exact clock on the run and hands the same value to the executor", async () => {
+      // First-ever month-end run scanned at 21:00 UTC: already Feb 1 in the UAE.
+      await scanPeriod("Month-end close", null, "2026-01-31T21:00:00.000Z");
+      const created = vi
+        .mocked(storage.createReportDeliveryRun)
+        .mock.calls.map(([r]: any[]) => r)
+        .find((r: any) => r.subscriptionId === base.id);
+      const call = vi
+        .mocked(executeReportDeliveryRun)
+        .mock.calls.map(([a]: any[]) => a)
+        .find((a: any) => a.plan.id === base.id);
+      expect(created.snapshot.periodClock).toBe("2026-01-31T17:00:00.000Z");
+      expect(call.now.toISOString()).toBe(created.snapshot.periodClock);
+      // A retry weeks later, with the cadence since edited, still covers January.
+      expect(deliveryPeriod("Weekly on Monday", new Date(created.snapshot.periodClock))).toEqual({
+        from: "2026-01-01",
+        to: "2026-01-31",
+      });
+    });
+
+    it("weekly after skipped windows stores the window date", async () => {
+      await scanPeriod("Weekly on Monday", "2026-06-01T08:00:00.000Z", "2026-06-24T09:00:00.000Z");
+      const created = vi
+        .mocked(storage.createReportDeliveryRun)
+        .mock.calls.map(([r]: any[]) => r)
+        .find((r: any) => r.subscriptionId === base.id);
+      expect(created.snapshot.periodClock).toBe("2026-06-22T08:00:00.000Z");
+    });
+
     it("weekly keeps the scan-time period when the window is only late", async () => {
       expect(
         await scanPeriod("Weekly on Monday", "2026-06-15T08:00:00.000Z", "2026-06-22T11:00:00.000Z")
