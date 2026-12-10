@@ -10,6 +10,7 @@ import {
 } from "@shared/client-services";
 import type {
   BookkeeperClient,
+  BookkeeperDashboard,
   BookkeeperInterventionLevel,
   BookkeeperPriority,
   BookkeeperQueueKey,
@@ -282,4 +283,13 @@ export function vatDueSoon(c: ClientWithStats): boolean {
   if (c.vatStatus.filingRecorded) return false;
   const days = taskDaysLeft(c.vatStatus.dueDate);
   return days >= 0 && days <= 30;
+}
+
+export function attentionClientCount(
+  summary:
+    | Partial<Pick<BookkeeperDashboard["summary"], "critical" | "attention">>
+    | null
+    | undefined
+): number {
+  return (summary?.critical ?? 0) + (summary?.attention ?? 0);
 }

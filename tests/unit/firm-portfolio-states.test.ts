@@ -16,6 +16,7 @@ import { isEnglishLine } from "../e2e/lib/latin-text.mjs";
 const state = vi.hoisted(() => ({
   fixtures: {} as Record<string, unknown>,
   failing: new Set<string>(),
+  pending: new Set<string>(),
   calls: [] as string[],
 }));
 
@@ -30,6 +31,7 @@ vi.mock("../../client/src/lib/queryClient", async (importOriginal) => {
         queryFn: async ({ queryKey }) => {
           const url = String(queryKey[0]);
           state.calls.push(url);
+          if (state.pending.has(url)) return new Promise(() => {});
           if (state.failing.has(url)) throw new actual.ApiError("Internal error injected", 500);
           return state.fixtures[url] ?? [];
         },
@@ -73,6 +75,7 @@ beforeEach(async () => {
     },
   };
   state.failing = new Set();
+  state.pending = new Set();
   state.calls = [];
   ({ queryClient: qc } = (await import("../../client/src/lib/queryClient")) as unknown as {
     queryClient: QueryClient;
@@ -238,5 +241,124 @@ describe("firm client portfolio states", () => {
     }
     expect(lines).toEqual([]);
     expect(text()).not.toContain("Try adjusting your search");
+  });
+
+  it("Needs attention card matches the chip count and filters on click", async () => {
+    state.fixtures["/api/firm/context"] = ownerContext;
+    state.fixtures["/api/firm/clients"] = [
+      client({ id: "c-crit", name: "Critical Client LLC" }),
+      client({ id: "c-attn", name: "Attention Client LLC" }),
+      client({ id: "c-ok", name: "Healthy Client LLC" }),
+    ];
+    state.fixtures["/api/firm/overview"] = {
+      totalClients: 3,
+      vatDueThisMonth: 0,
+      overdueAr: 0,
+      needsAttention: 4,
+      missingDocuments: 0,
+    };
+    state.fixtures["/api/firm/bookkeeper-dashboard"] = {
+      summary: { critical: 2, attention: 3, vatDue28Days: 0, bookkeepingBlocked: 0 },
+      workload: { unassignedClients: 0 },
+      vatCohorts: [],
+      clients: [
+        {
+          companyId: "c-crit",
+          companyName: "Critical Client LLC",
+          serviceScope: ["vat"],
+          assignedStaff: [],
+          priority: "critical",
+          vat: {
+            cohortKey: "monthly",
+            cohortLabel: "Monthly",
+            status: "critical",
+            dueDate: null,
+            daysTilDue: null,
+          },
+          bookkeeping: {},
+        },
+        {
+          companyId: "c-attn",
+          companyName: "Attention Client LLC",
+          serviceScope: ["vat"],
+          assignedStaff: [],
+          priority: "attention",
+          vat: {
+            cohortKey: "monthly",
+            cohortLabel: "Monthly",
+            status: "attention",
+            dueDate: null,
+            daysTilDue: null,
+          },
+          bookkeeping: {},
+        },
+        {
+          companyId: "c-ok",
+          companyName: "Healthy Client LLC",
+          serviceScope: ["vat"],
+          assignedStaff: [],
+          priority: "on_track",
+          vat: {
+            cohortKey: "monthly",
+            cohortLabel: "Monthly",
+            status: "on_track",
+            dueDate: null,
+            daysTilDue: null,
+          },
+          bookkeeping: {},
+        },
+      ],
+    };
+    await render();
+
+    const card = container.querySelector<HTMLButtonElement>('[data-testid="card-attention"]');
+    const chip = container.querySelector<HTMLButtonElement>('[data-testid="filter-attention"]');
+    expect(card).not.toBeNull();
+    expect(chip).not.toBeNull();
+    expect(card!.textContent).toContain("5");
+    expect(card!.textContent).not.toContain("4");
+    expect(chip!.textContent).toContain("(5)");
+    expect(card!.getAttribute("aria-pressed")).toBe("false");
+
+    await act(async () => card!.click());
+    expect(card!.getAttribute("aria-pressed")).toBe("true");
+    expect(chip!.getAttribute("aria-pressed")).toBe("true");
+    expect(text()).toContain("Critical Client LLC");
+    expect(text()).toContain("Attention Client LLC");
+    expect(text()).not.toContain("Healthy Client LLC");
+  });
+
+  it("Needs attention card shows loading while bookkeeper-dashboard is pending", async () => {
+    state.fixtures["/api/firm/context"] = ownerContext;
+    state.fixtures["/api/firm/clients"] = [client()];
+    state.pending.add("/api/firm/bookkeeper-dashboard");
+    await render();
+
+    const card = container.querySelector('[data-testid="card-attention"]');
+    expect(card).not.toBeNull();
+    expect(card!.getAttribute("aria-busy")).toBe("true");
+    expect(card!.textContent).not.toContain("0");
+  });
+
+  it("Needs attention card shows em dash and hint when bookkeeper-dashboard fails", async () => {
+    state.fixtures["/api/firm/context"] = ownerContext;
+    state.fixtures["/api/firm/clients"] = [client()];
+    state.failing.add("/api/firm/bookkeeper-dashboard");
+    await render();
+
+    const card = container.querySelector('[data-testid="card-attention"]');
+    expect(card).not.toBeNull();
+    expect(card!.textContent).toContain("—");
+    expect(card!.textContent).toContain("Could not load this figure");
+    expect(card!.textContent).not.toContain("0");
+  });
+});
+
+describe("attentionClientCount", () => {
+  it("sums critical and attention clients and returns 0 for an empty summary", async () => {
+    const { attentionClientCount } = await import("../../client/src/pages/firm/portfolio/helpers");
+    expect(attentionClientCount({ critical: 2, attention: 3 })).toBe(5);
+    expect(attentionClientCount({})).toBe(0);
+    expect(attentionClientCount(undefined)).toBe(0);
   });
 });

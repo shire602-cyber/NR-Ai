@@ -90,6 +90,7 @@ import type {
   FirmOverview,
 } from "./portfolio/types";
 import {
+  attentionClientCount,
   clientNeedsAttention,
   formatDays,
   hasClientService,
@@ -254,9 +255,14 @@ export default function ClientPortfolio() {
     queryKey: ["/api/firm/overview"],
   });
 
-  const { data: bookkeeperDashboard } = useQuery<BookkeeperDashboard>({
+  const {
+    data: bookkeeperDashboard,
+    isLoading: bookkeeperLoading,
+    isError: bookkeeperError,
+  } = useQuery<BookkeeperDashboard>({
     queryKey: ["/api/firm/bookkeeper-dashboard"],
   });
+  const attentionCount = attentionClientCount(bookkeeperDashboard?.summary);
 
   const bookkeeperByClientId = useMemo(() => {
     return new Map(
@@ -535,11 +541,25 @@ export default function ClientPortfolio() {
           }
           testId="card-overdue-ar"
         />
-        <StatCard
-          label={<T k="pages.needsAttention" />}
-          value={overview?.needsAttention ?? 0}
-          testId="card-attention"
-        />
+        <button
+          type="button"
+          onClick={() => setQuickFilter("attention")}
+          aria-pressed={quickFilter === "attention"}
+          aria-busy={bookkeeperLoading || undefined}
+          data-testid="card-attention"
+          className="block h-full w-full rounded-xl text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+        >
+          <StatCard
+            label={<T k="pages.needsAttention" />}
+            value={bookkeeperError ? "—" : attentionCount}
+            hint={bookkeeperError ? t["pages.couldNotLoadFigure"] : undefined}
+            loading={bookkeeperLoading}
+            className={cn(
+              "h-full cursor-pointer hover:border-border-strong hover:shadow-card-hover",
+              quickFilter === "attention" && "border-border-strong"
+            )}
+          />
+        </button>
       </div>
 
       {/* Quick filters */}
@@ -560,10 +580,7 @@ export default function ClientPortfolio() {
           data-testid="filter-attention"
         >
           <AlertTriangle className="w-3.5 h-3.5 me-1.5" aria-hidden />
-          {b("Needs attention", "يحتاج انتباهًا")} (
-          {(bookkeeperDashboard?.summary.critical ?? 0) +
-            (bookkeeperDashboard?.summary.attention ?? 0)}
-          )
+          {b("Needs attention", "يحتاج انتباهًا")} ({attentionCount})
         </Button>
         <Button
           size="sm"

@@ -1144,5 +1144,6 @@
   "pages.supportingWorkpaper": "Supporting workpaper:",
   "pages.apiKeyColName": "Name",
   "pages.apiKeyColKey": "Key",
-  "pages.apiKeyNamePlaceholder": "e.g., Production Server"
+  "pages.apiKeyNamePlaceholder": "e.g., Production Server",
+  "pages.couldNotLoadFigure": "Could not load this figure"
 }

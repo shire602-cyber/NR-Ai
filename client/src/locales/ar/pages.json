@@ -1144,5 +1144,6 @@
   "pages.supportingWorkpaper": "ورقة العمل الداعمة:",
   "pages.apiKeyColName": "الاسم",
   "pages.apiKeyColKey": "المفتاح",
-  "pages.apiKeyNamePlaceholder": "مثال: خادم الإنتاج"
+  "pages.apiKeyNamePlaceholder": "مثال: خادم الإنتاج",
+  "pages.couldNotLoadFigure": "تعذّر تحميل هذا الرقم"
 }
