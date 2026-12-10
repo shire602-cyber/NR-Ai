@@ -721,6 +721,8 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - T-1075 | building | P0 | platform | LAUNCH: tidy report subscriptions when access ends (details with the chief) | server/services/report-delivery | - | by: pc2 | fable
 - T-1076 | building | P0 | firm | LAUNCH: clear one client's data on four firm screens when the client changes | client/src/pages/firm | - | by: pc2 (gemini) | fable
 - T-1077 | building | P1 | frontend | LAUNCH: refresh Dashboard and Reports after invoices and payments | client/src/pages/Invoices.tsx | - | by: pc2 (gemini) | -
+- T-1078 | building | P0 | ledger | LAUNCH: disposing of an asset imported with an opening balance posts old depreciation twice; also 5% VAT default for unregistered companies | server/services/fixed-assets/index.ts | - | by: pc2 | fable
+- T-1079 | ready | P1 | tax | LAUNCH: hide the qualifying free zone switch where off; warn where on | client corporate tax settings | - | by: pc2 (gemini) | fable
 
 ## PR pipeline
 
@@ -3187,3 +3189,4 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - 2026-12-10 | OWNER: email, Stripe test payment, Railway setup done; encrypted backups through GitHub OK. Legal details and release: later
 - 2026-12-10 | MERGED Train 13 (#1371) as 6f5ad8fba, 21 PRs; #1372 green, waits for the owner's OK. #1374 (T-1065) in review fixes; T-1066 building; PC2 started T-1070 to T-1072
 - 2026-12-10 | All 12 PC1 Gemini launch audits done; T-1073 to T-1077 sent to PC2. E-invoice findings are after launch (sandbox)
+- 2026-12-10 | AFTER LAUNCH (PC2 audit): online invoice payments (keep INVOICE_PAYMENTS_ENABLED off), account deletion, archived companies. Owner to confirm flags INVOICE_PAYMENTS_ENABLED, FIRM_EXTERNAL_PRACTICES, FIRM_SELF_SIGNUP are off
