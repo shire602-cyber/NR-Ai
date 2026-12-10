@@ -85,7 +85,7 @@ export default function ResetPassword() {
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
-        throw new Error(serverErrorMessage(err, t["marketing.resetErrorBody"]));
+        throw new Error(await serverErrorMessage(err, t["marketing.resetErrorBody"]));
       }
       setDone(true);
       // Redirect to login after a brief moment so the user sees confirmation.

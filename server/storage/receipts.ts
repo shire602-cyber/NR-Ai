@@ -3,15 +3,17 @@
 // server/storage.ts (R20-09); import `storage` from "./storage", not these classes.
 
 import { receipts, type InsertReceipt, type JournalEntry, type Receipt } from "@shared/schema";
-import { db, type AppDatabase } from "../db";
+import { db, rowsFromResult, type AppDatabase } from "../db";
 import { and, desc, eq, sql } from "drizzle-orm";
 import { DomainError } from "../errors";
 import { legacyLinesToInput } from "../ledger/legacy";
 import { postJournal, reverseBySource, withLedgerTx } from "../ledger";
 import type {
+  MerchantExpenseAccountUsage,
   PostReceiptAtomicArgs,
   ReceiptDetail,
   ReceiptSummary,
+  ReconcileScanReceipt,
   ReviseReceiptAtomicArgs,
   SplitReceiptAtomicArgs,
 } from "./types";
@@ -215,6 +217,80 @@ export class ReceiptStorage extends SalesStorage {
       .from(receipts)
       .where(and(eq(receipts.id, id), eq(receipts.companyId, companyId)));
     return receipt || undefined;
+  }
+
+  /** Narrow unposted receipt projection for AI reconcile (newest first; NULL posted = unposted). */
+  async getUnpostedReceiptsForReconcileScan(companyId: string): Promise<ReconcileScanReceipt[]> {
+    return await db
+      .select({
+        id: receipts.id,
+        merchant: receipts.merchant,
+        amount: receipts.amount,
+        date: receipts.date,
+      })
+      .from(receipts)
+      .where(
+        and(eq(receipts.companyId, companyId), sql`coalesce(${receipts.posted}, false) = false`)
+      )
+      .orderBy(desc(receipts.createdAt));
+  }
+
+  /**
+   * Aggregate expense-account line usage across a company's receipts matching `merchant`
+   * (case-insensitive, non-null merchant and journal_entry_id). Distinct journal entries avoid
+   * double-counting a shared entry while `receiptCount` keeps the matched-receipt denominator.
+   */
+  async getMerchantExpenseAccountUsage(
+    companyId: string,
+    merchant: string,
+    limit: number = 3
+  ): Promise<MerchantExpenseAccountUsage> {
+    const result = await db.execute(sql`
+      WITH matched_receipts AS (
+        SELECT journal_entry_id
+        FROM receipts
+        WHERE company_id = ${companyId}
+          AND merchant IS NOT NULL
+          AND lower(merchant) = lower(${merchant})
+          AND journal_entry_id IS NOT NULL
+      ),
+      receipt_total AS (
+        SELECT count(*)::int AS receipt_count
+        FROM matched_receipts
+      ),
+      distinct_entries AS (
+        SELECT DISTINCT journal_entry_id
+        FROM matched_receipts
+      ),
+      account_usage AS (
+        SELECT jl.account_id AS account_id, count(*)::int AS line_count
+        FROM distinct_entries de
+        JOIN journal_lines jl ON jl.entry_id = de.journal_entry_id
+        JOIN accounts a ON a.id = jl.account_id
+        WHERE a.company_id = ${companyId}
+          AND a.type = 'expense'
+        GROUP BY jl.account_id
+        ORDER BY count(*) DESC, jl.account_id ASC
+        LIMIT ${limit}
+      )
+      SELECT rt.receipt_count, au.account_id, au.line_count
+      FROM receipt_total rt
+      LEFT JOIN account_usage au ON true
+      ORDER BY au.line_count DESC NULLS LAST, au.account_id ASC NULLS LAST
+    `);
+    const rows = rowsFromResult<{
+      receipt_count: number | string;
+      account_id: string | null;
+      line_count: number | string | null;
+    }>(result);
+    const receiptCount = Number(rows[0]?.receipt_count ?? 0);
+    const accounts: Array<{ accountId: string; count: number }> = [];
+    for (const row of rows) {
+      if (row.account_id !== null && row.line_count !== null) {
+        accounts.push({ accountId: row.account_id, count: Number(row.line_count) });
+      }
+    }
+    return { receiptCount, accounts };
   }
 
   async updateReceipt(

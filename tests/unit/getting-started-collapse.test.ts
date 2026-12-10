@@ -186,7 +186,7 @@ interface ModelOverrides {
   statsError?: Error | null;
   recentInvoices?: unknown[];
   invoicesLoading?: boolean;
-  journalEntries?: unknown[];
+  hasJournalEntries?: boolean;
   company?: { trnVatNumber?: string | null; baseCurrency?: string | null } | null;
 }
 
@@ -200,7 +200,7 @@ function makeModel(t: Record<string, string>, overrides: ModelOverrides = {}): D
     statsError: null,
     recentInvoices: [],
     invoicesLoading: false,
-    journalEntries: [],
+    hasJournalEntries: false,
     company: { trnVatNumber: "100123456789003", baseCurrency: "AED" },
     ...overrides,
   } as unknown as DashboardModel;
@@ -265,11 +265,13 @@ describe("companyActivity", () => {
       companyActivity(makeModel({}, { stats: undefined, statsError: new Error("failed") }))
     ).toBe("none");
     expect(
-      companyActivity(makeModel({}, { stats: ZERO_STATS, recentInvoices: [], journalEntries: [] }))
+      companyActivity(
+        makeModel({}, { stats: ZERO_STATS, recentInvoices: [], hasJournalEntries: false })
+      )
     ).toBe("none");
     expect(
       companyActivity(
-        makeModel({}, { stats: ZERO_STATS, recentInvoices: [], journalEntries: undefined }),
+        makeModel({}, { stats: ZERO_STATS, recentInvoices: [], hasJournalEntries: undefined }),
         false
       )
     ).toBe("none");
@@ -284,7 +286,7 @@ describe("companyActivity", () => {
     );
     expect(
       companyActivity(
-        makeModel({}, { stats: ZERO_STATS, recentInvoices: [], journalEntries: undefined }),
+        makeModel({}, { stats: ZERO_STATS, recentInvoices: [], hasJournalEntries: undefined }),
         true
       )
     ).toBe("unknown");
@@ -300,9 +302,9 @@ describe("companyActivity", () => {
     expect(
       companyActivity(makeModel({}, { stats: ZERO_STATS, recentInvoices: [{ id: "inv-1" }] }))
     ).toBe("active");
-    expect(
-      companyActivity(makeModel({}, { stats: ZERO_STATS, journalEntries: [{ id: "je-1" }] }))
-    ).toBe("active");
+    expect(companyActivity(makeModel({}, { stats: ZERO_STATS, hasJournalEntries: true }))).toBe(
+      "active"
+    );
     for (const key of [
       "revenue",
       "expenses",
@@ -535,7 +537,7 @@ describe("T-844 Getting started collapse, dismiss and e-invoice chip", () => {
         null,
         createElement(NeedsYouStrip, {
           companyId: m.selectedCompanyId,
-          invoices: m.recentInvoices,
+          overdueInvoices: m.recentInvoices ? 0 : undefined,
           compliance: null,
           hideEinvoiceChip: gs.einvoiceChipHidden,
         }),
@@ -658,7 +660,7 @@ describe("T-844 Getting started collapse, dismiss and e-invoice chip", () => {
         null,
         createElement(NeedsYouStrip, {
           companyId: m.selectedCompanyId,
-          invoices: m.recentInvoices,
+          overdueInvoices: m.recentInvoices ? 0 : undefined,
           compliance: null,
           hideEinvoiceChip: gs.einvoiceChipHidden,
         }),
@@ -681,7 +683,7 @@ describe("T-844 Getting started collapse, dismiss and e-invoice chip", () => {
     const HiddenHost: ComponentType = () =>
       createElement(NeedsYouStrip, {
         companyId: "c1",
-        invoices: [],
+        overdueInvoices: 0,
         compliance: null,
         hideEinvoiceChip: true,
       });
@@ -696,7 +698,7 @@ describe("T-844 Getting started collapse, dismiss and e-invoice chip", () => {
     const VisibleHost: ComponentType = () =>
       createElement(NeedsYouStrip, {
         companyId: "c1",
-        invoices: [],
+        overdueInvoices: 0,
         compliance: null,
         hideEinvoiceChip: false,
       });
@@ -736,7 +738,7 @@ describe("T-844 Getting started collapse, dismiss and e-invoice chip", () => {
         createElement("h1", { tabIndex: -1 }, "Overview"),
         createElement(NeedsYouStrip, {
           companyId: m.selectedCompanyId,
-          invoices: m.recentInvoices,
+          overdueInvoices: m.recentInvoices ? 0 : undefined,
           compliance: null,
           hideEinvoiceChip: gs.einvoiceChipHidden,
         }),
@@ -779,7 +781,7 @@ describe("T-844 Getting started collapse, dismiss and e-invoice chip", () => {
     const HiddenHost: ComponentType = () =>
       createElement(NeedsYouStrip, {
         companyId: "c1",
-        invoices: [],
+        overdueInvoices: 0,
         compliance: null,
         hideEinvoiceChip: true,
       });
@@ -870,20 +872,24 @@ describe("T-844 Getting started collapse, dismiss and e-invoice chip", () => {
       const m = makeModel(t as Record<string, string>, {
         stats: ZERO_STATS,
         recentInvoices: [],
-        journalEntries: undefined,
+        hasJournalEntries: undefined,
       });
       return createElement(GettingStarted, { m });
     };
     const { client, fetchedPaths } = await mountHost(Host, {
       seedCache: (c) => {
         void c.prefetchQuery({
-          queryKey: ["/api/companies", "c1", "journal"],
+          queryKey: ["/api/companies", "c1", "journal", "has-entries"],
           queryFn: () => new Promise(() => {}),
         });
       },
     });
-    expect(client.getQueryState(["/api/companies", "c1", "journal"])?.status).toBe("pending");
-    expect(client.getQueryState(["/api/companies", "c1", "journal"])?.fetchStatus).toBe("fetching");
+    expect(client.getQueryState(["/api/companies", "c1", "journal", "has-entries"])?.status).toBe(
+      "pending"
+    );
+    expect(
+      client.getQueryState(["/api/companies", "c1", "journal", "has-entries"])?.fetchStatus
+    ).toBe("fetching");
     expect(tid("card-first-invoice-guide")).toBeNull();
     expect(checklistPaths(fetchedPaths)).toEqual([]);
   });
@@ -894,14 +900,14 @@ describe("T-844 Getting started collapse, dismiss and e-invoice chip", () => {
       const m = makeModel(t as Record<string, string>, {
         stats: ZERO_STATS,
         recentInvoices: [],
-        journalEntries: undefined,
+        hasJournalEntries: undefined,
       });
       return createElement(GettingStarted, { m });
     };
     const { client } = await mountHost(Host, {
       seedCache: async (c) => {
         await c.prefetchQuery({
-          queryKey: ["/api/companies", "c1", "journal"],
+          queryKey: ["/api/companies", "c1", "journal", "has-entries"],
           queryFn: async () => {
             throw new ApiError("Journal failed", 500, {});
           },
@@ -909,7 +915,9 @@ describe("T-844 Getting started collapse, dismiss and e-invoice chip", () => {
         });
       },
     });
-    expect(client.getQueryState(["/api/companies", "c1", "journal"])?.status).toBe("error");
+    expect(client.getQueryState(["/api/companies", "c1", "journal", "has-entries"])?.status).toBe(
+      "error"
+    );
     expect(tid("card-first-invoice-guide")).not.toBeNull();
     expect(tid("button-toggle-getting-started")).toBeNull();
     expect(node!.querySelectorAll("ol li").length).toBeGreaterThanOrEqual(5);

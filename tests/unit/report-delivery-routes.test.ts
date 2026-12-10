@@ -26,6 +26,7 @@ vi.mock("../../server/storage", () => ({
     upsertReportDeliverySubscriptionSetting: vi.fn(),
     getReportDeliveryRuns: vi.fn(async () => []),
     getReportDeliveryRun: vi.fn(async () => undefined),
+    getLatestReportDeliveryRunScheduledFor: vi.fn(async () => null),
     getLatestReportDeliverySchedulerScan: vi.fn(async () => null),
     getReportDeliverySchedulerScans: vi.fn(async () => []),
     createReportDeliveryRun: vi.fn(async (run: any) => ({
@@ -76,6 +77,12 @@ import {
 import { createAndEmitNotification } from "../../server/services/socket.service";
 import { storage } from "../../server/storage";
 import {
+  deliveryPeriodClock,
+  getReportDeliveryScheduleDecision,
+} from "../../server/services/report-delivery-scheduler.service";
+import { deliveryPeriod } from "../../server/services/report-render/pack";
+import {
+  buildReportDeliveryHandoffReview,
   buildReportDeliveryNotificationInput,
   buildReportDeliveryRunInput,
   getReportDeliveryPlans,
@@ -132,6 +139,8 @@ describe("report delivery subscriptions", () => {
     vi.mocked(storage.getReportDeliveryRun).mockResolvedValue(undefined);
     vi.mocked(storage.getLatestReportDeliverySchedulerScan).mockResolvedValue(null);
     vi.mocked(storage.getReportDeliverySchedulerScans).mockResolvedValue([]);
+    vi.mocked(storage.getLatestReportDeliveryRunScheduledFor).mockReset();
+    vi.mocked(storage.getLatestReportDeliveryRunScheduledFor).mockResolvedValue(null);
     vi.mocked(storage.createReportDeliveryRun).mockClear();
     vi.mocked(createAndEmitNotification).mockClear();
     vi.mocked(executeReportDeliveryRun).mockClear();
@@ -605,6 +614,15 @@ describe("report delivery subscriptions", () => {
     expect(executeReportDeliveryRun).toHaveBeenCalledWith(
       expect.objectContaining({ companyId, runId: "run-1" })
     );
+    // T-1057: send-now takes its period from the real clock and stores that same clock.
+    const sendCall = vi.mocked(executeReportDeliveryRun).mock.calls.at(-1)![0] as any;
+    expect(sendCall.now).toBeInstanceOf(Date);
+    expect(Math.abs(sendCall.now.getTime() - Date.now())).toBeLessThan(60_000);
+    expect(vi.mocked(storage.createReportDeliveryRun).mock.calls.at(-1)![0].snapshot).toMatchObject(
+      {
+        periodClock: sendCall.now.toISOString(),
+      }
+    );
     expect(createAndEmitNotification).toHaveBeenCalledWith(
       expect.objectContaining({ title: "Report delivery sent: Owner weekly executive delivery" })
     );
@@ -736,6 +754,48 @@ describe("report delivery subscriptions", () => {
     );
   });
 
+  it("retries with the original run's period clock and stores it on the retry", async () => {
+    vi.mocked(storage.getReportDeliveryRun).mockResolvedValue({
+      id: "failed-run-1",
+      companyId,
+      subscriptionId: "owner-weekly-executive-delivery",
+      status: "failed",
+      readinessStatus: "ready",
+      notificationId: null,
+      retriedFromRunId: null,
+      errorMessage: "Email provider down",
+      scheduledFor: new Date("2026-06-22T08:00:00.000Z"),
+      queuedBy: userId,
+      channel: "Google Sheets plus email summary",
+      format: "Management pack workbook",
+      recipients: "Owner",
+      deliveryGuardrail: "Review guardrail",
+      reportCount: 6,
+      readyReportCount: 6,
+      triggerRuleCount: 2,
+      snapshot: { periodClock: "2026-06-22T08:00:00.000Z" },
+      createdAt: new Date("2026-06-24T09:00:00.000Z"),
+      updatedAt: new Date("2026-06-24T09:00:00.000Z"),
+    } as any);
+
+    const res = await request(
+      appWithRoutes(),
+      "POST",
+      `/api/companies/${companyId}/report-delivery/runs/failed-run-1/retry`
+    );
+
+    expect(res.status).toBe(201);
+    expect(executeReportDeliveryRun).toHaveBeenCalledWith(
+      expect.objectContaining({ now: new Date("2026-06-22T08:00:00.000Z") })
+    );
+    expect(storage.createReportDeliveryRun).toHaveBeenCalledWith(
+      expect.objectContaining({
+        retriedFromRunId: "failed-run-1",
+        snapshot: expect.objectContaining({ periodClock: "2026-06-22T08:00:00.000Z" }),
+      })
+    );
+  });
+
   it("rejects retrying report delivery runs that are not failed", async () => {
     vi.mocked(storage.getReportDeliveryRun).mockResolvedValue({
       id: "queued-run-1",
@@ -814,5 +874,313 @@ describe("report delivery subscriptions", () => {
 
     expect(res.status).toBe(404);
     expect(createAndEmitNotification).not.toHaveBeenCalled();
+  });
+});
+
+describe("T-1057 a retry keeps the scheduler's place", () => {
+  const subscriptionId = "owner-weekly-executive-delivery";
+
+  beforeEach(() => {
+    vi.mocked(storage.hasCompanyAccess).mockResolvedValue(true);
+    vi.mocked(storage.createReportDeliveryRun).mockClear();
+    vi.mocked(executeReportDeliveryRun).mockClear();
+    vi.mocked(createAndEmitNotification).mockClear();
+  });
+
+  function settingsFor(cadence: string) {
+    return [
+      {
+        subscriptionId,
+        enabled: true,
+        cadenceOverride: cadence,
+        channelOverride: null,
+        formatOverride: null,
+        recipientsOverride: null,
+        deliveryGuardrailOverride: null,
+        updatedAt: new Date("2026-01-01T00:00:00.000Z"),
+      },
+    ] as any;
+  }
+
+  function failedRunRow(over: Record<string, unknown>) {
+    return {
+      id: "failed-run",
+      companyId,
+      subscriptionId,
+      status: "failed",
+      readinessStatus: "ready",
+      notificationId: null,
+      retriedFromRunId: null,
+      errorMessage: "Email provider down",
+      blockedReason: null,
+      queuedBy: userId,
+      channel: "Google Sheets plus email summary",
+      format: "Management pack workbook",
+      recipients: "Owner",
+      deliveryGuardrail: "Review guardrail",
+      reportCount: 6,
+      readyReportCount: 6,
+      triggerRuleCount: 2,
+      snapshot: {},
+      createdAt: new Date("2026-06-01T09:00:00.000Z"),
+      updatedAt: new Date("2026-06-01T09:00:00.000Z"),
+      ...over,
+    } as any;
+  }
+
+  /** Retries `failed` at `retryAt`; `latest` is the subscription's latest run's scheduledFor. */
+  async function retry(opts: {
+    cadence: string;
+    failed: any;
+    latest: string;
+    retryAt: string;
+    retryStatus?: "sent" | "failed";
+  }) {
+    vi.mocked(storage.getReportDeliverySubscriptionSettings).mockResolvedValue(
+      settingsFor(opts.cadence)
+    );
+    vi.mocked(storage.getReportDeliveryRun).mockResolvedValue(opts.failed);
+    vi.mocked(storage.getLatestReportDeliveryRunScheduledFor).mockResolvedValue(
+      new Date(opts.latest)
+    );
+    if (opts.retryStatus === "failed") {
+      vi.mocked(executeReportDeliveryRun).mockResolvedValueOnce({
+        id: "run-1",
+        status: "failed",
+      } as any);
+    }
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(opts.retryAt));
+    try {
+      const res = await request(
+        appWithRoutes(),
+        "POST",
+        `/api/companies/${companyId}/report-delivery/runs/${opts.failed.id}/retry`
+      );
+      expect(res.body).toMatchObject({ run: expect.anything() });
+      expect(res.status).toBe(201);
+    } finally {
+      vi.useRealTimers();
+    }
+    const created = vi.mocked(storage.createReportDeliveryRun).mock.calls.at(-1)![0] as any;
+    const executed = vi.mocked(executeReportDeliveryRun).mock.calls.at(-1)![0] as any;
+    return { created, executed, period: deliveryPeriod(opts.cadence, executed.now) };
+  }
+
+  /** What the scheduler does with the retry as the subscription's latest run. */
+  function scan(cadence: string, latest: { scheduledFor: Date; status: string }, now: string) {
+    const plan = getReportDeliveryPlans({
+      persona: "owner",
+      now: new Date(now),
+      settings: settingsFor(cadence),
+    }).find((p) => p.id === subscriptionId)!;
+    const decision = getReportDeliveryScheduleDecision(plan, latest as any, new Date(now));
+    const held =
+      decision.shouldQueue &&
+      buildReportDeliveryHandoffReview({
+        plan,
+        latestRun: {
+          id: "latest",
+          status: latest.status,
+          readinessStatus: "ready",
+          errorMessage: null,
+          blockedReason: null,
+          readyReportCount: plan.readyReportCount,
+          reportCount: plan.reportCount,
+        } as any,
+      }) !== null;
+    const period = decision.shouldQueue
+      ? deliveryPeriod(cadence, deliveryPeriodClock(cadence, decision, new Date(now)))
+      : null;
+    return { decision, held, period };
+  }
+
+  it("Jun 1 monthly run fails, Jul 1 is held, a Jul 8 retry sends May, then June goes once", async () => {
+    const failed = failedRunRow({
+      scheduledFor: new Date("2026-06-01T08:00:00.000Z"),
+      snapshot: { periodClock: "2026-06-01T08:00:00.000Z" },
+    });
+    // While the failed run is latest the Jul 1 window is held.
+    const before = scan(
+      "Monthly",
+      { scheduledFor: failed.scheduledFor, status: "failed" },
+      "2026-07-01T09:00:00.000Z"
+    );
+    expect(before.decision.shouldQueue).toBe(true);
+    expect(before.held).toBe(true);
+
+    const r = await retry({
+      cadence: "Monthly",
+      failed,
+      latest: "2026-06-01T08:00:00.000Z",
+      retryAt: "2026-07-08T09:00:00.000Z",
+    });
+    expect(r.period).toEqual({ from: "2026-05-01", to: "2026-05-31" });
+    expect(r.created.scheduledFor).toEqual(new Date("2026-06-01T08:00:00.000Z"));
+
+    const next = scan(
+      "Monthly",
+      { scheduledFor: r.created.scheduledFor, status: "sent" },
+      "2026-07-08T10:00:00.000Z"
+    );
+    expect(next.decision).toMatchObject({
+      shouldQueue: true,
+      scheduledFor: new Date("2026-07-01T08:00:00.000Z"),
+    });
+    expect(next.held).toBe(false);
+    expect(next.period).toEqual({ from: "2026-06-01", to: "2026-06-30" });
+
+    // June went out: the scan after that sends nothing until August.
+    const june = { scheduledFor: next.decision.scheduledFor, status: "sent" };
+    expect(scan("Monthly", june, "2026-07-08T11:00:00.000Z").decision.shouldQueue).toBe(false);
+    expect(scan("Monthly", june, "2026-08-01T09:00:00.000Z").decision.shouldQueue).toBe(true);
+  });
+
+  it("retrying an old failed run after newer ones went out does not resend or skip a window", async () => {
+    const failed = failedRunRow({
+      id: "old-failed",
+      scheduledFor: new Date("2026-03-01T08:00:00.000Z"),
+      snapshot: { periodClock: "2026-03-01T08:00:00.000Z" },
+    });
+    const r = await retry({
+      cadence: "Monthly",
+      failed,
+      latest: "2026-05-01T08:00:00.000Z",
+      retryAt: "2026-06-10T09:00:00.000Z",
+    });
+    expect(r.period).toEqual({ from: "2026-02-01", to: "2026-02-28" });
+    expect(r.created.scheduledFor).toEqual(new Date("2026-05-01T08:00:00.000Z"));
+    const jun = scan(
+      "Monthly",
+      { scheduledFor: r.created.scheduledFor, status: "sent" },
+      "2026-06-10T10:00:00.000Z"
+    );
+    expect(jun.decision.scheduledFor).toEqual(new Date("2026-06-01T08:00:00.000Z"));
+    expect(
+      scan(
+        "Monthly",
+        { scheduledFor: jun.decision.scheduledFor, status: "sent" },
+        "2026-06-10T11:00:00.000Z"
+      ).decision.shouldQueue
+    ).toBe(false);
+  });
+
+  it("retrying a manual send keeps the next scheduled window", async () => {
+    const failed = failedRunRow({
+      id: "manual",
+      scheduledFor: new Date("2026-06-12T09:00:00.000Z"),
+      createdAt: new Date("2026-06-12T09:00:00.100Z"),
+      snapshot: { periodClock: "2026-06-12T09:00:00.100Z" },
+    });
+    const r = await retry({
+      cadence: "Monthly",
+      failed,
+      latest: "2026-06-12T09:00:00.000Z",
+      retryAt: "2026-07-08T09:00:00.000Z",
+    });
+    expect(r.period).toEqual({ from: "2026-05-01", to: "2026-05-31" });
+    const next = scan(
+      "Monthly",
+      { scheduledFor: r.created.scheduledFor, status: "sent" },
+      "2026-07-08T10:00:00.000Z"
+    );
+    expect(next.decision.scheduledFor).toEqual(new Date("2026-07-01T08:00:00.000Z"));
+  });
+
+  it("a retry of a retry keeps the original window and period", async () => {
+    const failedRetry = failedRunRow({
+      id: "retry-1",
+      retriedFromRunId: "failed-run",
+      scheduledFor: new Date("2026-06-01T08:00:00.000Z"),
+      createdAt: new Date("2026-07-08T09:00:00.000Z"),
+      snapshot: { periodClock: "2026-06-01T08:00:00.000Z" },
+    });
+    const r = await retry({
+      cadence: "Monthly",
+      failed: failedRetry,
+      latest: "2026-06-01T08:00:00.000Z",
+      retryAt: "2026-07-20T09:00:00.000Z",
+    });
+    expect(r.period).toEqual({ from: "2026-05-01", to: "2026-05-31" });
+    expect(r.created.scheduledFor).toEqual(new Date("2026-06-01T08:00:00.000Z"));
+    expect(r.created.snapshot.periodClock).toBe("2026-06-01T08:00:00.000Z");
+  });
+
+  it("a retry that fails again leaves the next window held for review", async () => {
+    const failed = failedRunRow({
+      scheduledFor: new Date("2026-06-01T08:00:00.000Z"),
+      snapshot: { periodClock: "2026-06-01T08:00:00.000Z" },
+    });
+    const r = await retry({
+      cadence: "Monthly",
+      failed,
+      latest: "2026-06-01T08:00:00.000Z",
+      retryAt: "2026-07-08T09:00:00.000Z",
+      retryStatus: "failed",
+    });
+    const next = scan(
+      "Monthly",
+      { scheduledFor: r.created.scheduledFor, status: "failed" },
+      "2026-07-08T10:00:00.000Z"
+    );
+    expect(next.decision.shouldQueue).toBe(true);
+    expect(next.held).toBe(true);
+  });
+
+  it("weekly: a retry mid-month does not skip the held Monday", async () => {
+    const failed = failedRunRow({
+      scheduledFor: new Date("2026-06-01T08:00:00.000Z"),
+      snapshot: { periodClock: "2026-06-01T08:00:00.000Z" },
+    });
+    const r = await retry({
+      cadence: "Weekly on Monday",
+      failed,
+      latest: "2026-06-01T08:00:00.000Z",
+      retryAt: "2026-06-12T09:00:00.000Z",
+    });
+    expect(r.period).toEqual({ from: "2026-06-01", to: "2026-06-01" });
+    const next = scan(
+      "Weekly on Monday",
+      { scheduledFor: r.created.scheduledFor, status: "sent" },
+      "2026-06-12T10:00:00.000Z"
+    );
+    expect(next.decision.scheduledFor).toEqual(new Date("2026-06-08T08:00:00.000Z"));
+    expect(next.held).toBe(false);
+  });
+
+  it("a same-day retry leaves the next window where it was", async () => {
+    const failed = failedRunRow({
+      scheduledFor: new Date("2026-06-22T08:00:00.000Z"),
+      snapshot: { periodClock: "2026-06-22T08:00:00.000Z" },
+    });
+    const r = await retry({
+      cadence: "Weekly on Monday",
+      failed,
+      latest: "2026-06-22T08:00:00.000Z",
+      retryAt: "2026-06-22T11:00:00.000Z",
+    });
+    const next = scan(
+      "Weekly on Monday",
+      { scheduledFor: r.created.scheduledFor, status: "sent" },
+      "2026-06-22T12:00:00.000Z"
+    );
+    expect(next.decision).toMatchObject({
+      shouldQueue: false,
+      scheduledFor: new Date("2026-06-29T08:00:00.000Z"),
+    });
+  });
+
+  it("reads only the retried subscription's latest run, company-scoped", async () => {
+    const failed = failedRunRow({ scheduledFor: new Date("2026-06-01T08:00:00.000Z") });
+    await retry({
+      cadence: "Monthly",
+      failed,
+      latest: "2026-06-01T08:00:00.000Z",
+      retryAt: "2026-07-08T09:00:00.000Z",
+    });
+    expect(storage.getLatestReportDeliveryRunScheduledFor).toHaveBeenCalledWith(
+      companyId,
+      subscriptionId
+    );
   });
 });

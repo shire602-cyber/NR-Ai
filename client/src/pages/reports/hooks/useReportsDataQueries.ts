@@ -1,5 +1,6 @@
 // Report periods and every report data query (statements, tax, comparisons, consolidation, documents, payroll, assets, inventory).
 // Stage of the Reports page state; useReportsPage composes the stages in order (R20-09).
+import { trialBalanceQueryKey, trialBalanceQueryPath } from "@/lib/trialBalanceQuery";
 import { packSourcesWantedOnLanding } from "../model/exportGuards";
 import { isCtNotAedError } from "@/lib/ct-non-aed";
 import {
@@ -44,6 +45,9 @@ import {
   reportText,
   startOfReportMonth,
 } from "../shared";
+import type { CashFlowData } from "@/components/reports/cashFlowExport";
+import { fiscalYearToDate } from "@/lib/fiscal-year";
+import { uaeTodayAsLocalDate } from "@/lib/uae-calendar";
 import type { Company } from "@shared/schema";
 import { apiRequest } from "@/lib/queryClient";
 import { format } from "date-fns";
@@ -63,6 +67,7 @@ type UseReportsDataQueriesDeps = Pick<
   ReportsWorkspaceStateState,
   | "accessibleCompanies"
   | "activeReportWorkspaceTab"
+  | "activeTab"
   | "balanceSheetAsOf"
   | "balanceSheetAsOfChoice"
   | "dateRange"
@@ -77,6 +82,7 @@ type UseReportsDataQueriesDeps = Pick<
 export function useReportsDataQueries({
   accessibleCompanies,
   activeReportWorkspaceTab,
+  activeTab,
   balanceSheetAsOf,
   balanceSheetAsOfChoice,
   dateRange,
@@ -147,6 +153,27 @@ export function useReportsDataQueries({
     () => accessibleReportCompanies.find((company) => company.id === selectedCompanyId) ?? null,
     [accessibleReportCompanies, selectedCompanyId]
   );
+  const fyStartMonth = (
+    selectedCompany as { fiscalYearStartMonth?: number | null } | null | undefined
+  )?.fiscalYearStartMonth;
+  const cashFlowDefaultDates = useMemo(
+    () => fiscalYearToDate(fyStartMonth, uaeTodayAsLocalDate()),
+    [fyStartMonth]
+  );
+  const cashFlowStartDate =
+    dateRange.from && dateRange.to
+      ? format(dateRange.from, "yyyy-MM-dd")
+      : cashFlowDefaultDates.startDate;
+  const cashFlowEndDate =
+    dateRange.from && dateRange.to
+      ? format(dateRange.to, "yyyy-MM-dd")
+      : cashFlowDefaultDates.endDate;
+  const cashFlowParams = `?startDate=${cashFlowStartDate}&endDate=${cashFlowEndDate}`;
+  const shouldLoadCashFlowTab =
+    Boolean(selectedCompanyId) &&
+    activeReportWorkspaceTab === "reports" &&
+    hasFocusedReportSelection &&
+    activeTab === "cf";
   const consolidatedCompanyIds = useMemo(
     () => accessibleReportCompanies.map((company) => company.id).sort(),
     [accessibleReportCompanies]
@@ -206,6 +233,37 @@ export function useReportsDataQueries({
     queryKey: ["/api/companies", selectedCompanyId, "reports", "balance-sheet", balanceSheetParams],
     ...reportQueryOptions,
     enabled: shouldLoadPackData("balance-sheet"),
+  });
+  const {
+    data: cashFlowReport,
+    fetchStatus: cfFetchStatus,
+    error: cfError,
+    refetch: cfRefetch,
+  } = useQuery<CashFlowData>({
+    queryKey: [
+      "/api/companies",
+      selectedCompanyId,
+      "financial-statements",
+      "cash-flow",
+      cashFlowParams,
+    ],
+    queryFn: async () => {
+      const raw = (await apiRequest(
+        "GET",
+        `/api/companies/${selectedCompanyId}/reports/cash-flow${cashFlowParams}`
+      )) as Omit<CashFlowData, "startDate" | "endDate"> & {
+        from?: string | null;
+        to?: string | null;
+      };
+      const { from, to, ...rest } = raw;
+      return {
+        ...rest,
+        startDate: from ?? cashFlowStartDate,
+        endDate: to ?? cashFlowEndDate,
+      };
+    },
+    ...reportQueryOptions,
+    enabled: shouldLoadCashFlowTab,
   });
   const {
     data: vatSummary,
@@ -673,12 +731,8 @@ export function useReportsDataQueries({
     error: tbError,
     refetch: tbRefetch,
   } = useQuery<TrialBalanceReport>({
-    queryKey: ["/api/companies", selectedCompanyId, "reports", "trial-balance", trialBalanceParams],
-    queryFn: () =>
-      apiRequest(
-        "GET",
-        `/api/companies/${selectedCompanyId}/reports/trial-balance${trialBalanceParams}`
-      ),
+    queryKey: trialBalanceQueryKey(selectedCompanyId, trialBalanceParams),
+    queryFn: () => apiRequest("GET", trialBalanceQueryPath(selectedCompanyId, trialBalanceParams)),
     ...reportQueryOptions,
     enabled: shouldLoadPackData("trial-balance"),
   });
@@ -895,11 +949,16 @@ export function useReportsDataQueries({
     plLoading,
     plFetchStatus,
     bsFetchStatus,
+    cashFlowReport,
+    cashFlowStartDate,
+    cashFlowEndDate,
+    cfFetchStatus,
     vatFetchStatus,
     /** A failed statement fetch is shown as an error, never as an all-zero statement. */
     reportLoadErrors: {
       pl: plError ? { error: plError, retry: () => void plRefetch() } : null,
       bs: bsError ? { error: bsError, retry: () => void bsRefetch() } : null,
+      cf: cfError ? { error: cfError, retry: () => void cfRefetch() } : null,
       vat: vatError ? { error: vatError, retry: () => void vatRefetch() } : null,
       tb: tbError ? { error: tbError, retry: () => void tbRefetch() } : null,
     },

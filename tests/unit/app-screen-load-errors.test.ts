@@ -104,7 +104,7 @@ const retryButton = () =>
   );
 
 describe.each(["en", "ar"] as const)("App screen load errors (%s)", (locale) => {
-  const strip = { companyId: "c1", invoices: [], compliance: null };
+  const strip = { companyId: "c1", overdueInvoices: 0, compliance: null };
   const budget = { companyId: "c1", asOf: "2026-03-31", locale };
 
   it("needs-you strip: failed bank lines show an error, never the all-clear", async () => {
@@ -246,6 +246,7 @@ describe.each(["en", "ar"] as const)("App screen load errors (%s)", (locale) => 
       companyName: "Co",
       selectedCompanyId: "c1",
       recentInvoices: [],
+      invoiceSummary: { needsYouOverdueCount: 0 },
       compliance: null,
       complianceQuery,
     };

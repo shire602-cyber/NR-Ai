@@ -48,7 +48,7 @@ import { Switch } from "@/components/ui/switch";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/hooks/use-toast";
 import { formatMessage, useTranslation, translateNow } from "@/lib/i18n";
-import { serverErrorCopy } from "@/lib/validation-messages";
+import { SERVER_ERROR_NAMESPACES, serverErrorCopy } from "@/lib/validation-messages";
 import { useDefaultCompany } from "@/hooks/useDefaultCompany";
 import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { useSubscription } from "@/hooks/useSubscription";
@@ -161,7 +161,7 @@ const isOnlineNow = () => onlineManager.isOnline();
  * Bank reconciliation → Rules (spec 3.9; the former /reconciliation-rules page).
  */
 export function ReconciliationRulesPanel() {
-  const { t, locale } = useTranslation();
+  const { t, locale } = useTranslation(SERVER_ERROR_NAMESPACES);
   const { toast } = useToast();
   const { companyId: selectedCompanyId } = useDefaultCompany();
   const { canAccess, getRequiredTier } = useSubscription();

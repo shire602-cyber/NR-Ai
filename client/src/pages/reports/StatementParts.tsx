@@ -25,7 +25,7 @@ import { apiUrl } from "@/lib/api";
 import { formatCurrency } from "@/lib/format";
 import { Money } from "@/components/ui/money";
 import { formatMessage, useTranslation } from "@/lib/i18n";
-import { serverErrorCopy } from "@/lib/validation-messages";
+import { SERVER_ERROR_NAMESPACES, serverErrorCopy } from "@/lib/validation-messages";
 import { FAF_MAX_DAYS, fafRangeError, fafShiftDay } from "@shared/faf-range";
 import {
   pdfLanguageOptions,
@@ -557,7 +557,7 @@ function FtaAuditFileInputs({
   to: string;
   baseCurrency?: string | null;
 }) {
-  const { t, locale } = useTranslation();
+  const { t, locale } = useTranslation(SERVER_ERROR_NAMESPACES);
   const lang = locale === "ar" ? "ar" : "en";
   const [fafFrom, setFafFrom] = useState(from);
   const [fafTo, setFafTo] = useState(to);

@@ -4,7 +4,7 @@ import { useTranslation } from "@/lib/i18n";
 import { useDefaultCompany } from "@/hooks/useDefaultCompany";
 import { apiRequest } from "@/lib/queryClient";
 import { useDashboardPeriod } from "./period";
-import type { DashboardStats } from "./types";
+import type { DashboardInvoiceSummary, DashboardStats } from "./types";
 import { trendNetProfit } from "./profitFigure";
 
 export function useCustomerDashboardModel() {
@@ -30,17 +30,23 @@ export function useCustomerDashboardModel() {
     retry: 1,
   });
 
-  const { data: recentInvoices, isLoading: invoicesLoading } = useQuery<any[]>({
-    queryKey: ["/api/companies", selectedCompanyId, "invoices"],
-    // R20-05: the list endpoint paginates by default; dashboard aggregates need all rows.
-    queryFn: () => apiRequest("GET", `/api/companies/${selectedCompanyId}/invoices?all=true`),
+  // T-1052: the server sends the 4 recent rows and the counts the dashboard shows, instead of
+  // every invoice (?all=true) and every journal entry. The keys sit under the old
+  // [.., "invoices"] / [.., "journal"] keys, so a save that invalidates those refreshes these.
+  const { data: invoiceSummary, isLoading: invoicesLoading } = useQuery<DashboardInvoiceSummary>({
+    queryKey: ["/api/companies", selectedCompanyId, "invoices", "dashboard-summary"],
+    queryFn: () =>
+      apiRequest("GET", `/api/companies/${selectedCompanyId}/invoices/dashboard-summary`),
     enabled: !!selectedCompanyId,
   });
+  const recentInvoices = invoiceSummary?.recent;
 
-  const { data: journalEntries } = useQuery<any[]>({
-    queryKey: ["/api/companies", selectedCompanyId, "journal"],
+  const { data: journalPresence } = useQuery<{ hasEntries: boolean }>({
+    queryKey: ["/api/companies", selectedCompanyId, "journal", "has-entries"],
+    queryFn: () => apiRequest("GET", `/api/companies/${selectedCompanyId}/journal/has-entries`),
     enabled: !!selectedCompanyId,
   });
+  const hasJournalEntries = journalPresence?.hasEntries;
 
   const expenseData = stats?.topExpenseCategories;
   const expenseLoading = statsLoading;
@@ -119,8 +125,9 @@ export function useCustomerDashboardModel() {
     statsError,
     refetchStats,
     recentInvoices,
+    invoiceSummary,
     invoicesLoading,
-    journalEntries,
+    hasJournalEntries,
     expenseData,
     expenseLoading,
     monthlyTrends,

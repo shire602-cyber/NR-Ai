@@ -5,6 +5,8 @@ import { T } from "@/components/layout/T";
 import { PageHeader } from "@/components/ui/page-header";
 import { StatementLoadError } from "@/components/reports/StatementLoadError";
 import { BooksStatusStrip } from "@/components/reports/BooksStatusStrip";
+import { CashFlowStatementView } from "@/components/reports/CashFlowStatementView";
+import { prepareCashFlowExport, type CashFlowData } from "@/components/reports/cashFlowExport";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useLocation, useSearch } from "wouter";
@@ -32,23 +34,11 @@ import {
   exportToExcel,
   prepareBalanceSheetForExport,
   prepareProfitLossForExport,
-  type ExportData,
 } from "@/lib/export";
-import { currentExportLocale } from "@/lib/export-localize";
 import { formatCurrency, formatDate } from "@/lib/format";
 import { Money } from "@/components/ui/money";
 import { moneyCurrencyOf } from "@/components/ui/money-currency";
-import { CashBalance } from "@/components/ui/cash-balance";
-import {
-  BarChart3,
-  Scale,
-  Banknote,
-  CheckCircle2,
-  XCircle,
-  Search,
-  Download,
-  Loader2,
-} from "lucide-react";
+import { BarChart3, Scale, Banknote, Search, Download, Loader2 } from "lucide-react";
 
 // Types matching server response shapes
 
@@ -136,28 +126,6 @@ interface BalanceSheetData {
       totalEquity: number;
     };
   };
-}
-
-interface CashFlowData {
-  startDate: string;
-  endDate: string;
-  operating: { total: number; breakdown: AccountBreakdown[] };
-  investing: { total: number; breakdown: AccountBreakdown[] };
-  financing: { total: number; breakdown: AccountBreakdown[] };
-  /** A3 (C5): effect of exchange-rate changes on cash (IAS 7.28). */
-  fxEffect?: { total: number; breakdown: AccountBreakdown[] };
-  /** B2 (NC2): investing / financing transactions that used no cash (IAS 7.43). */
-  nonCashTransactions?: Array<{
-    entryId: string;
-    entryNumber: string | null;
-    date: string;
-    memo: string | null;
-    amount: number;
-  }>;
-  netCashChange: number;
-  openingCash?: number;
-  closingCash?: number;
-  cashProof?: { isBalanced: boolean; difference: number };
 }
 
 /** Prior-year comparative under a summary figure. */
@@ -267,53 +235,6 @@ function financialStatementTabFromSearch(search: string): FinancialStatementTab 
 // E2 (J3-r2): the default range starts on the company's fiscal-year start, not 1 January.
 function getDefaultDateRange(fyStartMonth?: number | null) {
   return fiscalYearToDate(fyStartMonth, uaeTodayAsLocalDate());
-}
-
-function prepareCashFlowExport(data: CashFlowData, currency: string): ExportData[] {
-  const detailRows = [
-    ...data.operating.breakdown.map((item) => ({ activity: "Operating", ...item })),
-    ...data.investing.breakdown.map((item) => ({ activity: "Investing", ...item })),
-    ...data.financing.breakdown.map((item) => ({ activity: "Financing", ...item })),
-  ];
-
-  return [
-    {
-      sheetName: "Cash Flow Statement",
-      columns: [
-        { header: "Metric", key: "metric", width: 34 },
-        { header: `Amount (${currency})`, key: "amount", width: 18 },
-      ],
-      rows: [
-        { metric: "Period start", amount: data.startDate },
-        { metric: "Period end", amount: data.endDate },
-        { metric: "Opening cash", amount: data.openingCash ?? "" },
-        { metric: "Net operating cash flow", amount: data.operating.total.toFixed(2) },
-        { metric: "Net investing cash flow", amount: data.investing.total.toFixed(2) },
-        { metric: "Net financing cash flow", amount: data.financing.total.toFixed(2) },
-        {
-          metric: "Effect of exchange-rate changes on cash",
-          amount: (data.fxEffect?.total ?? 0).toFixed(2),
-        },
-        { metric: "Net cash change", amount: data.netCashChange.toFixed(2) },
-        { metric: "Closing cash", amount: data.closingCash ?? "" },
-      ],
-    },
-    {
-      sheetName: "Cash Flow Detail",
-      columns: [
-        { header: "Activity", key: "activity", width: 16 },
-        { header: "Code", key: "accountCode", width: 12 },
-        { header: "Account", key: "accountName", width: 34 },
-        { header: `Amount (${currency})`, key: "amount", width: 18 },
-      ],
-      rows: detailRows.map((row) => ({
-        activity: row.activity,
-        accountCode: row.accountCode || "",
-        accountName: (currentExportLocale() === "ar" && row.accountNameAr) || row.accountName || "",
-        amount: row.amount.toFixed(2),
-      })),
-    },
-  ];
 }
 
 function BreakdownTable({
@@ -1040,7 +961,6 @@ function CashFlowTab({
   fyStartMonth?: number | null;
 }) {
   const { toast } = useToast();
-  const { t } = useTranslation();
   const defaults = getDefaultDateRange(fyStartMonth);
   const [startDate, setStartDate] = useState(defaults.startDate);
   const [endDate, setEndDate] = useState(defaults.endDate);
@@ -1137,206 +1057,7 @@ function CashFlowTab({
         />
       ) : null}
 
-      {data && (
-        <>
-          {/* One summary strip: opening, net change, closing and the proof against the cash/bank accounts. The three activity totals sit under their breakdown tables below. */}
-          <Card className="border-border-strong" data-testid="cash-flow-summary">
-            <CardContent className="pt-6">
-              <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-                {data.openingCash !== undefined && (
-                  <div>
-                    <p className="text-sm text-muted-foreground">
-                      <T k="statements.openingCash" />
-                    </p>
-                    <p className="text-xl font-semibold">
-                      <CashBalance amount={data.openingCash} currency={currency} />
-                    </p>
-                  </div>
-                )}
-                <div>
-                  <p className="text-sm text-muted-foreground">
-                    <T k="pageLabels.netCashChange" />
-                  </p>
-                  <p
-                    className={`text-xl font-semibold ${data.netCashChange >= 0 ? "text-foreground" : "text-negative"}`}
-                  >
-                    <Money amount={data.netCashChange} currency={currency} />
-                  </p>
-                </div>
-                {data.closingCash !== undefined && (
-                  <div>
-                    <p className="text-sm text-muted-foreground">
-                      <T k="statements.closingCash" />
-                    </p>
-                    <p className="text-xl font-semibold">
-                      <CashBalance amount={data.closingCash} currency={currency} />
-                    </p>
-                  </div>
-                )}
-              </div>
-              {data.openingCash !== undefined && data.closingCash !== undefined && (
-                <div className="mt-4 text-sm">
-                  {data.cashProof?.isBalanced !== false ? (
-                    <span className="text-success flex items-center gap-2">
-                      <CheckCircle2 className="h-4 w-4" />
-                      <T k="statements.cashProofOk" />
-                    </span>
-                  ) : (
-                    <span className="text-destructive flex items-center gap-2" role="alert">
-                      <XCircle className="h-4 w-4" />
-                      {formatMessage(t["statements.cashProofFail"], {
-                        amount: formatCurrency(data.cashProof.difference, currency, locale),
-                      })}
-                    </span>
-                  )}
-                </div>
-              )}
-            </CardContent>
-          </Card>
-
-          {/* Operating Activities */}
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-lg">
-                <T k="pageLabels.operatingActivities" />
-              </CardTitle>
-              <CardDescription>
-                <T k="pageLabels.cashFromDayToDayBusinessOperations" />
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              <BreakdownTable
-                items={data.operating.breakdown}
-                locale={locale}
-                currency={currency}
-              />
-              <Separator className="my-2" />
-              <div className="flex justify-between items-center font-bold py-2">
-                <span>
-                  <T k="pageLabels.netOperatingCashFlow" />
-                </span>
-                <span className="tabular-nums">
-                  <Money amount={data.operating.total} currency={currency} />
-                </span>
-              </div>
-            </CardContent>
-          </Card>
-
-          {/* Investing Activities */}
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-lg">
-                <T k="pageLabels.investingActivities" />
-              </CardTitle>
-              <CardDescription>
-                <T k="pageLabels.investingActivitiesHint" />
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              {data.investing.breakdown.length === 0 ? (
-                <p className="text-sm text-muted-foreground py-2">
-                  <T k="pageLabels.noInvestingActivitiesInThisPeriod" />
-                </p>
-              ) : (
-                <BreakdownTable
-                  items={data.investing.breakdown}
-                  locale={locale}
-                  currency={currency}
-                />
-              )}
-              <Separator className="my-2" />
-              <div className="flex justify-between items-center font-bold py-2">
-                <span>
-                  <T k="pageLabels.netInvestingCashFlow" />
-                </span>
-                <span className="tabular-nums">
-                  <Money amount={data.investing.total} currency={currency} />
-                </span>
-              </div>
-            </CardContent>
-          </Card>
-
-          {/* Financing Activities */}
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-lg">
-                <T k="pageLabels.financingActivities" />
-              </CardTitle>
-              <CardDescription>
-                <T k="pageLabels.cashFromDebtEquityAndDividends" />
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              {data.financing.breakdown.length === 0 ? (
-                <p className="text-sm text-muted-foreground py-2">
-                  <T k="pageLabels.noFinancingActivitiesInThisPeriod" />
-                </p>
-              ) : (
-                <BreakdownTable
-                  items={data.financing.breakdown}
-                  locale={locale}
-                  currency={currency}
-                />
-              )}
-              <Separator className="my-2" />
-              <div className="flex justify-between items-center font-bold py-2">
-                <span>
-                  <T k="pageLabels.netFinancingCashFlow" />
-                </span>
-                <span className="tabular-nums">
-                  <Money amount={data.financing.total} currency={currency} />
-                </span>
-              </div>
-            </CardContent>
-          </Card>
-
-          {/* A3 (C5): effect of exchange-rate changes on cash, apart from the three activities */}
-          {data.fxEffect && data.fxEffect.total !== 0 ? (
-            <Card data-testid="cash-flow-fx-effect">
-              <CardContent className="pt-6">
-                <div className="flex justify-between items-center font-bold">
-                  <span>
-                    <T k="pageLabels.fxEffectOnCash" />
-                  </span>
-                  <span className="tabular-nums">
-                    <Money amount={data.fxEffect.total} currency={currency} />
-                  </span>
-                </div>
-              </CardContent>
-            </Card>
-          ) : null}
-
-          {data.nonCashTransactions && data.nonCashTransactions.length > 0 ? (
-            <Card data-testid="cash-flow-non-cash">
-              <CardContent className="pt-6 space-y-2">
-                <div className="font-bold">
-                  <T k="pageLabels.nonCashTransactions" />
-                </div>
-                <p className="text-xs text-muted-foreground">
-                  <T k="pageLabels.nonCashTransactionsHint" />
-                </p>
-                <ul className="text-sm">
-                  {data.nonCashTransactions.map((n) => (
-                    <li key={n.entryId} className="flex justify-between gap-4 py-1">
-                      <span className="min-w-0 truncate">
-                        <span className="tabular-nums">{formatDate(n.date, locale)}</span>
-                        {n.entryNumber || n.memo ? (
-                          <span className="ms-2 text-muted-foreground" dir="auto">
-                            {[n.entryNumber, n.memo].filter(Boolean).join(" · ")}
-                          </span>
-                        ) : null}
-                      </span>
-                      <span className="tabular-nums">
-                        <Money amount={n.amount} currency={currency} />
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              </CardContent>
-            </Card>
-          ) : null}
-        </>
-      )}
+      {data && <CashFlowStatementView data={data} currency={currency} locale={locale} />}
     </div>
   );
 }

@@ -34,7 +34,11 @@ import { db } from "../db";
 import { and, desc, eq, gte, inArray, isNull, notInArray, or, sql } from "drizzle-orm";
 import { encryptSecret } from "../services/secret-vault";
 import { OperationsStorage } from "./operations";
-import type { AnomalyScanInvoice, AnomalyScanReceipt } from "./types";
+import type {
+  AcceptedClassificationExample,
+  AnomalyScanInvoice,
+  AnomalyScanReceipt,
+} from "./types";
 
 export class InsightStorage extends OperationsStorage {
   // AI Anomaly Alerts
@@ -180,6 +184,13 @@ export class InsightStorage extends OperationsStorage {
     return classification;
   }
 
+  async createTransactionClassifications(
+    rows: InsertTransactionClassification[]
+  ): Promise<TransactionClassification[]> {
+    if (rows.length === 0) return [];
+    return await db.insert(transactionClassifications).values(rows).returning();
+  }
+
   async getTransactionClassification(id: string): Promise<TransactionClassification | undefined> {
     const [classification] = await db
       .select()
@@ -197,6 +208,26 @@ export class InsightStorage extends OperationsStorage {
       .from(transactionClassifications)
       .where(eq(transactionClassifications.companyId, companyId))
       .orderBy(desc(transactionClassifications.createdAt));
+  }
+
+  async getRecentAcceptedClassificationExamples(
+    companyId: string,
+    limit: number = 20
+  ): Promise<AcceptedClassificationExample[]> {
+    return await db
+      .select({
+        description: transactionClassifications.description,
+        suggestedCategory: transactionClassifications.suggestedCategory,
+      })
+      .from(transactionClassifications)
+      .where(
+        and(
+          eq(transactionClassifications.companyId, companyId),
+          eq(transactionClassifications.wasAccepted, true)
+        )
+      )
+      .orderBy(desc(transactionClassifications.createdAt))
+      .limit(limit);
   }
 
   async updateTransactionClassification(

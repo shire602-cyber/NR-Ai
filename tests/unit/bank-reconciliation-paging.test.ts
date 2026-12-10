@@ -254,7 +254,7 @@ describe("dashboard needs-you strip reads the bank report (T-732)", () => {
           { client: queryClient },
           createElement(NeedsYouStrip as never, {
             companyId: "c-1",
-            invoices: [],
+            overdueInvoices: 0,
             compliance: null,
           })
         )

@@ -127,7 +127,7 @@ export function DashboardHero({
       {!empty && (
         <NeedsYouStrip
           companyId={m.selectedCompanyId}
-          invoices={m.recentInvoices}
+          overdueInvoices={m.invoiceSummary?.needsYouOverdueCount}
           compliance={m.compliance}
           complianceQuery={m.complianceQuery}
           hideEinvoiceChip={hideEinvoiceChip}

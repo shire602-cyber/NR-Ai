@@ -4,8 +4,12 @@
  * The messages come from the real schema, so a reworded server message fails here.
  */
 import { beforeAll, describe, expect, it } from "vitest";
-import { loadLocale, useI18n } from "../../client/src/lib/i18n";
-import { localizeServerIssue, issueSlug } from "../../client/src/lib/validation-messages";
+import { loadLocale, loadNamespaces, useI18n } from "../../client/src/lib/i18n";
+import {
+  localizeServerIssue,
+  issueSlug,
+  SERVER_ERROR_NAMESPACES,
+} from "../../client/src/lib/validation-messages";
 import { passwordPolicySchema, COMMON_PASSWORD_MESSAGE } from "../../server/auth";
 
 /** One value per rule the server enforces: [password, expected server message]. */
@@ -20,6 +24,9 @@ describe("[T-531] server password messages in Arabic", () => {
   beforeAll(async () => {
     await loadLocale("en");
     await loadLocale("ar");
+    // The server-error catalog loads on demand, as it does before a server error shows.
+    await loadNamespaces("en", SERVER_ERROR_NAMESPACES);
+    await loadNamespaces("ar", SERVER_ERROR_NAMESPACES);
     useI18n.setState({ locale: "ar" });
   });
 
