@@ -5,8 +5,8 @@ import { localizeNotification } from "@/lib/notification-display";
 import {
   isFirmNotificationRoute,
   isNotificationsQueryKey,
-  notificationScopeCompanyId,
   notificationsPath,
+  resolveNotificationScope,
   notificationsReadAllPath,
 } from "@/lib/notification-scope";
 import { useActiveCompany } from "@/components/ActiveCompanyProvider";
@@ -50,8 +50,9 @@ export default function Notifications() {
   const { toast } = useToast();
   const { t, locale } = useTranslation();
   const [location] = useLocation();
-  const { companyId } = useActiveCompany();
-  const scopeCompanyId = notificationScopeCompanyId(location, companyId);
+  const { companyId, companyListState } = useActiveCompany();
+  const scope = resolveNotificationScope(location, companyId, companyListState);
+  const scopeCompanyId = scope.scopeCompanyId;
   const showCompanyLabel = isFirmNotificationRoute(location);
   const [activeTab, setActiveTab] = useState("notifications");
 
@@ -66,6 +67,7 @@ export default function Notifications() {
     unreadCount: number;
   }>({
     queryKey: [notificationsPath(scopeCompanyId)],
+    enabled: scope.ready,
   });
 
   const {

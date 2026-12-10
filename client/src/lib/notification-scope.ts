@@ -34,3 +34,19 @@ export function isNotificationInScope(
   if (!scopeCompanyId) return true;
   return n.companyId == null || n.companyId === scopeCompanyId;
 }
+
+/**
+ * Decides what the bell and page may request. Firm routes use all clients. A company route waits
+ * until the company list has resolved (no request, so no other company's rows flash), then scopes
+ * to the active company. A person with no company at all gets account-level notices only.
+ */
+export function resolveNotificationScope(
+  pathname: string,
+  activeCompanyId: string | undefined,
+  companyListState: string
+): { ready: boolean; scopeCompanyId: string | undefined } {
+  if (isFirmNotificationRoute(pathname)) return { ready: true, scopeCompanyId: undefined };
+  if (activeCompanyId) return { ready: true, scopeCompanyId: activeCompanyId };
+  if (companyListState === "empty") return { ready: true, scopeCompanyId: undefined };
+  return { ready: false, scopeCompanyId: undefined };
+}

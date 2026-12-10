@@ -36,7 +36,7 @@ export interface UseNotificationsReturn {
   isConnected: boolean;
 }
 
-export function useNotifications(scopeCompanyId?: string): UseNotificationsReturn {
+export function useNotifications(scopeCompanyId?: string, enabled = true): UseNotificationsReturn {
   const { data: user } = useCurrentUser();
   const [inbox, setInbox] = useState<{ notifications: AppNotification[]; unreadCount: number }>({
     notifications: [],
@@ -45,16 +45,17 @@ export function useNotifications(scopeCompanyId?: string): UseNotificationsRetur
   const [isConnected, setIsConnected] = useState(false);
   const socketRef = useRef<Socket | null>(null);
 
-  const identity = user
-    ? JSON.stringify([
-        user.id,
-        user.companyId,
-        user.role,
-        user.userType,
-        user.permissions,
-        scopeCompanyId ?? null,
-      ])
-    : null;
+  const identity =
+    user && enabled
+      ? JSON.stringify([
+          user.id,
+          user.companyId,
+          user.role,
+          user.userType,
+          user.permissions,
+          scopeCompanyId ?? null,
+        ])
+      : null;
 
   const fetchNotifications = useCallback(
     async (isCurrent: () => boolean) => {

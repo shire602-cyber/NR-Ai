@@ -22,6 +22,7 @@ const h = vi.hoisted(() => ({
   location: "/notifications",
   navigate: vi.fn(),
   companyId: undefined as string | undefined,
+  companyListState: "ready" as string,
   currentUser: { data: { id: "u1", companyId: "alpha-id" } },
   socketHandlers: {} as Record<string, SocketHandler>,
   socketDisconnect: vi.fn(),
@@ -43,7 +44,7 @@ vi.mock("wouter", () => ({
 }));
 
 vi.mock("@/components/ActiveCompanyProvider", () => ({
-  useActiveCompany: () => ({ companyId: h.companyId }),
+  useActiveCompany: () => ({ companyId: h.companyId, companyListState: h.companyListState }),
 }));
 
 vi.mock("@/hooks/useCurrentUser", () => ({
@@ -457,7 +458,7 @@ describe.each(["en", "ar"] as const)("NotificationBell company scope (%s)", (loc
     expect(container.textContent).toContain("Alpha live push");
   });
 
-  it("uses unscoped fetch and displays localized company labels on firm routes", async () => {
+  it("bell: uses unscoped fetch and displays localized company labels on firm routes", async () => {
     const fetchedUrls: string[] = [];
     vi.stubGlobal(
       "fetch",
@@ -495,5 +496,38 @@ describe.each(["en", "ar"] as const)("NotificationBell company scope (%s)", (loc
       container.querySelector('[data-testid="notification-company-n-echo"]')?.textContent
     ).toBe(expectedEchoLabel);
     expect(container.querySelector('[data-testid="notification-company-n-account"]')).toBeNull();
+  });
+});
+
+describe("notification scope waits for the company list", () => {
+  afterEach(() => {
+    h.companyListState = "ready";
+    h.companyId = undefined;
+  });
+
+  it("requests nothing while the company list is still loading", async () => {
+    const client = makeClient();
+    h.client = client;
+    h.location = "/notifications";
+    h.companyId = undefined;
+    h.companyListState = "loading";
+
+    await renderPage(client);
+
+    expect(queryUrls.filter((u) => u.startsWith("/api/notifications"))).toEqual([]);
+  });
+
+  it("requests account-level notices only when the person has no company", async () => {
+    const client = makeClient();
+    h.client = client;
+    h.location = "/notifications";
+    h.companyId = undefined;
+    h.companyListState = "empty";
+
+    await renderPage(client);
+
+    expect(queryUrls.filter((u) => u.startsWith("/api/notifications"))).toEqual([
+      "/api/notifications",
+    ]);
   });
 });

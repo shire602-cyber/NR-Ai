@@ -12,7 +12,7 @@ import { Link, useLocation } from "wouter";
 import { cn } from "@/lib/utils";
 import { formatMessage, useTranslation } from "@/lib/i18n";
 import { localizeNotification } from "@/lib/notification-display";
-import { isFirmNotificationRoute, notificationScopeCompanyId } from "@/lib/notification-scope";
+import { isFirmNotificationRoute, resolveNotificationScope } from "@/lib/notification-scope";
 
 const BELL_OPEN_NAMESPACES = ["pageLabels"] as const;
 
@@ -37,11 +37,13 @@ function priorityDot(priority: string) {
 
 export function NotificationBell() {
   const [location, navigate] = useLocation();
-  const { companyId } = useActiveCompany();
-  const scopeCompanyId = notificationScopeCompanyId(location, companyId);
+  const { companyId, companyListState } = useActiveCompany();
+  const scope = resolveNotificationScope(location, companyId, companyListState);
   const showCompanyLabel = isFirmNotificationRoute(location);
-  const { notifications, unreadCount, markAsRead, markAllAsRead } =
-    useNotifications(scopeCompanyId);
+  const { notifications, unreadCount, markAsRead, markAllAsRead } = useNotifications(
+    scope.scopeCompanyId,
+    scope.ready
+  );
   const [open, setOpen] = useState(false);
   const { t, locale } = useTranslation(open ? BELL_OPEN_NAMESPACES : undefined);
 

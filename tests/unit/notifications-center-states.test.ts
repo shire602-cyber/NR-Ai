@@ -10,7 +10,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/components/ActiveCompanyProvider", () => ({
-  useActiveCompany: () => ({ companyId: undefined }),
+  useActiveCompany: () => ({ companyId: undefined, companyListState: "empty" }),
 }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
