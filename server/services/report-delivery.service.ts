@@ -198,6 +198,23 @@ export function estimateReportDeliveryNextRun(
   return atUtcHour(addUtcDays(now, 7), 8);
 }
 
+/**
+ * The latest delivery window start at or before `now` (same grid as
+ * `estimateReportDeliveryNextRun`), or null when none opened within the last 62 days.
+ * Looks back day by day, so the work is bounded however long a subscription was paused.
+ */
+export function latestReportDeliveryWindowStart(cadence: string, now: Date): Date | null {
+  const kind = cadenceKind(cadence);
+  const hour = cadenceStartHour(kind);
+  for (let offset = 0; offset <= 62; offset += 1) {
+    const day = addUtcDays(now, -offset);
+    if (!isCadenceDay(kind, day)) continue;
+    const start = atUtcHour(day, hour);
+    if (start <= now) return start;
+  }
+  return null;
+}
+
 function formatNextRunLabel(nextRunAt: Date): string {
   return nextRunAt.toISOString().replace("T", " ").slice(0, 16) + " UTC";
 }

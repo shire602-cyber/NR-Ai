@@ -8,6 +8,7 @@ import {
   cadenceWindowIsDue,
   estimateReportDeliveryNextRun,
   getReportDeliveryPlans,
+  latestReportDeliveryWindowStart,
   type ReportDeliveryHandoffReview,
   type ReportDeliveryPlan,
 } from "./report-delivery.service";
@@ -23,6 +24,8 @@ export interface ReportDeliveryScheduleDecision {
   shouldQueue: boolean;
   reason: "due" | ReportDeliveryScheduleSkipReason;
   scheduledFor: Date;
+  /** True when older windows were missed and skipped: only the latest due window is queued. */
+  skippedWindows?: boolean;
 }
 
 export interface ReportDeliverySchedulerResult {
@@ -151,9 +154,17 @@ export function getReportDeliveryScheduleDecision(
     latestScheduledFor
   );
 
-  return nextScheduledFor <= now
-    ? { shouldQueue: true, reason: "due", scheduledFor: nextScheduledFor }
-    : { shouldQueue: false, reason: "not_due", scheduledFor: nextScheduledFor };
+  if (nextScheduledFor > now) {
+    return { shouldQueue: false, reason: "not_due", scheduledFor: nextScheduledFor };
+  }
+
+  // T-1053: after a long pause send only the latest window that has come due, not one
+  // back-dated pack per scan. The window just after the last run is the usual case.
+  const latestDue = latestReportDeliveryWindowStart(plan.cadence, now);
+  if (latestDue && latestDue > nextScheduledFor) {
+    return { shouldQueue: true, reason: "due", scheduledFor: latestDue, skippedWindows: true };
+  }
+  return { shouldQueue: true, reason: "due", scheduledFor: nextScheduledFor };
 }
 
 function countSkip(
@@ -282,7 +293,8 @@ export async function scanDueReportDeliveries(
             companyId: company.id,
             runId: queuedRun.id,
             plan,
-            now,
+            // A caught-up window reports its own period, not the scan day's.
+            now: decision.skippedWindows ? decision.scheduledFor : now,
           });
           companyResult.queuedRuns += 1;
           companyResult.queuedSubscriptionIds.push(plan.id);
