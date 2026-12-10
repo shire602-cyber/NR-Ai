@@ -2808,7 +2808,7 @@ describe("report discoverability", () => {
     expect(reportDeliveryRouteSource).toContain("storage.upsertReportDeliverySubscriptionSetting");
     expect(reportDeliveryRouteSource).toContain("storage.getReportDeliveryRuns");
     expect(reportDeliveryRouteSource).toContain("storage.getReportDeliveryRun");
-    expect(reportDeliveryRouteSource).toContain("storage.createReportDeliveryRun");
+    expect(reportDeliveryRouteSource).toContain("storage.claimReportDeliveryRun");
     expect(reportDeliveryRouteSource).toContain("storage.getLatestReportDeliverySchedulerScan");
     expect(reportDeliveryRouteSource).toContain("storage.getReportDeliverySchedulerScans");
     expect(reportDeliveryRouteSource).toContain("createAndEmitNotification");

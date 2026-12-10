@@ -214,6 +214,10 @@ export const REPORT_DELIVERY_TEMPLATES: readonly CopyTemplate[] = [
   T("reportDelivery.run.failed", "Report delivery failed: {reason}"),
   T("reportDelivery.run.recipientsFailed", "Could not resolve recipients: {reason}"),
   T("reportDelivery.run.renderFailed", "Report pack could not be rendered: {reason}"),
+  T(
+    "reportDelivery.run.interrupted",
+    "The send was interrupted before it finished. Check whether the recipients received the report, then retry this run."
+  ),
   T("reportDelivery.run.sheetsCopy", "Google Sheets copy: {url}"),
   T("reportDelivery.run.sheetsFailed", "Google Sheets copy failed: {reason}"),
   T("reportDelivery.run.providerRejected", "Email provider did not accept the message"),

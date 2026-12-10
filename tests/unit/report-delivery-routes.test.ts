@@ -16,8 +16,8 @@ vi.mock("../../server/middleware/auth", () => ({
   },
 }));
 
-vi.mock("../../server/storage", () => ({
-  storage: {
+vi.mock("../../server/storage", () => {
+  const storage: any = {
     hasCompanyAccess: vi.fn(async () => true),
     getReportAutomationPreferences: vi.fn(async () => []),
     getReportAutomationPreference: vi.fn(async () => undefined),
@@ -35,8 +35,26 @@ vi.mock("../../server/storage", () => ({
       createdAt: new Date("2026-06-16T10:00:00.000Z"),
       updatedAt: new Date("2026-06-16T10:00:00.000Z"),
     })),
-  },
-}));
+  };
+  // T-1055: the real claim inserts the run under a lock; here it creates it through the same
+  // mock, giving a retry the newest run's scheduledFor as the real claim does.
+  storage.claimReportDeliveryRun = vi.fn(async (input: any) => {
+    const run =
+      input.kind === "retry"
+        ? {
+            ...input.run,
+            claimKey: `retry:${input.run.retriedFromRunId}:1`,
+            scheduledFor:
+              (await storage.getLatestReportDeliveryRunScheduledFor(
+                input.run.companyId,
+                input.run.subscriptionId
+              )) ?? input.run.scheduledFor,
+          }
+        : input.run;
+    return { outcome: "claimed", run: await storage.createReportDeliveryRun(run) };
+  });
+  return { storage };
+});
 
 vi.mock("../../server/services/socket.service", () => ({
   createAndEmitNotification: vi.fn(async (data: any) => ({
@@ -62,6 +80,7 @@ vi.mock("../../server/services/report-render/delivery", () => ({
     notificationId,
   })),
   refreshReportDeliveryRuns: vi.fn(async (runs: any[]) => runs),
+  recoverInterruptedReportDeliveryRuns: vi.fn(async () => 0),
   cancelPendingRunEmails: vi.fn(async () => undefined),
   parseRecipientEmails: (value: string) =>
     (value.match(/[^\s,;]+@[^\s,;]+\.[^\s,;]+/g) ?? []).map((e) => e.toLowerCase()),

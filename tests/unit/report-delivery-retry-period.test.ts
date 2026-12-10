@@ -5,6 +5,7 @@ vi.mock("../../server/storage", () => ({ storage: {} }));
 vi.mock("../../server/services/socket.service", () => ({ createAndEmitNotification: vi.fn() }));
 vi.mock("../../server/services/report-render/delivery", () => ({
   executeReportDeliveryRun: vi.fn(),
+  recoverInterruptedReportDeliveryRuns: vi.fn(),
   setRunNotification: vi.fn(),
 }));
 

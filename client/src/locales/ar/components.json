@@ -849,6 +849,7 @@
   "components.srv.reportDelivery.run.failed": "فشل إرسال التقرير: {reason}",
   "components.srv.reportDelivery.run.recipientsFailed": "تعذّر تحديد المستلمين: {reason}",
   "components.srv.reportDelivery.run.renderFailed": "تعذّر إنشاء حزمة التقارير: {reason}",
+  "components.srv.reportDelivery.run.interrupted": "انقطع الإرسال قبل اكتماله. تحقق من وصول التقرير إلى المستلمين ثم أعد المحاولة لهذا التشغيل.",
   "components.srv.reportDelivery.run.sheetsCopy": "نسخة Google Sheets: {url}",
   "components.srv.reportDelivery.run.sheetsFailed": "فشلت نسخة Google Sheets: {reason}",
   "components.srv.reportDelivery.run.providerRejected": "لم يقبل مزوّد البريد الإلكتروني الرسالة",

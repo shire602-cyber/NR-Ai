@@ -16,8 +16,8 @@ const mockRunStore = vi.hoisted(() => ({
   runs: [] as MockDeliveryRun[],
 }));
 
-vi.mock("../../server/storage", () => ({
-  storage: {
+vi.mock("../../server/storage", () => {
+  const storage: any = {
     getAllCompanies: vi.fn(async () => []),
     getReportDeliverySubscriptionSettings: vi.fn(async () => []),
     getReportDeliveryRuns: vi.fn(async () => []),
@@ -55,8 +55,15 @@ vi.mock("../../server/storage", () => ({
       ...scan,
       createdAt: new Date("2026-06-22T09:00:00.000Z"),
     })),
-  },
-}));
+  };
+  // T-1055: the real claim inserts the run under a lock (tests/db/t1055-report-run-claim.test.ts);
+  // here it creates the run through the same mock so the existing assertions on the run input hold.
+  storage.claimReportDeliveryRun = vi.fn(async (input: any) => ({
+    outcome: "claimed",
+    run: await storage.createReportDeliveryRun(input.run),
+  }));
+  return { storage };
+});
 
 // WQ7: the scan reads the per-company Automations switches; none is switched off here.
 vi.mock("../../server/platform/company-automations", () => ({
@@ -88,6 +95,7 @@ vi.mock("../../server/services/report-render/delivery", () => ({
     status: "sent",
     notificationId,
   })),
+  recoverInterruptedReportDeliveryRuns: vi.fn(async () => 0),
   refreshReportDeliveryRuns: vi.fn(async (runs: any[]) => runs),
   cancelPendingRunEmails: vi.fn(async () => undefined),
   parseRecipientEmails: (value: string) =>
@@ -105,6 +113,7 @@ import { deliveryPeriod } from "../../server/services/report-render/pack";
 import {
   getReportDeliveryScheduleDecision,
   scanDueReportDeliveries,
+  scheduledRunClaim,
 } from "../../server/services/report-delivery-scheduler.service";
 
 describe("report delivery scheduler", () => {
@@ -128,6 +137,7 @@ describe("report delivery scheduler", () => {
     vi.mocked(storage.getRecentReportDeliveryRunSummaries).mockClear();
     vi.mocked(storage.resolveCompanyActorUserId).mockResolvedValue(userId);
     vi.mocked(storage.createReportDeliveryRun).mockClear();
+    vi.mocked(storage.claimReportDeliveryRun).mockClear();
     vi.mocked(storage.createReportDeliverySchedulerScan).mockClear();
     vi.mocked(executeReportDeliveryRun).mockClear();
     vi.mocked(createAndEmitNotification).mockClear();
@@ -833,5 +843,42 @@ describe("report delivery scheduler", () => {
     });
     expect(storage.createReportDeliveryRun).not.toHaveBeenCalled();
     expect(storage.getReportDeliveryRuns).not.toHaveBeenCalled();
+  });
+  // T-1055: the claim key names the window, so two scans of one window name the same key.
+  it("names a scheduled run's claim by subscription and window start, not by scan time", () => {
+    const sub = "owner-weekly-executive-delivery";
+    const cadence = "Every Monday at 8:00 AM";
+    const a = scheduledRunClaim(sub, cadence, new Date("2026-06-22T09:00:00.000Z"));
+    const b = scheduledRunClaim(sub, cadence, new Date("2026-06-22T17:45:10.000Z"));
+    expect(a.claimKey).toBe(`scheduled:${sub}:2026-06-22T08:00:00.000Z`);
+    expect(b.claimKey).toBe(a.claimKey);
+    expect(a.windowStart).toEqual(new Date("2026-06-22T08:00:00.000Z"));
+    expect(scheduledRunClaim(sub, cadence, new Date("2026-06-29T08:00:00.000Z")).claimKey).not.toBe(
+      a.claimKey
+    );
+  });
+
+  it("claims before executing, and a lost claim sends nothing", async () => {
+    const monday = new Date("2026-06-22T09:00:00.000Z");
+    await scanDueReportDeliveries(monday);
+    const claims = vi.mocked(storage.claimReportDeliveryRun).mock.calls.map(([c]: any[]) => c);
+    expect(claims.length).toBeGreaterThan(0);
+    for (const c of claims) {
+      expect(c.kind).toBe("scheduled");
+      expect(c.run.claimKey).toMatch(/^scheduled:/);
+      expect(c.windowStart).toBeInstanceOf(Date);
+    }
+    expect(executeReportDeliveryRun).toHaveBeenCalledTimes(claims.length);
+
+    vi.mocked(executeReportDeliveryRun).mockClear();
+    vi.mocked(createAndEmitNotification).mockClear();
+    for (let i = 0; i < claims.length; i += 1) {
+      vi.mocked(storage.claimReportDeliveryRun).mockResolvedValueOnce({ outcome: "duplicate" });
+    }
+    const result = await scanDueReportDeliveries(monday);
+    expect(executeReportDeliveryRun).not.toHaveBeenCalled();
+    expect(createAndEmitNotification).not.toHaveBeenCalled();
+    expect(result.queuedRuns).toBe(0);
+    expect(result.errors).toBe(0);
   });
 });

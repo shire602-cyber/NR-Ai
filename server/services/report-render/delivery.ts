@@ -16,7 +16,7 @@
 import { googleSheetsDeliveryAvailable } from "../../integrations/googleSheetsGate";
 import { membershipInForceRaw } from "../firm/link-window";
 import crypto from "crypto";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, lt } from "drizzle-orm";
 import { db, pool } from "../../db";
 import {
   companyReportDeliveryArtifacts,
@@ -526,6 +526,70 @@ export async function refreshReportDeliveryRuns<T extends CompanyReportDeliveryR
     }
   }
   return runs.map((r) => updated.get(r.id) ?? r);
+}
+
+/** A queued or rendering run not touched for this long is taken to have been cut off (crash, restart). */
+export const REPORT_RUN_INTERRUPTED_AFTER_MS = 30 * 60_000;
+
+/**
+ * T-1055: a run is created before anything is rendered or emailed, so a crash right after the
+ * claim leaves it `queued`/`rendering` forever. Such a run is marked `failed` with a visible
+ * reason: the scheduler then holds the subscription on it (handoff rule) and a person can retry
+ * it. Nothing is re-sent here: if the crash came after some emails were queued, the outbox rows
+ * are attached to the run and the usual reconciliation turns it `sent` once they are delivered.
+ * Prefers not sending over sending twice.
+ */
+export async function recoverInterruptedReportDeliveryRuns(
+  companyId: string,
+  now = new Date()
+): Promise<number> {
+  const cutoff = new Date(now.getTime() - REPORT_RUN_INTERRUPTED_AFTER_MS);
+  const flight = ["queued", "rendering"];
+  const stale = await db
+    .select({ id: companyReportDeliveryRuns.id })
+    .from(companyReportDeliveryRuns)
+    .where(
+      and(
+        eq(companyReportDeliveryRuns.companyId, companyId),
+        inArray(companyReportDeliveryRuns.status, flight),
+        lt(companyReportDeliveryRuns.updatedAt, cutoff)
+      )
+    );
+  let recovered = 0;
+  for (const { id } of stale) {
+    const outbox = await db
+      .select({ id: emailOutbox.id })
+      .from(emailOutbox)
+      .where(
+        and(
+          eq(emailOutbox.companyId, companyId),
+          eq(emailOutbox.relatedEntityType, "report_delivery_run"),
+          eq(emailOutbox.relatedEntityId, id)
+        )
+      );
+    const [row] = await db
+      .update(companyReportDeliveryRuns)
+      .set({
+        status: "failed",
+        errorMessage: renderServerCopy("reportDelivery.run.interrupted"),
+        outboxMessageIds: outbox.map((o: { id: string }) => o.id),
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(companyReportDeliveryRuns.companyId, companyId),
+          eq(companyReportDeliveryRuns.id, id),
+          inArray(companyReportDeliveryRuns.status, flight),
+          lt(companyReportDeliveryRuns.updatedAt, cutoff)
+        )
+      )
+      .returning();
+    if (!row) continue;
+    recovered += 1;
+    log.warn({ companyId, runId: id }, "Report delivery run was interrupted; marked failed");
+    if (outbox.length) await refreshReportDeliveryRuns([row as CompanyReportDeliveryRun]);
+  }
+  return recovered;
 }
 
 /** A manual retry supersedes the previous run's pending outbox messages (no double send). */

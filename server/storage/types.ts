@@ -267,6 +267,27 @@ export type ReportDeliveryRunSummary = Pick<
   | "blockedReason"
 >;
 
+/** How a claim on a report delivery run ended (T-1055). */
+export type ReportDeliveryRunClaim =
+  | { outcome: "claimed"; run: CompanyReportDeliveryRun }
+  /** The claim key is already used: this window or retry attempt has its run. */
+  | { outcome: "duplicate" }
+  /** The subscription's latest run changed after the scan read it; the next scan decides again. */
+  | { outcome: "stale" }
+  /** Another run of this subscription (or of this retry family) is still being sent. */
+  | { outcome: "in_progress"; runId: string }
+  /** The retry family already sent the pack. */
+  | { outcome: "already_sent"; runId: string };
+
+export interface ReportDeliveryRunClaimInput {
+  kind: "scheduled" | "manual" | "retry";
+  run: InsertCompanyReportDeliveryRun;
+  /** scheduled: the newest run the scan decided from; a different newest run makes the claim stale. */
+  expectedLatestRunId?: string | null;
+  /** scheduled: the window start; a run (not a retry) already stored for it blocks the claim. */
+  windowStart?: Date;
+}
+
 export interface IStorage {
   // Users
   getUser(id: string): Promise<User | undefined>;
@@ -346,6 +367,11 @@ export interface IStorage {
     runId: string
   ): Promise<CompanyReportDeliveryRun | undefined>;
   createReportDeliveryRun(run: InsertCompanyReportDeliveryRun): Promise<CompanyReportDeliveryRun>;
+  /**
+   * Create the run for one send before anything is rendered or emailed; only a `claimed`
+   * result may send. Serialised per subscription, so scans, retries and sends cannot interleave.
+   */
+  claimReportDeliveryRun(input: ReportDeliveryRunClaimInput): Promise<ReportDeliveryRunClaim>;
   getReportDeliverySchedulerScans(
     companyId: string,
     options?: { limit?: number }
