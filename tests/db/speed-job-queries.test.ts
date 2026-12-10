@@ -6,7 +6,7 @@ const SUB_OLD = "owner-weekly-executive-delivery";
 const SUB_BUSY = "accountant-close-workpaper-delivery";
 
 describe("SP-JOBS lighter report-delivery scan query", () => {
-  it("returns one newest row per subscription without snapshot even beyond 200 runs", async () => {
+  it("keeps the 200-run window without snapshot columns", async () => {
     const t = await h.createTenant();
 
     const [oldRun] = await h.sql<{ id: string }>(
@@ -62,25 +62,30 @@ describe("SP-JOBS lighter report-delivery scan query", () => {
     const { storage } = await import("../../server/storage");
 
     const recent200 = await storage.getReportDeliveryRuns(t.company.id, { limit: 200 });
+    expect(recent200).toHaveLength(200);
     expect(recent200.some((row) => row.subscriptionId === SUB_OLD)).toBe(false);
 
-    const latest = await storage.getLatestReportDeliveryRunsBySubscription(t.company.id);
-    expect(latest).toHaveLength(2);
-
-    const bySubscription = new Map(latest.map((row) => [row.subscriptionId, row]));
-    expect(bySubscription.get(SUB_OLD)).toMatchObject({
-      id: oldRun.id,
-      subscriptionId: SUB_OLD,
+    const summaries = await storage.getRecentReportDeliveryRunSummaries(t.company.id, {
+      limit: 200,
+    });
+    expect(summaries).toHaveLength(200);
+    expect(new Set(summaries.map((row) => row.id))).toEqual(
+      new Set(recent200.map((row) => row.id))
+    );
+    expect(summaries.some((row) => row.subscriptionId === SUB_OLD)).toBe(false);
+    expect(summaries.some((row) => row.id === oldRun.id)).toBe(false);
+    expect(summaries.find((row) => row.id === newestBusyRun.id)).toMatchObject({
+      id: newestBusyRun.id,
+      subscriptionId: SUB_BUSY,
       status: "sent",
       readinessStatus: "ready",
-      reportCount: 6,
-      readyReportCount: 6,
+      reportCount: 4,
+      readyReportCount: 4,
       blockedReason: null,
       errorMessage: null,
     });
-    expect(bySubscription.get(SUB_BUSY)?.id).toBe(newestBusyRun.id);
 
-    for (const row of latest) {
+    for (const row of summaries) {
       expect("snapshot" in row).toBe(false);
     }
   });

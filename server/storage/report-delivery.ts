@@ -17,9 +17,9 @@ import {
   type InsertCompanyReportDeliverySubscription,
 } from "@shared/schema";
 import { db } from "../db";
-import { and, asc, desc, eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { CompanyStorage } from "./companies";
-import type { LatestReportDeliveryRun } from "./types";
+import type { ReportDeliveryRunSummary } from "./types";
 
 export class ReportDeliveryStorage extends CompanyStorage {
   async getReportDeliverySubscriptionSettings(
@@ -158,11 +158,12 @@ export class ReportDeliveryStorage extends CompanyStorage {
       .limit(options.limit ?? 20);
   }
 
-  async getLatestReportDeliveryRunsBySubscription(
-    companyId: string
-  ): Promise<LatestReportDeliveryRun[]> {
+  async getRecentReportDeliveryRunSummaries(
+    companyId: string,
+    options: { limit?: number } = {}
+  ): Promise<ReportDeliveryRunSummary[]> {
     return await db
-      .selectDistinctOn([companyReportDeliveryRuns.subscriptionId], {
+      .select({
         id: companyReportDeliveryRuns.id,
         subscriptionId: companyReportDeliveryRuns.subscriptionId,
         scheduledFor: companyReportDeliveryRuns.scheduledFor,
@@ -175,11 +176,8 @@ export class ReportDeliveryStorage extends CompanyStorage {
       })
       .from(companyReportDeliveryRuns)
       .where(eq(companyReportDeliveryRuns.companyId, companyId))
-      .orderBy(
-        asc(companyReportDeliveryRuns.subscriptionId),
-        desc(companyReportDeliveryRuns.createdAt),
-        desc(companyReportDeliveryRuns.id)
-      );
+      .orderBy(desc(companyReportDeliveryRuns.createdAt))
+      .limit(options.limit ?? 200);
   }
 
   async getReportDeliveryRun(
