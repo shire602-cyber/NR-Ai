@@ -70,7 +70,6 @@
     "POST /api/analytics/generate-forecast",
     "POST /api/anomaly-alerts/:id/resolve",
     "POST /api/ask",
-    "POST /api/bills/:id/payments/:paymentId/void",
     "POST /api/bills/:id/reject",
     "POST /api/bills/:id/revise",
     "POST /api/bills/:id/submit",

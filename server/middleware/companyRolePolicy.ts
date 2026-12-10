@@ -336,6 +336,9 @@ export const POLICY_RULES: readonly PolicyRule[] = [
 
   // Payment release
   r("POST", "bills/*/payments", "payments.release"),
+  // The void handler asks for payments.release too; without this the default documents.write
+  // refused the approver, who can release a payment, before the handler ran.
+  r("POST", "bills/*/payments/*/void", "payments.release"),
   r("POST", "expense-claims/*/mark-paid", "payments.release"),
   r("POST", "expense-claims/*/unpay", "payments.release"),
 
