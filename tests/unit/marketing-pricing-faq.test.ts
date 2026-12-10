@@ -176,10 +176,12 @@ describe.each(["en", "ar"] as const)("%s", (locale) => {
     expect(einv?.textContent).toContain(
       locale === "ar"
         ? "عيّن مزوّد خدمة معتمدًا عبر إمارات تاكس وأكمل إجراءات الانضمام معه"
-        : "appoint an accredited service provider through EmaraTax and complete onboarding with the provider"
+        : "Appoint an accredited service provider through EmaraTax and complete onboarding with the provider"
     );
     expect(einv?.textContent).toContain(
-      locale === "ar" ? "بعد اكتمال الإعداد" : "Once setup is complete"
+      locale === "ar"
+        ? "ويدعم الربط بمزوّد خدمة معتمد"
+        : "supports connecting an accredited service provider"
     );
     if (locale === "ar") expect(englishLines(container)).toEqual([]);
   });

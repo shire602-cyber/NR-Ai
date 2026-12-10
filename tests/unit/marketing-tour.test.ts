@@ -265,7 +265,7 @@ describe("tour render", () => {
     expect(steps[3].querySelector(".mz-live")?.textContent).toBe("Delivered");
     expect(byId("tour-invoice-status").textContent).toBe("Status: Delivered");
     expect(container.textContent).toContain("Validated (PINT AE)");
-    expect(container.textContent).toContain("Sent via accredited provider");
+    expect(container.textContent).toContain("Prepared and validated");
   });
 
   it("runs the other four tabs to their final state", async () => {

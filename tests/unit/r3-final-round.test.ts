@@ -8,6 +8,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
+import { readyReportCatalog, reportHref } from "../../client/src/lib/reportCatalog";
 import {
   buildNeedsYouChips,
   countOverdueInvoices,
@@ -185,7 +186,11 @@ describe("CTO 23: books status strip and avatar help", () => {
   it("puts the books-balanced / period-lock strip on ledger and report screens", () => {
     const strip = read("client/src/components/reports/BooksStatusStrip.tsx");
     expect(strip).toContain("/period-lock");
-    expect(strip).toContain("/reports/trial-balance");
+    // The link comes from the report catalog (single source for report links), not a literal path.
+    expect(strip).toContain("reportHref");
+    expect(strip).toContain('"trial-balance"');
+    const trial = readyReportCatalog.find((report) => report.id === "trial-balance");
+    expect(trial && reportHref(trial)).toBe("/reports?tab=trial&report=trial-balance");
     for (const page of [
       "client/src/pages/Journal.tsx",
       "client/src/pages/reports/panels/ReportsHeader.tsx",
