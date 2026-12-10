@@ -47,6 +47,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { formatDate } from "@/lib/format-date";
 import { monthLabel, monthOptions, vatCloseGroupLabel, vatCloseGroups } from "@/lib/month-labels";
 import { statusLabel } from "@/lib/status-label";
+import { withoutBlankRegistrationDate } from "@shared/vat-registration";
 import type { Company } from "@shared/schema";
 import {
   CLIENT_SERVICE_OPTIONS,
@@ -208,7 +209,8 @@ export default function ClientProfile() {
   });
 
   const updateMutation = useMutation({
-    mutationFn: (data: ClientEditData) => apiRequest("PUT", `/api/firm/clients/${companyId}`, data),
+    mutationFn: (data: ClientEditData) =>
+      apiRequest("PUT", `/api/firm/clients/${companyId}`, withoutBlankRegistrationDate(data)),
     onSuccess: (_, variables) => {
       queryClient.invalidateQueries({ queryKey: [`/api/firm/clients/${companyId}/summary`] });
       queryClient.invalidateQueries({ queryKey: ["/api/firm/clients"] });

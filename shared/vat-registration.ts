@@ -43,3 +43,12 @@ export function vatRegistrationDateMissing(
       : current.taxRegistrationDate;
   return !date;
 }
+
+/** T-1093: a blank registration date is left out of an edit, so it never clears a stored date. */
+export function withoutBlankRegistrationDate<T extends { taxRegistrationDate?: unknown }>(
+  data: T
+): T {
+  if (data.taxRegistrationDate !== "" && data.taxRegistrationDate !== null) return data;
+  const { taxRegistrationDate: _blank, ...rest } = data;
+  return rest as T;
+}
