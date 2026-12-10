@@ -49,6 +49,7 @@ import {
   prepareEInvoiceSubmission,
   refreshEInvoiceStatus,
   submittedEInvoiceOutcome,
+  TRANSIENT_POLL_CODES,
   type EInvoiceUpdate,
   type PreparedSubmission,
   type SubmitErr,
@@ -69,7 +70,9 @@ import {
 import { PEPPOL_SCHEME_UAE_TIN } from "./pint-ae-codes";
 import {
   archiveEInvoiceXml,
+  cancelClaimIsLive,
   cancelRefusal,
+  documentCancelClaim,
   recordedReportingRequired,
   documentSubmissionMetadata,
   documentSubmissionSnapshot,
@@ -86,6 +89,7 @@ import {
   submissionTriedProvider,
   trackedRevisionReporting,
   upsertEInvoiceDocument,
+  withCancelClaim,
   withSubmissionPatch,
   type EInvoiceDb,
 } from "./store";
@@ -1689,6 +1693,8 @@ export async function refreshAndPersist(args: {
   const { invoice, company, provider } = args;
   const now = args.now ?? new Date();
   const existing = await getEInvoiceDocument(company.id, invoice.id);
+  // T-1050: a cancel is at the provider with no row lock held; its result must not race a refresh.
+  if (cancelClaimIsLive(documentCancelClaim(existing), now)) return CANCEL_IN_PROGRESS;
   const { replacesRevision, required, reportBy } = trackedRevisionReporting(invoice, existing);
   if (
     invoice.einvoiceProviderMessageId &&
@@ -1756,6 +1762,7 @@ export async function refreshAndPersist(args: {
   return db.transaction(async (tx) => {
     const fresh = await lockEInvoiceInvoice(company.id, invoice.id, tx);
     const current = await getEInvoiceDocument(company.id, invoice.id, tx, "update");
+    if (cancelClaimIsLive(documentCancelClaim(current), now)) return CANCEL_IN_PROGRESS;
     if (
       !fresh ||
       fresh.einvoiceProviderMessageId !== invoice.einvoiceProviderMessageId ||
@@ -1853,35 +1860,252 @@ export async function refreshAndPersist(args: {
   });
 }
 
+const CANCEL_IN_PROGRESS = {
+  ok: false as const,
+  status: 409,
+  code: "EINVOICE_CANCEL_IN_PROGRESS",
+  message: "A cancellation of this e-invoice is already in progress. Wait a moment and refresh.",
+};
+
+type CancelFailure = { ok: false; status: number; code: string; message: string };
+type CancelSuccess = { ok: true; update: EInvoiceUpdate; documentRow: EInvoiceDocument };
+type CancelResult = CancelSuccess | CancelFailure;
+
+type CancelPlan =
+  | { kind: "done"; result: CancelResult }
+  | {
+      kind: "call";
+      operationId: string;
+      providerMessageId: string;
+      documentType: string | null;
+      verifyFirst: boolean;
+    };
+
+type CancelOutcome =
+  | { kind: "cancelled" }
+  | { kind: "refused"; detail: string | null }
+  | { kind: "changed"; status: string }
+  | { kind: "unknown" };
+
+/** The provider's own word on the document, or null when it could not be asked reliably. */
+async function askProviderStatus(
+  provider: EInvoiceProvider,
+  providerMessageId: string,
+  documentType: string | null
+): Promise<string | null> {
+  if (!provider.capabilities.getStatus) return null;
+  try {
+    const r = await provider.getStatus(providerMessageId, { documentType });
+    if (
+      r.providerMessageId !== providerMessageId ||
+      r.errorCode === "PROVIDER_DOCUMENT_NOT_FOUND" ||
+      (r.errorCode && TRANSIENT_POLL_CODES.has(r.errorCode))
+    ) {
+      return null;
+    }
+    return r.status;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Cancel an e-invoice. T-1050: when the provider must be called (a `submitted` document with a
+ * provider id), the invoice row lock is NOT held across that call, which can take a minute.
+ * Transaction 1 records a cancel claim (operation id and time) in the document's submission JSON;
+ * the provider is called with no transaction open; transaction 2 re-locks, confirms the same claim
+ * and applies the result. A document that needs no provider call cancels in one transaction.
+ * A timeout or crash leaves the claim: after SUBMISSION_LEASE_MS a retry asks the provider for
+ * the status first and never re-sends a cancel to a document that is already cancelled.
+ */
 export async function cancelAndPersist(args: {
   invoice: Invoice;
   company: Company;
   provider: EInvoiceProvider;
   reason: string;
-}) {
-  return db.transaction(async (tx) => {
+}): Promise<CancelResult> {
+  const now = new Date();
+  const plan = await db.transaction(async (tx): Promise<CancelPlan> => {
     const invoice = await lockEInvoiceInvoice(args.company.id, args.invoice.id, tx);
-    if (!invoice)
-      return { ok: false as const, status: 404, code: "NOT_FOUND", message: "Invoice not found." };
-    const current = await getEInvoiceDocument(invoice.companyId, invoice.id, tx);
+    if (!invoice) {
+      return {
+        kind: "done",
+        result: { ok: false, status: 404, code: "NOT_FOUND", message: "Invoice not found." },
+      };
+    }
+    const current = await getEInvoiceDocument(invoice.companyId, invoice.id, tx, "update");
     const refusal = cancelRefusal(
       invoice,
       current,
       needsLegacySubmissionRecovery(invoice, current)
     );
-    if (refusal) return { ok: false as const, ...refusal };
-    const result = await cancelEInvoice({ ...args, invoice, document: current });
-    if (!result.ok) return result;
-    await updateInvoiceInTransaction(tx, invoice, result.update);
+    if (refusal) return { kind: "done", result: { ok: false, ...refusal } };
+    const providerMessageId = invoice.einvoiceProviderMessageId || current?.providerMessageId;
+    const callsProvider =
+      invoice.einvoiceStatus === "submitted" &&
+      !!providerMessageId &&
+      args.provider.capabilities.cancel;
+    if (!callsProvider) {
+      // No provider call is made on this path, so the lock is held only for local writes.
+      const result = await cancelEInvoice({ ...args, invoice, document: current });
+      if (!result.ok) return { kind: "done", result };
+      await updateInvoiceInTransaction(tx, invoice, result.update);
+      const doc = await applyTracks(
+        invoice.companyId,
+        invoice.id,
+        { delivery: "rejected", errorCode: "EINVOICE_CANCELLED", errorMessage: args.reason },
+        { source: "user", provider: args.provider.name, document: result.document },
+        tx
+      );
+      return { kind: "done", result: { ok: true, update: result.update, documentRow: doc } };
+    }
+    const prior = documentCancelClaim(current);
+    if (cancelClaimIsLive(prior, now)) return { kind: "done", result: CANCEL_IN_PROGRESS };
+    const operationId = randomUUID();
+    await upsertEInvoiceDocument(
+      invoice.companyId,
+      invoice.id,
+      {
+        // A submitted invoice with no document row (older data) gets one that says so.
+        ...(current ? {} : { status: "submitted" }),
+        validation: withCancelClaim(current, {
+          operationId,
+          claimedAt: now,
+          providerMessageId: providerMessageId!,
+        }),
+      },
+      tx
+    );
+    return {
+      kind: "call",
+      operationId,
+      providerMessageId: providerMessageId!,
+      documentType: current?.documentType ?? null,
+      verifyFirst: !!prior,
+    };
+  });
+  if (plan.kind === "done") return plan.result;
+
+  // No transaction is open here. Whatever happens, transaction 2 decides from the stored claim.
+  const { documentType } = plan;
+  let outcome: CancelOutcome;
+  const known = await (async (): Promise<CancelOutcome | null> => {
+    if (!plan.verifyFirst) return null;
+    // An earlier attempt ended without an answer: ask first, never re-send blindly.
+    const status = await askProviderStatus(args.provider, plan.providerMessageId, documentType);
+    if (status === null) return { kind: "unknown" };
+    if (status === "cancelled") return { kind: "cancelled" };
+    if (status === "submitted") return null;
+    return { kind: "changed", status };
+  })();
+  if (known) {
+    outcome = known;
+  } else {
+    try {
+      const r = await args.provider.cancel(plan.providerMessageId, args.reason);
+      if (r.status === "cancelled") {
+        outcome = { kind: "cancelled" };
+      } else {
+        // Some adapters fold a transport failure into a "failed" result; confirm before refusing.
+        const status = args.provider.capabilities.getStatus
+          ? await askProviderStatus(args.provider, plan.providerMessageId, documentType)
+          : "submitted";
+        outcome =
+          status === null
+            ? { kind: "unknown" }
+            : status === "cancelled"
+              ? { kind: "cancelled" }
+              : { kind: "refused", detail: r.detail ?? null };
+      }
+    } catch {
+      outcome = { kind: "unknown" };
+    }
+  }
+
+  const uncertain = {
+    ok: false as const,
+    status: 502,
+    code: "EINVOICE_CANCEL_UNCERTAIN",
+    message:
+      "The service provider did not confirm the cancellation. Its status is checked before any retry.",
+  };
+  if (outcome.kind === "unknown") return uncertain;
+
+  return db.transaction(async (tx): Promise<CancelResult> => {
+    const invoice = await lockEInvoiceInvoice(args.company.id, args.invoice.id, tx);
+    if (!invoice) return CANCEL_NOT_FOUND;
+    const current = await getEInvoiceDocument(invoice.companyId, invoice.id, tx, "update");
+    const claim = documentCancelClaim(current);
+    // A newer operation owns the document now; this one must not write over it.
+    if (!claim || claim.operationId !== plan.operationId) return CANCEL_IN_PROGRESS;
+    const release = () =>
+      upsertEInvoiceDocument(
+        invoice.companyId,
+        invoice.id,
+        { validation: withCancelClaim(current, null) },
+        tx
+      );
+    if (outcome.kind === "refused") {
+      await release();
+      return {
+        ok: false as const,
+        status: 502,
+        code: "EINVOICE_CANCEL_FAILED",
+        message: outcome.detail ?? "The service provider did not confirm the cancellation.",
+      };
+    }
+    if (outcome.kind === "changed") {
+      await release();
+      return cancelStateChanged(outcome.status);
+    }
+    // Cancelled at the provider: the local state must still be the one the claim was made on.
+    if (
+      invoice.einvoiceStatus !== "submitted" ||
+      (invoice.einvoiceProviderMessageId || current?.providerMessageId) !==
+        plan.providerMessageId ||
+      cancelRefusal(invoice, current, needsLegacySubmissionRecovery(invoice, current))
+    ) {
+      return cancelStateChanged("cancelled");
+    }
+    const update: EInvoiceUpdate = {
+      einvoiceStatus: "cancelled",
+      einvoiceStatusDetail: args.reason,
+    };
+    await updateInvoiceInTransaction(tx, invoice, update);
     const doc = await applyTracks(
       invoice.companyId,
       invoice.id,
       { delivery: "rejected", errorCode: "EINVOICE_CANCELLED", errorMessage: args.reason },
-      { source: "user", provider: args.provider.name, document: result.document },
+      {
+        source: "user",
+        provider: args.provider.name,
+        document: {
+          status: "cancelled",
+          lastError: null,
+          nextRetryAt: null,
+          validation: withCancelClaim(current, null),
+        },
+      },
       tx
     );
-    return { ...result, documentRow: doc };
+    return { ok: true as const, update, documentRow: doc };
   });
+}
+
+const CANCEL_NOT_FOUND = {
+  ok: false as const,
+  status: 404,
+  code: "NOT_FOUND",
+  message: "Invoice not found.",
+};
+
+function cancelStateChanged(providerStatus: string) {
+  return {
+    ok: false as const,
+    status: 409,
+    code: "EINVOICE_CANCEL_STATE_CHANGED",
+    message: `The service provider now reports this e-invoice as ${providerStatus}. Refresh its status.`,
+  };
 }
 
 /**

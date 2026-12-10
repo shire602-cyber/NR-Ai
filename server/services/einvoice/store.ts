@@ -285,6 +285,55 @@ export function withSubmissionPatch(
   };
 }
 
+/** T-1050: a cancel claim kept in the submission JSON while the provider cancel call is in flight. */
+export interface CancelClaim {
+  operationId: string;
+  claimedAt: Date;
+  providerMessageId: string;
+}
+
+export function documentCancelClaim(
+  doc: Pick<EInvoiceDocument, "validation"> | null | undefined
+): CancelClaim | null {
+  const raw = documentSubmissionSnapshot(doc)?.cancelClaim;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const claim = raw as Record<string, unknown>;
+  const claimedAt = typeof claim.claimedAt === "string" ? new Date(claim.claimedAt) : null;
+  if (
+    typeof claim.operationId !== "string" ||
+    typeof claim.providerMessageId !== "string" ||
+    !claimedAt ||
+    Number.isNaN(claimedAt.getTime())
+  ) {
+    return null;
+  }
+  return { operationId: claim.operationId, claimedAt, providerMessageId: claim.providerMessageId };
+}
+
+/** A claim younger than the submission lease: another cancel is (or may still be) in flight. */
+export function cancelClaimIsLive(claim: CancelClaim | null, now: Date): boolean {
+  return !!claim && claim.claimedAt.getTime() > now.getTime() - SUBMISSION_LEASE_MS;
+}
+
+/** The validation JSON with the cancel claim set, or removed when `claim` is null. */
+export function withCancelClaim(
+  doc: Pick<EInvoiceDocument, "validation"> | null | undefined,
+  claim: CancelClaim | null
+) {
+  const next = withSubmissionPatch(doc, {});
+  const submission = { ...next.submission } as Record<string, unknown>;
+  if (claim) {
+    submission.cancelClaim = {
+      operationId: claim.operationId,
+      claimedAt: claim.claimedAt.toISOString(),
+      providerMessageId: claim.providerMessageId,
+    };
+  } else {
+    delete submission.cancelClaim;
+  }
+  return { ...next, submission };
+}
+
 /** Unsettled, attempted, and handed-over documents keep their recorded provider. */
 export function submissionProviderPin(
   invoice: Pick<Invoice, "einvoiceProviderMessageId">,
