@@ -724,7 +724,7 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - T-1078 | building | P0 | ledger | LAUNCH: disposing of an asset imported with an opening balance posts old depreciation twice; also 5% VAT default for unregistered companies | server/services/fixed-assets/index.ts | - | by: pc2 | fable
 - T-1079 | ready | P1 | tax | LAUNCH: hide the qualifying free zone switch where off; warn where on | client corporate tax settings | - | by: pc2 (gemini) | fable
 - T-1080 | ready | P0 | ledger | LAUNCH: 'Make recurring' drops discounts, stock links, cost centre and margin scheme, so repeat invoices overbill | client/src/pages/RecurringInvoices.tsx | T-1063 (same file) | by: pc2 | fable
-- T-1081 | building | P0 | platform | RELEASE: migration rehearsal script can't start (no FRONTEND_URL); same in self-hosting compose | docs/release/rehearsal | - | by: pc2 | -
+- T-1081 | train 15 PR #1376 | P0 | platform | RELEASE: migration rehearsal script can't start (no FRONTEND_URL); same in self-hosting compose | docs/release/rehearsal | - | by: pc2 | -
 - T-1082 | building | P0 | tax | LAUNCH: A-Cube sandbox sends always get 409 EINVOICE_APPOINTMENT_REQUIRED; waive only for explicit sandbox | server/services/einvoice-appointment.service.ts | - | by: A-Cube session | fable
 
 ## PR pipeline
