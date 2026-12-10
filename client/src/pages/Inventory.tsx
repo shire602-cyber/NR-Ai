@@ -325,6 +325,7 @@ export default function Inventory() {
   );
 
   const addMovementMutation = useMutation({
+    networkMode: "always",
     mutationFn: ({ productId, data }: { productId: string; data: MovementFormData }) =>
       apiRequest("POST", `/api/products/${productId}/movements`, {
         type: data.type,
@@ -431,7 +432,7 @@ export default function Inventory() {
   };
 
   const handleMovementSubmit = (data: MovementFormData) => {
-    if (!submitGate.begin()) return;
+    if (!movementUnconfirmed.canSubmit || !submitGate.begin()) return;
     if (!stockProduct) {
       submitGate.end();
       return;

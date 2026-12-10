@@ -957,6 +957,8 @@ export default function Invoices() {
   );
 
   const addPaymentMutation = useMutation({
+    // A write offline is refused by apiRequest, never paused and sent when the connection returns.
+    networkMode: "always",
     mutationFn: ({ invoiceId, data }: { invoiceId: string; data: any }) =>
       apiRequest(
         "POST",
@@ -1008,7 +1010,7 @@ export default function Invoices() {
   // R03-13: "mark as paid" records a payment of the amount due against the
   // chosen cash/bank account (the status endpoint no longer accepts "paid").
   const handleConfirmPayment = async () => {
-    if (!submitGate.begin()) return;
+    if (!markPaidUnconfirmed.canSubmit || !submitGate.begin()) return;
     if (!selectedPaymentAccount || !invoiceForPayment) {
       submitGate.end();
       toast({
@@ -3716,7 +3718,7 @@ export default function Invoices() {
             </Button>
             <Button
               onClick={() => {
-                if (!submitGate.begin()) return;
+                if (!addPaymentUnconfirmed.canSubmit || !submitGate.begin()) return;
                 if (!invoiceForPaymentDetail || !paymentAmount || !paymentAccountForAdd) {
                   submitGate.end();
                   return;

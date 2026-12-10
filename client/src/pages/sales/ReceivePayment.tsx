@@ -219,6 +219,7 @@ export default function ReceivePayment() {
   );
 
   const record = useMutation({
+    networkMode: "always",
     mutationFn: () =>
       apiRequest("POST", `/api/companies/${companyId}/receive-payments`, {
         contactId,
@@ -253,6 +254,10 @@ export default function ReceivePayment() {
     onError: (error: Error, _vars, ctx) => {
       if (isNoAnswerError(error)) {
         unconfirmed.markNoAnswer();
+        // The open-invoices list on this page lives under "receive-payments", not "invoices".
+        void queryClient.invalidateQueries({
+          queryKey: ["/api/companies", companyId, "receive-payments"],
+        });
         void queryClient.invalidateQueries({ queryKey: ["/api/companies", companyId, "invoices"] });
         void queryClient.invalidateQueries({
           queryKey: ["/api/companies", companyId, "customer-credits"],
@@ -269,7 +274,7 @@ export default function ReceivePayment() {
   });
 
   const handleRecord = () => {
-    if (!submitGate.begin()) return;
+    if (!unconfirmed.canSubmit || !submitGate.begin()) return;
     unconfirmed.setConfirmed(false);
     record.mutate(undefined, { onSettled: () => submitGate.end() });
   };

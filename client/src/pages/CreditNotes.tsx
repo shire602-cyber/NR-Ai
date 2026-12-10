@@ -233,6 +233,7 @@ export default function CreditNotes() {
   const createUnconfirmed = useUnconfirmedSave(editorOpen || editor ? unconfirmedKey : "");
 
   const createMutation = useMutation({
+    networkMode: "always",
     // R03-21: standalone credit notes are created as drafts against an issued
     // invoice (strict contract: no number / companyId / customer fields).
     mutationFn: (data: CreditNoteFormData) =>
@@ -394,7 +395,7 @@ export default function CreditNotes() {
   }, [editor, selectedCompanyId]);
 
   const onSubmit = async (data: CreditNoteFormData) => {
-    if (!submitGate.begin()) return;
+    if (!createUnconfirmed.canSubmit || !submitGate.begin()) return;
     const noteData = {
       ...data,
       companyId: selectedCompanyId!,

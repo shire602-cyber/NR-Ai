@@ -147,6 +147,7 @@ export default function CashSale() {
   const unconfirmed = useUnconfirmedSave(`cash-sale:${companyId ?? "default"}`);
 
   const record = useMutation({
+    networkMode: "always",
     mutationFn: () =>
       apiRequest("POST", `/api/companies/${companyId}/cash-sales`, {
         ...(contactId !== NO_CONTACT
@@ -192,7 +193,7 @@ export default function CashSale() {
   });
 
   const handleRecord = () => {
-    if (!submitGate.begin()) return;
+    if (!unconfirmed.canSubmit || !submitGate.begin()) return;
     unconfirmed.setConfirmed(false);
     record.mutate(undefined, { onSettled: () => submitGate.end() });
   };

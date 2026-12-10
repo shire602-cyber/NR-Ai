@@ -1,4 +1,4 @@
-import { useId } from "react";
+import { useEffect, useId, useRef } from "react";
 import { AlertTriangle } from "lucide-react";
 import { useTranslation } from "@/lib/i18n";
 
@@ -13,10 +13,18 @@ export function UnconfirmedSaveNotice({
 }) {
   const { t } = useTranslation(["forms"]);
   const checkboxId = useId();
+  const ref = useRef<HTMLDivElement>(null);
+  // The notice can be far from the Save button: bring it into view and focus it.
+  useEffect(() => {
+    ref.current?.scrollIntoView?.({ block: "center" });
+    ref.current?.focus({ preventScroll: true });
+  }, []);
   const message = t[`forms.unconfirmed.${noun}`];
 
   return (
     <div
+      ref={ref}
+      tabIndex={-1}
       role="alert"
       data-testid="unconfirmed-save-notice"
       className="space-y-3 rounded-md border border-warning/40 bg-warning-subtle p-3 text-sm text-warning-subtle-foreground"

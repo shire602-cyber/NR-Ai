@@ -832,6 +832,7 @@ export default function BillPay() {
   );
 
   const recordPaymentMutation = useMutation({
+    networkMode: "always",
     mutationFn: ({ billId, data }: { billId: string; data: PaymentFormData; currency: string }) => {
       const payload = {
         payment_date: ymd(data.payment_date),
@@ -1046,7 +1047,7 @@ export default function BillPay() {
   };
 
   const onPaymentSubmit = (data: PaymentFormData) => {
-    if (!submitGate.begin()) return;
+    if (!paymentUnconfirmed.canSubmit || !submitGate.begin()) return;
     if (!payingBill) {
       submitGate.end();
       return;

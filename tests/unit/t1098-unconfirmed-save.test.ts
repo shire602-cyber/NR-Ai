@@ -38,6 +38,9 @@ describe("isNoAnswerError", () => {
     expect(isNoAnswerError(timedOut)).toBe(true);
     expect(isNoAnswerError(new ApiError("Bad Gateway", 502, undefined))).toBe(true);
     expect(isNoAnswerError(new ApiError("Gateway Timeout", 504, { error: "upstream" }))).toBe(true);
+    expect(isNoAnswerError(new ApiError("Request Timeout", 408, undefined))).toBe(true);
+    // A success whose body would not parse: the server may have saved, the answer is unusable.
+    expect(isNoAnswerError(new SyntaxError("Unexpected end of JSON input"))).toBe(true);
   });
 
   it("classifies 4xx, coded 5xx, and offline status 0 as real answers", () => {
@@ -45,6 +48,7 @@ describe("isNoAnswerError", () => {
     expect(isNoAnswerError(new ApiError("Server Error", 500, { code: "X" }))).toBe(false);
     expect(isNoAnswerError(new ApiError("Unavailable", 503, { code: "X" }))).toBe(false);
     expect(isNoAnswerError(new ApiError("Bad Request", 400, undefined))).toBe(false);
+    expect(isNoAnswerError(new ApiError("Timeout", 408, { code: "X" }))).toBe(false);
     expect(isNoAnswerError(new ApiError("Offline", 0))).toBe(false);
   });
 });
@@ -191,12 +195,15 @@ describe("UnconfirmedSaveNotice", () => {
   }
 });
 
-// Source-inspection check: rendering these full pages with their queries, dialogs, and company
-// providers is not practical in the node test environment, so we verify their submit-guard wiring.
-describe("submit-guard wiring on the five document-recording screens", () => {
+// Source-inspection check, kept only for the screens that are not rendered above: BillPay,
+// Invoices, CreditNotes, CashSale and Inventory are 1,500 to 4,000 line pages whose payment
+// forms sit inside dialogs behind row menus, so a render needs most of the app's providers.
+// The browser run (Chromium, real server) covers their behaviour; ReceivePayment is rendered in
+// t1098-receive-payment-behaviour.test.ts. This only pins that each submit is gated and honours
+// the tick.
+describe("submit-guard wiring on the other document-recording screens", () => {
   const pages = [
     { file: "client/src/pages/Invoices.tsx", minGateBegins: 2 },
-    { file: "client/src/pages/sales/ReceivePayment.tsx", minGateBegins: 1 },
     { file: "client/src/pages/BillPay.tsx", minGateBegins: 1 },
     { file: "client/src/pages/CreditNotes.tsx", minGateBegins: 1 },
     { file: "client/src/pages/sales/CashSale.tsx", minGateBegins: 1 },
@@ -204,13 +211,17 @@ describe("submit-guard wiring on the five document-recording screens", () => {
   ];
 
   for (const { file, minGateBegins } of pages) {
-    it(`wires useSubmitGate, isNoAnswerError, and UnconfirmedSaveNotice in ${file}`, () => {
+    it(`gates the submit, refuses without the tick, and uses the shared notice in ${file}`, () => {
       const src = fs.readFileSync(path.resolve(process.cwd(), file), "utf8");
       expect(src).toMatch(/import\s+\{[^}]*\buseSubmitGate\b[^}]*\}\s+from/);
       expect(src).toMatch(/import\s+\{[^}]*\bisNoAnswerError\b[^}]*\}\s+from/);
       expect(src).toMatch(/import\s+\{[^}]*\bUnconfirmedSaveNotice\b[^}]*\}\s+from/);
       const gateBegins = src.match(/\b\w*gate\.begin\(\)/gi) ?? [];
       expect(gateBegins.length).toBeGreaterThanOrEqual(minGateBegins);
+      const tickGuards = src.match(/!\w+\.canSubmit \|\| !submitGate\.begin\(\)/g) ?? [];
+      expect(tickGuards.length).toBe(gateBegins.length);
+      // A mutation that is offline must be refused, not paused and sent on reconnect.
+      expect(src).toMatch(/networkMode:\s*"always"/);
     });
   }
 });

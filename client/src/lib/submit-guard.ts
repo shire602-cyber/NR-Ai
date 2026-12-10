@@ -23,10 +23,12 @@ export function createSubmitGate(): SubmitGate {
   };
 }
 
-const GATEWAY_STATUSES = new Set([502, 503, 504]);
+const GATEWAY_STATUSES = new Set([408, 502, 503, 504]);
 
 export function isNoAnswerError(error: unknown): boolean {
   if (error instanceof TypeError) return true;
+  // A 2xx whose body would not parse: the server may have saved, the answer is unusable.
+  if (error instanceof SyntaxError) return true;
   if (typeof error === "object" && error !== null) {
     const name = (error as { name?: unknown }).name;
     if (name === "AbortError" || name === "TimeoutError") return true;
