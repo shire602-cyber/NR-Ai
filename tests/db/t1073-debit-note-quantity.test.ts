@@ -91,14 +91,16 @@ describe("T-1073 debit note quantity on a stocked bill", () => {
     expect(mv.status, mv.text).toBe(200);
     const first = await note(t, bill.id, p.id, 8, 800);
     expect(first.status, first.text).toBe(201);
-    const over = await note(t, bill.id, p.id, 3, 300);
+    const over = await note(t, bill.id, p.id, 3, 30);
     expect(over.status, over.text).toBe(409);
     expect(over.body.code).toBe("DEBIT_NOTE_QUANTITY_EXCEEDS_BILLED");
     expect(over.body.message).toMatch(/2/);
     expect((await stock(p.id)).qty).toBe(12);
     const ok = await note(t, bill.id, p.id, 2, 200);
     expect(ok.status, ok.text).toBe(201);
-    const v = await t.as.post(`${base(t)}/debit-notes/${first.body.id}/void`, { reason: "Mistake" });
+    const v = await t.as.post(`${base(t)}/debit-notes/${first.body.id}/void`, {
+      reason: "Mistake",
+    });
     expect(v.status, v.text).toBe(200);
     const again = await note(t, bill.id, p.id, 8, 800);
     expect(again.status, again.text).toBe(201);
