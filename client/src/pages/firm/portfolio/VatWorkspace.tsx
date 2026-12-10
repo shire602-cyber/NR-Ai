@@ -484,6 +484,10 @@ export function VatWorkspaceView({
   useEffect(() => {
     scopeVersionRef.current = scopeVersion;
   }, [scopeVersion]);
+  const clientIdRef = useRef(client.id);
+  useEffect(() => {
+    clientIdRef.current = client.id;
+  }, [client.id]);
   const clientChanged = scope.clientId !== client.id;
   const workpaperChanged =
     !clientChanged &&
@@ -507,6 +511,24 @@ export function VatWorkspaceView({
     enabled: !!selectedWorkpaperId,
   });
 
+  type SavedScope = { scope: number; workpaperId: string | null; clientId: string };
+  const captureScope = (): SavedScope => ({
+    scope: scopeVersionRef.current,
+    workpaperId: selectedWorkpaperId,
+    clientId: client.id,
+  });
+
+  const refreshSavedWorkpaper = (saved: SavedScope | undefined) => {
+    queryClient.invalidateQueries({ queryKey: ["/api/firm/vat-workpapers"] });
+    if (!saved) return;
+    queryClient.invalidateQueries({ queryKey: ["/api/firm/vat-workpapers", saved.clientId] });
+    if (saved.workpaperId !== null) {
+      queryClient.invalidateQueries({
+        queryKey: ["/api/firm/vat-workpapers/detail", saved.workpaperId],
+      });
+    }
+  };
+
   const createMutation = useMutation({
     mutationFn: () =>
       apiRequest("POST", "/api/firm/vat-workpapers", {
@@ -515,11 +537,15 @@ export function VatWorkspaceView({
         periodEnd,
         dueDate: dueDate || null,
       }),
-    onSuccess: (workpaper: VatWorkpaperSummary) => {
-      setCreatedWorkpaperId(workpaper.id);
-      setSelectedWorkpaperId(workpaper.id);
+    onMutate: () => ({ clientId: client.id }),
+    onSuccess: (workpaper: VatWorkpaperSummary, _vars, saved) => {
+      const clientId = saved?.clientId ?? clientIdRef.current;
+      if (clientId === clientIdRef.current) {
+        setCreatedWorkpaperId(workpaper.id);
+        setSelectedWorkpaperId(workpaper.id);
+      }
       queryClient.invalidateQueries({ queryKey: ["/api/firm/vat-workpapers"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/firm/vat-workpapers", client.id] });
+      queryClient.invalidateQueries({ queryKey: ["/api/firm/vat-workpapers", clientId] });
       toast({ title: vx("VAT workpaper ready") });
     },
     onError: (e: any) =>
@@ -529,14 +555,6 @@ export function VatWorkspaceView({
         description: e?.message,
       }),
   });
-
-  const invalidateWorkspace = () => {
-    queryClient.invalidateQueries({ queryKey: ["/api/firm/vat-workpapers"] });
-    queryClient.invalidateQueries({ queryKey: ["/api/firm/vat-workpapers", client.id] });
-    queryClient.invalidateQueries({
-      queryKey: ["/api/firm/vat-workpapers/detail", selectedWorkpaperId],
-    });
-  };
 
   // The amount fields double as a calculator: typing e.g. "7800+1850" resolves to
   // 9650 on blur. Only rewrite when the value actually contains an expression so
@@ -586,7 +604,8 @@ export function VatWorkspaceView({
     setRowForm((form) => blankRowForm(form));
   };
   // A request that finishes after the workpaper or client changed must not touch the new form.
-  const sameScope = (started: number | undefined) => started === scopeVersionRef.current;
+  const sameScope = (saved: SavedScope | undefined) =>
+    saved !== undefined && saved.scope === scopeVersionRef.current;
 
   const formFromRow = (row: VatWorkpaperRow) => ({
     rowCategory: row.rowCategory,
@@ -624,10 +643,10 @@ export function VatWorkspaceView({
         })
       );
     },
-    onMutate: () => scopeVersionRef.current,
-    onSuccess: (_data, _vars, started) => {
-      invalidateWorkspace();
-      if (sameScope(started)) resetRowForm();
+    onMutate: captureScope,
+    onSuccess: (_data, _vars, saved) => {
+      refreshSavedWorkpaper(saved);
+      if (sameScope(saved)) resetRowForm();
     },
     onError: (e: any) =>
       toast({
@@ -647,10 +666,10 @@ export function VatWorkspaceView({
         rowPayload()
       );
     },
-    onMutate: () => scopeVersionRef.current,
-    onSuccess: (_data, _vars, started) => {
-      invalidateWorkspace();
-      if (sameScope(started)) resetRowForm();
+    onMutate: captureScope,
+    onSuccess: (_data, _vars, saved) => {
+      refreshSavedWorkpaper(saved);
+      if (sameScope(saved)) resetRowForm();
       toast({ title: translateNow("toasts.vatRowUpdated") });
     },
     onError: (e: any) =>
@@ -705,10 +724,10 @@ export function VatWorkspaceView({
       );
       return typeof result?.created === "number" ? result.created : rowsToImport.length;
     },
-    onMutate: () => scopeVersionRef.current,
-    onSuccess: (count: number, _vars, started) => {
-      invalidateWorkspace();
-      if (sameScope(started)) setPastedVatRows("");
+    onMutate: captureScope,
+    onSuccess: (count: number, _vars, saved) => {
+      refreshSavedWorkpaper(saved);
+      if (sameScope(saved)) setPastedVatRows("");
       toast({
         title: translateNow("toasts.vatRowsImported2"),
         description: formatMessage(translateNow("toasts.rowsAddedAsApproved"), { count }),
@@ -757,8 +776,9 @@ export function VatWorkspaceView({
         }),
       });
     },
-    onSuccess: () => {
-      invalidateWorkspace();
+    onMutate: captureScope,
+    onSuccess: (_data, _vars, saved) => {
+      refreshSavedWorkpaper(saved);
       resetRowForm();
       setEvidenceFile(null);
       setEvidenceInputKey((key) => key + 1);
@@ -777,7 +797,10 @@ export function VatWorkspaceView({
       apiRequest("PATCH", `/api/firm/vat-workpapers/${selectedWorkpaperId}/rows/${rowId}`, {
         status,
       }),
-    onSuccess: invalidateWorkspace,
+    onMutate: captureScope,
+    onSuccess: (_data, _vars, saved) => {
+      refreshSavedWorkpaper(saved);
+    },
     onError: (e: any) =>
       toast({
         variant: "destructive",
@@ -789,10 +812,10 @@ export function VatWorkspaceView({
   const deleteRowMutation = useMutation({
     mutationFn: (rowId: string) =>
       apiRequest("DELETE", `/api/firm/vat-workpapers/${selectedWorkpaperId}/rows/${rowId}`),
-    onMutate: () => scopeVersionRef.current,
-    onSuccess: (_data, rowId, started) => {
-      invalidateWorkspace();
-      if (sameScope(started) && editingRowId === rowId) resetRowForm();
+    onMutate: captureScope,
+    onSuccess: (_data, rowId, saved) => {
+      refreshSavedWorkpaper(saved);
+      if (sameScope(saved) && editingRowId === rowId) resetRowForm();
       toast({ title: translateNow("toasts.vatRowDeleted") });
     },
     onError: (e: any) =>
@@ -806,8 +829,9 @@ export function VatWorkspaceView({
   const postRowMutation = useMutation({
     mutationFn: (rowId: string) =>
       apiRequest("POST", `/api/firm/vat-workpapers/${selectedWorkpaperId}/rows/${rowId}/post`),
-    onSuccess: () => {
-      invalidateWorkspace();
+    onMutate: captureScope,
+    onSuccess: (_data, _vars, saved) => {
+      refreshSavedWorkpaper(saved);
       toast({
         title: vx("Posted to ledger"),
         description: vx("This entry now shows in the journal, P&L and balance sheet."),
@@ -824,7 +848,10 @@ export function VatWorkspaceView({
   const recalculateMutation = useMutation({
     mutationFn: () =>
       apiRequest("POST", `/api/firm/vat-workpapers/${selectedWorkpaperId}/recalculate`),
-    onSuccess: invalidateWorkspace,
+    onMutate: captureScope,
+    onSuccess: (_data, _vars, saved) => {
+      refreshSavedWorkpaper(saved);
+    },
     onError: (e: any) =>
       toast({
         variant: "destructive",
@@ -836,8 +863,9 @@ export function VatWorkspaceView({
   const generateMutation = useMutation({
     mutationFn: () =>
       apiRequest("POST", `/api/firm/vat-workpapers/${selectedWorkpaperId}/generate-return`),
-    onSuccess: () => {
-      invalidateWorkspace();
+    onMutate: captureScope,
+    onSuccess: (_data, _vars, saved) => {
+      refreshSavedWorkpaper(saved);
       toast({
         title: translateNow("toasts.vatReturnGeneratedForReview"),
         description: vx("No FTA submission was performed."),
@@ -951,8 +979,9 @@ export function VatWorkspaceView({
       apiRequest("POST", `/api/firm/vat-workpapers/${selectedWorkpaperId}/rows/bulk-status`, {
         to: "approved",
       }),
-    onSuccess: (result: { updated: number }) => {
-      invalidateWorkspace();
+    onMutate: captureScope,
+    onSuccess: (result: { updated: number }, _vars, saved) => {
+      refreshSavedWorkpaper(saved);
       toast({
         title:
           result.updated > 0
@@ -975,8 +1004,9 @@ export function VatWorkspaceView({
   const pullFromBooksMutation = useMutation({
     mutationFn: () =>
       apiRequest("POST", `/api/firm/vat-workpapers/${selectedWorkpaperId}/pull-from-books`),
-    onSuccess: (result: { created: number }) => {
-      invalidateWorkspace();
+    onMutate: captureScope,
+    onSuccess: (result: { created: number }, _vars, saved) => {
+      refreshSavedWorkpaper(saved);
       toast({
         title:
           result.created > 0
@@ -1017,8 +1047,9 @@ export function VatWorkspaceView({
         defaultEmirate: newRowEmirate,
       });
     },
-    onSuccess: (result: { created: number }) => {
-      invalidateWorkspace();
+    onMutate: captureScope,
+    onSuccess: (result: { created: number }, _vars, saved) => {
+      refreshSavedWorkpaper(saved);
       toast({
         title: formatMessage(translateNow("toasts.rowsImportedFromExcel"), {
           created: result.created,
