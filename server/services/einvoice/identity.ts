@@ -235,6 +235,8 @@ export interface PartnerOption {
 export interface PartnerView {
   partners: PartnerOption[];
   chosen: string | null;
+  /** T-1088: the chosen partner's environment (read-only). EmaraTax steps show only for production. */
+  environment: "sandbox" | "production" | null;
   /** Configured provider id for this company, if any. */
   liveProvider: string | null;
   /** "Verify with partner" runs only for a current taxpayer registration. */
@@ -301,6 +303,7 @@ export async function partnerView(company: CompanyRow): Promise<PartnerView> {
   return {
     partners,
     chosen,
+    environment: health.environment,
     liveProvider: live,
     verifyAvailable,
     appointment: { state, confirmedAt, legalEntityStatus: leStatus },

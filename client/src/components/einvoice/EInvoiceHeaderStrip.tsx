@@ -79,7 +79,13 @@ export function EInvoiceHeaderStrip({
       errorKey(rejection.errorCode))
     : null;
   const localizedRejection = rejectionReasonKey
-    ? t[appointmentCopyKey(rejectionReasonKey, view.rejection?.environment)]
+    ? t[
+        appointmentCopyKey(
+          rejectionReasonKey,
+          view.rejection?.environment,
+          view.transmission.providerEnvironment
+        )
+      ]
     : null;
   const rejectionText = rejection
     ? (locale === "ar"

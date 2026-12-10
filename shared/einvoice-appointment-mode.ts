@@ -23,8 +23,17 @@ export const EMARATAX_ACTION_COPY_KEYS: ReadonlySet<string> = new Set([
   "einvoicing.err_EINVOICE_LEGAL_ENTITY_DELINKED",
 ]);
 
-export function appointmentCopyKey(key: string, environment: string | null | undefined): string {
-  return appointmentMode(environment) !== "production" && EMARATAX_ACTION_COPY_KEYS.has(key)
+/**
+ * `environment` is the document's own pinned environment; `fallback` is its provider's
+ * environment, used only when nothing is pinned, so a production document keeps the original copy.
+ */
+export function appointmentCopyKey(
+  key: string,
+  environment: string | null | undefined,
+  fallback?: string | null
+): string {
+  const resolved = environment ?? fallback;
+  return appointmentMode(resolved) !== "production" && EMARATAX_ACTION_COPY_KEYS.has(key)
     ? `${key}_neutral`
     : key;
 }

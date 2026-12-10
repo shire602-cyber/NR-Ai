@@ -208,6 +208,8 @@ export interface EInvoiceReadiness {
     enabled: boolean;
     provider: string | null;
     environment: string | null;
+    /** T-1088: the provider's environment when the document pins none (copy only). */
+    providerEnvironment?: string | null;
     reason: "no_provider" | "test_provider" | "legal_entity_not_active" | null;
   };
   /** A1: live-activation onboarding state with the one next step (never blank, never an error). */

@@ -161,7 +161,15 @@ function EInvoicingApproveLink({ token }: { token: string }) {
   const company = data ? bidiIsolate(data.companyName) : "";
   useDocumentTitle(
     data
-      ? formatMessage(t["customerLink.approveTitle"], { company: data.companyName })
+      ? // T-1088: the tab title names no EmaraTax action outside production.
+        formatMessage(
+          t[
+            appointmentMode(data.environment) === "production"
+              ? "customerLink.approveTitle"
+              : "einvoicing.appoint.neutralPageTitle"
+          ],
+          { company: data.companyName }
+        )
       : waiting
         ? t["customerLink.waitingTitle"]
         : result?.kind === "gone"

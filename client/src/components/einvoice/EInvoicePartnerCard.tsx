@@ -43,6 +43,8 @@ export interface PartnerOptionView {
 export interface PartnerViewData {
   partners: PartnerOptionView[];
   chosen: string | null;
+  /** T-1088: the chosen partner's environment. EmaraTax steps show only for production. */
+  environment: "sandbox" | "production" | null;
   liveProvider: string | null;
   verifyAvailable: boolean;
   appointment: {
@@ -87,16 +89,11 @@ const linksKey = (companyId: string) =>
 export function EInvoicePartnerCard({
   companyId,
   companyName,
-  environment,
 }: {
   companyId: string;
   companyName: string;
-  /** T-1088: the chosen provider's environment (read-only, from the settings response). */
-  environment?: string | null;
 }) {
   const { t, locale } = useTranslation();
-  // T-1088: no EmaraTax appointment steps, and no "I appointed" confirmation, unless production.
-  const mode = appointmentMode(environment);
   const { toast } = useToast();
   const { gate, can, known } = useCompanyPermission();
   // `can` answers true while the role is unknown; do not ask the admin-only list until it is.
@@ -193,6 +190,9 @@ export function EInvoicePartnerCard({
   const chosen = data?.partners.find((p) => p.id === data.chosen) ?? null;
   const missing = identity.data?.missing.length ?? 0;
   const state = data?.appointment.state ?? "not_started";
+  // T-1088: no EmaraTax appointment steps, and no "I appointed" confirmation, unless production.
+  // The environment comes from the partner response itself, so no caller can forget it.
+  const mode = appointmentMode(data?.environment);
 
   return (
     <SectionCard

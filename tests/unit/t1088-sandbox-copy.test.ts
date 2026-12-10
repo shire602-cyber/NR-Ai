@@ -66,3 +66,30 @@ describe("EmaraTax action copy keys", () => {
     }
   });
 });
+
+describe("provider environment fallback", () => {
+  const key = "einvoicing.block_legal_entity_not_active";
+  it("uses the document's pinned environment first", () => {
+    expect(appointmentCopyKey(key, "sandbox", "production")).toBe(`${key}_neutral`);
+    expect(appointmentCopyKey(key, "production", "sandbox")).toBe(key);
+  });
+
+  it("keeps production wording when nothing is pinned but the provider is production", () => {
+    expect(appointmentCopyKey(key, null, "production")).toBe(key);
+    expect(appointmentCopyKey(key, undefined, "production")).toBe(key);
+  });
+
+  it("uses neutral wording when neither the document nor the provider says production", () => {
+    expect(appointmentCopyKey(key, null, null)).toBe(`${key}_neutral`);
+    expect(appointmentCopyKey(key, null)).toBe(`${key}_neutral`);
+  });
+
+  it("has the Arabic delinked wording the reviewer asked for", () => {
+    expect(
+      ar["einvoicing.err_EINVOICE_LEGAL_ENTITY_DELINKED_neutral" as keyof typeof ar]
+    ).toContain("أُلغي ربط هذه الشركة بمزود خدمة الفوترة الإلكترونية");
+    expect(ar["einvoicing.block_legal_entity_delinked_neutral" as keyof typeof ar]).toContain(
+      "أُلغي ربط هذه الشركة بمزود خدمة الفوترة الإلكترونية"
+    );
+  });
+});

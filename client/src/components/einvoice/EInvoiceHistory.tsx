@@ -104,7 +104,15 @@ export default function EInvoiceHistory({
                   </p>
                   {(err || e.message) && failed && (
                     <p className="mt-1 text-caption text-danger-subtle-foreground">
-                      {err ? t[appointmentCopyKey(err, e.environment)] : e.message}
+                      {err
+                        ? t[
+                            appointmentCopyKey(
+                              err,
+                              e.environment,
+                              view.transmission.providerEnvironment
+                            )
+                          ]
+                        : e.message}
                     </p>
                   )}
                 </li>

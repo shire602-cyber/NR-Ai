@@ -73,6 +73,8 @@ const PARTNERS = {
     },
   ],
   chosen: null as string | null,
+  // T-1088: the partner view carries the environment the card reads.
+  environment: "production" as "sandbox" | "production" | null,
   liveProvider: null,
   verifyAvailable: false,
   appointment: { state: "not_started", confirmedAt: null, legalEntityStatus: null },
@@ -265,7 +267,6 @@ describe("partner card", () => {
       createElement(EInvoicePartnerCard, {
         companyId: "c-1",
         companyName: "Pearl",
-        environment: "production",
       })
     );
   }

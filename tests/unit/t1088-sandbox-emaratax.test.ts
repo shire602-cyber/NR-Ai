@@ -1,22 +1,22 @@
 // @vitest-environment jsdom
 /**
  * T-1088: a sandbox connection must not tell the user to appoint A-Cube in the real EmaraTax.
- * The A-Cube connect card and the partner card are rendered for real (API stubbed) for the
+ * The A-Cube connect card and the partner card are rendered for real (API stubbed) the way the
+ * settings page renders them (no environment prop: the card reads it from its own query), for the
  * sandbox, production and unknown environments, in English and Arabic.
  */
 import { createElement, act } from "react";
 import { createRoot } from "react-dom/client";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const stripIsolates = (s: string) => s.replace(/[⁦-⁩]/g, "");
+const stripIsolates = (s: string) => s.replace(/[\u2066-\u2069]/g, "");
 
 const mocks = vi.hoisted(() => ({
   acube: null as unknown,
   partner: null as unknown,
-  client: null as unknown,
 }));
 
 vi.mock("@/hooks/useCompanyPermission", () => ({
@@ -74,7 +74,7 @@ const acubeView = (environment: string | undefined) => ({
   goLive: { goLiveDate: null, appointAspBy: null, timeline: {} },
 });
 
-const partnerView = () => ({
+const partnerView = (environment: "sandbox" | "production" | null) => ({
   partners: [
     {
       id: "acube",
@@ -87,6 +87,7 @@ const partnerView = () => ({
     },
   ],
   chosen: "acube",
+  environment,
   liveProvider: "acube",
   verifyAvailable: true,
   appointment: { state: "not_started", confirmedAt: null, legalEntityStatus: null },
@@ -104,7 +105,7 @@ afterEach(() => {
   container = null;
 });
 
-async function render(element: unknown, props: Record<string, unknown>, locale: "en" | "ar") {
+async function render(element: unknown, locale: "en" | "ar") {
   const { useI18n } = await import("../../client/src/lib/i18n");
   act(() => useI18n.getState().setLocale(locale));
   const { queryClient } = await import("@/lib/queryClient");
@@ -116,8 +117,8 @@ async function render(element: unknown, props: Record<string, unknown>, locale: 
     root.render(
       createElement(
         QueryClientProvider,
-        { client: queryClient as QueryClient },
-        createElement(element as never, props as never)
+        { client: queryClient },
+        createElement(element as never, { companyId: "c1", companyName: "Al Noor" })
       )
     )
   );
@@ -136,42 +137,53 @@ const AR_TEST_MODE =
   "وضع تجريبي: لا يلزم أي إجراء في إمارات تاكس. يُرجى عدم تعيين A-Cube هناك حاليًا.";
 const AR_UNKNOWN = "ستظهر خطوات إمارات تاكس بعد تأكيد بيئة هذا الربط.";
 
-describe("A-Cube connect card: EmaraTax approve step by environment", () => {
+describe("A-Cube connect card: EmaraTax steps by environment", () => {
   for (const locale of ["en", "ar"] as const) {
-    it(`sandbox (${locale}): hides the approve step and shows the test-mode notice`, async () => {
+    it(`sandbox (${locale}): keeps the status, check button and expiry; hides the EmaraTax steps`, async () => {
       mocks.acube = acubeView("sandbox");
       const { AcubeConnectCard } =
         await import("../../client/src/components/einvoice/AcubeConnectCard");
-      const { root, text } = await render(AcubeConnectCard as never, { companyId: "c1" }, locale);
-      const html = container?.innerHTML ?? "";
-      expect(html).not.toContain('data-testid="acube-step-approve"');
-      expect(html).not.toContain('data-testid="acube-sync"');
-      expect(html).not.toContain('data-testid="acube-approver-question"');
-      expect(text()).toContain(locale === "en" ? EN_TEST_MODE : AR_TEST_MODE);
-      expect(text()).not.toContain("Approve A-Cube in EmaraTax");
-      await act(async () => root.unmount());
-    });
-
-    it(`production (${locale}): keeps the approve step and no notice`, async () => {
-      mocks.acube = acubeView("production");
-      const { AcubeConnectCard } =
-        await import("../../client/src/components/einvoice/AcubeConnectCard");
-      const { root, text } = await render(AcubeConnectCard as never, { companyId: "c1" }, locale);
+      const { root, text } = await render(AcubeConnectCard, locale);
       const html = container?.innerHTML ?? "";
       expect(html).toContain('data-testid="acube-step-approve"');
       expect(html).toContain('data-testid="acube-sync"');
+      expect(html).toContain('data-testid="acube-status"');
+      expect(text()).toContain(locale === "en" ? "Waiting for A-Cube" : "بانتظار A-Cube");
+      expect(text()).not.toContain(
+        locale === "en" ? "Sign in to EmaraTax" : "سجّل الدخول إلى إمارات تاكس"
+      );
+      expect(text()).not.toContain("Approve A-Cube in EmaraTax");
+      expect(html).not.toContain('data-testid="acube-approver-question"');
+      expect(text()).toContain(locale === "en" ? EN_TEST_MODE : AR_TEST_MODE);
+      await act(async () => root.unmount());
+    });
+
+    it(`production (${locale}): keeps the approve step with EmaraTax steps and no notice`, async () => {
+      mocks.acube = acubeView("production");
+      const { AcubeConnectCard } =
+        await import("../../client/src/components/einvoice/AcubeConnectCard");
+      const { root, text } = await render(AcubeConnectCard, locale);
+      const html = container?.innerHTML ?? "";
+      expect(html).toContain('data-testid="acube-step-approve"');
+      expect(html).toContain('data-testid="acube-sync"');
+      expect(text()).toContain(
+        locale === "en" ? "Sign in to EmaraTax" : "سجّل الدخول إلى إمارات تاكس"
+      );
       expect(text()).not.toContain(locale === "en" ? EN_TEST_MODE : AR_TEST_MODE);
       expect(text()).not.toContain(locale === "en" ? EN_UNKNOWN : AR_UNKNOWN);
       await act(async () => root.unmount());
     });
 
-    it(`unknown (${locale}): hides the approve step and shows only the neutral notice`, async () => {
+    it(`unknown (${locale}): no EmaraTax steps, neutral notice only`, async () => {
       mocks.acube = acubeView(undefined);
       const { AcubeConnectCard } =
         await import("../../client/src/components/einvoice/AcubeConnectCard");
-      const { root, text } = await render(AcubeConnectCard as never, { companyId: "c1" }, locale);
+      const { root, text } = await render(AcubeConnectCard, locale);
       const html = container?.innerHTML ?? "";
-      expect(html).not.toContain('data-testid="acube-step-approve"');
+      expect(html).toContain('data-testid="acube-sync"');
+      expect(text()).not.toContain(
+        locale === "en" ? "Sign in to EmaraTax" : "سجّل الدخول إلى إمارات تاكس"
+      );
       expect(text()).toContain(locale === "en" ? EN_UNKNOWN : AR_UNKNOWN);
       expect(text()).not.toContain(locale === "en" ? EN_TEST_MODE : AR_TEST_MODE);
       await act(async () => root.unmount());
@@ -182,14 +194,10 @@ describe("A-Cube connect card: EmaraTax approve step by environment", () => {
 describe("partner card: appoint step and self-confirmation by environment", () => {
   for (const locale of ["en", "ar"] as const) {
     it(`sandbox (${locale}): no appoint step, no self-confirm, test-mode notice`, async () => {
-      mocks.partner = partnerView();
+      mocks.partner = partnerView("sandbox");
       const { EInvoicePartnerCard } =
         await import("../../client/src/components/einvoice/EInvoicePartnerCard");
-      const { root, text } = await render(
-        EInvoicePartnerCard as never,
-        { companyId: "c1", companyName: "Al Noor", environment: "sandbox" },
-        locale
-      );
+      const { root, text } = await render(EInvoicePartnerCard, locale);
       const html = container?.innerHTML ?? "";
       expect(html).not.toContain('data-testid="partner-step-appoint"');
       expect(html).not.toContain('data-testid="partner-self-confirm"');
@@ -200,14 +208,10 @@ describe("partner card: appoint step and self-confirmation by environment", () =
     });
 
     it(`production (${locale}): appoint step and self-confirm stay`, async () => {
-      mocks.partner = partnerView();
+      mocks.partner = partnerView("production");
       const { EInvoicePartnerCard } =
         await import("../../client/src/components/einvoice/EInvoicePartnerCard");
-      const { root, text } = await render(
-        EInvoicePartnerCard as never,
-        { companyId: "c1", companyName: "Al Noor", environment: "production" },
-        locale
-      );
+      const { root, text } = await render(EInvoicePartnerCard, locale);
       const html = container?.innerHTML ?? "";
       expect(html).toContain('data-testid="partner-step-appoint"');
       expect(html).toContain('data-testid="partner-self-confirm"');
@@ -217,14 +221,10 @@ describe("partner card: appoint step and self-confirmation by environment", () =
     });
 
     it(`unknown (${locale}): no appoint step, no self-confirm, neutral notice only`, async () => {
-      mocks.partner = partnerView();
+      mocks.partner = partnerView(null);
       const { EInvoicePartnerCard } =
         await import("../../client/src/components/einvoice/EInvoicePartnerCard");
-      const { root, text } = await render(
-        EInvoicePartnerCard as never,
-        { companyId: "c1", companyName: "Al Noor", environment: null },
-        locale
-      );
+      const { root, text } = await render(EInvoicePartnerCard, locale);
       const html = container?.innerHTML ?? "";
       expect(html).not.toContain('data-testid="partner-step-appoint"');
       expect(html).not.toContain('data-testid="partner-self-confirm"');
