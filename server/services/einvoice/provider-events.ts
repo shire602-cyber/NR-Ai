@@ -77,6 +77,7 @@ const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
 export const INFLIGHT_FRESH_BATCH = 200;
 export const INFLIGHT_AGED_BATCH = 50;
+export const INFLIGHT_POLL_TICK_MS = 10 * 60 * 1000;
 const INFLIGHT_FRESH_MAX_AGE_MS = DAY_MS;
 /**
  * Minimum poll interval by document age for aged in-flight documents (age >= 1 day).
@@ -889,6 +890,59 @@ function agedPollGapSql(ageReference: SQL, nowParam: SQL): SQL {
 }
 
 /**
+ * Selects a bounded, company-interleaved rotating ring window over the due set so permanently
+ * failing documents (whose updated_at never advances) cannot starve later due rows.
+ */
+async function selectRotatingBatch(
+  dueFilter: SQL,
+  cap: number,
+  tickIndex: bigint
+): Promise<Array<{ invoiceId: string; companyId: string }>> {
+  const tickParam = tickIndex.toString();
+  const res = await db.execute(sql`
+    WITH due AS (
+      SELECT ${einvoiceDocuments.invoiceId} AS invoice_id,
+             ${einvoiceDocuments.companyId} AS company_id,
+             ${einvoiceDocuments.id} AS id,
+             ROW_NUMBER() OVER (
+               PARTITION BY ${einvoiceDocuments.companyId}
+               ORDER BY ${einvoiceDocuments.id} ASC
+             ) AS company_rank
+        FROM ${einvoiceDocuments}
+       WHERE ${dueFilter}
+    ),
+    ordered AS (
+      SELECT due.invoice_id,
+             due.company_id,
+             (ROW_NUMBER() OVER (
+               ORDER BY due.company_rank ASC, due.company_id ASC, due.id ASC
+             ) - 1)::bigint AS pos,
+             (COUNT(*) OVER ())::bigint AS total
+        FROM due
+    ),
+    windowed AS (
+      SELECT ordered.invoice_id,
+             ordered.company_id,
+             ordered.pos,
+             ordered.total,
+             (
+               (((${tickParam}::bigint * ${cap}::bigint) % ordered.total) + ordered.total)
+               % ordered.total
+             ) AS start_pos
+        FROM ordered
+    )
+    SELECT windowed.invoice_id AS "invoiceId",
+           windowed.company_id AS "companyId"
+      FROM windowed
+     WHERE (((windowed.pos - windowed.start_pos) % windowed.total) + windowed.total)
+           % windowed.total < ${cap}::bigint
+     ORDER BY windowed.pos ASC
+     LIMIT ${cap}
+  `);
+  return rowsOf<{ invoiceId: string; companyId: string }>(res);
+}
+
+/**
  * Polling fallback (E1; provider-neutral since E2): refresh the provider's documents still in
  * flight (delivery, recipient decision or reporting) and enqueue incoming documents not seen before.
  * Runs only for `providerName` (each provider has its own job).
@@ -942,38 +996,21 @@ export async function runProviderPoll(
     AND ${einvoiceDocuments.providerMessageId} IS NOT NULL
     AND ${awaitingDelivery})`;
 
-  const freshInFlight = await db
-    .select({
-      invoiceId: einvoiceDocuments.invoiceId,
-      companyId: einvoiceDocuments.companyId,
-    })
-    .from(einvoiceDocuments)
-    .where(and(baseFilter, sql`${ageRef} > ${freshCutoff}`))
-    .orderBy(asc(einvoiceDocuments.updatedAt), asc(einvoiceDocuments.id))
-    .limit(INFLIGHT_FRESH_BATCH);
+  const tickIndex = BigInt(Math.floor(now.getTime() / INFLIGHT_POLL_TICK_MS));
+  const freshInFlight = await selectRotatingBatch(
+    sql`${baseFilter} AND ${ageRef} > ${freshCutoff}`,
+    INFLIGHT_FRESH_BATCH,
+    tickIndex
+  );
 
   const agedGap = agedPollGapSql(ageRef, nowParam);
-  const agedRes = await db.execute(sql`
-    SELECT ranked.invoice_id AS "invoiceId",
-           ranked.company_id AS "companyId"
-      FROM (
-        SELECT ${einvoiceDocuments.invoiceId} AS invoice_id,
-               ${einvoiceDocuments.companyId} AS company_id,
-               ${einvoiceDocuments.updatedAt} AS updated_at,
-               ${einvoiceDocuments.id} AS id,
-               ROW_NUMBER() OVER (
-                 PARTITION BY ${einvoiceDocuments.companyId}
-                 ORDER BY ${einvoiceDocuments.updatedAt} ASC, ${einvoiceDocuments.id} ASC
-               ) AS company_rank
-          FROM ${einvoiceDocuments}
-         WHERE ${baseFilter}
-           AND ${ageRef} <= ${freshCutoff}
-           AND ${einvoiceDocuments.updatedAt} <= ${nowParam} - ${agedGap}
-      ) ranked
-     ORDER BY ranked.company_rank ASC, ranked.updated_at ASC, ranked.id ASC
-     LIMIT ${INFLIGHT_AGED_BATCH}
-  `);
-  const agedInFlight = rowsOf<{ invoiceId: string; companyId: string }>(agedRes);
+  const agedInFlight = await selectRotatingBatch(
+    sql`${baseFilter}
+      AND ${ageRef} <= ${freshCutoff}
+      AND ${einvoiceDocuments.updatedAt} <= ${nowParam} - ${agedGap}`,
+    INFLIGHT_AGED_BATCH,
+    tickIndex
+  );
 
   const seenInvoices = new Set<string>();
   const inFlight: Array<{ invoiceId: string; companyId: string }> = [];

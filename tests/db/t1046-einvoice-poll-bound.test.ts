@@ -10,6 +10,7 @@ type CompanyProviderModule =
 const refreshMock = vi.hoisted(() => ({
   calls: [] as string[],
   counts: new Map<string, number>(),
+  failingIds: new Set<string>(),
   clock: new Date("2026-12-10T12:00:00.000Z"),
   onRefresh: null as ((invoiceId: string, at: Date) => Promise<void>) | null,
 }));
@@ -26,6 +27,9 @@ vi.mock("../../server/services/einvoice/workflow", async (importOriginal) => {
       const invoiceId = args.invoice.id;
       refreshMock.calls.push(invoiceId);
       refreshMock.counts.set(invoiceId, (refreshMock.counts.get(invoiceId) ?? 0) + 1);
+      if (refreshMock.failingIds.has(invoiceId)) {
+        return { ok: false as const, status: 502, error: "Provider unavailable" };
+      }
       if (refreshMock.onRefresh) {
         await refreshMock.onRefresh(invoiceId, refreshMock.clock);
       }
@@ -51,6 +55,9 @@ const MIN_MS = 60 * 1000;
 const HOUR_MS = 60 * MIN_MS;
 const DAY_MS = 24 * HOUR_MS;
 const BASE_TIME = new Date("2026-12-10T12:00:00.000Z");
+// Must match exported INFLIGHT_FRESH_BATCH and INFLIGHT_AGED_BATCH in provider-events.ts.
+const FRESH_CAP = 200;
+const AGED_CAP = 50;
 
 const fakeProvider: EInvoiceProvider = {
   name: "acube",
@@ -76,6 +83,7 @@ beforeEach(() => {
   vi.stubEnv("ACUBE_ENV", "sandbox");
   refreshMock.calls.length = 0;
   refreshMock.counts.clear();
+  refreshMock.failingIds.clear();
   refreshMock.clock = BASE_TIME;
   refreshMock.onRefresh = async (invoiceId, at) => {
     await h.sql("UPDATE einvoice_documents SET updated_at = $1 WHERE invoice_id = $2", [
@@ -139,6 +147,64 @@ async function seedDocument(opts: {
   return invoice.id;
 }
 
+/** Bulk-seeds in-flight documents and returns invoice IDs ordered by einvoice_documents.id ASC. */
+async function seedDocumentBatch(opts: {
+  companyId: string;
+  count: number;
+  submittedAt: Date;
+  updatedAt: Date;
+}): Promise<string[]> {
+  const prefix = `INV-T1046-${++invoiceSeq}`;
+  const rows = await h.sql<{ id: string }>(
+    `WITH seeded_invoices AS (
+       INSERT INTO invoices
+         (company_id, number, customer_name, date, status, einvoice_status,
+          einvoice_provider, einvoice_provider_message_id)
+       SELECT $1::uuid,
+              $2::text || '-' || gs::text,
+              'Example Buyer LLC',
+              ($3::timestamptz AT TIME ZONE 'UTC'),
+              'sent',
+              'submitted',
+              'acube',
+              gen_random_uuid()::text
+         FROM generate_series(1, $4::int) AS gs
+       RETURNING id, einvoice_provider_message_id
+     ),
+     seeded_docs AS (
+       INSERT INTO einvoice_documents
+         (company_id, invoice_id, status, provider, provider_message_id, delivery_status,
+          provider_status, validation, submitted_at, created_at, updated_at)
+       SELECT $1::uuid,
+              si.id,
+              'submitted',
+              'acube',
+              si.einvoice_provider_message_id,
+              'delivered',
+              'delivered',
+              $5::jsonb,
+              ($3::timestamptz AT TIME ZONE 'UTC'),
+              ($3::timestamptz AT TIME ZONE 'UTC'),
+              ($6::timestamptz AT TIME ZONE 'UTC')
+         FROM seeded_invoices si
+       RETURNING id AS doc_id, invoice_id
+     )
+     SELECT invoice_id AS id
+       FROM seeded_docs
+      ORDER BY doc_id ASC`,
+    [
+      opts.companyId,
+      prefix,
+      opts.submittedAt.toISOString(),
+      opts.count,
+      JSON.stringify({ valid: true, submission: { environment: "sandbox" } }),
+      opts.updatedAt.toISOString(),
+    ]
+  );
+  for (const row of rows) createdInvoiceIds.push(row.id);
+  return rows.map((row) => row.id);
+}
+
 async function pollTick(now: Date, opts: { companyId?: string } = {}) {
   refreshMock.clock = now;
   const { runProviderPoll } = await import("../../server/services/einvoice/provider-events");
@@ -151,7 +217,6 @@ async function pollTick(now: Date, opts: { companyId?: string } = {}) {
 describe("T-1046: bounded e-invoice provider poll", () => {
   it("(a) caps aged waiting documents to INFLIGHT_AGED_BATCH per tick", async () => {
     const tenant = await h.createTenant();
-    const { INFLIGHT_AGED_BATCH } = await import("../../server/services/einvoice/provider-events");
     const submittedAt = new Date(BASE_TIME.getTime() - 40 * DAY_MS);
 
     for (let i = 0; i < 60; i++) {
@@ -163,9 +228,8 @@ describe("T-1046: bounded e-invoice provider poll", () => {
     }
 
     const res = await pollTick(BASE_TIME, { companyId: tenant.company.id });
-    expect(INFLIGHT_AGED_BATCH).toBe(50);
-    expect(res.refreshed).toBe(INFLIGHT_AGED_BATCH);
-    expect(refreshMock.calls).toHaveLength(INFLIGHT_AGED_BATCH);
+    expect(res.refreshed).toBe(AGED_CAP);
+    expect(refreshMock.calls).toHaveLength(AGED_CAP);
   });
 
   it("(b) spaces aged polls by the tier gap instead of polling every tick", async () => {
@@ -196,7 +260,6 @@ describe("T-1046: bounded e-invoice provider poll", () => {
 
   it("(c) polls a deferred aged document within 24 h of its last poll", async () => {
     const tenant = await h.createTenant();
-    const { INFLIGHT_AGED_BATCH } = await import("../../server/services/einvoice/provider-events");
     // 10 days old (6-hour gap), last polled ~6 hours ago so all 60 are due on the first tick.
     const submittedAt = new Date(BASE_TIME.getTime() - 10 * DAY_MS);
     const ids: string[] = [];
@@ -214,10 +277,10 @@ describe("T-1046: bounded e-invoice provider poll", () => {
     }
 
     const first = await pollTick(BASE_TIME, { companyId: tenant.company.id });
-    expect(first.refreshed).toBe(INFLIGHT_AGED_BATCH);
+    expect(first.refreshed).toBe(AGED_CAP);
 
     const deferredIds = ids.filter((id) => (refreshMock.counts.get(id) ?? 0) === 0);
-    expect(deferredIds).toHaveLength(60 - INFLIGHT_AGED_BATCH);
+    expect(deferredIds).toHaveLength(60 - AGED_CAP);
 
     const polledAt = new Map<string, Date>();
     let tickTime = BASE_TIME;
@@ -240,7 +303,6 @@ describe("T-1046: bounded e-invoice provider poll", () => {
 
   it("(d) polls fresh documents without starvation while capping the aged batch", async () => {
     const tenant = await h.createTenant();
-    const { INFLIGHT_AGED_BATCH } = await import("../../server/services/einvoice/provider-events");
     const agedSubmittedAt = new Date(BASE_TIME.getTime() - 40 * DAY_MS);
 
     for (let i = 0; i < 60; i++) {
@@ -261,13 +323,12 @@ describe("T-1046: bounded e-invoice provider poll", () => {
     const res = await pollTick(BASE_TIME, { companyId: tenant.company.id });
     expect(refreshMock.counts.get(freshId)).toBe(1);
     expect(refreshMock.calls[0]).toBe(freshId);
-    expect(res.refreshed).toBe(1 + INFLIGHT_AGED_BATCH);
+    expect(res.refreshed).toBe(1 + AGED_CAP);
   });
 
   it("(e) serves aged documents across companies in round-robin order", async () => {
     const heavy = await h.createTenant();
     const light = await h.createSecondTenant();
-    const { INFLIGHT_AGED_BATCH } = await import("../../server/services/einvoice/provider-events");
     const submittedAt = new Date(BASE_TIME.getTime() - 40 * DAY_MS);
 
     const heavyIds: string[] = [];
@@ -292,20 +353,33 @@ describe("T-1046: bounded e-invoice provider poll", () => {
       );
     }
 
+    // With 65 due rows and cap 50, BASE_TIME starts the ring window at pos = (tick * 50) % 65 = 5,
+    // covering pos 5..54. Positions 0..9 alternate between the two companies by company_id ASC, so
+    // pos 5..9 hold 2 light rows if light.company.id < heavy.company.id, or 3 otherwise.
     const res = await pollTick(BASE_TIME);
-    expect(res.refreshed).toBe(INFLIGHT_AGED_BATCH);
+    expect(res.refreshed).toBe(AGED_CAP);
 
     const lightSet = new Set(lightIds);
     const heavySet = new Set(heavyIds);
     const lightPolled = refreshMock.calls.filter((id) => lightSet.has(id)).length;
     const heavyPolled = refreshMock.calls.filter((id) => heavySet.has(id)).length;
+    const expectedLightFirstTick =
+      light.company.id.toLowerCase() < heavy.company.id.toLowerCase() ? 2 : 3;
 
-    expect(lightPolled).toBe(5);
-    expect(heavyPolled).toBe(INFLIGHT_AGED_BATCH - 5);
+    expect(lightPolled).toBe(expectedLightFirstTick);
+    expect(heavyPolled).toBe(AGED_CAP - expectedLightFirstTick);
 
-    const firstTen = refreshMock.calls.slice(0, 10);
-    expect(firstTen.filter((id) => lightSet.has(id))).toHaveLength(5);
-    expect(firstTen.filter((id) => heavySet.has(id))).toHaveLength(5);
+    const firstFive = refreshMock.calls.slice(0, 5);
+    expect(firstFive.filter((id) => lightSet.has(id))).toHaveLength(expectedLightFirstTick);
+    expect(firstFive.filter((id) => heavySet.has(id))).toHaveLength(5 - expectedLightFirstTick);
+    for (let i = 0; i < firstFive.length - 1; i++) {
+      expect(lightSet.has(firstFive[i])).not.toBe(lightSet.has(firstFive[i + 1]));
+    }
+
+    const res2 = await pollTick(new Date(BASE_TIME.getTime() + 10 * MIN_MS));
+    expect(res2.refreshed).toBe(65 - AGED_CAP);
+    expect(lightIds.every((id) => refreshMock.counts.get(id) === 1)).toBe(true);
+    expect(heavyIds.every((id) => refreshMock.counts.get(id) === 1)).toBe(true);
   });
 
   it("(f) never polls a settled document that is already delivered and accepted", async () => {
@@ -344,5 +418,113 @@ describe("T-1046: bounded e-invoice provider poll", () => {
       ).refreshed
     ).toBe(0);
     expect(refreshMock.calls).toEqual([]);
+  });
+
+  it("(g) rotates past failing aged documents within ceil(61 / 50) = 2 ticks", async () => {
+    const tenant = await h.createTenant();
+    const totalDocs = 61;
+    const submittedAt = new Date(BASE_TIME.getTime() - 40 * DAY_MS);
+    const failingUpdatedAt = new Date(BASE_TIME.getTime() - 48 * HOUR_MS);
+
+    const orderedIds = await seedDocumentBatch({
+      companyId: tenant.company.id,
+      count: totalDocs,
+      submittedAt,
+      updatedAt: failingUpdatedAt,
+    });
+
+    // At BASE_TIME, tick0 = 2_994_840 -> start0 = (tick0 * 50) % 61 = 54, so tick 0 covers
+    // pos 54..60 and 0..42 (50 docs) and skips pos 43..53; tick 1 starts at pos 43 and covers
+    // the skipped positions. Place the good doc at pos 43 with a newer updated_at so it is
+    // missed by tick 0 (and permanently starved under updated_at ordering) and rescued on tick 1.
+    const tick0 = BigInt(Math.floor(BASE_TIME.getTime() / (10 * MIN_MS)));
+    const start0 = Number((tick0 * BigInt(AGED_CAP)) % BigInt(totalDocs));
+    const skippedPos = (start0 + AGED_CAP) % totalDocs;
+    const goodId = orderedIds[skippedPos];
+
+    for (const id of orderedIds) {
+      if (id !== goodId) refreshMock.failingIds.add(id);
+    }
+    await h.sql(
+      "UPDATE einvoice_documents SET updated_at = ($1::timestamptz AT TIME ZONE 'UTC') WHERE invoice_id = $2::uuid",
+      [new Date(BASE_TIME.getTime() - 30 * HOUR_MS).toISOString(), goodId]
+    );
+
+    let firstRefreshedTick: number | null = null;
+    const refreshedByTick: number[] = [];
+    const callsByTick: string[][] = [];
+
+    for (let k = 0; k <= 2; k++) {
+      const before = refreshMock.calls.length;
+      const res = await pollTick(new Date(BASE_TIME.getTime() + k * 10 * MIN_MS), {
+        companyId: tenant.company.id,
+      });
+      refreshedByTick.push(res.refreshed);
+      callsByTick.push(refreshMock.calls.slice(before));
+      if (firstRefreshedTick === null && res.refreshed > 0) {
+        firstRefreshedTick = k;
+      }
+    }
+
+    expect(callsByTick[0]).toHaveLength(AGED_CAP);
+    expect(callsByTick[1]).toHaveLength(AGED_CAP);
+    expect(callsByTick[2]).toHaveLength(AGED_CAP);
+    expect(refreshedByTick).toEqual([0, 1, 0]);
+    expect(firstRefreshedTick).toBe(1);
+    expect(refreshMock.counts.get(goodId)).toBe(1);
+    expect(new Set([...callsByTick[0], ...callsByTick[1]]).size).toBe(totalDocs);
+  });
+
+  it("(h) rotates past failing fresh documents within ceil(211 / 200) = 2 ticks", async () => {
+    const tenant = await h.createTenant();
+    const totalDocs = 211;
+    const submittedAt = new Date(BASE_TIME.getTime() - 2 * HOUR_MS);
+    const failingUpdatedAt = new Date(BASE_TIME.getTime() - 30 * MIN_MS);
+
+    const orderedIds = await seedDocumentBatch({
+      companyId: tenant.company.id,
+      count: totalDocs,
+      submittedAt,
+      updatedAt: failingUpdatedAt,
+    });
+
+    // At BASE_TIME, tick0 = 2_994_840 -> start0 = (tick0 * 200) % 211 = 190, so tick 0 covers
+    // pos 190..210 and 0..178 (200 docs) and skips pos 179..189; tick 1 starts at pos 179 and
+    // covers the skipped positions.
+    const tick0 = BigInt(Math.floor(BASE_TIME.getTime() / (10 * MIN_MS)));
+    const start0 = Number((tick0 * BigInt(FRESH_CAP)) % BigInt(totalDocs));
+    const skippedPos = (start0 + FRESH_CAP) % totalDocs;
+    const goodId = orderedIds[skippedPos];
+
+    for (const id of orderedIds) {
+      if (id !== goodId) refreshMock.failingIds.add(id);
+    }
+    await h.sql(
+      "UPDATE einvoice_documents SET updated_at = ($1::timestamptz AT TIME ZONE 'UTC') WHERE invoice_id = $2::uuid",
+      [new Date(BASE_TIME.getTime() - 5 * MIN_MS).toISOString(), goodId]
+    );
+
+    let firstRefreshedTick: number | null = null;
+    const refreshedByTick: number[] = [];
+    const callsByTick: string[][] = [];
+
+    for (let k = 0; k <= 1; k++) {
+      const before = refreshMock.calls.length;
+      const res = await pollTick(new Date(BASE_TIME.getTime() + k * 10 * MIN_MS), {
+        companyId: tenant.company.id,
+      });
+      refreshedByTick.push(res.refreshed);
+      callsByTick.push(refreshMock.calls.slice(before));
+      if (firstRefreshedTick === null && res.refreshed > 0) {
+        firstRefreshedTick = k;
+      }
+    }
+
+    expect(callsByTick[0]).toHaveLength(FRESH_CAP);
+    expect(callsByTick[1]).toHaveLength(FRESH_CAP);
+    expect(refreshedByTick).toEqual([0, 1]);
+    expect(firstRefreshedTick).toBe(1);
+    expect(refreshMock.counts.get(goodId)).toBe(1);
+    expect(new Set([...callsByTick[0], ...callsByTick[1]]).size).toBe(totalDocs);
   });
 });
