@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { Router } from "wouter";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { reportWorkspaceTabFromLocation } from "../../client/src/pages/reports/model/reportWorkspace";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -69,6 +70,7 @@ async function renderReportsHeader(options: {
   activeReportWorkspaceTab: string;
   advancedAccess: { known: boolean; allowed: boolean };
   locale?: "en" | "ar";
+  setReportWorkspaceTab?: (tab: string) => void;
 }) {
   const locale = options.locale ?? "en";
   const [{ queryClient }, { ReportsPageContext }, { default: ReportsHeader }, i18n] =
@@ -106,7 +108,7 @@ async function renderReportsHeader(options: {
       reportViewerGroups: [],
       selectedCompanyId: "c1",
       setDateRange: () => {},
-      setReportWorkspaceTab: () => {},
+      setReportWorkspaceTab: options.setReportWorkspaceTab ?? (() => {}),
       t: i18n.t[locale],
     } as Record<string, unknown>,
     { get: (target, key) => (key in target ? target[key as string] : undefined) }
@@ -210,6 +212,40 @@ describe("ReportsHeader delivery workspace back link (T-2028)", () => {
     expect(
       container.querySelectorAll('[data-testid^="reports-workspace-tab-"]').length
     ).toBeGreaterThan(0);
+  });
+
+  it("calls setReportWorkspaceTab with reports when clicking the delivery back link", async () => {
+    const setReportWorkspaceTab = vi.fn();
+    await renderReportsHeader({
+      activeReportWorkspaceTab: "delivery",
+      advancedAccess: { known: true, allowed: false },
+      setReportWorkspaceTab,
+    });
+
+    const backLink = container.querySelector<HTMLAnchorElement>(
+      '[data-testid="button-delivery-back-to-reports"]'
+    );
+    expect(backLink).not.toBeNull();
+    expect(backLink?.getAttribute("href")).toBe("/reports");
+
+    await act(async () => {
+      backLink?.click();
+    });
+
+    expect(setReportWorkspaceTab).toHaveBeenCalledTimes(1);
+    expect(setReportWorkspaceTab).toHaveBeenCalledWith("reports");
+  });
+
+  it("resolves delivery from hash-only or query locations and reports from bare /reports", () => {
+    expect(reportWorkspaceTabFromLocation("", "#report-delivery-subscriptions-title")).toBe(
+      "delivery"
+    );
+    expect(reportWorkspaceTabFromLocation("?workspace=delivery", "")).toBe("delivery");
+
+    const backLinkTarget = new URL("/reports", "http://localhost");
+    expect(reportWorkspaceTabFromLocation(backLinkTarget.search, backLinkTarget.hash)).toBe(
+      "reports"
+    );
   });
 });
 

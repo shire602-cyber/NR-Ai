@@ -516,7 +516,6 @@
   "reportCenter.perEntityBeforeEliminations": "القوائم أدناه لكل كيان قبل الاستبعادات؛ أرقام المجموعة أعلاه تطبق الاستبعادات والحقوق غير المسيطرة وتحويل العملات. تبقى ضريبة الشركات لكل كيان على حدة.",
   "reportCenter.partyStatementsTitle": "كشوف حسابات العملاء والموردين",
   "reportCenter.partyStatementsHint": "كشف حساب لكل عميل أو مورد: الرصيد الافتتاحي والمستندات والمدفوعات والأعمار، بصيغة PDF أو عبر البريد.",
-  "reportCenter.backToReportCenter": "مركز التقارير",
   "reportCenter.partyStatementKind": "كشف حساب لـ",
   "reportCenter.partyCustomer": "عميل",
   "reportCenter.partySupplier": "مورد",

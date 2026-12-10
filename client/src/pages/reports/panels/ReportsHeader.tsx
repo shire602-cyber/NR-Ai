@@ -371,7 +371,7 @@ export default function ReportsHeader() {
               className="h-7 gap-1.5 px-2 text-xs font-medium text-muted-foreground hover:text-foreground"
               data-testid="button-delivery-back-to-reports"
             >
-              <Link href="/reports">
+              <Link href="/reports" onClick={() => setReportWorkspaceTab("reports")}>
                 <ArrowLeft className="h-3.5 w-3.5 rtl:-scale-x-100" aria-hidden />
                 <T k="reportCenter.backToReports" />
               </Link>
