@@ -8,6 +8,10 @@ import { withNotificationCopy } from "../../shared/server-copy";
 import { registerNotificationEngine } from "../services/notification-engine.service";
 import { registerOutboxJob } from "../outbox";
 
+const notificationScopeQuerySchema = z.object({
+  companyId: z.string().guid().optional(),
+});
+
 export function registerNotificationRoutes(app: Express) {
   // W4-D: domain events → notifications, daily scans, and the email outbox worker.
   registerNotificationEngine();
@@ -23,8 +27,12 @@ export function registerNotificationRoutes(app: Express) {
     authMiddleware,
     asyncHandler(async (req: Request, res: Response) => {
       const userId = req.user!.id;
-      const notifications = await storage.getNotificationsByUserId(userId);
-      const unreadCount = await storage.getUnreadNotificationCount(userId);
+      const { companyId } = notificationScopeQuerySchema.parse(req.query);
+      if (companyId) {
+        await assertCompanyReachable(req.user!, companyId);
+      }
+      const notifications = await storage.getNotificationsByUserId(userId, companyId);
+      const unreadCount = await storage.getUnreadNotificationCount(userId, companyId);
       res.json({ notifications: notifications.map(withNotificationCopy), unreadCount });
     })
   );
@@ -62,7 +70,11 @@ export function registerNotificationRoutes(app: Express) {
     authMiddleware,
     asyncHandler(async (req: Request, res: Response) => {
       const userId = req.user!.id;
-      await storage.markAllNotificationsAsRead(userId);
+      const { companyId } = notificationScopeQuerySchema.parse(req.query);
+      if (companyId) {
+        await assertCompanyReachable(req.user!, companyId);
+      }
+      await storage.markAllNotificationsAsRead(userId, companyId);
       res.json({ message: "All notifications marked as read" });
     })
   );

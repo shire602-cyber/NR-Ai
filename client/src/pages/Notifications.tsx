@@ -1,7 +1,15 @@
 import { T } from "@/components/layout/T";
-import { Link } from "wouter";
+import { Link, useLocation } from "wouter";
 import { formatMessage, useTranslation } from "@/lib/i18n";
 import { localizeNotification } from "@/lib/notification-display";
+import {
+  isFirmNotificationRoute,
+  isNotificationsQueryKey,
+  notificationScopeCompanyId,
+  notificationsPath,
+  notificationsReadAllPath,
+} from "@/lib/notification-scope";
+import { useActiveCompany } from "@/components/ActiveCompanyProvider";
 import { formatDate } from "@/lib/format";
 import { PageHeader } from "@/components/ui/page-header";
 import { useState } from "react";
@@ -36,9 +44,15 @@ import type { Notification, RegulatoryNews } from "@shared/schema";
 
 const ROW_ACTION_KEY = ["notifications", "row-action"] as const;
 
+type NotificationListItem = Notification & { companyName?: string | null };
+
 export default function Notifications() {
   const { toast } = useToast();
   const { t, locale } = useTranslation();
+  const [location] = useLocation();
+  const { companyId } = useActiveCompany();
+  const scopeCompanyId = notificationScopeCompanyId(location, companyId);
+  const showCompanyLabel = isFirmNotificationRoute(location);
   const [activeTab, setActiveTab] = useState("notifications");
 
   const {
@@ -48,10 +62,10 @@ export default function Notifications() {
     error: notificationsError,
     refetch: refetchNotifications,
   } = useQuery<{
-    notifications: Notification[];
+    notifications: NotificationListItem[];
     unreadCount: number;
   }>({
-    queryKey: ["/api/notifications"],
+    queryKey: [notificationsPath(scopeCompanyId)],
   });
 
   const {
@@ -78,19 +92,24 @@ export default function Notifications() {
   const pendingRows = new Map<string, { paused: boolean }>();
   for (const m of rowMutations) pendingRows.set(m.id, { paused: m.paused });
 
+  const invalidateNotifications = () =>
+    queryClient.invalidateQueries({
+      predicate: (query) => isNotificationsQueryKey(query.queryKey),
+    });
+
   const markAsReadMutation = useMutation({
     mutationKey: ROW_ACTION_KEY,
     mutationFn: (id: string) => apiRequest("PATCH", `/api/notifications/${id}/read`),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/notifications"] });
+      invalidateNotifications();
     },
     onError: actionFailed,
   });
 
   const markAllAsReadMutation = useMutation({
-    mutationFn: () => apiRequest("POST", "/api/notifications/read-all"),
+    mutationFn: () => apiRequest("POST", notificationsReadAllPath(scopeCompanyId)),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/notifications"] });
+      invalidateNotifications();
       toast({ title: t["pages.notificationsAllRead"] });
     },
     onError: actionFailed,
@@ -100,7 +119,7 @@ export default function Notifications() {
     mutationKey: ROW_ACTION_KEY,
     mutationFn: (id: string) => apiRequest("PATCH", `/api/notifications/${id}/dismiss`),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/notifications"] });
+      invalidateNotifications();
       toast({ title: t["pages.notificationDismissed"] });
     },
     onError: actionFailed,
@@ -285,6 +304,17 @@ export default function Notifications() {
                         {getNotificationIcon(notification.type)}
                       </span>
                       <div className="min-w-0 flex-1">
+                        {showCompanyLabel && notification.companyName ? (
+                          <p
+                            className="mb-0.5 text-caption font-medium text-muted-foreground"
+                            dir="auto"
+                            data-testid={`notification-company-${notification.id}`}
+                          >
+                            {formatMessage(t["pageLabels.notificationCompany"], {
+                              name: notification.companyName,
+                            })}
+                          </p>
+                        ) : null}
                         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                           <h4
                             className={`text-body ${unread ? "font-semibold text-foreground" : "font-medium text-foreground/90"}`}

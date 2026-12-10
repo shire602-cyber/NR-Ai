@@ -49,6 +49,10 @@ vi.mock("@/hooks/useNotifications", () => ({
   }),
 }));
 
+vi.mock("@/components/ActiveCompanyProvider", () => ({
+  useActiveCompany: () => ({ companyId: undefined }),
+}));
+
 vi.mock("@/hooks/useCurrentUser", () => ({
   useCurrentUser: () => ({ data: mockState.user }),
 }));

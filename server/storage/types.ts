@@ -329,6 +329,8 @@ export interface ReportDeliveryRunClaimInput {
   windowStart?: Date;
 }
 
+export type NotificationWithCompany = Notification & { companyName: string | null };
+
 export interface IStorage {
   // Users
   getUser(id: string): Promise<User | undefined>;
@@ -707,11 +709,11 @@ export interface IStorage {
   getCashFlowForecasts(companyId: string): Promise<CashFlowForecast[]>;
 
   // Notifications
-  getNotificationsByUserId(userId: string): Promise<Notification[]>;
-  getUnreadNotificationCount(userId: string): Promise<number>;
+  getNotificationsByUserId(userId: string, companyId?: string): Promise<NotificationWithCompany[]>;
+  getUnreadNotificationCount(userId: string, companyId?: string): Promise<number>;
   createNotification(notification: InsertNotification): Promise<Notification>;
   markNotificationAsRead(id: string, userId: string): Promise<Notification | undefined>;
-  markAllNotificationsAsRead(userId: string): Promise<void>;
+  markAllNotificationsAsRead(userId: string, companyId?: string): Promise<void>;
   dismissNotification(id: string, userId: string): Promise<Notification | undefined>;
 
   // Regulatory News

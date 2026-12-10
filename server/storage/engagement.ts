@@ -5,6 +5,7 @@
 import {
   adminSettings,
   analyticsEvents,
+  companies,
   featureUsageMetrics,
   helpTips,
   notifications,
@@ -42,36 +43,56 @@ import {
   type UserOnboarding,
 } from "@shared/schema";
 import { db } from "../db";
-import { and, desc, eq, gte, inArray, lte, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNull, lte, or, sql } from "drizzle-orm";
 import { InsightStorage } from "./insights";
 import { customerVisibleNotification } from "./notification-visibility";
+import type { NotificationWithCompany } from "./types";
 
 export class EngagementStorage extends InsightStorage {
   // Notifications
-  async getNotificationsByUserId(userId: string): Promise<Notification[]> {
-    return await db
-      .select()
+  async getNotificationsByUserId(
+    userId: string,
+    companyId?: string
+  ): Promise<NotificationWithCompany[]> {
+    const companyScope = companyId
+      ? or(isNull(notifications.companyId), eq(notifications.companyId, companyId))
+      : undefined;
+    const rows = await db
+      .select({
+        notification: notifications,
+        companyName: companies.name,
+      })
       .from(notifications)
+      .leftJoin(companies, eq(notifications.companyId, companies.id))
       .where(
         and(
           eq(notifications.userId, userId),
           eq(notifications.isDismissed, false),
-          customerVisibleNotification()
+          customerVisibleNotification(),
+          companyScope
         )
       )
       .orderBy(desc(notifications.createdAt));
+    return rows.map(({ notification, companyName }) => ({
+      ...notification,
+      companyName: companyName ?? null,
+    }));
   }
 
-  async getUnreadNotificationCount(userId: string): Promise<number> {
+  async getUnreadNotificationCount(userId: string, companyId?: string): Promise<number> {
+    const companyScope = companyId
+      ? or(isNull(notifications.companyId), eq(notifications.companyId, companyId))
+      : undefined;
     const result = await db
-      .select()
+      .select({ id: notifications.id })
       .from(notifications)
       .where(
         and(
           eq(notifications.userId, userId),
           eq(notifications.isRead, false),
           eq(notifications.isDismissed, false),
-          customerVisibleNotification()
+          customerVisibleNotification(),
+          companyScope
         )
       );
     return result.length;
@@ -99,11 +120,14 @@ export class EngagementStorage extends InsightStorage {
     return notification;
   }
 
-  async markAllNotificationsAsRead(userId: string): Promise<void> {
+  async markAllNotificationsAsRead(userId: string, companyId?: string): Promise<void> {
+    const companyScope = companyId
+      ? or(isNull(notifications.companyId), eq(notifications.companyId, companyId))
+      : undefined;
     await db
       .update(notifications)
       .set({ isRead: true, readAt: new Date() })
-      .where(and(eq(notifications.userId, userId), customerVisibleNotification()));
+      .where(and(eq(notifications.userId, userId), customerVisibleNotification(), companyScope));
   }
 
   async dismissNotification(id: string, userId: string): Promise<Notification | undefined> {

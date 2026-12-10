@@ -32,6 +32,9 @@ vi.mock("@/lib/queryClient", () => {
   };
 });
 vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast: h.toast }) }));
+vi.mock("@/components/ActiveCompanyProvider", () => ({
+  useActiveCompany: () => ({ companyId: undefined }),
+}));
 // Radix menus need pointer events jsdom lacks; the page logic only needs items that can be
 // selected and disabled, so render them inline.
 vi.mock("@/components/ui/dropdown-menu", () => ({

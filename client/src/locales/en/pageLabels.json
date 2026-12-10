@@ -1040,5 +1040,6 @@
   "pageLabels.newsCategoryGeneral": "General",
   "pageLabels.receiptReadFailed": "Reading the receipt failed. Please try again.",
   "pageLabels.receiptSaveFailed": "Failed to save",
-  "pageLabels.uploadFailedRetry": "The upload failed. Please try again."
+  "pageLabels.uploadFailedRetry": "The upload failed. Please try again.",
+  "pageLabels.notificationCompany": "Client: {name}"
 }

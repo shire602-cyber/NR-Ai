@@ -3,12 +3,18 @@ import type { Socket } from "socket.io-client";
 import { getAuthHeaders, refreshSession } from "@/lib/auth";
 import { API_BASE_URL, apiUrl } from "@/lib/api";
 import { withCsrfHeader } from "@/lib/csrf";
+import {
+  isNotificationInScope,
+  notificationsPath,
+  notificationsReadAllPath,
+} from "@/lib/notification-scope";
 import { useCurrentUser } from "./useCurrentUser";
 
 export interface AppNotification {
   id: string;
   userId: string;
   companyId?: string | null;
+  companyName?: string | null;
   type: string;
   title: string;
   message: string;
@@ -30,32 +36,46 @@ export interface UseNotificationsReturn {
   isConnected: boolean;
 }
 
-export function useNotifications(): UseNotificationsReturn {
+export function useNotifications(scopeCompanyId?: string): UseNotificationsReturn {
   const { data: user } = useCurrentUser();
-  const [notifications, setNotifications] = useState<AppNotification[]>([]);
-  const [unreadCount, setUnreadCount] = useState(0);
+  const [inbox, setInbox] = useState<{ notifications: AppNotification[]; unreadCount: number }>({
+    notifications: [],
+    unreadCount: 0,
+  });
   const [isConnected, setIsConnected] = useState(false);
   const socketRef = useRef<Socket | null>(null);
 
   const identity = user
-    ? JSON.stringify([user.id, user.companyId, user.role, user.userType, user.permissions])
+    ? JSON.stringify([
+        user.id,
+        user.companyId,
+        user.role,
+        user.userType,
+        user.permissions,
+        scopeCompanyId ?? null,
+      ])
     : null;
 
-  const fetchNotifications = useCallback(async (isCurrent: () => boolean) => {
-    try {
-      const res = await fetch(apiUrl("/api/notifications"), {
-        headers: getAuthHeaders(),
-        credentials: "include",
-      });
-      if (!res.ok || !isCurrent()) return;
-      const data = await res.json();
-      if (!isCurrent()) return;
-      setNotifications(data.notifications ?? []);
-      setUnreadCount(data.unreadCount ?? 0);
-    } catch {
-      // network error — silently ignore
-    }
-  }, []);
+  const fetchNotifications = useCallback(
+    async (isCurrent: () => boolean) => {
+      try {
+        const res = await fetch(apiUrl(notificationsPath(scopeCompanyId)), {
+          headers: getAuthHeaders(),
+          credentials: "include",
+        });
+        if (!res.ok || !isCurrent()) return;
+        const data = await res.json();
+        if (!isCurrent()) return;
+        setInbox({
+          notifications: data.notifications ?? [],
+          unreadCount: data.unreadCount ?? 0,
+        });
+      } catch {
+        // network error — silently ignore
+      }
+    },
+    [scopeCompanyId]
+  );
 
   useEffect(() => {
     if (identity === null) return;
@@ -123,8 +143,11 @@ export function useNotifications(): UseNotificationsReturn {
 
       socket.on("notification:new", (notification: AppNotification) => {
         if (cancelled) return;
-        setNotifications((prev) => [notification, ...prev]);
-        setUnreadCount((prev) => prev + 1);
+        if (!isNotificationInScope(notification, scopeCompanyId)) return;
+        setInbox((prev) => ({
+          notifications: [notification, ...prev.notifications],
+          unreadCount: prev.unreadCount + 1,
+        }));
       });
     });
 
@@ -132,11 +155,10 @@ export function useNotifications(): UseNotificationsReturn {
       cancelled = true;
       socketRef.current?.disconnect();
       socketRef.current = null;
-      setNotifications([]);
-      setUnreadCount(0);
+      setInbox({ notifications: [], unreadCount: 0 });
       setIsConnected(false);
     };
-  }, [fetchNotifications, identity]);
+  }, [fetchNotifications, identity, scopeCompanyId]);
 
   const markAsRead = useCallback(async (id: string) => {
     try {
@@ -146,8 +168,10 @@ export function useNotifications(): UseNotificationsReturn {
         credentials: "include",
       });
       if (!res.ok) return;
-      setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, isRead: true } : n)));
-      setUnreadCount((prev) => Math.max(0, prev - 1));
+      setInbox((prev) => ({
+        notifications: prev.notifications.map((n) => (n.id === id ? { ...n, isRead: true } : n)),
+        unreadCount: Math.max(0, prev.unreadCount - 1),
+      }));
     } catch {
       // ignore
     }
@@ -155,18 +179,31 @@ export function useNotifications(): UseNotificationsReturn {
 
   const markAllAsRead = useCallback(async () => {
     try {
-      const res = await fetch(apiUrl("/api/notifications/read-all"), {
+      const res = await fetch(apiUrl(notificationsReadAllPath(scopeCompanyId)), {
         method: "POST",
         headers: await withCsrfHeader("POST", getAuthHeaders()),
         credentials: "include",
       });
       if (!res.ok) return;
-      setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
-      setUnreadCount(0);
+      setInbox((prev) => {
+        const next = prev.notifications.map((n) =>
+          isNotificationInScope(n, scopeCompanyId) ? { ...n, isRead: true } : n
+        );
+        return {
+          notifications: next,
+          unreadCount: next.filter((n) => !n.isRead).length,
+        };
+      });
     } catch {
       // ignore
     }
-  }, []);
+  }, [scopeCompanyId]);
 
-  return { notifications, unreadCount, markAsRead, markAllAsRead, isConnected };
+  return {
+    notifications: inbox.notifications,
+    unreadCount: inbox.unreadCount,
+    markAsRead,
+    markAllAsRead,
+    isConnected,
+  };
 }

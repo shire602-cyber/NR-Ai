@@ -7,10 +7,14 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useNotifications } from "@/hooks/useNotifications";
+import { useActiveCompany } from "@/components/ActiveCompanyProvider";
 import { Link, useLocation } from "wouter";
 import { cn } from "@/lib/utils";
-import { useTranslation } from "@/lib/i18n";
+import { formatMessage, useTranslation } from "@/lib/i18n";
 import { localizeNotification } from "@/lib/notification-display";
+import { isFirmNotificationRoute, notificationScopeCompanyId } from "@/lib/notification-scope";
+
+const BELL_OPEN_NAMESPACES = ["pageLabels"] as const;
 
 function timeAgo(iso: string, locale: string): string {
   const diff = Date.now() - new Date(iso).getTime();
@@ -32,10 +36,14 @@ function priorityDot(priority: string) {
 }
 
 export function NotificationBell() {
-  const { notifications, unreadCount, markAsRead, markAllAsRead } = useNotifications();
-  const { t, locale } = useTranslation();
-  const [, navigate] = useLocation();
+  const [location, navigate] = useLocation();
+  const { companyId } = useActiveCompany();
+  const scopeCompanyId = notificationScopeCompanyId(location, companyId);
+  const showCompanyLabel = isFirmNotificationRoute(location);
+  const { notifications, unreadCount, markAsRead, markAllAsRead } =
+    useNotifications(scopeCompanyId);
   const [open, setOpen] = useState(false);
+  const { t, locale } = useTranslation(open ? BELL_OPEN_NAMESPACES : undefined);
 
   const recent = notifications.slice(0, 10);
   // Spec 3.5: the count is neutral; it turns red only when something unread is overdue/urgent.
@@ -112,6 +120,15 @@ export function NotificationBell() {
               const targetUrl = view.actionUrl ?? n.actionUrl;
               const rowBody = (
                 <>
+                  {showCompanyLabel && n.companyName ? (
+                    <span
+                      dir="auto"
+                      className="mb-0.5 block truncate text-start text-caption font-medium text-muted-foreground"
+                      data-testid={`notification-company-${n.id}`}
+                    >
+                      {formatMessage(t["pageLabels.notificationCompany"], { name: n.companyName })}
+                    </span>
+                  ) : null}
                   <span
                     dir="auto"
                     className="block truncate text-start text-small font-medium leading-snug"
