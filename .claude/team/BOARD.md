@@ -710,6 +710,7 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - T-1064 | building | P1 | reporting | LAUNCH BLOCKER: Reports 'Revenue by customer' includes VAT and ignores credit notes, so it disagrees with the P&L | client/src/pages/reports/hooks/useReportsDerivedReports.ts | - | by: gemini | fable
 - T-1065 | building | P1 | frontend | LAUNCH BLOCKER: public copy says e-invoices are sent live through an accredited provider; neutralise it (sandbox only today) | client/src/locales | - | by: gemini | -
 - T-1066 | ready | P1 | tax | LAUNCH BLOCKER (owner 2026-12-10: launch on the A-Cube sandbox): customers must see clearly, in both languages, that a sandbox e-invoice is a test and not legally sent | e-invoice screens (list from T-1065) | T-1065 | by: gemini | fable
+- T-1067 | building | P0 | ledger | LAUNCH BLOCKER: payroll audit (7 possible bugs: foreign-currency final settlement, partial-month unpaid leave, reconciled payment reversal, gratuity 2036 ties, approver access) | server/services/payroll/ | - | by: builder | fable
 
 ## PR pipeline
 
