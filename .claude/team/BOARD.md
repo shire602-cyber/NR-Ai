@@ -731,7 +731,7 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - T-1085 | later | P2 | platform | AFTER LAUNCH: run CI databases on Postgres 17 like production | .github/workflows/ci.yml | - | by: builder | -
 - T-1086 | later | P2 | frontend | AFTER LAUNCH: a save still running when the user moves to another record can send them back to the list and lose the new draft (add mounted check) | Quotes, PurchaseOrders, BillPay, RecurringInvoices, Invoices | - | by: gemini | fable
 - T-1087 | train 16 pc2/t1087-tb-foreign-bank (caa28a3b2, Fable approved) | P1 | ledger | LAUNCH if approved by Mon 14 Dec noon: imported opening balance on a foreign-currency bank blocks its reconciliation | server/services/migration-import | T-1071 | by: pc2 | fable
-- T-1088 | fixing agent/t1088-sandbox-emaratax (991e1a669) | P0 | tax | LAUNCH BLOCKER: on sandbox the app tells users to appoint A-Cube in the real EmaraTax; hide it | client/src/components/einvoice/AcubeConnectCard.tsx | - | by: gemini | fable
+- T-1088 | fable_review agent/t1088-sandbox-emaratax (bdff079df) | P0 | tax | LAUNCH BLOCKER: on sandbox the app tells users to appoint A-Cube in the real EmaraTax; hide it | client/src/components/einvoice/AcubeConnectCard.tsx | - | by: gemini | fable
 - T-1089 | train 17 pc2/t1089-vat-period-switch (1056d8048, Fable approved; small) | P1 | firm | firm VAT page: draft row or evidence file carries to another period after switching | VatWorkspace.tsx:1099 | - | by: pc2 | fable
 - T-1090 | fable_review agent/t1090-sif-zero-net (73d4b8ad0) | P1 | platform | zero-pay employee blocks the whole WPS file; leave out with a warning | server/services/payroll/wps.ts | T-1067 | by: builder | fable
 
@@ -3225,3 +3225,4 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - 2026-12-10 | All Mac fix tickets done; Mac is pre-testing train/15. SUPPORT: customers already imported with a foreign bank need support to move the opening balance (steps on the Mac's after-launch list)
 - 2026-12-10 | train/16 pushed (0846c6691, no PR); Mac testing it
 - 2026-12-10 | RELEASE CHECKLIST: ACUBE_BASE_URL unset or the sandbox host while ACUBE_ENV isn't production. AFTER LAUNCH: firm appointments page tells staff clients must appoint in EmaraTax, even on sandbox
+- 2026-12-10 | train/16 (ca2e8ba5b): tsc clean; Mac fixing 7 unit failures on a branch, train/15 builder fixing marketing copy tests. Train 15 CI: all DB shards green
