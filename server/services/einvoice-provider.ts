@@ -137,6 +137,12 @@ export type EInvoiceProviderEnvironment = "mock" | "sandbox" | "production";
 export interface EInvoiceProvider {
   readonly name: string;
   readonly environment: EInvoiceProviderEnvironment;
+  /**
+   * T-1082: true only when documents provably go to the provider's own sandbox host (not merely
+   * when the environment says sandbox). Absent means "treat as live". Used only to waive the
+   * partner appointment gate for sandbox sends; it never changes what is transmitted.
+   */
+  readonly sandboxEndpoint?: boolean;
   readonly capabilities: EInvoiceProviderCapabilities;
   /** Send a generated PINT-AE document to the ASP for validation/transmission. */
   submit(submission: EInvoiceSubmission): Promise<EInvoiceProviderResult>;
