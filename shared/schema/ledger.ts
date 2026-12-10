@@ -150,7 +150,7 @@ export const journalEntries = pgTable(
     // 0183: entry-number prefix LIKE in allocateEntryNumber (a plain btree cannot serve it unless collation is C).
     entryNumberPatternIdx: index("idx_journal_entries_company_entry_number_pattern").on(
       table.companyId,
-      sql`${table.entryNumber} text_pattern_ops`
+      table.entryNumber.op("text_pattern_ops")
     ),
     // S2: source lookups (getJournalEntriesBySource) run on every void/payment/
     // credit-note/expense/FX posting and idempotency check.

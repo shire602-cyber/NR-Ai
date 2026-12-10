@@ -154,13 +154,11 @@ export const inventoryCostLayers = pgTable(
   },
   (table) => ({
     productIdx: index("idx_inventory_cost_layers_product").on(table.productId, table.layerDate),
-    // 0183: documentMovements (movement -> layer) and inventory ageing (open layers only).
+    // 0183: documentMovements (movement -> layer) and inventory ageing (company).
     movementIdx: index("idx_inventory_cost_layers_movement")
       .on(table.movementId)
       .where(sql`movement_id IS NOT NULL`),
-    openIdx: index("idx_inventory_cost_layers_open")
-      .on(table.companyId)
-      .where(sql`remaining_qty > 0`),
+    companyIdx: index("idx_inventory_cost_layers_company").on(table.companyId),
   })
 );
 export type InventoryCostLayer = typeof inventoryCostLayers.$inferSelect;

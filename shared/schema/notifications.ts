@@ -345,10 +345,6 @@ export const domainEventOutbox = pgTable(
   (table) => ({
     dueIdx: index("idx_domain_event_outbox_due").on(table.status, table.nextAttemptAt),
     companyIdx: index("idx_domain_event_outbox_company").on(table.companyId, table.createdAt),
-    // 0183: the once-a-minute retention delete.
-    dispatchedIdx: index("idx_domain_event_outbox_dispatched")
-      .on(table.dispatchedAt)
-      .where(sql`status = 'dispatched'`),
   })
 );
 export type DomainEventOutboxRow = typeof domainEventOutbox.$inferSelect;
