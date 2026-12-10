@@ -100,47 +100,50 @@ it("[T1042] old predicate equals new predicate over a spread of timestamps, incl
   expect(Number(rows[0].bad)).toBe(0);
 });
 
-it("[T1042] EXPLAIN before/after on ~20k lines (reported, results must match)", async () => {
+it("[T1042] account ledger opening balance cuts at the UAE midnight (local < from)", async () => {
   const t = await h.createTenant();
-  const other = await h.createTenant();
+  await seedEntry(t, "2025-03-01 19:59:59.999", 1, 1); // local 2025-03-01: before from
+  await seedEntry(t, "2025-03-01 20:00:00.000", 10, 2); // local 2025-03-02: in the period
+  await seedEntry(t, "2025-03-01 20:00:00.001", 100, 3);
   const bank = await accountByCode(t, "1020");
-  const sales = await accountByCode(t, "4010");
-  for (const [co, user, b, s] of [
-    [t.company.id, t.user.id, bank.id, sales.id],
-    [
-      other.company.id,
-      other.user.id,
-      (await accountByCode(other, "1020")).id,
-      (await accountByCode(other, "4010")).id,
-    ],
+  const { accountLedger } = await import("../../server/reporting/account-ledger");
+  const r = await accountLedger(t.company.id, bank.id, { from: "2025-03-02", to: "2025-03-02" });
+  expect(r.openingBalance).toBe(0.01);
+  expect(r.totalDebit).toBe(1.1);
+  expect(r.closingBalance).toBe(1.11);
+  expect(r.totalCount).toBe(2);
+});
+
+it("[T1042] bank reconciliation statement includes GL lines up to the UAE end-of-day of periodEnd", async () => {
+  const t = await h.createTenant();
+  const ba = await t.as.post(`/api/companies/${t.company.id}/bank-accounts`, {
+    nameEn: "Main",
+    bankName: "ENBD",
+    currency: "AED",
+  });
+  expect(ba.status, ba.text).toBe(201);
+  const equity = await accountByCode(t, "3010");
+  const ids: string[] = [];
+  for (const [n, ts] of [
+    [1, "2026-10-31 19:59:59.999"], // local Oct 31: in
+    [2, "2026-10-31 20:00:00.000"], // local Nov 1: out
+    [3, "2026-10-31 20:00:00.001"], // local Nov 1: out
   ] as const) {
-    await h.sql(
-      `WITH entries AS (
-         INSERT INTO journal_entries (company_id, entry_number, date, created_by, status)
-         SELECT $1, 'X-' || n, '2024-01-01'::timestamp + (n * interval '105 minutes'), $2, 'posted'
-           FROM generate_series(1, 10000) n RETURNING id)
-       INSERT INTO journal_lines (entry_id, account_id, debit, credit)
-       SELECT e.id, leg.a, leg.d, leg.c FROM entries e
-         CROSS JOIN (VALUES ($3::uuid,1,0), ($4::uuid,0,1)) leg(a,d,c)`,
-      [co, user, b, s]
+    const [e] = await h.sql<{ id: string }>(
+      `INSERT INTO journal_entries (company_id, entry_number, date, created_by, status)
+       VALUES ($1, $2, $3::timestamp, $4, 'posted') RETURNING id`,
+      [t.company.id, `T1042-BR-${n}`, ts, t.user.id]
     );
+    await h.sql(
+      `INSERT INTO journal_lines (entry_id, account_id, debit, credit)
+       VALUES ($1, $2, 100, 0), ($1, $3, 0, 100)`,
+      [e.id, ba.body.glAccountId, equity.id]
+    );
+    ids.push(e.id);
   }
-  await h.sql("ANALYZE journal_entries");
-  await h.sql("ANALYZE journal_lines");
-  const OLD = "((je.date + interval '4 hours')::date)";
-  const base = `SELECT COALESCE(SUM(ROUND(jl.debit * 100)),0) AS d FROM journal_lines jl
-      JOIN journal_entries je ON je.id = jl.entry_id
-     WHERE je.company_id = $1 AND je.status = 'posted'`;
-  const oldQ = `${base} AND ${OLD} >= $2::date AND ${OLD} <= $3::date`;
-  const newQ = `${base} AND ${localDateOnOrAfterSql("je.date", "$2::date")}
-      AND ${localDateOnOrBeforeSql("je.date", "$3::date")}`;
-  const p = [t.company.id, "2024-06-01", "2024-06-30"];
-  expect(await h.sql(newQ, p)).toEqual(await h.sql(oldQ, p));
-  for (const [label, q] of [
-    ["OLD", oldQ],
-    ["NEW", newQ],
-  ] as const) {
-    const plan = await h.sql<{ "QUERY PLAN": string }>(`EXPLAIN (ANALYZE, BUFFERS) ${q}`, p);
-    console.log(`T1042 EXPLAIN ${label}\n${plan.map((r) => r["QUERY PLAN"]).join("\n")}`);
-  }
+  const st = await t.as.get(
+    `/api/companies/${t.company.id}/bank-accounts/${ba.body.id}/reconciliation-statement?periodEnd=2026-10-31&statementClosingBalance=0.00`
+  );
+  expect(st.status, st.text).toBe(200);
+  expect(st.body.depositsInTransit.map((i: { id: string }) => i.id)).toEqual([ids[0]]);
 });
