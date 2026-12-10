@@ -266,6 +266,13 @@ const MAPPER_FIELDS = [
 ] as const;
 type MapperField = (typeof MAPPER_FIELDS)[number];
 
+/** Parser skip reasons (server/services/bank-statement-parser.service.ts) to catalog keys. */
+const IGNORED_REASON_KEYS: Record<string, string> = {
+  "repeated header row": "banking.import.ignored.header",
+  "no date or amount": "banking.import.ignored.noDateAmount",
+  "zero amount": "banking.import.ignored.zero",
+};
+
 interface StatementPreview {
   kind: "csv";
   detectedFormat: string;
@@ -280,6 +287,8 @@ interface StatementPreview {
   validRows: number;
   errorRows: number;
   firstInvalidDateRow: number | null;
+  ignoredRows?: number;
+  ignoredList?: Array<{ rowIndex: number; reason: string; raw: string }>;
   sampleRows: Array<{
     rowIndex: number;
     date: string | null;
@@ -2011,6 +2020,30 @@ function CompanyBankReconciliation({ company }: { company: ReturnType<typeof use
                       rowIndex: firstInvalidDateRow,
                     })}
                   </p>
+                )}
+
+                {(statementPreview.ignoredList?.length ?? 0) > 0 && (
+                  <div className="space-y-1" data-testid="panel-statement-ignored">
+                    <p className="text-xs text-warning">
+                      {formatMessage(t["banking.import.ignoredRows"], {
+                        count: statementPreview.ignoredRows ?? statementPreview.ignoredList!.length,
+                      })}
+                    </p>
+                    <ul className="space-y-1" data-testid="list-statement-ignored">
+                      {statementPreview.ignoredList!.map((r) => (
+                        <li key={`${r.rowIndex}-${r.reason}`} className="text-xs">
+                          {formatMessage(t["banking.import.ignoredRow"], {
+                            rowIndex: r.rowIndex,
+                            reason:
+                              t[IGNORED_REASON_KEYS[r.reason] ?? "banking.import.ignored.other"],
+                          })}{" "}
+                          <span translate="no" dir="ltr" className="text-muted-foreground">
+                            {r.raw}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
                 )}
 
                 {statementPreview.warnings.length > 0 && (

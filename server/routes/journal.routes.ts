@@ -43,7 +43,7 @@ import {
 } from "../../shared/validators/journal";
 import { strictBody } from "../http/strict-body";
 import { DomainError } from "../errors";
-import { unmatchTransaction } from "../services/bank-reconciliation.service";
+import { confirmPendingEntry, unmatchTransaction } from "../services/bank-reconciliation.service";
 import { toFils } from "../../shared/money";
 import {
   deleteDraft,
@@ -657,6 +657,37 @@ export function registerJournalRoutes(app: Express) {
     })
   );
 
+  /**
+   * T-1071: a draft that backs a pending bank match is posted through the bank seam
+   * (confirmPendingEntry posts the draft, activates the match and reconciles the line in one
+   * ledger transaction). Returns the posted entry id, or null when the draft is not bank-linked.
+   */
+  async function postBankLinkedDraft(
+    entry: { id: string; companyId: string },
+    userId: string,
+    req: Request
+  ) {
+    const [pending] = await db
+      .select({ bankTransactionId: bankTransactionMatches.bankTransactionId })
+      .from(bankTransactionMatches)
+      .where(
+        and(
+          eq(bankTransactionMatches.companyId, entry.companyId),
+          eq(bankTransactionMatches.journalEntryId, entry.id),
+          eq(bankTransactionMatches.status, "pending")
+        )
+      )
+      .limit(1);
+    if (!pending) return null;
+    await confirmPendingEntry({
+      companyId: entry.companyId,
+      transactionId: pending.bankTransactionId,
+      actorId: userId,
+      req,
+    });
+    return entry.id;
+  }
+
   // ─── Post draft (conditional update; maker-checker aware) ─────────────
   async function postOrRequestApproval(req: Request, res: Response) {
     const userId = userIdOf(req);
@@ -664,6 +695,11 @@ export function registerJournalRoutes(app: Express) {
     const ctx = { actorId: userId, companyId: entry.companyId, req };
     await assertDraftControl(entry, userId);
     await assertCheckerRole(req, entry);
+    const bankPosted = await postBankLinkedDraft(entry, userId, req);
+    if (bankPosted) {
+      await reverseIfAutoReverseDue(bankPosted, userId);
+      return res.json({ id: bankPosted, status: "posted", message: "Entry posted successfully" });
+    }
     try {
       const result = await postDraft(entry.id, ctx, {
         approvalThresholdFils: await entryApprovalThresholdFils(entry),
@@ -717,6 +753,15 @@ export function registerJournalRoutes(app: Express) {
       }
       await assertRole(req, entry.companyId, APPROVER_ROLES, "APPROVER_ROLE_REQUIRED");
       await assertDraftControl(entry, userId);
+      const bankPosted = await postBankLinkedDraft(entry, userId, req);
+      if (bankPosted) {
+        await reverseIfAutoReverseDue(bankPosted, userId);
+        return res.json({
+          id: bankPosted,
+          status: "posted",
+          message: "Entry approved and posted",
+        });
+      }
       const result = await postDraft(
         entry.id,
         { actorId: userId, companyId: entry.companyId, req },
