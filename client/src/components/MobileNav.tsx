@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useSessionActions } from "@/hooks/useSessionActions";
+import { routeIsDisabled, useDisabledFeatures } from "@/hooks/useDisabledFeatures";
 import { useState, useCallback } from "react";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
@@ -52,6 +53,7 @@ interface MoreRow {
   icon: LucideIcon;
   testId?: string;
   matches?: string[];
+  exactMatch?: boolean;
 }
 
 interface MoreSection {
@@ -134,14 +136,16 @@ function clientItemToMoreRow(item: ClientPortalItem, label: (key: string) => str
     href: item.url,
     icon: item.icon,
     testId: `mobile-more-${item.titleKey}`,
+    exactMatch: true,
   };
 }
 
 function buildClientMoreSections(
   complianceHeading: string,
-  label: (key: string) => string
+  label: (key: string) => string,
+  disabled: readonly string[]
 ): MoreSection[] {
-  return [
+  const sections: MoreSection[] = [
     {
       key: "documents",
       heading: label("shell.sidebarDocuments"),
@@ -162,11 +166,17 @@ function buildClientMoreSections(
           href: SETTINGS_GROUP.url!,
           icon: SETTINGS_GROUP.icon,
           testId: `mobile-more-${SETTINGS_GROUP.key}`,
-          matches: SETTINGS_GROUP.matches,
+          exactMatch: true,
         },
       ],
     },
   ];
+  return sections
+    .map((section) => ({
+      ...section,
+      rows: section.rows.filter((row) => !routeIsDisabled(row.href, disabled)),
+    }))
+    .filter((section) => section.rows.length > 0);
 }
 
 /**
@@ -187,11 +197,13 @@ function MobileNavBar() {
   const [specialistOpen, setSpecialistOpen] = useState(false);
   const { t } = useTranslation();
   const { allGroups, userType } = useNavGroups();
+  const disabled = useDisabledFeatures();
+  const fullLocation = location + window.location.search;
   const label = (key: string) => (t as Record<string, string>)[key] ?? key;
   const { core, specialist } =
     userType === "client"
       ? {
-          core: buildClientMoreSections(t.compliance ?? "Compliance", label),
+          core: buildClientMoreSections(t.compliance ?? "Compliance", label, disabled),
           specialist: [] as MoreSection[],
         }
       : buildMoreSections(allGroups, label);
@@ -218,7 +230,9 @@ function MobileNavBar() {
 
   const renderMoreRow = (row: MoreRow) => {
     const Icon = row.icon;
-    const active = itemIsActive(location, { url: row.href, matches: row.matches });
+    const active = row.exactMatch
+      ? fullLocation === row.href || fullLocation.startsWith(row.href + "/")
+      : itemIsActive(location, { url: row.href, matches: row.matches });
     return (
       <li key={row.key}>
         <button

@@ -31,9 +31,21 @@ const subscriptionState = vi.hoisted(() => ({
   lockedFeatures: new Set<string>(),
 }));
 
+const disabledFeatures = vi.hoisted(() => ({
+  current: [] as string[],
+}));
+
 vi.mock("@/hooks/useCurrentUser", () => ({
   useCurrentUser: () => ({ data: currentUser.current }),
 }));
+
+vi.mock("@/hooks/useDisabledFeatures", async (orig) => {
+  const actual = await orig<typeof import("../../client/src/hooks/useDisabledFeatures")>();
+  return {
+    ...actual,
+    useDisabledFeatures: () => disabledFeatures.current,
+  };
+});
 
 vi.mock("@/hooks/useSessionActions", () => ({
   useSessionActions: () => sessionActions,
@@ -103,6 +115,7 @@ beforeEach(() => {
   subscriptionState.enforcement = false;
   subscriptionState.isReadOnly = false;
   subscriptionState.lockedFeatures = new Set<string>();
+  disabledFeatures.current = [];
   container = document.createElement("div");
   document.body.appendChild(container);
   root = createRoot(container);
@@ -137,12 +150,13 @@ async function renderSidebar(): Promise<void> {
 async function renderAndOpenMore(): Promise<HTMLElement> {
   setViewport(true);
   const { MobileNav } = await import("../../client/src/components/MobileNav");
+  const { t: catalogs } = await import("../../client/src/lib/i18n");
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false, enabled: false } } });
   await act(async () => {
     root.render(createElement(QueryClientProvider, { client: qc }, createElement(MobileNav)));
   });
   const more = container.querySelector<HTMLButtonElement>(
-    '.mobile-nav-tab[aria-haspopup="dialog"]'
+    `.mobile-nav-tab[aria-label="${catalogs.en["shell.navMore"]}"]`
   );
   expect(more).not.toBeNull();
   await act(async () => {
@@ -219,6 +233,56 @@ describe("T-865 / T-866 / T-1026: shared client nav and direct sidebar locks", (
       settingsRow!.click();
     });
     expect(window.location.pathname).toBe("/settings/company");
+  });
+
+  it("marks only Document vault active on /document-vault", async () => {
+    window.history.pushState({}, "", "/document-vault");
+    const sheet = await renderAndOpenMore();
+
+    const activeRows = [...sheet.querySelectorAll<HTMLButtonElement>('[aria-current="page"]')];
+    expect(activeRows).toHaveLength(1);
+    expect(activeRows[0].getAttribute("data-testid")).toBe("mobile-more-documentVault");
+    expect(
+      sheet.querySelector('[data-testid="mobile-more-settings"]')?.getAttribute("aria-current")
+    ).toBeNull();
+  });
+
+  it("marks only Task centre active on /compliance-calendar?view=list", async () => {
+    window.history.pushState({}, "", "/compliance-calendar?view=list");
+    const sheet = await renderAndOpenMore();
+
+    const activeRows = [...sheet.querySelectorAll<HTMLButtonElement>('[aria-current="page"]')];
+    expect(activeRows).toHaveLength(1);
+    expect(activeRows[0].getAttribute("data-testid")).toBe("mobile-more-taskCenter");
+    expect(
+      sheet
+        .querySelector('[data-testid="mobile-more-complianceCalendar"]')
+        ?.getAttribute("aria-current")
+    ).toBeNull();
+  });
+
+  it("marks only Compliance calendar active on /compliance-calendar", async () => {
+    window.history.pushState({}, "", "/compliance-calendar");
+    const sheet = await renderAndOpenMore();
+
+    const activeRows = [...sheet.querySelectorAll<HTMLButtonElement>('[aria-current="page"]')];
+    expect(activeRows).toHaveLength(1);
+    expect(activeRows[0].getAttribute("data-testid")).toBe("mobile-more-complianceCalendar");
+    expect(
+      sheet.querySelector('[data-testid="mobile-more-taskCenter"]')?.getAttribute("aria-current")
+    ).toBeNull();
+  });
+
+  it("hides disabled feature routes in the client mobile sheet", async () => {
+    disabledFeatures.current = ["corporateTax"];
+    window.history.pushState({}, "", "/dashboard");
+    const sheet = await renderAndOpenMore();
+
+    expect(sheet.querySelector('[data-testid="mobile-more-corporateTax"]')).toBeNull();
+    expect(sheet.querySelector('[data-testid="mobile-more-vatFiling"]')).not.toBeNull();
+    expect(sheet.querySelector('[data-testid="mobile-more-complianceCalendar"]')).not.toBeNull();
+    expect(sheet.querySelector('[data-testid="mobile-more-taxReturnArchive"]')).not.toBeNull();
+    expect(sheet.querySelector('[data-testid="mobile-more-taskCenter"]')).not.toBeNull();
   });
 
   it("non-client mobile sheet keeps the grouped navigation sections", async () => {
