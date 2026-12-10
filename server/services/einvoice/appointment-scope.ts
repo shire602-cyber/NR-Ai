@@ -3,6 +3,11 @@ import { and, eq, inArray, isNull } from "drizzle-orm";
 import { auditLogs, companies, einvoiceApproverLinks, type Company } from "../../../shared/schema";
 import { db, type AppDatabase } from "../../db";
 import { DomainError } from "../../errors";
+import {
+  VAT_REGISTRATION_DATE_REQUIRED,
+  VAT_REGISTRATION_DATE_REQUIRED_MESSAGE,
+  vatRegistrationDateMissing,
+} from "../../../shared/vat-registration";
 import { companyTin, lockOnboardingCompany, matchesCompanyTin } from "./legal-entities";
 import { PEPPOL_SCHEME_UAE_TIN } from "./pint-ae-codes";
 
@@ -155,10 +160,22 @@ export async function updateCompanyWithApprovalScope(
   companyId: string,
   patch: CompanyPatch
 ): Promise<Company> {
-  if (scopeFields.some((field) => patch[field] !== undefined)) {
+  if (
+    scopeFields.some((field) => patch[field] !== undefined) ||
+    patch.taxRegistrationType !== undefined
+  ) {
     return db.transaction(async (tx) => {
       const current = await lockOnboardingCompany(companyId, tx);
       if (!current || current.deletedAt) throw new DomainError("COMPANY_NOT_FOUND", 404);
+      // T-1093: read under the row lock, so a concurrent save cannot slip the change through.
+      if (vatRegistrationDateMissing(current, patch)) {
+        throw new DomainError(
+          VAT_REGISTRATION_DATE_REQUIRED,
+          400,
+          { field: "taxRegistrationDate" },
+          VAT_REGISTRATION_DATE_REQUIRED_MESSAGE
+        );
+      }
       return applyCompanyApprovalScopeUpdate(current, patch, tx);
     });
   }

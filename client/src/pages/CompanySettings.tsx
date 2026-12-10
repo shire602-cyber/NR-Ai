@@ -44,6 +44,7 @@ import { apiRequest, queryClient } from "@/lib/queryClient";
 import { companyLogoFileError, companyLogoSrc, uploadCompanyLogo } from "@/lib/company-logo";
 import type { Company } from "@shared/schema";
 import { companyPreferencesSchema } from "@shared/schema-values";
+import { vatRegistrationDateMissing } from "@shared/vat-registration";
 import { Building2, Save, Upload } from "lucide-react";
 import { CompanyTaxIdentityCard } from "@/components/einvoice/CompanyTaxIdentityCard";
 import type { IdentityGroup } from "@/components/einvoice/TaxIdentityFields";
@@ -191,13 +192,44 @@ export default function CompanySettings() {
   });
 
   const storedTrnRef = useRef("");
+  // T-1093: what the company row says now, for the "needs a registration date" check.
+  const storedVatRef = useRef<{ type: string | null; date: string | null }>({
+    type: null,
+    date: null,
+  });
   const form = useForm<FormValues>({
-    resolver: (values, ctx, opts) =>
-      baseCompanySettingsResolver(
+    resolver: async (values, ctx, opts) => {
+      const result = await baseCompanySettingsResolver(
         values.trnVatNumber === storedTrnRef.current ? { ...values, trnVatNumber: "" } : values,
         ctx,
         opts
-      ),
+      );
+      // Only the change from not registered to registered needs a date; a registered company
+      // with no date saves as before. The server enforces the same rule (isVatRegistered).
+      const stored = storedVatRef.current;
+      const date = values.taxRegistrationDate || stored.date;
+      if (
+        vatRegistrationDateMissing(
+          { taxRegistrationType: stored.type },
+          {
+            taxRegistrationType: values.taxRegistrationType || undefined,
+            taxRegistrationDate: date,
+          }
+        )
+      ) {
+        return {
+          values: {},
+          errors: {
+            ...result.errors,
+            taxRegistrationDate: {
+              type: "custom",
+              message: "forms.errors.vatRegistrationDateRequired",
+            },
+          },
+        };
+      }
+      return result;
+    },
     defaultValues: {
       name: "",
       legalName: "",
@@ -232,6 +264,10 @@ export default function CompanySettings() {
   useEffect(() => {
     if (!company) return;
     storedTrnRef.current = company.trnVatNumber ?? "";
+    storedVatRef.current = {
+      type: company.taxRegistrationType ?? null,
+      date: company.taxRegistrationDate ? String(company.taxRegistrationDate) : null,
+    };
     form.reset({
       name: company.name ?? "",
       legalName: company.legalName ?? "",
@@ -294,6 +330,14 @@ export default function CompanySettings() {
       });
     },
     onError: (error: any) => {
+      // T-1093: the server refused the change for want of a date; show it next to the field and
+      // keep what was typed.
+      if (error?.body?.code === "VAT_REGISTRATION_DATE_REQUIRED") {
+        form.setError("taxRegistrationDate", {
+          type: "server",
+          message: "forms.errors.vatRegistrationDateRequired",
+        });
+      }
       toast({
         variant: "destructive",
         title: t["pageLabels.companySettings.saveFailed"],

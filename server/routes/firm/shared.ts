@@ -45,6 +45,7 @@ import { firmContextOf } from "../../middleware/rbac";
 import { firmReceivablesAed, firmRevenueAed } from "../../services/firm/receivables.service";
 import { storage } from "../../storage";
 import { z } from "zod";
+import { companyFields } from "../../../shared/validators/companies";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -749,6 +750,8 @@ export const createClientSchema = z.object({
   vatPeriodStartMonth: optionalVatPeriodStartMonthSchema,
   fiscalYearStartMonth: z.coerce.number().int().min(1).max(12).optional(),
   taxRegistrationType: z.string().optional(),
+  // T-1093: the VAT registration date, one rule with the company routes.
+  taxRegistrationDate: companyFields.taxRegistrationDate,
   corporateTaxId: z.string().optional(),
   serviceScope: z.array(clientServiceSchema).optional(),
 });

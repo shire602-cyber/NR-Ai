@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { TRIAL_DAYS } from "@shared/trial";
+import { isVatRegistered } from "@shared/vat-registration";
 import { TRIAL_LIMITS } from "@shared/plans";
 import { Link, useLocation } from "wouter";
 import { useMutation, useQuery } from "@tanstack/react-query";
@@ -177,7 +178,15 @@ function Wizard({
   const [vatStagger, setVatStagger] = useState<number>(
     [1, 2, 3].includes(company?.vatPeriodStartMonth ?? 0) ? (company?.vatPeriodStartMonth ?? 1) : 1
   );
-  const [errors, setErrors] = useState<{ name?: string; trn?: string; vat?: string }>({});
+  const [errors, setErrors] = useState<{
+    name?: string;
+    trn?: string;
+    vat?: string;
+    regDate?: string;
+  }>({});
+  // T-1093: a company saved earlier as "not registered" needs the date when it now says yes.
+  const [regDate, setRegDate] = useState("");
+  const needsRegDate = !!(target ?? company) && !isVatRegistered(target ?? company);
   // 1.2: the industry seeds the chart of accounts (POST /companies/:id/onboarding/coa-template).
   const [industry, setIndustry] = useState<string>(progress?.industry ?? "general");
   const templates = useQuery<CoaTemplate[]>({ queryKey: ["/api/onboarding/coa-templates"] });
@@ -220,6 +229,9 @@ function Wizard({
           ? t["forms.errors.uaeTrnPrefix100"]
           : t["forms.errors.uaeTrn15Digits"];
     }
+    if (vat === "yes" && needsRegDate && !regDate) {
+      next.regDate = t["forms.errors.vatRegistrationDateRequired"];
+    }
     setErrors(next);
     if (Object.keys(next).length) return;
 
@@ -231,6 +243,7 @@ function Wizard({
       vatFilingFrequency: vat === "yes" ? vatPeriod : "",
       ...(vat === "yes" && vatPeriod === "Quarterly" ? { vatPeriodStartMonth: vatStagger } : {}),
       taxRegistrationType: vat === "yes" ? "Standard" : vat ? "Non-registered" : "",
+      ...(vat === "yes" && needsRegDate ? { taxRegistrationDate: regDate } : {}),
     });
     setSaving(true);
     try {
@@ -258,7 +271,9 @@ function Wizard({
     } catch (err) {
       const message = (err as ApiError)?.message || t["onboarding.saveCompanyFailedBody"];
       const lower = ((err as ApiError)?.rawMessage ?? message).toLowerCase();
-      if (lower.includes("trn")) setErrors({ trn: message });
+      if ((err as ApiError)?.body?.code === "VAT_REGISTRATION_DATE_REQUIRED") {
+        setErrors({ regDate: t["forms.errors.vatRegistrationDateRequired"] });
+      } else if (lower.includes("trn")) setErrors({ trn: message });
       else if (lower.includes("name") || lower.includes("already")) setErrors({ name: message });
       else
         toast({
@@ -502,6 +517,27 @@ function Wizard({
                     data-testid="express-trn"
                   />
                 </Field>
+                {needsRegDate ? (
+                  <Field
+                    label={t["pages.taxRegistrationEffectiveDate"]}
+                    htmlFor="express-vat-date"
+                    error={errors.regDate}
+                  >
+                    <Input
+                      id="express-vat-date"
+                      type="date"
+                      className="h-10"
+                      value={regDate}
+                      onChange={(e) => {
+                        setRegDate(e.target.value);
+                        setErrors((x) => ({ ...x, regDate: undefined }));
+                      }}
+                      aria-invalid={!!errors.regDate}
+                      disabled={saving}
+                      data-testid="express-vat-date"
+                    />
+                  </Field>
+                ) : null}
                 <Field label={t["onboarding.v3VatPeriod"]} help={t["onboarding.v3VatPeriodHelp"]}>
                   <Segmented
                     value={vatPeriod}

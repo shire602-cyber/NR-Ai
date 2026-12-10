@@ -285,6 +285,7 @@
   "forms.serverErrors.COMPANY_EMIRATE_MISSING": "Set the company emirate before continuing.",
   "forms.serverErrors.MFA_CODE_INVALID": "The verification code is not correct.",
   "forms.errors.invalidUrl": "Invalid URL",
+  "forms.errors.vatRegistrationDateRequired": "Enter the VAT registration date when a company changes from not registered to registered.",
   "forms.errors.amountGreaterThanZero": "Amount must be greater than 0",
   "forms.errors.vatAmountNonNegative": "VAT amount must be >= 0",
   "forms.errors.purchaseCostNonNegative": "Purchase cost must be >= 0",

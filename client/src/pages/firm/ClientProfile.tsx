@@ -168,6 +168,7 @@ export default function ClientProfile() {
   const canManageStaff = can(FIRM_UI_PERMISSIONS.manageStaff);
   const [editing, setEditing] = useState(false);
   const [editData, setEditData] = useState<ClientEditData>({});
+  const [dateError, setDateError] = useState<string | null>(null);
   const [editingScope, setEditingScope] = useState(false);
   const [scopeDraft, setScopeDraft] = useState<ClientServiceCode[] | null>(null);
   const [assignOpen, setAssignOpen] = useState(false);
@@ -223,6 +224,7 @@ export default function ClientProfile() {
       }
     },
     onError: (e: any) => {
+      if (e?.body?.code === "VAT_REGISTRATION_DATE_REQUIRED") setDateError(e.message);
       toast({
         variant: "destructive",
         title: translateNow("toasts.updateFailed2"),
@@ -351,7 +353,10 @@ export default function ClientProfile() {
   const field = (key: keyof Company) => ({
     value: current[key] as string | null | undefined,
     editing,
-    onChange: (v: string) => setEditData((d) => ({ ...d, [key]: v })),
+    onChange: (v: string) => {
+      if (key === "taxRegistrationDate") setDateError(null);
+      setEditData((d) => ({ ...d, [key]: v }));
+    },
   });
 
   const assignedIds = new Set(stats.assignedStaff.map((s) => s.id));
@@ -846,6 +851,20 @@ export default function ClientProfile() {
                     label={t["pages.taxRegistrationType"]}
                     {...field("taxRegistrationType")}
                   />
+                  {/* T-1093: needed when the type changes from Non-registered to registered. */}
+                  <div>
+                    <EditableField
+                      label={t["pages.taxRegistrationEffectiveDate"]}
+                      {...field("taxRegistrationDate")}
+                      value={String(current.taxRegistrationDate ?? "").slice(0, 10)}
+                      type="date"
+                    />
+                    {dateError ? (
+                      <p className="text-xs font-medium text-danger" data-testid="vat-date-error">
+                        {dateError}
+                      </p>
+                    ) : null}
+                  </div>
                   <EditableField
                     label={t["pages.corporateTaxRegistration"]}
                     {...field("corporateTaxId")}

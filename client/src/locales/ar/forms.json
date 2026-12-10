@@ -285,6 +285,7 @@
   "forms.serverErrors.COMPANY_EMIRATE_MISSING": "حدّد إمارة الشركة قبل المتابعة.",
   "forms.serverErrors.MFA_CODE_INVALID": "رمز التحقق غير صحيح.",
   "forms.errors.invalidUrl": "رابط غير صالح",
+  "forms.errors.vatRegistrationDateRequired": "أدخل تاريخ التسجيل في ضريبة القيمة المضافة عند انتقال الشركة من غير مسجلة إلى مسجلة.",
   "forms.errors.amountGreaterThanZero": "يجب أن يكون المبلغ أكبر من صفر",
   "forms.errors.vatAmountNonNegative": "يجب ألا يكون مبلغ ضريبة القيمة المضافة سالبًا",
   "forms.errors.purchaseCostNonNegative": "يجب ألا تكون تكلفة الشراء سالبة",

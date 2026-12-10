@@ -16,3 +16,30 @@ export function isVatRegistered(company: VatRegistrationFacts | null | undefined
   const type = (company.taxRegistrationType ?? "").trim().toLowerCase();
   return type !== NON_REGISTERED_TYPE.toLowerCase();
 }
+
+export const VAT_REGISTRATION_DATE_REQUIRED = "VAT_REGISTRATION_DATE_REQUIRED";
+
+export const VAT_REGISTRATION_DATE_REQUIRED_MESSAGE =
+  "Enter the VAT registration date when a company changes from not registered to registered.";
+
+/**
+ * T-1093: whether a company update is the CHANGE from not registered to registered with no
+ * registration date to go with it. Uses isVatRegistered for both sides (no second rule); the
+ * date is the patch's when it carries one (null clears it), else the stored one. A company that
+ * is already registered without a date is never affected: only the change is refused.
+ */
+export function vatRegistrationDateMissing(
+  current: VatRegistrationFacts & { taxRegistrationDate?: Date | string | null },
+  patch: VatRegistrationFacts & { taxRegistrationDate?: Date | string | null }
+): boolean {
+  if (patch.taxRegistrationType === undefined) return false;
+  if (isVatRegistered(current)) return false;
+  if (!isVatRegistered({ ...current, taxRegistrationType: patch.taxRegistrationType })) {
+    return false;
+  }
+  const date =
+    patch.taxRegistrationDate !== undefined
+      ? patch.taxRegistrationDate
+      : current.taxRegistrationDate;
+  return !date;
+}
