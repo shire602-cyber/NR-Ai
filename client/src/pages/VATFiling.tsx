@@ -1371,7 +1371,15 @@ function CompanyVatFiling({ workspace }: { workspace: ReturnType<typeof useDefau
                             </div>
                             <div>
                               <p className="text-xs text-muted-foreground">
-                                {locale === "ar" ? "الصافي" : "Net"}
+                                {(vatReturn.box14PayableTax || 0) < 0
+                                  ? locale === "ar"
+                                    ? "استرداد ضريبي مستحق"
+                                    : "VAT refund due"
+                                  : (vatReturn.box14PayableTax || 0) > 0
+                                    ? t["compliance.vatFilingNetVatPayable"]
+                                    : locale === "ar"
+                                      ? "الصافي"
+                                      : "Net"}
                               </p>
                               <p
                                 className={`tabular-nums font-semibold ${(vatReturn.box14PayableTax || 0) === 0 ? "text-foreground" : (vatReturn.box14PayableTax || 0) > 0 ? "text-destructive" : "text-success"}`}
