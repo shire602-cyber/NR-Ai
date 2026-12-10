@@ -146,7 +146,37 @@ export class CompanyStorage extends UserStorage {
   }
 
   async updateCompany(id: string, data: Partial<InsertCompany>): Promise<Company> {
+    await this.assertFiscalYearStartUnlocked(id, data.fiscalYearStartMonth);
     return updateCompanyWithApprovalScope(id, data);
+  }
+
+  /**
+   * T-1074B: a closed fiscal year was cut from the old start month, so a new month would let a
+   * later close overlap it. Refuse the change (single choke point for every company update
+   * route) until the closed year is reopened. Re-sending the current month is a no-op.
+   */
+  private async assertFiscalYearStartUnlocked(
+    companyId: string,
+    nextMonth: number | null | undefined
+  ): Promise<void> {
+    if (nextMonth === undefined || nextMonth === null) return;
+    const [row] = await db
+      .select({ month: companies.fiscalYearStartMonth })
+      .from(companies)
+      .where(eq(companies.id, companyId));
+    if (!row || row.month === nextMonth) return;
+    const closed = await db.execute(
+      sql`SELECT 1 FROM fiscal_year_closes WHERE company_id = ${companyId} AND status = 'closed' LIMIT 1`
+    );
+    const rows = Array.isArray(closed) ? closed : ((closed as { rows?: unknown[] }).rows ?? []);
+    if (rows.length > 0) {
+      throw new DomainError(
+        "FISCAL_YEAR_START_LOCKED",
+        409,
+        { currentFiscalYearStartMonth: row.month },
+        "The fiscal year start month cannot be changed while a fiscal year is closed. Reopen the closed year first (Month-end close, then Reopen), then change it."
+      );
+    }
   }
 
   // Company Users

@@ -354,6 +354,7 @@
   "serverErrors.FISCAL_YEAR_END_REQUIRED": "حدّد تاريخ نهاية السنة المالية أولًا.",
   "serverErrors.FISCAL_YEAR_HARD_CLOSED": "هذه السنة المالية مقفلة نهائيًا. لا يمكن إعادة فتحها إلا من مكتبك المحاسبي أو المسؤول.",
   "serverErrors.FISCAL_YEAR_NOT_CLOSED": "لم تُقفل هذه السنة المالية.",
+  "serverErrors.FISCAL_YEAR_START_LOCKED": "لا يمكن تغيير شهر بداية السنة المالية أثناء وجود سنة مالية مقفلة. أعد فتح السنة المقفلة أولاً (إقفال نهاية الشهر ثم إعادة الفتح)، ثم غيّر الشهر.",
   "serverErrors.FIXED_ASSET_NOT_FOUND": "تعذّر العثور على الأصل الثابت.",
   "serverErrors.BUYER_TRN_NOT_ALLOWED_ON_CREDIT": "يُبلَّغ عن البيع الآجل من فاتورته التي تأخذ الرقم الضريبي للعميل. احذف الرقم الضريبي للمشتري أو سجّل البيع كاستبعاد نقدي.",
   "serverErrors.FORBIDDEN_ROLE": "دورك لا يسمح بهذا الإجراء. اطلب ذلك من المالك أو المسؤول.",
