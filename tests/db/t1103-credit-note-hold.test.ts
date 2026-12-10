@@ -115,7 +115,14 @@ type OriginalState =
   | "notQueued"
   | "delivered"
   | "accepted"
-  | "buyerDeclined"
+  | "providerRejected"
+  | "withdrawn"
+  | "sendingError"
+  | "deliveryError"
+  | "actionRequired"
+  | "sendingFailed"
+  | "nullRow"
+  | "preTrackRow"
   | "voidUnsent"
   | "voidDelivered";
 
@@ -127,8 +134,25 @@ const OVERRIDES: Record<string, string> = {
     "status = 'submitted', delivery_status = 'delivered', provider_message_id = 'p-1', next_retry_at = NULL",
   accepted:
     "status = 'accepted', delivery_status = 'delivered', provider_status = 'accepted', provider_message_id = 'p-1', next_retry_at = NULL",
-  buyerDeclined:
+  // A-Cube's "rejected" is the receiving access point's status, not proof the buyer decided.
+  providerRejected:
     "status = 'rejected', delivery_status = 'rejected', provider_status = 'rejected', provider_message_id = 'p-1', next_retry_at = NULL",
+  withdrawn:
+    "status = 'rejected', delivery_status = 'rejected', provider_status = 'withdrawn', provider_message_id = 'p-1', next_retry_at = NULL",
+  sendingError:
+    "status = 'submitted', delivery_status = 'delivery_failed', provider_status = 'sending_error', provider_message_id = 'p-1', next_retry_at = NULL",
+  deliveryError:
+    "status = 'submitted', delivery_status = 'delivery_failed', provider_status = 'delivery_error', provider_message_id = 'p-1', next_retry_at = NULL",
+  actionRequired:
+    "status = 'submitted', delivery_status = 'delivery_failed', provider_status = 'action_required', provider_message_id = 'p-1', next_retry_at = NULL",
+  // Rows as the real paths leave them: delivery and provider status NULL (invoice-posting reset,
+  // first send failing its pre-send checks) and a pre-0116 row that has a provider id only.
+  sendingFailed:
+    "status = 'submitted', delivery_status = 'sending', provider_status = 'sending_failed', provider_message_id = 'p-1', next_retry_at = NULL",
+  nullRow:
+    "status = 'generated', delivery_status = NULL, provider_status = NULL, reporting_status = NULL, next_retry_at = NULL",
+  preTrackRow:
+    "status = 'submitted', delivery_status = NULL, provider_status = NULL, provider_message_id = 'p-1', next_retry_at = NULL",
   voidUnsent: "next_retry_at = NULL, status = 'failed'",
   voidDelivered:
     "status = 'accepted', delivery_status = 'delivered', provider_message_id = 'p-1', next_retry_at = NULL",
@@ -208,6 +232,14 @@ describe("T-1103 credit note waits for its invoice", () => {
   it.each([
     ["rejected", "EINVOICE_PRECEDING_REJECTED"],
     ["notQueued", "EINVOICE_PRECEDING_NOT_SENT"],
+    ["nullRow", "EINVOICE_PRECEDING_NOT_SENT"],
+    ["preTrackRow", "EINVOICE_PRECEDING_PENDING"],
+    ["providerRejected", "EINVOICE_PRECEDING_NEEDS_REVIEW"],
+    ["withdrawn", "EINVOICE_PRECEDING_NEEDS_REVIEW"],
+    ["sendingError", "EINVOICE_PRECEDING_NEEDS_REVIEW"],
+    ["deliveryError", "EINVOICE_PRECEDING_NEEDS_REVIEW"],
+    ["actionRequired", "EINVOICE_PRECEDING_NEEDS_REVIEW"],
+    ["sendingFailed", "EINVOICE_PRECEDING_RETRYING"],
     ["voidUnsent", "EINVOICE_PRECEDING_VOID"],
   ] as const)("holds with a clear reason when the invoice is %s", async (state, code) => {
     const r = await setup(state);
@@ -219,7 +251,7 @@ describe("T-1103 credit note waits for its invoice", () => {
     );
   });
 
-  it.each(["never", "delivered", "accepted", "buyerDeclined", "voidDelivered"] as const)(
+  it.each(["never", "delivered", "accepted", "voidDelivered"] as const)(
     "sends the note when the invoice is %s",
     async (state) => {
       const r = await setup(state);
@@ -275,6 +307,46 @@ describe("T-1103 credit note waits for its invoice", () => {
       r.inv.invoice.id,
     ]);
     expect((await einvoiceBacklog(new Date())).waiting).toBe(before + 1);
+  });
+
+  it("a note held because its invoice needs review IS counted by the backlog alert", async () => {
+    const r = await setup("providerRejected", { run: false });
+    await h.sql(
+      "UPDATE einvoice_document_events SET created_at = now() - interval '2 hours' WHERE invoice_id = $1",
+      [r.credit.invoice.id]
+    );
+    await h.sql(
+      "UPDATE einvoice_documents SET created_at = now() - interval '2 hours' WHERE invoice_id = $1",
+      [r.credit.invoice.id]
+    );
+    const { einvoiceBacklog } = await import("../../server/services/einvoice/backlog-alert");
+    const before = (await einvoiceBacklog(new Date())).waiting;
+    await h.sql(
+      "UPDATE einvoice_documents SET status = 'submitted', delivery_status = 'delivered' WHERE invoice_id = $1",
+      [r.inv.invoice.id]
+    );
+    expect((await einvoiceBacklog(new Date())).waiting).toBe(before);
+    expect(before).toBeGreaterThanOrEqual(1);
+  });
+
+  it("the TS twin of the release rule agrees with the SQL", async () => {
+    const { originalReleasesNote } = await import("../../server/services/einvoice/credit-hold");
+    expect(
+      originalReleasesNote({ deliveryStatus: null, providerStatus: null, status: "generated" })
+    ).toBe(false);
+    expect(
+      originalReleasesNote({
+        deliveryStatus: "delivered",
+        providerStatus: null,
+        status: "submitted",
+      })
+    ).toBe(true);
+    expect(
+      originalReleasesNote({ deliveryStatus: null, providerStatus: "rejected", status: "rejected" })
+    ).toBe(false);
+    expect(
+      originalReleasesNote({ deliveryStatus: null, providerStatus: null, status: "accepted" })
+    ).toBe(true);
   });
 
   it("the status view and the list pills carry the hold", async () => {

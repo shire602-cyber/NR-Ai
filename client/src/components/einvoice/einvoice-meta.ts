@@ -81,9 +81,32 @@ export interface EInvoiceHold {
     | "EINVOICE_PRECEDING_PENDING"
     | "EINVOICE_PRECEDING_NOT_SENT"
     | "EINVOICE_PRECEDING_REJECTED"
-    | "EINVOICE_PRECEDING_VOID";
+    | "EINVOICE_PRECEDING_VOID"
+    | "EINVOICE_PRECEDING_NEEDS_REVIEW"
+    | "EINVOICE_PRECEDING_RETRYING";
   invoiceId: string;
   invoiceNumber: string;
+  queued?: boolean;
+}
+
+/** Codes after which the held note goes out by itself (a person fixes the invoice, or it arrives). */
+const HOLD_SENDS_ITSELF = new Set([
+  "EINVOICE_PRECEDING_PENDING",
+  "EINVOICE_PRECEDING_NOT_SENT",
+  "EINVOICE_PRECEDING_REJECTED",
+  "EINVOICE_PRECEDING_RETRYING",
+]);
+
+/** The three parts of the held sentence; the invoice number sits between `before` and `after`. */
+export function holdParts(t: Record<string, string>, hold: EInvoiceHold) {
+  return {
+    before: t[`einvoicing.hold_${hold.code}_before`],
+    after:
+      t[`einvoicing.hold_${hold.code}_after`] +
+      (hold.queued && HOLD_SENDS_ITSELF.has(hold.code)
+        ? ` ${t["einvoicing.holdSendsItself"]}`
+        : ""),
+  };
 }
 
 export interface EInvoiceStatusView {

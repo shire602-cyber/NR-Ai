@@ -6,7 +6,8 @@
 // queued, backing off after a transport failure, or stuck claimed. Documents waiting on a person
 // (rejected, needs link, stopped or not set up: no retry time and no claim) never count.
 // A credit or debit note held for its invoice (credit-hold.ts) does not count either: the invoice it
-// waits for is the one that is counted (or waiting on a person, shown on both documents).
+// waits for is the one that is counted. Exception: a note held because its invoice needs review
+// (NEEDS_REVIEW) or is still being retried by the provider (RETRYING) does count, since nothing else would tell anyone.
 import { sql } from "drizzle-orm";
 import { db } from "../../db";
 import { createLogger } from "../../config/logger";
@@ -38,7 +39,7 @@ export async function einvoiceBacklog(now: Date = new Date()): Promise<BacklogSu
          WHERE d.status IN ('generated', 'failed')
            AND d.provider_message_id IS NULL
            AND (d.next_retry_at IS NOT NULL OR d.submit_claimed_at IS NOT NULL)
-           AND NOT ${heldNoteSql("d")}
+           AND NOT ${heldNoteSql("d", { includeNeedsReview: false })}
       ) waiting
      WHERE asked_at <= ${cutoff}`);
   const row = (res.rows as Array<{ n: number; oldest: number }>)[0];

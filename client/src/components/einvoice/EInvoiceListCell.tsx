@@ -14,6 +14,7 @@ import {
   REPORTING_TONE,
   deliveryFromLegacyStatus,
   deliveryOutcomeLabel,
+  holdParts,
   recipientAcknowledgement,
   reportByMessageKey,
   reportingLabelKey,
@@ -167,7 +168,9 @@ export function EInvoiceListCell({
     indicatorTone = "warning";
   }
   const summaryTitle = [
-    pill?.hold ? `${t[`einvoicing.hold_${pill.hold.code}`]} ${pill.hold.invoiceNumber}` : null,
+    pill?.hold
+      ? `${holdParts(t, pill.hold).before} ${pill.hold.invoiceNumber} ${holdParts(t, pill.hold).after}`
+      : null,
     `${t["einvoicing.trackDelivery"]}: ${deliveryText} · ${t["einvoicing.trackReporting"]}: ${reportingText}`,
     deadline && (deliveryConfirmationUnavailable || confirmationUnavailable)
       ? t["einvoicing.reportingUnconfirmed"]
