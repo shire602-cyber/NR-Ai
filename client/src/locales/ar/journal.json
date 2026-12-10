@@ -548,5 +548,8 @@
   "journal.colStatus": "الحالة",
   "journal.colAmount": "المبلغ",
   "journal.showLines": "عرض البنود",
-  "journal.hideLines": "إخفاء البنود"
+  "journal.hideLines": "إخفاء البنود",
+  "journal.loadMore": "تحميل المزيد",
+  "journal.loadingMore": "جاري تحميل المزيد",
+  "journal.loadedSoFar": "تم تحميل {count} قيدًا حتى الآن"
 }
