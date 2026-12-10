@@ -270,7 +270,8 @@ async function normalizeImageToJpeg(file: File): Promise<File | null> {
 function useReceiptImageUrl(
   companyId: string | undefined,
   receiptId: string,
-  hasImage: boolean
+  hasImage: boolean,
+  size: "thumb" | "full" = "full"
 ): string | null {
   const [url, setUrl] = useState<string | null>(null);
 
@@ -281,10 +282,14 @@ function useReceiptImageUrl(
 
     (async () => {
       try {
-        const res = await fetch(apiUrl(`/api/companies/${companyId}/receipts/${receiptId}/image`), {
-          credentials: "include",
-          headers: getAuthHeaders(),
-        });
+        const query = size === "thumb" ? "?size=thumb" : "";
+        const res = await fetch(
+          apiUrl(`/api/companies/${companyId}/receipts/${receiptId}/image${query}`),
+          {
+            credentials: "include",
+            headers: getAuthHeaders(),
+          }
+        );
         if (!res.ok) return;
         const blob = await res.blob();
         if (cancelled) return;
@@ -302,7 +307,7 @@ function useReceiptImageUrl(
       // revoked blob URL on screen and the effect stays render-safe.
       setUrl(null);
     };
-  }, [companyId, receiptId, hasImage]);
+  }, [companyId, receiptId, hasImage, size]);
 
   return url;
 }
@@ -312,15 +317,15 @@ interface ReceiptThumbnailProps {
   receipt: {
     id: string;
     imagePath?: string | null;
-    imageData?: string | null;
+    hasImage?: boolean;
     merchant?: string | null;
   };
   onPreview: (src: string, merchant?: string) => void;
 }
 
 function ReceiptThumbnail({ companyId, receipt, onPreview }: ReceiptThumbnailProps) {
-  const hasImage = !!(receipt.imagePath || receipt.imageData);
-  const url = useReceiptImageUrl(companyId, receipt.id, hasImage);
+  const hasImage = Boolean(receipt.hasImage);
+  const url = useReceiptImageUrl(companyId, receipt.id, hasImage, "thumb");
 
   if (!hasImage) {
     return (
@@ -474,12 +479,25 @@ function CompanyReceipts({
   const manualSource = manualDraft?.source;
   const [receiptSearch, setReceiptSearch] = useState("");
   const receiptSearchInput = useRef<HTMLInputElement>(null);
-  const [imagePreview, setImagePreview] = useState<{ src: string; merchant?: string } | null>(null);
+  const [imagePreview, setImagePreview] = useState<{
+    src: string;
+    receiptId?: string;
+    merchant?: string;
+  } | null>(null);
+  const fullPreviewUrl = useReceiptImageUrl(
+    companyId,
+    imagePreview?.receiptId ?? "",
+    Boolean(imagePreview?.receiptId),
+    "full"
+  );
   // R05-19b (S2): split lines / revise a posted receipt / split one upload into receipts.
   const [linesDialog, setLinesDialog] = useState<{
     mode: "lines" | "split";
     receipt: ReceiptForSplit;
   } | null>(null);
+  const [loadingLinesReceiptId, setLoadingLinesReceiptId] = useState<string | null>(null);
+  const linesLookup = useRef<AbortController | null>(null);
+  useEffect(() => () => linesLookup.current?.abort(), []);
 
   const manualExpenseForm = useForm<ReceiptFormData>({
     resolver: zodResolver(receiptSchema),
@@ -719,6 +737,39 @@ function CompanyReceipts({
   const handleDeleteReceipt = async (receipt: any) => {
     if (await confirm({ description: t["common.confirmDeleteExpense"] })) {
       deleteMutation.mutate(receipt.id);
+    }
+  };
+
+  const handleOpenLinesDialog = async (receipt: ReceiptForSplit) => {
+    if (!companyId || loadingLinesReceiptId) return;
+    linesLookup.current?.abort();
+    const controller = new AbortController();
+    linesLookup.current = controller;
+    setLoadingLinesReceiptId(receipt.id);
+    try {
+      const detail = (await apiRequest(
+        "GET",
+        `/api/companies/${companyId}/receipts/${receipt.id}`,
+        undefined,
+        undefined,
+        { signal: controller.signal }
+      )) as ReceiptForSplit;
+      if (controller.signal.aborted) return;
+      setLinesDialog({ mode: "lines", receipt: detail });
+    } catch (error: unknown) {
+      if (controller.signal.aborted) return;
+      toast({
+        variant: "destructive",
+        title: t["toasts.couldNotLoad"],
+        description:
+          (error instanceof Error ? error.message : undefined) ||
+          translateNow("toasts.pleaseTryAgain"),
+      });
+    } finally {
+      if (linesLookup.current === controller) {
+        linesLookup.current = null;
+        setLoadingLinesReceiptId(null);
+      }
     }
   };
 
@@ -2565,7 +2616,9 @@ function CompanyReceipts({
                       <ReceiptThumbnail
                         companyId={companyId}
                         receipt={receipt}
-                        onPreview={(src, merchant) => setImagePreview({ src, merchant })}
+                        onPreview={(src, merchant) =>
+                          setImagePreview({ src, receiptId: receipt.id, merchant })
+                        }
                       />
                       <div className="min-w-0 flex-1">
                         <div className="flex items-baseline justify-between gap-3">
@@ -2615,10 +2668,16 @@ function CompanyReceipts({
                         menu={
                           <>
                             <DropdownMenuItem
-                              onSelect={() => setLinesDialog({ mode: "lines", receipt })}
+                              onSelect={() => void handleOpenLinesDialog(receipt)}
+                              disabled={loadingLinesReceiptId !== null}
+                              aria-busy={loadingLinesReceiptId === receipt.id || undefined}
                               data-testid={`button-lines-receipt-${receipt.id}`}
                             >
-                              <ListTree aria-hidden />
+                              {loadingLinesReceiptId === receipt.id ? (
+                                <Loader2 className="animate-spin" aria-hidden />
+                              ) : (
+                                <ListTree aria-hidden />
+                              )}
                               {receipt.posted
                                 ? t["purchases.reviseReceipt"]
                                 : t["purchases.splitLines"]}
@@ -2757,7 +2816,9 @@ function CompanyReceipts({
           {imagePreview && (
             <div className="flex items-center justify-center bg-muted/30 rounded-md p-2 max-h-[75vh] overflow-auto">
               <img
-                src={imagePreview.src}
+                src={
+                  imagePreview.receiptId ? (fullPreviewUrl ?? imagePreview.src) : imagePreview.src
+                }
                 alt={t["pageLabels.sourceReceiptImage"]}
                 className="max-w-full h-auto rounded"
                 data-testid="image-preview-full"

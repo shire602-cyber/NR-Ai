@@ -10,10 +10,51 @@ import { legacyLinesToInput } from "../ledger/legacy";
 import { postJournal, reverseBySource, withLedgerTx } from "../ledger";
 import type {
   PostReceiptAtomicArgs,
+  ReceiptDetail,
+  ReceiptSummary,
   ReviseReceiptAtomicArgs,
   SplitReceiptAtomicArgs,
 } from "./types";
 import { SalesStorage } from "./sales";
+
+export type { ReceiptDetail, ReceiptSummary };
+
+const receiptSummarySelect = {
+  id: receipts.id,
+  companyId: receipts.companyId,
+  merchant: receipts.merchant,
+  invoiceNumber: receipts.invoiceNumber,
+  date: receipts.date,
+  amount: receipts.amount,
+  vatAmount: receipts.vatAmount,
+  currency: receipts.currency,
+  exchangeRateSource: receipts.exchangeRateSource,
+  captureId: receipts.captureId,
+  exchangeRate: receipts.exchangeRate,
+  baseCurrencyAmount: receipts.baseCurrencyAmount,
+  category: receipts.category,
+  accountId: receipts.accountId,
+  paymentAccountId: receipts.paymentAccountId,
+  posted: receipts.posted,
+  autoPosted: receipts.autoPosted,
+  classifierMethod: receipts.classifierMethod,
+  reverseCharge: receipts.reverseCharge,
+  journalEntryId: receipts.journalEntryId,
+  imagePath: receipts.imagePath,
+  supplierTrn: receipts.supplierTrn,
+  contentSha256: receipts.contentSha256,
+  fileMime: receipts.fileMime,
+  fileSize: receipts.fileSize,
+  uploadedBy: receipts.uploadedBy,
+  createdAt: receipts.createdAt,
+  hasImage: sql<boolean>`(coalesce(${receipts.imagePath}, '') <> '' or coalesce(${receipts.imageData}, '') <> '')`,
+};
+
+const receiptDetailSelect = {
+  ...receiptSummarySelect,
+  rawText: receipts.rawText,
+  lines: receipts.lines,
+};
 
 export class ReceiptStorage extends SalesStorage {
   // Receipts
@@ -155,6 +196,25 @@ export class ReceiptStorage extends SalesStorage {
       .from(receipts)
       .where(eq(receipts.companyId, companyId))
       .orderBy(desc(receipts.createdAt));
+  }
+
+  async listReceiptSummariesByCompanyId(companyId: string): Promise<ReceiptSummary[]> {
+    return await db
+      .select(receiptSummarySelect)
+      .from(receipts)
+      .where(eq(receipts.companyId, companyId))
+      .orderBy(desc(receipts.createdAt));
+  }
+
+  async getReceiptDetailForCompany(
+    companyId: string,
+    id: string
+  ): Promise<ReceiptDetail | undefined> {
+    const [receipt] = await db
+      .select(receiptDetailSelect)
+      .from(receipts)
+      .where(and(eq(receipts.id, id), eq(receipts.companyId, companyId)));
+    return receipt || undefined;
   }
 
   async updateReceipt(
