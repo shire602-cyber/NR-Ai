@@ -178,6 +178,9 @@ export function registerAnalyticsRoutes(app: Express) {
       const accounts = await storage.getAccountsByCompanyId(companyId);
       const nameById = new Map(accounts.map((a) => [a.id, a.nameEn]));
       const nameArById = new Map(accounts.map((a) => [a.id, a.nameAr ?? null]));
+      // Mirrors requireCustomer for /api/budget-plans/:id/variance, so plan name and dates reach
+      // only users who can already read that route.
+      const canSeePlanSpan = req.user?.userType === "customer" || req.user?.isAdmin === true;
       const rows = report.varianceLines
         .filter((l) => l.accountId)
         .map((l) => {
@@ -188,6 +191,13 @@ export function registerAnalyticsRoutes(app: Express) {
           const actual = Math.round(picked.reduce((s, m) => s + m.actual * 100, 0)) / 100;
           return {
             budgetId: plan.id,
+            ...(canSeePlanSpan
+              ? {
+                  budgetName: plan.name,
+                  budgetStartDate: plan.start_date,
+                  budgetEndDate: plan.end_date,
+                }
+              : {}),
             lineId: l.id,
             accountId: l.accountId,
             accountName: nameById.get(l.accountId as string) ?? l.category,
