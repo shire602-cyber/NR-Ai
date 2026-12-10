@@ -27,6 +27,11 @@ vi.mock("../../server/services/security/scheduled-send-gate", () => ({
   canCompanySendExternalEmail: vi.fn(async () => ({ allowed: true, userId: null })),
   auditScheduledSendBlocked: vi.fn(async () => undefined),
 }));
+// The send-time recipient access check needs the database; it is covered in tests/db.
+vi.mock("../../server/services/report-render/recipient-access", () => ({
+  filterRecipientsWithAccess: vi.fn(async (_companyId: string, emails: string[]) => emails),
+  recipientMayReceiveReports: vi.fn(async () => true),
+}));
 vi.mock("../../server/services/report-render/pack", () => ({
   buildDeliveryPack: vi.fn(),
   deliveryPeriod: vi.fn(() => ({ from: "2026-05-01", to: "2026-05-31" })),
