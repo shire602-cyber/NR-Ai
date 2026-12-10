@@ -160,6 +160,8 @@ function currentFilingReconciliation(computation: VatComputation): VatFilingReco
       inputBaseFils: member.reconciliation.returnInputVatFils,
       ledgerOutputBaseFils: member.reconciliation.ledgerOutputVatFils,
       ledgerInputBaseFils: member.reconciliation.ledgerInputVatFils,
+      explainedOutputBaseFils: member.reconciliation.explainedOutputFils,
+      explainedInputBaseFils: member.reconciliation.explainedInputFils,
     })),
   };
 }

@@ -82,6 +82,9 @@ export interface VatFilingMemberEvidence {
   inputBaseFils: number;
   ledgerOutputBaseFils: number;
   ledgerInputBaseFils: number;
+  /** Return adjustments (no ledger side) in the member's base currency; absent on older evidence. */
+  explainedOutputBaseFils?: number;
+  explainedInputBaseFils?: number;
 }
 
 export interface VatFilingReconciliation extends VatReconciliation {

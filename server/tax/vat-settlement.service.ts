@@ -257,20 +257,42 @@ function filingMembers(ret: ReturnRow): VatFilingMemberEvidence[] | undefined {
         m.inputBaseFils,
         m.ledgerOutputBaseFils,
         m.ledgerInputBaseFils,
+        ...(m.explainedOutputBaseFils === undefined ? [] : [m.explainedOutputBaseFils]),
+        ...(m.explainedInputBaseFils === undefined ? [] : [m.explainedInputBaseFils]),
       ].some((value) => !Number.isSafeInteger(value))
     )
   ) {
     throw settlementReconciliationRequired();
   }
   // T-1069: settlement clears 2020 / 1050 by the return's figures, so a return that carries
-  // amounts the ledger never held (return adjustments) would leave the controls wrong.
-  if (
-    evidence.members.some(
-      (m) =>
-        m.ledgerOutputBaseFils !== m.outputBaseFils || m.ledgerInputBaseFils !== m.inputBaseFils
-    )
-  ) {
-    throw adjustmentNotInLedger();
+  // amounts the ledger never held (return adjustments) would leave the controls wrong. Per
+  // member and side: R = return base, L = ledger base, E = explained (non-ledger) amount.
+  const single = evidence.members.length === 1;
+  const sides = (m: VatFilingMemberEvidence) => [
+    {
+      r: m.outputBaseFils,
+      l: m.ledgerOutputBaseFils,
+      e: m.explainedOutputBaseFils ?? (single ? evidence.explainedOutputFils : undefined),
+    },
+    {
+      r: m.inputBaseFils,
+      l: m.ledgerInputBaseFils,
+      e: m.explainedInputBaseFils ?? (single ? evidence.explainedInputFils : undefined),
+    },
+  ];
+  if (!ret.engine_version && evidence.members.some((m) => sides(m).some((s) => s.r !== s.l))) {
+    throw settlementReconciliationRequired();
+  }
+  for (const m of evidence.members) {
+    for (const { r, l, e } of sides(m)) {
+      if (
+        (e === undefined && r !== l) ||
+        (e !== undefined && e !== 0) ||
+        (r !== 0 && (Math.sign(r) !== Math.sign(l) || Math.abs(r) > Math.abs(l)))
+      ) {
+        throw adjustmentNotInLedger();
+      }
+    }
   }
   if (
     evidence.members.some(

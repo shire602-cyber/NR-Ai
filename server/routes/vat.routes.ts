@@ -230,7 +230,8 @@ async function filerIdentity(
   // A closed return keeps the identity frozen when it was filed, whatever the group is now.
   if (["submitted", "filed", "amended"].includes(ret.status)) {
     const frozen = getFilingVatGroup(ret.reconciliationSnapshot);
-    return frozen ? { name: frozen.name, trnVatNumber: frozen.groupTrn } : own;
+    if (frozen) return { name: frozen.name, trnVatNumber: frozen.groupTrn };
+    // No readable frozen group: fall through to the representative-scoped live lookup.
   }
   const { rows } = await pool.query(
     `SELECT name, group_trn FROM vat_groups WHERE id = $1 AND representative_company_id = $2`,
