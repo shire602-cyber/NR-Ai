@@ -3269,3 +3269,4 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - 2026-12-11 | T-1108 built 277d0b1cf (Mac, second patch, browser proof to come). T-1110 design approved; migration 0187 assigned (receipt group id, nullable)
 - 2026-12-11 | T-1112 (after launch, Fable): foreign-currency invoices and bills can differ 0.01 between GL 1040/2010 and aging (line rounding vs total rounding, settlement.ts:182-197); design first. Mac checking whether it can block a period close
 - 2026-12-11 | T-1112: the 0.01 can hold up a close (exact control tie, checklist required by default), but sign-off or override passes it and it's on main today; not a launch blocker, support note added to the release plan
+- 2026-12-11 | T-1112 proved: common for foreign-currency companies while documents are open, a few fils, clears when paid. Not a launch blocker; target a patch before 31 December so year-end closes don't meet it
