@@ -143,6 +143,7 @@ export function RunsTab({ companyId }: { companyId: string }) {
   const [reason, setReason] = useState("");
   const runGate = useFormGate([{ id: "run-year", label: tx("hr.year"), invalid: !year.trim() }]);
   const [issues, setIssues] = useState<SifIssue[] | null>(null);
+  const [omitted, setOmitted] = useState<SifOmitted[]>([]);
   // A4 (M10): the first run asks for each long-serving employee's opening gratuity provision.
   const [gratuityGap, setGratuityGap] = useState<{
     runId: string;
@@ -244,6 +245,7 @@ export function RunsTab({ companyId }: { companyId: string }) {
       if (can("payroll.manage") && canWrite("payroll")) {
         if (!pre.ready) {
           setIssues(pre.issues);
+          setOmitted(pre.omitted ?? []);
           return;
         }
         await apiRequest("POST", path, {}, undefined, { queueWhenOffline: false });
@@ -251,14 +253,6 @@ export function RunsTab({ companyId }: { companyId: string }) {
       }
       await downloadFile(path, "payroll.SIF");
       toast({ title: tx("hr.sifDownloaded"), description: tx("hr.sifExternalNote") });
-      if (pre.omitted?.length) {
-        toast({
-          title: tx("hr.sifOmittedTitle"),
-          description: tx("hr.sifOmittedBody", {
-            names: pre.omitted.map((o) => o.employeeName).join(", "),
-          }),
-        });
-      }
     } catch (err) {
       fail(err);
     }
@@ -274,12 +268,16 @@ export function RunsTab({ companyId }: { companyId: string }) {
 
   if (run) {
     return (
-      <RunDetail
-        run={run}
-        onBack={() => setViewing(null)}
-        onChanged={refresh}
-        onSif={() => downloadSif(run)}
-      />
+      <>
+        <RunDetail
+          run={run}
+          onBack={() => setViewing(null)}
+          onChanged={refresh}
+          onSif={() => downloadSif(run)}
+        />
+        {/* The pre-validation report must show from the detail screen too (it was list-only). */}
+        <SifIssuesDialog issues={issues} omitted={omitted} onClose={() => setIssues(null)} />
+      </>
     );
   }
 
@@ -724,16 +722,36 @@ export function RunsTab({ companyId }: { companyId: string }) {
         </DialogContent>
       </Dialog>
 
-      <SifIssuesDialog issues={issues} onClose={() => setIssues(null)} />
+      <SifIssuesDialog issues={issues} omitted={omitted} onClose={() => setIssues(null)} />
     </Card>
+  );
+}
+
+/** Employees paid exactly zero, who are not in the SIF (T-1090). Shown wherever the SIF is. */
+function SifOmittedNotice({ omitted }: { omitted: SifOmitted[] }) {
+  const { tx } = useHr();
+  if (omitted.length === 0) return null;
+  return (
+    <div
+      role="status"
+      data-testid="sif-omitted-notice"
+      className="rounded-md border border-warning/40 bg-warning/10 p-3 text-sm"
+    >
+      <p className="font-medium">{tx("hr.sifOmittedTitle")}</p>
+      <p className="text-muted-foreground">
+        {tx("hr.sifOmittedBody", { names: omitted.map((o) => o.employeeName).join(", ") })}
+      </p>
+    </div>
   );
 }
 
 export function SifIssuesDialog({
   issues,
+  omitted = [],
   onClose,
 }: {
   issues: SifIssue[] | null;
+  omitted?: SifOmitted[];
   onClose: () => void;
 }) {
   const { tx } = useHr();
@@ -753,6 +771,7 @@ export function SifIssuesDialog({
             </li>
           ))}
         </ul>
+        <SifOmittedNotice omitted={omitted} />
         <DialogFooter>
           <Button onClick={onClose}>{tx("hr.close")}</Button>
         </DialogFooter>
@@ -781,6 +800,11 @@ function RunDetail({
   const { toast } = useToast();
   const { data: items = [] } = useQuery<PayrollItem[]>({
     queryKey: [`/api/payroll-runs/${run.id}/items`],
+  });
+  // Employees paid zero are left out of the SIF; they stay visible here, not only in a toast.
+  const { data: sifStatus } = useQuery<{ omitted?: SifOmitted[] }>({
+    queryKey: [`/api/payroll-runs/${run.id}/sif-prevalidation`],
+    enabled: ["calculated", "approved", "paid"].includes(run.status),
   });
   const [editing, setEditing] = useState<PayrollItem | null>(null);
   const [form, setForm] = useState<Record<string, string>>({});
@@ -870,6 +894,7 @@ function RunDetail({
         </div>
       </CardHeader>
       <CardContent className="space-y-6">
+        <SifOmittedNotice omitted={sifStatus?.omitted ?? []} />
         <div className="overflow-x-auto">
           <Table>
             <TableHeader>
