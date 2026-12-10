@@ -8,6 +8,7 @@ import { BANK_RECONCILIATION_COPY } from "@shared/bank-reconciliation-copy";
 export const reportTabs = [
   "pl",
   "bs",
+  "cf",
   "vat",
   "tax",
   "trial",
@@ -1640,7 +1641,7 @@ export const reportCatalog: ReportCatalogItem[] = [
     comparison: "Monthly/quarterly/yearly",
     automation: "Cash pressure",
     decisionQuestion: "Where did cash come from and go during the period?",
-    href: "/financial-statements?tab=cash-flow",
+    tab: "cf",
     commandIcon: "wallet",
     commandKeywords: "reports cash flow operating investing financing",
   },
