@@ -197,6 +197,16 @@ describe("R13-12 / R13-26 budget vs actual reads the approved plan", () => {
     const rent = r.body.find((x: any) => x.accountId === rentId);
     expect(sales).toMatchObject({ budgeted: 1000, actual: 2000, variance: 1000, favourable: true });
     expect(rent).toMatchObject({ budgeted: 500, actual: 800, variance: -300, favourable: false });
+    const plan = await a.as.get(`/api/budget-plans/${planId}`);
+    expect(plan.status).toBe(200);
+    expect(plan.body.name).toBe("FY2026");
+    for (const row of r.body) {
+      expect(row).toMatchObject({
+        budgetName: plan.body.name,
+        budgetStartDate: plan.body.start_date,
+        budgetEndDate: plan.body.end_date,
+      });
+    }
     const names = r.body.map((x: any) => x.accountName.toLowerCase()).join(",");
     expect(names).not.toMatch(/bank|receivable|vat/);
     const none = await a.as.get(

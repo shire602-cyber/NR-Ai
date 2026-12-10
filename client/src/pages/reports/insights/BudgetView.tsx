@@ -42,6 +42,9 @@ import { chartAnimates, compactAxisValue, insightsChart } from "./chartStyle";
 
 interface BudgetActualRow {
   budgetId: string;
+  budgetName?: string;
+  budgetStartDate?: string;
+  budgetEndDate?: string;
   lineId: string;
   accountName: string;
   accountNameAr: string | null;
@@ -53,8 +56,10 @@ interface BudgetActualRow {
   favourable: boolean;
 }
 
+type BudgetPlanSpan = { name: string; startDate: string; endDate: string };
+
 interface BudgetVariance {
-  budget: { id: string; name: string; startDate: string; endDate: string };
+  budget: BudgetPlanSpan & { id: string };
 }
 
 interface ComparisonResponse {
@@ -70,12 +75,19 @@ export default function BudgetView({ companyId }: { companyId: string }) {
   const rows = useQuery<BudgetActualRow[]>({
     queryKey: [`/api/analytics/budget-vs-actual?companyId=${companyId}&year=${year}&month=all`],
   });
-  const budgetId = rows.data?.[0]?.budgetId;
+  const first = rows.data?.[0];
+  const budgetId = first?.budgetId;
+  const rowSpan: BudgetPlanSpan | undefined =
+    first?.budgetStartDate !== undefined &&
+    first.budgetEndDate !== undefined &&
+    first.budgetName !== undefined
+      ? { name: first.budgetName, startDate: first.budgetStartDate, endDate: first.budgetEndDate }
+      : undefined;
   const plan = useQuery<BudgetVariance>({
     queryKey: [`/api/budget-plans/${budgetId}/variance`],
-    enabled: Boolean(budgetId),
+    enabled: Boolean(budgetId) && !rowSpan,
   });
-  const span = plan.data?.budget;
+  const span: BudgetPlanSpan | undefined = rowSpan ?? plan.data?.budget;
   const comparison = useQuery<ComparisonResponse>({
     queryKey: [
       `/api/companies/${companyId}/reports/comparison?from=${span?.startDate}&to=${span?.endDate}&compareTo=budget&budgetId=${budgetId}`,
