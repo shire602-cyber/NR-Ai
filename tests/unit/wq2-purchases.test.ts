@@ -220,6 +220,8 @@ describe("WQ2 debit-note form", () => {
         accountId: "acc",
         productId: null,
         quantity: 4,
+        billedQuantity: 4,
+        billedAmountFils: 200000,
       },
       {
         description: "Export",
@@ -228,6 +230,8 @@ describe("WQ2 debit-note form", () => {
         accountId: "",
         productId: "p1",
         quantity: 2,
+        billedQuantity: 2,
+        billedAmountFils: 10000,
       },
     ]);
     expect(debitNoteTotals(lines)).toEqual({ subtotal: 2100, vat: 100, total: 2200 });
