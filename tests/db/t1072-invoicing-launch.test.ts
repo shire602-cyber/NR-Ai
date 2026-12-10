@@ -2,7 +2,7 @@
  * T-1072 invoicing launch fixes. Each describe proves one audit claim on the real app.
  */
 import { describe, expect, it } from "vitest";
-import { useHarness, type Tenant } from "./harness";
+import { accountByCode, useHarness, type Tenant } from "./harness";
 
 const h = useHarness();
 const base = (t: Tenant) => `/api/companies/${t.company.id}`;
@@ -101,5 +101,132 @@ describe("T-1072 item 1: receive payment, unapplied amount", () => {
     expect(r.status, r.text).toBe(422);
     expect(r.body.code).toBe("CREDIT_NEEDS_SETTLED_INVOICE");
     expect(await paymentLines(t)).toEqual([]);
+  });
+});
+
+describe("T-1072 item 2: credit note lines keep the invoice line's treatment", () => {
+  const credit = (t: Tenant, invoiceId: string, lines: unknown[], extra = {}) =>
+    t.as.post(`${base(t)}/credit-notes`, { invoiceId, lines, reason: "Returned", ...extra });
+
+  it("credits a profit-margin line at the VAT on its margin, not 5% of the price", async () => {
+    const t = await h.createTenant();
+    const c = await contact(t);
+    const inv = await issued(t, {
+      contactId: c.id,
+      lines: [
+        {
+          description: "Used car",
+          quantity: 1,
+          unitPrice: 10500,
+          vatRate: 5,
+          marginScheme: true,
+          marginPurchaseCost: 8400,
+        },
+      ],
+    });
+    expect(inv.total).toBe(10500);
+    const cn = await credit(t, inv.id, [
+      {
+        description: "Used car",
+        quantity: 1,
+        unitPrice: 10500,
+        vatRate: 5,
+        marginScheme: true,
+        marginPurchaseCost: 8400,
+      },
+    ]);
+    expect(cn.status, cn.text).toBe(201);
+    const issuedCn = await t.as.post(`/api/credit-notes/${cn.body.id}/issue`, {});
+    expect(issuedCn.status, issuedCn.text).toBe(200);
+    const [row] = await h.sql<{ vat: string; total: string }>(
+      `SELECT vat_amount::text AS vat, total::text AS total FROM invoices WHERE id = $1`,
+      [cn.body.id]
+    );
+    expect(Number(row.vat)).toBe(-100);
+    expect(Number(row.total)).toBe(-10500);
+  });
+
+  async function stockedSale(t: Tenant) {
+    const mk = async (name: string) => {
+      const p = await t.as.post(`${base(t)}/products`, { name, unitPrice: 100, costPrice: 0 });
+      expect(p.status, p.text).toBe(200);
+      const mv = await t.as.post(`/api/products/${p.body.id}/movements`, {
+        type: "purchase",
+        quantity: 5,
+        unitCost: 40,
+        counterAccountId: (await accountByCode(t, "1020")).id,
+      });
+      expect(mv.status, mv.text).toBeLessThan(300);
+      return p.body.id as string;
+    };
+    const productId = await mk("Widget");
+    const otherId = await mk("Gadget");
+    const c = await contact(t);
+    const inv = await issued(t, {
+      contactId: c.id,
+      lines: [
+        {
+          description: "Widget",
+          quantity: 2,
+          unitPrice: 100,
+          vatRate: 5,
+          productId,
+          discountType: "percent",
+          discountValue: 10,
+        },
+      ],
+    });
+    return { productId, otherId, inv };
+  }
+  const stock = async (id: string) =>
+    Number(
+      (await h.sql(`SELECT current_stock FROM products WHERE id = $1`, [id]))[0].current_stock
+    );
+
+  it("restocks and credits the discounted price when the line carries productId and discount", async () => {
+    const t = await h.createTenant();
+    const { productId, inv } = await stockedSale(t);
+    expect(inv.total).toBe(189);
+    const cn = await credit(t, inv.id, [
+      {
+        description: "Widget",
+        quantity: 1,
+        unitPrice: 100,
+        vatRate: 5,
+        productId,
+        discountType: "percent",
+        discountValue: 10,
+      },
+    ]);
+    expect(cn.status, cn.text).toBe(201);
+    const done = await t.as.post(`/api/credit-notes/${cn.body.id}/issue`, {});
+    expect(done.status, done.text).toBe(200);
+    expect(done.body.total).toBe(94.5);
+    expect(await stock(productId)).toBe(4);
+  });
+
+  it("does not return stock for a product the invoice did not sell, or more than was sold", async () => {
+    const t = await h.createTenant();
+    const { productId, otherId, inv } = await stockedSale(t);
+    const line = (id: string, quantity: number) => [
+      {
+        description: "Widget",
+        quantity,
+        unitPrice: 100,
+        vatRate: 5,
+        productId: id,
+        discountType: "percent",
+        discountValue: 10,
+      },
+    ];
+    const foreign = await credit(t, inv.id, line(otherId, 1));
+    expect(foreign.status, foreign.text).toBe(201);
+    expect((await t.as.post(`/api/credit-notes/${foreign.body.id}/issue`, {})).status).toBe(200);
+    expect(await stock(otherId)).toBe(5);
+    const tooMany = await credit(t, inv.id, line(productId, 5));
+    expect(tooMany.status, tooMany.text).toBe(201);
+    const refused = await t.as.post(`/api/credit-notes/${tooMany.body.id}/issue`, {});
+    expect(refused.status, refused.text).toBe(409);
+    expect(await stock(productId)).toBe(3);
   });
 });

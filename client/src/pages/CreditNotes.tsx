@@ -68,6 +68,11 @@ import { formatDate } from "@/lib/format";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { Plus, CalendarIcon, Trash2, Download, FileText, Loader2, Ban } from "lucide-react";
 import { cn } from "@/lib/utils";
+import {
+  creditLineFromInvoiceLine,
+  creditLinePayload,
+  type InvoiceLineForCredit,
+} from "@/lib/credit-note-lines";
 import { isAspHeld } from "@/lib/einvoiceVoid";
 import { useEInvoiceListEvidence } from "@/components/einvoice/use-einvoice";
 
@@ -78,6 +83,15 @@ const creditNoteLineSchema = z.object({
   vatRate: z.coerce.number().default(0.05),
   // WQ1 (7.15): a line prefilled from the invoice keeps its VAT treatment (VAT per line).
   vatSupplyType: z.string().optional(),
+  // Carried from the invoice line (see lib/credit-note-lines.ts); not edited on this form.
+  discountType: z.enum(["amount", "percent"]).optional(),
+  discountValue: z.number().optional(),
+  productId: z.string().optional(),
+  costCenterId: z.string().optional(),
+  revenueAccountId: z.string().optional(),
+  marginScheme: z.boolean().optional(),
+  marginPurchaseCost: z.number().optional(),
+  sourceQuantity: z.number().optional(),
 });
 
 /** VAT rate and supply type sent for a credit-note line (the invoice line's own treatment). */
@@ -214,12 +228,7 @@ export default function CreditNotes() {
         reason: data.reason,
         restock: data.restock !== false,
         date: format(data.date, "yyyy-MM-dd"),
-        lines: data.lines.map((l) => ({
-          description: l.description,
-          quantity: Number(l.quantity),
-          unitPrice: Math.round(Number(l.unitPrice) * 100) / 100,
-          ...creditLineVat(l),
-        })),
+        lines: data.lines.map((l) => creditLinePayload(l, creditLineVat(l))),
       }),
     onSuccess: () => {
       queryClient.invalidateQueries({
@@ -312,21 +321,7 @@ export default function CreditNotes() {
         date: uaeTodayAsLocalDate(),
         reason: "",
         restock: true,
-        lines: (inv.lines ?? []).map(
-          (l: {
-            description: string;
-            quantity: number | string;
-            unitPrice: number | string;
-            vatRate: number | string;
-            vatSupplyType?: string | null;
-          }) => ({
-            description: l.description,
-            quantity: Number(l.quantity),
-            unitPrice: Number(l.unitPrice),
-            vatRate: Number(l.vatRate),
-            vatSupplyType: l.vatSupplyType ?? undefined,
-          })
-        ),
+        lines: (inv.lines ?? []).map((l: InvoiceLineForCredit) => creditLineFromInvoiceLine(l)),
       });
       setPrefilledFrom(inv.number ?? null);
       setDocumentCurrency(inv.currency || "AED");
@@ -355,24 +350,26 @@ export default function CreditNotes() {
     const noteData = {
       ...data,
       companyId: selectedCompanyId!,
-      lines: fields.map((_, index) => ({
-        description: data.lines[index].description,
-        quantity: Number(data.lines[index].quantity),
-        unitPrice: Number(data.lines[index].unitPrice),
-        vatRate: Number(data.lines[index].vatRate),
-        vatSupplyType: data.lines[index].vatSupplyType,
-      })),
+      // Every field of the line goes through, including the product, discount and margin carried
+      // from the invoice (the server returns stock and credits the discounted price from them).
+      lines: fields.map((_, index) => data.lines[index]),
     };
 
     createMutation.mutate(noteData);
   };
 
   const watchLines = form.watch("lines");
-  const subtotal = watchLines.reduce((sum, line) => sum + line.quantity * line.unitPrice, 0);
-  const vatAmount = watchLines.reduce(
-    (sum, line) => sum + line.quantity * line.unitPrice * line.vatRate,
-    0
-  );
+  const lineNet = (line: (typeof watchLines)[number]) => {
+    const gross = line.quantity * line.unitPrice;
+    if (!line.discountType || line.discountValue == null) return gross;
+    const off =
+      line.discountType === "percent"
+        ? (gross * line.discountValue) / 100
+        : line.discountValue * Math.min(1, line.quantity / (line.sourceQuantity || line.quantity));
+    return Math.max(0, gross - off);
+  };
+  const subtotal = watchLines.reduce((sum, line) => sum + lineNet(line), 0);
+  const vatAmount = watchLines.reduce((sum, line) => sum + lineNet(line) * line.vatRate, 0);
   const total = subtotal + vatAmount;
 
   if (subLoading) {
