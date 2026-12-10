@@ -3,8 +3,8 @@ import { Link } from "wouter";
 import { Check } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { PricesUnavailable } from "@/components/billing/PricesUnavailable";
-import { usePricesLoaded } from "@/lib/usePriceBook";
+import { PricesPending, PricesUnavailable } from "@/components/billing/PricesUnavailable";
+import { usePriceBookStatus } from "@/lib/usePriceBook";
 import { formatMoneyParts, formatMoneyText } from "@/lib/format-money";
 import { formatMessage, useTranslation } from "@/lib/i18n";
 import { planContactHref } from "@/lib/planContact";
@@ -112,10 +112,14 @@ export interface PlanCardProps {
 }
 
 export function PlanCard(props: PlanCardProps) {
-  const loaded = usePricesLoaded();
+  const status = usePriceBookStatus();
   // Practice is quoted (no figure); every other card prints a price, so it waits for the price book.
-  if (!loaded && props.plan.id !== PRACTICE_PLAN_ID) {
-    return <PricesUnavailable className={props.className} />;
+  if (props.plan.id !== PRACTICE_PLAN_ID && status !== "ready") {
+    return status === "failed" ? (
+      <PricesUnavailable className={props.className} />
+    ) : (
+      <PricesPending className={props.className} />
+    );
   }
   return <PlanCardView {...props} />;
 }
@@ -315,11 +319,12 @@ function PlanCardView({
  * default contact link.
  */
 export function EInvoicePackageCard(props: EInvoicePackageCardProps) {
-  const loaded = usePricesLoaded();
-  return loaded ? (
-    <EInvoicePackageCardView {...props} />
-  ) : (
+  const status = usePriceBookStatus();
+  if (status === "ready") return <EInvoicePackageCardView {...props} />;
+  return status === "failed" ? (
     <PricesUnavailable className={props.className} />
+  ) : (
+    <PricesPending className={props.className} />
   );
 }
 
