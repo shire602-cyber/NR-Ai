@@ -189,7 +189,7 @@ const DASHES = /^[-\u2010-\u2015\u2212]$/;
 /** Currency names and symbols that may sit around an amount. Nothing else is stripped. */
 const CURRENCY_WORDS =
   /(?<![A-Za-z])(?:aed|dhs?|dirhams?|usd|eur|gbp|sar|inr)(?![A-Za-z])(?:\.(?!\d))?|[$\u20ac\u00a3]|\u062f\.\u0625|\u062f\u0631\u0647\u0645/gi;
-const SIDE_MARKER = /(?<![A-Za-z])(?:dr|cr)\.?(?![A-Za-z])/gi;
+const SIDE_MARKER = /(?<![A-Za-z])(?:dr|cr)(?![A-Za-z])(?:\.(?!\d))?/gi;
 
 /** True for "1.5E+06" style text, which Excel writes for long numbers. */
 export const looksScientific = (raw: unknown): boolean =>

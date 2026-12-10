@@ -201,14 +201,18 @@ describe("T-1074A Dr/Cr markers outside the trial balance", () => {
       "Invoice Number,Invoice Date,Customer,Total,Amount Due\nINV-1,2025-11-01,Acme,100.00 Cr,100.00 Cr\n"
     );
     expect(codes(inv)).toContain("error:INVALID_AMOUNT:1");
-    expect(inv.issues.find((i) => i.code === "INVALID_AMOUNT")?.message).toMatch(/credit note/i);
+    expect(inv.issues.find((i) => i.code === "INVALID_AMOUNT")?.message).toMatch(
+      /advances account/i
+    );
     const bill = await preview(
       t,
       "open_bills",
       "Bill Number,Bill Date,Vendor,Total,Amount Due\nB-1,2025-11-01,Acme,100.00,100.00 Dr\n"
     );
     expect(codes(bill)).toContain("error:INVALID_AMOUNT:1");
-    expect(bill.issues.find((i) => i.code === "INVALID_AMOUNT")?.message).toMatch(/debit note/i);
+    expect(bill.issues.find((i) => i.code === "INVALID_AMOUNT")?.message).toMatch(
+      /advances account/i
+    );
   });
 
   it("the right side is still fine, and a Dr/Cr on an item price is refused", async () => {
