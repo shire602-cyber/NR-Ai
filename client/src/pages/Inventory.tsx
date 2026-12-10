@@ -92,6 +92,10 @@ import { Textarea } from "@/components/ui/textarea";
 import { formatMessage, useTranslation, translateNow } from "@/lib/i18n";
 import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { useToast } from "@/hooks/use-toast";
+import { useSubmitGate } from "@/hooks/use-submit-gate";
+import { useUnconfirmedSave } from "@/hooks/use-unconfirmed-save";
+import { UnconfirmedSaveNotice } from "@/components/UnconfirmedSaveNotice";
+import { clearUnconfirmedSave, isNoAnswerError, markUnconfirmedSave } from "@/lib/submit-guard";
 import { useDefaultCompany } from "@/hooks/useDefaultCompany";
 import { apiRequest, queryClient, refreshAfterWrite } from "@/lib/queryClient";
 import { formatCurrency, formatDate } from "@/lib/format";
@@ -315,7 +319,13 @@ export default function Inventory() {
     },
   });
 
+  const submitGate = useSubmitGate();
+  const movementUnconfirmed = useUnconfirmedSave(
+    addStockDialogOpen && stockProduct ? `stock-movement:${stockProduct.id}` : ""
+  );
+
   const addMovementMutation = useMutation({
+    networkMode: "always",
     mutationFn: ({ productId, data }: { productId: string; data: MovementFormData }) =>
       apiRequest("POST", `/api/products/${productId}/movements`, {
         type: data.type,
@@ -325,7 +335,9 @@ export default function Inventory() {
         notes: data.notes || null,
         ...(data.type === "purchase" ? { counterAccountId: data.counterAccountId } : {}),
       }),
-    onSuccess: (res: { warnings?: string[] }) => {
+    onSuccess: (res: { warnings?: string[] }, { productId }) => {
+      clearUnconfirmedSave(`stock-movement:${productId}`);
+      if (stockProduct?.id === productId) movementUnconfirmed.settled();
       refreshAfterWrite([`/api/companies/${companyId}/products`]);
       queryClient.invalidateQueries({
         queryKey: [`/api/companies/${companyId}/inventory-movements`],
@@ -343,7 +355,19 @@ export default function Inventory() {
       setStockProduct(null);
       movementForm.reset();
     },
-    onError: (error: Error) => {
+    onError: (error: Error, { productId }) => {
+      if (isNoAnswerError(error)) {
+        markUnconfirmedSave(`stock-movement:${productId}`);
+        if (stockProduct?.id === productId) movementUnconfirmed.markNoAnswer();
+        refreshAfterWrite([`/api/companies/${companyId}/products`]);
+        queryClient.invalidateQueries({
+          queryKey: [`/api/companies/${companyId}/inventory-movements`],
+        });
+        queryClient.invalidateQueries({
+          queryKey: [`/api/companies/${companyId}/inventory/valuation`],
+        });
+        return;
+      }
       toast({
         title: translateNow("toasts.error"),
         description: error?.message,
@@ -408,8 +432,16 @@ export default function Inventory() {
   };
 
   const handleMovementSubmit = (data: MovementFormData) => {
-    if (!stockProduct) return;
-    addMovementMutation.mutate({ productId: stockProduct.id, data });
+    if (!movementUnconfirmed.canSubmit || !submitGate.begin()) return;
+    if (!stockProduct) {
+      submitGate.end();
+      return;
+    }
+    movementUnconfirmed.setConfirmed(false);
+    addMovementMutation.mutate(
+      { productId: stockProduct.id, data },
+      { onSettled: () => submitGate.end() }
+    );
   };
 
   // ─── Helpers ──────────────────────────────────────────
@@ -1300,6 +1332,14 @@ export default function Inventory() {
                 )}
               />
 
+              {movementUnconfirmed.unconfirmed && (
+                <UnconfirmedSaveNotice
+                  noun="stockMovements"
+                  confirmed={movementUnconfirmed.confirmed}
+                  onConfirmedChange={movementUnconfirmed.setConfirmed}
+                />
+              )}
+
               <div className="flex justify-end gap-2 pt-4">
                 <Button
                   type="button"
@@ -1308,7 +1348,10 @@ export default function Inventory() {
                 >
                   {t.cancel || "Cancel"}
                 </Button>
-                <Button type="submit" disabled={addMovementMutation.isPending}>
+                <Button
+                  type="submit"
+                  disabled={addMovementMutation.isPending || !movementUnconfirmed.canSubmit}
+                >
                   {addMovementMutation.isPending
                     ? t.loading || "Loading..."
                     : t["inventory.recordMovement"]}

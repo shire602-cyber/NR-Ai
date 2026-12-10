@@ -78,6 +78,10 @@ import { RowActions, RowActionButton } from "@/components/ui/row-actions";
 import { Money, MoneyCell } from "@/components/ui/money";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { useToast } from "@/hooks/use-toast";
+import { useSubmitGate } from "@/hooks/use-submit-gate";
+import { useUnconfirmedSave } from "@/hooks/use-unconfirmed-save";
+import { UnconfirmedSaveNotice } from "@/components/UnconfirmedSaveNotice";
+import { clearUnconfirmedSave, isNoAnswerError, markUnconfirmedSave } from "@/lib/submit-guard";
 import { ToastAction } from "@/components/ui/toast";
 import { formatMessage, useTranslation, translateNow } from "@/lib/i18n";
 import { missingBuyerFields } from "@shared/tax-invoice-buyer-fields";
@@ -942,7 +946,19 @@ export default function Invoices() {
       apiRequest("POST", `/api/companies/${selectedCompanyId}/invoices/check-similar`, data),
   });
 
+  const submitGate = useSubmitGate();
+  const addPaymentUnconfirmed = useUnconfirmedSave(
+    addPaymentDialogOpen && invoiceForPaymentDetail
+      ? `invoice-payment:${invoiceForPaymentDetail.id}`
+      : ""
+  );
+  const markPaidUnconfirmed = useUnconfirmedSave(
+    paymentDialogOpen && invoiceForPayment ? `invoice-payment:${invoiceForPayment.id}` : ""
+  );
+
   const addPaymentMutation = useMutation({
+    // A write offline is refused by apiRequest, never paused and sent when the connection returns.
+    networkMode: "always",
     mutationFn: ({ invoiceId, data }: { invoiceId: string; data: any }) =>
       apiRequest(
         "POST",
@@ -950,7 +966,10 @@ export default function Invoices() {
         data
       ),
     onMutate: () => ({ companyId: selectedCompanyId }),
-    onSuccess: (result, _vars, ctx) => {
+    onSuccess: (result, vars, ctx) => {
+      clearUnconfirmedSave(`invoice-payment:${vars.invoiceId}`);
+      if (invoiceForPaymentDetail?.id === vars.invoiceId) addPaymentUnconfirmed.settled();
+      if (invoiceForPayment?.id === vars.invoiceId) markPaidUnconfirmed.settled();
       refreshAfterWrite(["/api/companies", selectedCompanyId, "invoices"]);
       if (ctx?.companyId) markCompanyFiguresStale(queryClient, ctx.companyId);
       toast({
@@ -966,7 +985,15 @@ export default function Invoices() {
       setPaymentNotes("");
       setPaymentAccountForAdd("");
     },
-    onError: (error: any) => {
+    onError: (error: any, vars, ctx) => {
+      if (isNoAnswerError(error)) {
+        markUnconfirmedSave(`invoice-payment:${vars.invoiceId}`);
+        if (invoiceForPaymentDetail?.id === vars.invoiceId) addPaymentUnconfirmed.markNoAnswer();
+        if (invoiceForPayment?.id === vars.invoiceId) markPaidUnconfirmed.markNoAnswer();
+        refreshAfterWrite(["/api/companies", selectedCompanyId, "invoices"]);
+        if (ctx?.companyId) markCompanyFiguresStale(queryClient, ctx.companyId);
+        return;
+      }
       toast({
         variant: "destructive",
         title: t["invoices.toastPaymentFailed"],
@@ -983,7 +1010,9 @@ export default function Invoices() {
   // R03-13: "mark as paid" records a payment of the amount due against the
   // chosen cash/bank account (the status endpoint no longer accepts "paid").
   const handleConfirmPayment = async () => {
+    if (!markPaidUnconfirmed.canSubmit || !submitGate.begin()) return;
     if (!selectedPaymentAccount || !invoiceForPayment) {
+      submitGate.end();
       toast({
         variant: "destructive",
         title: t["invoices.error"],
@@ -991,26 +1020,40 @@ export default function Invoices() {
       });
       return;
     }
-    const detail = await apiRequest("GET", `/api/invoices/${invoiceForPayment.id}`);
-    const due = Number(detail?.settlement?.amountDue ?? invoiceForPayment.total);
-    addPaymentMutation.mutate(
-      {
-        invoiceId: invoiceForPayment.id,
-        data: {
-          amount: due.toFixed(2),
-          date: defaultPaymentDate(),
-          method: "bank",
-          paymentAccountId: selectedPaymentAccount,
+    let handedOff = false;
+    try {
+      const detail = await apiRequest("GET", `/api/invoices/${invoiceForPayment.id}`);
+      const due = Number(detail?.settlement?.amountDue ?? invoiceForPayment.total);
+      markPaidUnconfirmed.setConfirmed(false);
+      handedOff = true;
+      addPaymentMutation.mutate(
+        {
+          invoiceId: invoiceForPayment.id,
+          data: {
+            amount: due.toFixed(2),
+            date: defaultPaymentDate(),
+            method: "bank",
+            paymentAccountId: selectedPaymentAccount,
+          },
         },
-      },
-      {
-        onSuccess: () => {
-          setPaymentDialogOpen(false);
-          setInvoiceForPayment(null);
-          setSelectedPaymentAccount("");
-        },
-      }
-    );
+        {
+          onSuccess: () => {
+            setPaymentDialogOpen(false);
+            setInvoiceForPayment(null);
+            setSelectedPaymentAccount("");
+          },
+          onSettled: () => submitGate.end(),
+        }
+      );
+    } catch (error: any) {
+      toast({
+        variant: "destructive",
+        title: t["invoices.toastPaymentFailed"],
+        description: error?.message,
+      });
+    } finally {
+      if (!handedOff) submitGate.end();
+    }
   };
 
   // R03-05: only cash and bank accounts (sub-type cash | bank) can receive payments;
@@ -3666,6 +3709,13 @@ export default function Invoices() {
               />
             </div>
           </div>
+          {addPaymentUnconfirmed.unconfirmed && (
+            <UnconfirmedSaveNotice
+              noun="payments"
+              confirmed={addPaymentUnconfirmed.confirmed}
+              onConfirmedChange={addPaymentUnconfirmed.setConfirmed}
+            />
+          )}
           <div className="flex gap-3">
             <Button
               variant="outline"
@@ -3676,13 +3726,18 @@ export default function Invoices() {
             </Button>
             <Button
               onClick={() => {
-                if (!invoiceForPaymentDetail || !paymentAmount || !paymentAccountForAdd) return;
+                if (!addPaymentUnconfirmed.canSubmit || !submitGate.begin()) return;
+                if (!invoiceForPaymentDetail || !paymentAmount || !paymentAccountForAdd) {
+                  submitGate.end();
+                  return;
+                }
                 const rate = rateToSend(
                   invoiceForPaymentDetail.currency,
                   baseCurrency,
                   paymentRate
                 );
                 if (rate === undefined) {
+                  submitGate.end();
                   toast({
                     variant: "destructive",
                     title: t["invoices.error"],
@@ -3690,24 +3745,29 @@ export default function Invoices() {
                   });
                   return;
                 }
-                addPaymentMutation.mutate({
-                  invoiceId: invoiceForPaymentDetail.id,
-                  data: {
-                    amount: parseFloat(paymentAmount),
-                    method: paymentMethod,
-                    paymentAccountId: paymentAccountForAdd,
-                    reference: paymentReference || undefined,
-                    notes: paymentNotes || undefined,
-                    date: paymentDate || defaultPaymentDate(),
-                    ...(rate ? { exchangeRate: rate } : {}),
+                addPaymentUnconfirmed.setConfirmed(false);
+                addPaymentMutation.mutate(
+                  {
+                    invoiceId: invoiceForPaymentDetail.id,
+                    data: {
+                      amount: parseFloat(paymentAmount),
+                      method: paymentMethod,
+                      paymentAccountId: paymentAccountForAdd,
+                      reference: paymentReference || undefined,
+                      notes: paymentNotes || undefined,
+                      date: paymentDate || defaultPaymentDate(),
+                      ...(rate ? { exchangeRate: rate } : {}),
+                    },
                   },
-                });
+                  { onSettled: () => submitGate.end() }
+                );
               }}
               disabled={
                 addPaymentMutation.isPending ||
                 !paymentAmount ||
                 !paymentAccountForAdd ||
-                !paymentDate
+                !paymentDate ||
+                !addPaymentUnconfirmed.canSubmit
               }
               className="flex-1"
             >
@@ -3875,6 +3935,13 @@ export default function Invoices() {
               </div>
             )}
           </div>
+          {markPaidUnconfirmed.unconfirmed && (
+            <UnconfirmedSaveNotice
+              noun="payments"
+              confirmed={markPaidUnconfirmed.confirmed}
+              onConfirmedChange={markPaidUnconfirmed.setConfirmed}
+            />
+          )}
           <div className="flex gap-3">
             <Button
               variant="outline"
@@ -3889,7 +3956,11 @@ export default function Invoices() {
             </Button>
             <Button
               onClick={handleConfirmPayment}
-              disabled={!selectedPaymentAccount || addPaymentMutation.isPending}
+              disabled={
+                !selectedPaymentAccount ||
+                addPaymentMutation.isPending ||
+                !markPaidUnconfirmed.canSubmit
+              }
               className="flex-1"
               data-testid="button-confirm-payment"
             >
