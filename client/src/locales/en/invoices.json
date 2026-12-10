@@ -657,5 +657,13 @@
   "invoices.recurring.line.goneProduct": "The product on this line no longer exists, so this template cannot bill until you clear it.",
   "invoices.recurring.line.goneCostCentre": "The cost centre on this line no longer exists, so this template cannot bill until you clear it.",
   "invoices.recurring.line.goneIncomeAccount": "The income account on this line no longer exists, so this template cannot bill until you clear it.",
-  "invoices.recurring.line.clear": "Clear"
+  "invoices.recurring.line.clear": "Clear",
+  "invoices.recurring.runWarn.label": "Needs attention:",
+  "invoices.recurring.runWarn.invalid": "This template cannot bill: a line or the customer it refers to no longer exists or is invalid. Edit the template to fix it.",
+  "invoices.recurring.runWarn.period_locked": "The last run did not bill because the accounting period is locked. It will try again.",
+  "invoices.recurring.runWarn.invoice_limit": "The last run did not bill because the plan's monthly invoice allowance is used up. It will try again.",
+  "invoices.recurring.runWarn.no_exchange_rate": "The last run did not bill because there is no exchange rate for today. Add one and it will try again.",
+  "invoices.recurring.runWarn.issue_failed": "The last invoice was created as a draft but could not be issued. Review it in Invoices.",
+  "invoices.recurring.runWarn.issued_not_sent": "The last invoice was issued but not emailed to the customer.",
+  "invoices.recurring.runWarn.other": "The last run did not complete. Open the template and check it."
 }

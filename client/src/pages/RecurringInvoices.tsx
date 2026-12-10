@@ -77,6 +77,7 @@ import type { RecurringInvoice } from "@shared/schema";
 import { cn } from "@/lib/utils";
 import { parseCalendarDate } from "@/lib/format-date";
 import { matchesRecurringSearch } from "@/lib/recurring-search";
+import { RecurringRunWarning } from "@/components/RecurringRunWarning";
 import { RecurringLineCaptions } from "@/components/RecurringLineCaptions";
 import { computeInvoiceFormTotals } from "@/lib/invoice-totals";
 import {
@@ -1077,6 +1078,7 @@ export default function RecurringInvoices() {
               <TableRow key={item.id}>
                 <TableCell data-truncate="" data-cell="title" dir="auto" className="font-medium">
                   {item.customerName}
+                  <RecurringRunWarning status={item.lastRunStatus} message={item.lastRunMessage} />
                 </TableCell>
                 <TableCell data-nowrap="" data-cell="meta" className="text-muted-foreground">
                   {getFreqLabel(item.frequency)}
