@@ -3165,3 +3165,4 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - 2026-12-10 | CI queue cleared (redundant runs cancelled 09:51Z); Train 13 and #1372 now running. #1334 (R2 backup, other session) to the next train if Fable approves. #1372: Mac relays the owner's OK; waiting for it in this chat
 - 2026-12-10 | Fable approved #1334 (R2 backup), next train; three small fixes suggested to its session. RELEASE NOTE: keep migrations out of the 22:30 UTC backup window
 - 2026-12-10 | #1334 new head c87155491: three small fixes, read by chief, pinned SHA verified; ready for the next train
+- 2026-12-10 | OWNER: run at max capacity at all times; wants a launch status and finish date. Started: 7 Sonnet PM launch audits, 12 Gemini audits here, 17 on PC2, Train 14 builder (26 PRs)
