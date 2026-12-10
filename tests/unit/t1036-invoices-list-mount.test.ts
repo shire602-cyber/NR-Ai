@@ -8,9 +8,11 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   apiCalls,
+  buttonByText,
   byTestId,
   click,
   flush,
+  flushUntil,
   formHarnessCompanyMock,
   formHarnessQueryClientMock,
   renderPage,
@@ -23,6 +25,7 @@ import {
 import { loadLocale } from "../../client/src/lib/i18n";
 
 const queryFetches = vi.hoisted(() => [] as string[]);
+const contactsMode = vi.hoisted(() => ({ mode: "ok" as "ok" | "pending" | "error" }));
 
 vi.mock("../../client/src/lib/queryClient", () => {
   const mock = formHarnessQueryClientMock();
@@ -39,6 +42,14 @@ vi.mock("../../client/src/lib/queryClient", () => {
           .join("/")
           .replace(/\/+/g, "/");
         queryFetches.push(path);
+        if (path.endsWith("customer-contacts")) {
+          if (contactsMode.mode === "pending") {
+            return new Promise(() => {});
+          }
+          if (contactsMode.mode === "error") {
+            throw new Error("offline");
+          }
+        }
         if (typeof baseQueryFn === "function") {
           return baseQueryFn(ctx);
         }
@@ -107,7 +118,7 @@ const SAMPLE_INVOICES = [
   },
 ];
 
-function setInvoiceFixtures() {
+function setInvoiceFixtures(einvoiceScope = "off") {
   setFixtures({
     [`${INVOICES_PATH}?all=true`]: SAMPLE_INVOICES,
     [INVOICES_PATH]: {
@@ -119,7 +130,7 @@ function setInvoiceFixtures() {
       documents: [],
     },
     [CONTACTS_PATH]: [{ id: "c-1", name: "Palm Co", trnNumber: "100123456700003" }],
-    [EINVOICE_SETTINGS_PATH]: { scope: { scope: "off" } },
+    [EINVOICE_SETTINGS_PATH]: { scope: { scope: einvoiceScope } },
   });
 }
 
@@ -153,6 +164,7 @@ beforeAll(async () => {
 beforeEach(() => {
   resetHarness();
   queryFetches.length = 0;
+  contactsMode.mode = "ok";
   window.localStorage.clear();
   setViewportWidth(1024);
 });
@@ -236,6 +248,63 @@ describe("T-1036 invoices, quotes and contacts list speed", () => {
     expect(complianceBatchIds()).toEqual([["i-1", "i-2"]]);
   });
 
+  it("does not show the buyer-fields warning for a missing address while contacts are still loading", async () => {
+    contactsMode.mode = "pending";
+    setInvoiceFixtures();
+    const { default: Invoices } = await import("../../client/src/pages/Invoices");
+
+    await renderPage(Invoices);
+    await flush();
+    await click(byTestId("button-create-invoice"));
+    await flush();
+    await type(byTestId("input-customer-name"), "Palm Co");
+    await type(byTestId("input-customer-trn"), "100123456700003");
+    await type(byTestId("input-line-price-0"), "100");
+    await flush();
+
+    expect(byTestId("tax-invoice-buyer-fields-warning")).toBeNull();
+  });
+
+  it("keeps the buyer-fields warning when contacts are loaded and the address really is missing", async () => {
+    contactsMode.mode = "ok";
+    setInvoiceFixtures();
+    const { default: Invoices } = await import("../../client/src/pages/Invoices");
+
+    await renderPage(Invoices);
+    await flush();
+    await click(byTestId("button-create-invoice"));
+    await flush();
+    await type(byTestId("input-customer-name"), "Palm Co");
+    await type(byTestId("input-customer-trn"), "100123456700003");
+    await type(byTestId("input-line-price-0"), "100");
+    await flush();
+
+    const warning = byTestId("tax-invoice-buyer-fields-warning");
+    expect(warning).not.toBeNull();
+    expect(warning?.textContent?.trim()).not.toBe("");
+  });
+
+  it("does not show the e-invoice buyer-address hint when contacts failed to load", async () => {
+    contactsMode.mode = "error";
+    setInvoiceFixtures("b2b");
+    const { queryClient } = await import("../../client/src/lib/queryClient");
+    const { default: Invoices } = await import("../../client/src/pages/Invoices");
+
+    await renderPage(Invoices);
+    await flush();
+    await click(byTestId("button-create-invoice"));
+    await flush();
+    await type(byTestId("input-customer-name"), "Palm Co");
+    await type(byTestId("input-customer-trn"), "100123456700003");
+    await type(byTestId("input-line-price-0"), "100");
+    await flushUntil(() => {
+      const state = queryClient.getQueryState(["/api/companies", COMPANY_ID, "customer-contacts"]);
+      return state?.status === "error" && byTestId("einvoice-settings-loading") === null;
+    });
+
+    expect(byTestId("einvoice-buyer-address-hint")).toBeNull();
+  });
+
   it("does not request customer-contacts on the quotes list before the editor opens", async () => {
     setFixtures({
       [QUOTES_PATH]: [],
@@ -247,6 +316,24 @@ describe("T-1036 invoices, quotes and contacts list speed", () => {
 
     const listUrls = allRequestedUrls();
     expect(listUrls.filter((url) => url.includes("/customer-contacts"))).toHaveLength(0);
+  });
+
+  it("fetches customer-contacts once the quote editor opens", async () => {
+    setFixtures({
+      [QUOTES_PATH]: [],
+      [CONTACTS_PATH]: [],
+    });
+    const { default: Quotes } = await import("../../client/src/pages/Quotes");
+
+    await renderPage(Quotes);
+    await flush();
+
+    expect(allRequestedUrls().filter((url) => url.includes("/customer-contacts"))).toHaveLength(0);
+
+    await click(buttonByText(/new quote/i));
+    await flush();
+
+    expect(allRequestedUrls().some((url) => url.includes("/customer-contacts"))).toBe(true);
   });
 
   it("mounts only the desktop contacts table at width 1024 and only the mobile contact list at width 375", async () => {

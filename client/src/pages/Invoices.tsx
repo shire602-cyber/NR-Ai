@@ -595,7 +595,11 @@ export default function Invoices() {
     fetchNextInvoicePage,
   ]);
 
-  const { data: contacts = [], isPending: contactsPending } = useQuery<
+  const {
+    data: contacts = [],
+    isPending: contactsPending,
+    isSuccess: contactsLoaded,
+  } = useQuery<
     Array<{
       id: string;
       name: string;
@@ -1994,7 +1998,7 @@ export default function Invoices() {
                       customerAddress: contacts.find((x) => x.id === form.watch("contactId"))
                         ?.address,
                       customerTrn: watchCustomerTrn,
-                    });
+                    }).filter((f) => contactsLoaded || f !== "address");
                     if (missing.length === 0) return null;
                     return (
                       <div
@@ -2027,6 +2031,7 @@ export default function Invoices() {
                   ) : (
                     einvoiceEnabled &&
                     !contactsLoading &&
+                    contactsLoaded &&
                     (() => {
                       const buyer = contacts.find((x) => x.id === form.watch("contactId"));
                       const vatRegistered = /^\d{15}$/.test(
