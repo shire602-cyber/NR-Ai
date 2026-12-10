@@ -233,3 +233,4 @@ practical, non-obvious things that rules don't say.
 - 2026-12-10: A restart wipes background gate runs, and a shell started with & inside one Bash call dies when it returns. Use run_in_background, and check for the EXIT line before trusting a gate.
 - 2026-12-10: CI time is mostly queue wait from GitHub's concurrent-job cap when runs overlap; do not split jobs. Real fix: fewer runs, or self-hosted runners (docs/release/BUILD-SERVER.md).
 - 2026-12-10: A lock held across an outbound POST can be deliberate (e-invoice submit orders permission revocation before sending). Read the comment and claim/lease logic before ticketing 'move the call out'.
+- 2026-12-10: Windows PC1: the Arabic PDF title DB test t551 fails on the base too. Run DB tests with --config tests/db/vitest.config.ts (there is no vitest.db.config.ts).
