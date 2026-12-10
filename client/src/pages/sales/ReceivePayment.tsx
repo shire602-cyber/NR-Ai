@@ -161,6 +161,15 @@ export default function ReceivePayment() {
   // can be checked here; for a foreign one the API checks the cash its journals actually book
   // (payment-date or typed rate, converted per allocation).
   const feeTooHigh = !foreign && feeFils > 0 && amountFils > 0 && feeFils >= amountFils;
+  // Money left over is kept as customer credit on an invoice this receipt pays in full; with none
+  // paid in full the server refuses (CREDIT_NEEDS_SETTLED_INVOICE), so say so before saving.
+  const creditNeedsSettled =
+    creditFils > 0 &&
+    appliedFils > 0 &&
+    !open.some((i) => {
+      const a = toFils(applied[i.id] ?? 0);
+      return a > 0 && a === Math.round(i.openBalance * 100);
+    });
   const overInvoice = open.some(
     (i) => toFils(applied[i.id] ?? 0) > Math.round(i.openBalance * 100)
   );
@@ -243,6 +252,7 @@ export default function ReceivePayment() {
     allocations.length > 0 &&
     !overApplied &&
     !overInvoice &&
+    !creditNeedsSettled &&
     !feeTooHigh &&
     can("ledger.post") &&
     !record.isPending;
@@ -262,6 +272,11 @@ export default function ReceivePayment() {
               {t["invoices.receive.applied"]}{" "}
               <Money amount={appliedFils / 100} currency={currency} className="font-semibold" />
             </span>
+            {creditNeedsSettled && (
+              <span role="alert" className="text-destructive" data-testid="receive-needs-settled">
+                {t["invoices.receive.needsSettled"]}
+              </span>
+            )}
             {creditFils > 0 && (
               <span data-testid="receive-credit">
                 {t["invoices.receive.toCredit"]}{" "}

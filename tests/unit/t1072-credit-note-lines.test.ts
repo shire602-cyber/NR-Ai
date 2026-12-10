@@ -67,3 +67,30 @@ describe("T-1072 credit note lines copied from an invoice", () => {
     );
   });
 });
+
+describe("T-1072 credit preview before saving", () => {
+  const line = (over = {}) => ({
+    description: "A",
+    quantity: 1,
+    unitPrice: 100,
+    vatRate: 0.05,
+    sourceQuantity: 1,
+    ...over,
+  });
+
+  it("applies the invoice percentage: one line of two credits 94.50 with VAT 4.50", async () => {
+    const { previewCreditTotals } = await import("../../client/src/lib/credit-note-lines");
+    expect(
+      previewCreditTotals([line()], { type: "percent", value: 10, baseFils: 20000 })
+    ).toMatchObject({ subtotal: 90, vat: 4.5, total: 94.5, invoiceDiscount: 10 });
+  });
+
+  it("shares an invoice discount amount pro-rata and shows the line discount", async () => {
+    const { previewCreditTotals } = await import("../../client/src/lib/credit-note-lines");
+    const r = previewCreditTotals(
+      [line({ quantity: 2, sourceQuantity: 2, discountType: "percent", discountValue: 10 })],
+      { type: "amount", value: 18, baseFils: 18000 }
+    );
+    expect(r).toMatchObject({ lineDiscount: 20, invoiceDiscount: 18, subtotal: 162, vat: 8.1 });
+  });
+});
