@@ -43,7 +43,9 @@ export function markCompanyFiguresStale(client: QueryClient, companyId: string):
         return queryKey[1] === companyId;
       }
 
-      if (head === "/api/reports") {
+      // Report screens key as [<reports root>, companyId, ...] and the real routes are
+      // <reports root>/:companyId/..., so compare through the full prefix.
+      if (reportsPrefix === `${head}/${companyId}/`) {
         return queryKey[1] === companyId;
       }
 

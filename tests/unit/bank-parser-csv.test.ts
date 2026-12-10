@@ -253,7 +253,12 @@ describe("bank statement parser: CSV fixtures", () => {
     ].join("\r\n");
     const result = await parseBankStatement(text);
     expect(result.rows.map((r) => r.description)).toEqual(["Rent", "Refund"]);
-    expect(result.ignored.map((r) => r.reason)).toEqual(["no date or amount"]);
+    // The second "Date,Description,..." line is a real repeated header (T-1071 names it so); the
+    // dateless "Closing balance" summary row is still "no date or amount".
+    expect(result.ignored.map((r) => r.reason)).toEqual([
+      "repeated header row",
+      "no date or amount",
+    ]);
   });
 
   it("R06-11 rows with an amount but a bad date or bad amount become row errors", async () => {

@@ -360,13 +360,22 @@ export default function Journal() {
     name: "lines",
   });
 
+  // One invalidation per save: markCompanyFiguresStale already covers this company's journal
+  // list, and a second invalidate would cancel and restart the refetch it just started.
+  const refreshAfterSave = (savedCompanyId?: string) => {
+    if (savedCompanyId) {
+      markCompanyFiguresStale(queryClient, savedCompanyId);
+      return;
+    }
+    queryClient.invalidateQueries({ queryKey: ["/api/companies", selectedCompanyId, "journal"] });
+  };
+
   const createMutation = useMutation({
     mutationFn: (data: JournalPayload) =>
       apiRequest("POST", `/api/companies/${selectedCompanyId}/journal`, data),
     onMutate: () => ({ companyId: selectedCompanyId }),
     onSuccess: (res: { status?: string; approvalStatus?: string | null }, _vars, ctx) => {
-      queryClient.invalidateQueries({ queryKey: ["/api/companies", selectedCompanyId, "journal"] });
-      if (ctx?.companyId) markCompanyFiguresStale(queryClient, ctx.companyId);
+      refreshAfterSave(ctx?.companyId);
       toast(
         res?.approvalStatus === "pending"
           ? { title: t["journal.sentForApproval"], description: t["journal.sentForApprovalBody"] }
@@ -395,8 +404,7 @@ export default function Journal() {
       apiRequest("PUT", `/api/journal/${id}`, data),
     onMutate: () => ({ companyId: selectedCompanyId }),
     onSuccess: (_data, _vars, ctx) => {
-      queryClient.invalidateQueries({ queryKey: ["/api/companies", selectedCompanyId, "journal"] });
-      if (ctx?.companyId) markCompanyFiguresStale(queryClient, ctx.companyId);
+      refreshAfterSave(ctx?.companyId);
       toast({
         title: translateNow("toasts.draftEntryUpdated"),
         description: translateNow("toasts.yourJournalEntryHasBeenUpdated"),
@@ -423,8 +431,7 @@ export default function Journal() {
     mutationFn: (id: string) => apiRequest("POST", `/api/journal/${id}/post`, {}),
     onMutate: () => ({ companyId: selectedCompanyId }),
     onSuccess: (res: { code?: string }, _id, ctx) => {
-      queryClient.invalidateQueries({ queryKey: ["/api/companies", selectedCompanyId, "journal"] });
-      if (ctx?.companyId) markCompanyFiguresStale(queryClient, ctx.companyId);
+      refreshAfterSave(ctx?.companyId);
       toast(
         res?.code === "APPROVAL_REQUIRED"
           ? { title: t["journal.sentForApproval"], description: t["journal.sentForApprovalBody"] }
@@ -451,8 +458,7 @@ export default function Journal() {
       }),
     onMutate: () => ({ companyId: selectedCompanyId }),
     onSuccess: (data: { reversalNumber?: string }, _vars, ctx) => {
-      queryClient.invalidateQueries({ queryKey: ["/api/companies", selectedCompanyId, "journal"] });
-      if (ctx?.companyId) markCompanyFiguresStale(queryClient, ctx.companyId);
+      refreshAfterSave(ctx?.companyId);
       setReverseDate("");
       setReverseReason("");
       toast({
@@ -476,8 +482,7 @@ export default function Journal() {
       apiRequest("POST", `/api/journal/${id}/void`, { reason: reason || null }),
     onMutate: () => ({ companyId: selectedCompanyId }),
     onSuccess: (_data, _vars, ctx) => {
-      queryClient.invalidateQueries({ queryKey: ["/api/companies", selectedCompanyId, "journal"] });
-      if (ctx?.companyId) markCompanyFiguresStale(queryClient, ctx.companyId);
+      refreshAfterSave(ctx?.companyId);
       setReverseReason("");
       toast({ title: t["journal.voidedToast"] });
     },

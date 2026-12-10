@@ -1373,5 +1373,13 @@
   "serverErrors.PAYMENT_PROVIDER_ERROR": "The payment provider could not complete this request. Try again in a few minutes.",
   "serverErrors.SUBSCRIPTION_NOT_FOUND": "We could not find a subscription for this company.",
   "serverErrors.NO_PAID_SUBSCRIPTION": "This company has no paid subscription yet. Start one through checkout first.",
-  "serverErrors.NON_VAT_FEE": "The receipt shows a tourism, municipality or service charge. Check the amounts against the receipt."
+  "serverErrors.NON_VAT_FEE": "The receipt shows a tourism, municipality or service charge. Check the amounts against the receipt.",
+  "serverErrors.CREDIT_NEEDS_SETTLED_INVOICE": "Part of this payment is not applied to any invoice. Apply it to the open invoices, or settle at least one invoice in full so the rest is kept as customer credit.",
+  "serverErrors.DISPOSAL_VAT_NOT_REGISTERED": "Your company is not registered for VAT, so it cannot charge VAT on this sale. Choose out of scope, or register the company for VAT in Company settings.",
+  "serverErrors.ZERO_AMOUNT_ROWS": "Rows with no amount were skipped because there is nothing to post.",
+  "serverErrors.TOTAL_ROW_SKIPPED": "A row that looks like a report total was skipped, but its amounts differ from the rows imported. Check that no account row is missing.",
+  "serverErrors.THREE_DECIMAL_AMOUNTS": "Some amounts have three decimals and were read with a decimal point (1.000 as 1.00). If your file uses the dot as a thousands separator, correct the file before importing.",
+  "serverErrors.AMOUNT_DUE_COLUMN_MISSING": "No amount due column was found, so the full total of every document is imported as outstanding.",
+  "serverErrors.V_DUPLICATE_NUMBER": "A document with this number already exists.",
+  "serverErrors.STRIPE_TAX_NOT_CONFIGURED": "Automatic VAT is not set up for billing yet, so invoices show no VAT. Contact support if you need VAT on your subscription invoices."
 }

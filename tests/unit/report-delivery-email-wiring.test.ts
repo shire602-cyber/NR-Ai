@@ -12,6 +12,8 @@ const updateChain = {
 vi.mock("../../server/db", () => ({
   db: {
     update: () => updateChain,
+    // T-1055: the ownership check and the queueing run in one transaction (real one: tests/db).
+    transaction: async (fn: (tx: unknown) => unknown) => fn({ update: () => updateChain }),
     // T-361: the subscription creator lookup (none here: the gate is mocked below).
     select: () => ({ from: () => ({ where: () => ({ limit: async () => [] }) }) }),
   },
