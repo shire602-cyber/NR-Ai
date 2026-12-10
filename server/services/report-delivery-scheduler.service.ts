@@ -13,7 +13,7 @@ import {
   type ReportDeliveryPlan,
 } from "./report-delivery.service";
 import type { CompanyReportDeliveryRun } from "../../shared/schema";
-import type { LatestReportDeliveryRun } from "../storage/types";
+import type { ReportDeliveryRunSummary } from "../storage/types";
 import { executeReportDeliveryRun, setRunNotification } from "./report-render/delivery";
 
 const log = createLogger("report-delivery-scheduler");
@@ -177,9 +177,9 @@ function countSkip(
 }
 
 function latestRunForSubscription(
-  runs: LatestReportDeliveryRun[],
+  runs: ReportDeliveryRunSummary[],
   subscriptionId: string
-): LatestReportDeliveryRun | null {
+): ReportDeliveryRunSummary | null {
   return runs.find((run) => run.subscriptionId === subscriptionId) ?? null;
 }
 
@@ -235,12 +235,14 @@ export async function scanDueReportDeliveries(
     try {
       const settings = await storage.getReportDeliverySubscriptionSettings(company.id);
       const plans = getReportDeliveryPlans({ now, settings });
-      const latestRuns = await storage.getLatestReportDeliveryRunsBySubscription(company.id);
+      const recentRuns = await storage.getRecentReportDeliveryRunSummaries(company.id, {
+        limit: 200,
+      });
       let actorUserId: string | null | undefined;
 
       for (const plan of plans) {
         companyResult.scannedSubscriptions += 1;
-        const latestRun = latestRunForSubscription(latestRuns, plan.id);
+        const latestRun = latestRunForSubscription(recentRuns, plan.id);
         const decision = getReportDeliveryScheduleDecision(plan, latestRun, now);
 
         if (!decision.shouldQueue) {
