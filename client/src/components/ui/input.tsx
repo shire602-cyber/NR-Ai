@@ -1,5 +1,6 @@
 import * as React from "react";
 
+import { arabicDigitsToAscii } from "@/lib/numeric-input";
 import { cn } from "@/lib/utils";
 
 export interface InputProps extends React.ComponentProps<"input"> {
@@ -10,8 +11,61 @@ export interface InputProps extends React.ComponentProps<"input"> {
   ltr?: boolean;
 }
 
+function assignRef<T>(ref: React.ForwardedRef<T>, value: T | null) {
+  if (typeof ref === "function") {
+    ref(value);
+  } else if (ref) {
+    ref.current = value;
+  }
+}
+
 const Input = React.forwardRef<HTMLInputElement, InputProps>(
   ({ className, type, ltr, dir, ...props }, ref) => {
+    const innerRef = React.useRef<HTMLInputElement | null>(null);
+    const setRef = React.useCallback(
+      (node: HTMLInputElement | null) => {
+        innerRef.current = node;
+        assignRef(ref, node);
+      },
+      [ref]
+    );
+
+    React.useEffect(() => {
+      if (type !== "number") return;
+      const el = innerRef.current;
+      if (!el) return;
+
+      const handleBeforeInput = (e: InputEvent) => {
+        if (e.isComposing || e.data === null || !e.inputType.startsWith("insert")) {
+          return;
+        }
+        const converted = arabicDigitsToAscii(e.data);
+        if (converted === null) return;
+        e.preventDefault();
+        if (converted !== "") {
+          document.execCommand("insertText", false, converted);
+        }
+      };
+
+      const handlePaste = (e: ClipboardEvent) => {
+        const text = e.clipboardData?.getData("text/plain");
+        if (!text) return;
+        const converted = arabicDigitsToAscii(text);
+        if (converted === null) return;
+        e.preventDefault();
+        if (converted !== "") {
+          document.execCommand("insertText", false, converted);
+        }
+      };
+
+      el.addEventListener("beforeinput", handleBeforeInput);
+      el.addEventListener("paste", handlePaste);
+      return () => {
+        el.removeEventListener("beforeinput", handleBeforeInput);
+        el.removeEventListener("paste", handlePaste);
+      };
+    }, [type]);
+
     const numeric =
       ltr || type === "number" || props.inputMode === "numeric" || props.inputMode === "decimal";
     const identifier = type === "email" || type === "tel" || type === "url";
@@ -34,7 +88,7 @@ const Input = React.forwardRef<HTMLInputElement, InputProps>(
           numeric && "tabular-nums",
           className
         )}
-        ref={ref}
+        ref={setRef}
         {...props}
       />
     );
