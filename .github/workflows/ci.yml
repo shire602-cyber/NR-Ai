@@ -17,8 +17,44 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Cheap gate: every other job waits for it, so a push that is replaced within minutes, or that
+  # fails the typecheck, lint or audit, costs one runner instead of twelve. A failed gate skips the
+  # jobs below, and GitHub counts a skipped required check as passing; `db` and `e2e-flows` run on
+  # always() and fail on a skipped dependency, so branch protection still blocks the merge.
+  gate:
+    name: Gate · typecheck · lint · audit
+    runs-on: ${{ vars.CI_RUNNER && fromJSON(vars.CI_RUNNER) || 'ubuntu-24.04' }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: package.json
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --prefer-offline --no-audit
+
+      # Fails on any critical/high production advisory not accepted in
+      # docs/security/dependency-exceptions.md (R17-27).
+      - name: Production dependency audit
+        run: node scripts/qa/audit-gate.mjs
+
+      # `npm run check` bakes NODE_OPTIONS=--max-old-space-size=6144 into the
+      # tsc step itself (R20-01), then runs the repo guards (money types,
+      # migration journal, route shadowing/registration, API contract, and
+      # scripts/run-guards.mjs).
+      - name: Typecheck + guards
+        run: npm run check
+
+      - name: Lint
+        run: npm run lint
+
   verify:
     name: Typecheck · Lint · Unit tests · Audit · Build · Bundle budget
+    needs: gate
     # Pinned: Playwright has no Chromium build for ubuntu-latest (26.04) yet.
     runs-on: ${{ vars.CI_RUNNER && fromJSON(vars.CI_RUNNER) || 'ubuntu-24.04' }}
     timeout-minutes: 45
@@ -38,16 +74,6 @@ jobs:
       - name: Install dependencies
         run: npm ci --prefer-offline --no-audit
 
-      # `npm run check` bakes NODE_OPTIONS=--max-old-space-size=6144 into the
-      # tsc step itself (R20-01), then runs the repo guards (money types,
-      # migration journal, route shadowing/registration, API contract, and
-      # scripts/run-guards.mjs).
-      - name: Typecheck + guards
-        run: npm run check
-
-      - name: Lint
-        run: npm run lint
-
       - name: Migration secret scan
         run: npm run check:migrations
 
@@ -62,11 +88,6 @@ jobs:
           DATABASE_URL: postgres://ci:ci@127.0.0.1:5432/ci
           SESSION_SECRET: ci_session_secret_that_is_long_enough_for_validation
         run: npm run test:coverage
-
-      # Fails on any critical/high production advisory not accepted in
-      # docs/security/dependency-exceptions.md (R17-27).
-      - name: Production dependency audit
-        run: node scripts/qa/audit-gate.mjs
 
       - name: Railway install path (node 20.19 / npm 10)
         run: |
@@ -107,6 +128,7 @@ jobs:
   # `db` aggregates them under the original required check name so branch protection is unchanged.
   db-shard:
     name: DB harness shard ${{ matrix.shard }}/4
+    needs: gate
     # Pinned: Playwright has no Chromium build for ubuntu-latest (26.04) yet.
     runs-on: ${{ vars.CI_RUNNER && fromJSON(vars.CI_RUNNER) || 'ubuntu-24.04' }}
     timeout-minutes: 25
@@ -158,6 +180,7 @@ jobs:
 
   db-rehearsal:
     name: DB harness · migration rehearsal and UAE calendar
+    needs: gate
     # Pinned: Playwright has no Chromium build for ubuntu-latest (26.04) yet.
     runs-on: ${{ vars.CI_RUNNER && fromJSON(vars.CI_RUNNER) || 'ubuntu-24.04' }}
     timeout-minutes: 25
@@ -221,6 +244,7 @@ jobs:
 
   e2e:
     name: Browser E2E · full route crawl
+    needs: gate
     # Pinned: Playwright has no Chromium build for ubuntu-latest (26.04) yet.
     runs-on: ${{ vars.CI_RUNNER && fromJSON(vars.CI_RUNNER) || 'ubuntu-24.04' }}
     timeout-minutes: 45
@@ -413,6 +437,7 @@ jobs:
   # parallel with it. Each job has its own Postgres, so the crawls' fixtures do not mix in.
   e2e-flows-books:
     name: Browser E2E · books pages (flows part 1/2)
+    needs: gate
     runs-on: ${{ vars.CI_RUNNER && fromJSON(vars.CI_RUNNER) || 'ubuntu-24.04' }}
     # successful runs take 17-20 min; 25 timed out under load
     timeout-minutes: 35
@@ -524,6 +549,7 @@ jobs:
 
   e2e-flows-links:
     name: Browser E2E · customer links, e-invoice client, dialog retry (flows part 2/2)
+    needs: gate
     runs-on: ${{ vars.CI_RUNNER && fromJSON(vars.CI_RUNNER) || 'ubuntu-24.04' }}
     timeout-minutes: 25
 
@@ -690,6 +716,7 @@ jobs:
   # run the whole matrix locally before a release (docs/testing-runtime.md).
   e2e-sweep:
     name: Browser E2E · broken-path sweep (trial and owner, English)
+    needs: gate
     runs-on: ${{ vars.CI_RUNNER && fromJSON(vars.CI_RUNNER) || 'ubuntu-24.04' }}
     timeout-minutes: 35
 
@@ -775,6 +802,7 @@ jobs:
 
   boot-and-perf:
     name: Boot gate · live integration scripts · perf budget
+    needs: gate
     # Pinned: Playwright has no Chromium build for ubuntu-latest (26.04) yet.
     runs-on: ${{ vars.CI_RUNNER && fromJSON(vars.CI_RUNNER) || 'ubuntu-24.04' }}
     timeout-minutes: 40
@@ -883,6 +911,7 @@ jobs:
 
   selfhost:
     name: Self-hosting go-live gate (docker compose prod, health, login smoke)
+    needs: gate
     runs-on: ${{ vars.CI_RUNNER && fromJSON(vars.CI_RUNNER) || 'ubuntu-24.04' }}
     timeout-minutes: 30
     env:
