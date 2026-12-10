@@ -67,6 +67,7 @@ import {
   type PayrollItem,
   type PayrollRun,
   type SifIssue,
+  type SifOmitted,
 } from "./shared";
 import { StatusBadge } from "./StatusBadge";
 import { RunPayslips } from "./PayslipsTab";
@@ -234,11 +235,13 @@ export function RunsTab({ companyId }: { companyId: string }) {
   const downloadSif = async (r: PayrollRun) => {
     try {
       const path = `/api/payroll-runs/${r.id}/generate-sif`;
+      // The omitted list is derived from the run's items, so it shows for a stored file too.
+      const pre = (await apiRequest("GET", `/api/payroll-runs/${r.id}/sif-prevalidation`)) as {
+        ready: boolean;
+        issues: SifIssue[];
+        omitted?: SifOmitted[];
+      };
       if (can("payroll.manage") && canWrite("payroll")) {
-        const pre = (await apiRequest("GET", `/api/payroll-runs/${r.id}/sif-prevalidation`)) as {
-          ready: boolean;
-          issues: SifIssue[];
-        };
         if (!pre.ready) {
           setIssues(pre.issues);
           return;
@@ -248,6 +251,14 @@ export function RunsTab({ companyId }: { companyId: string }) {
       }
       await downloadFile(path, "payroll.SIF");
       toast({ title: tx("hr.sifDownloaded"), description: tx("hr.sifExternalNote") });
+      if (pre.omitted?.length) {
+        toast({
+          title: tx("hr.sifOmittedTitle"),
+          description: tx("hr.sifOmittedBody", {
+            names: pre.omitted.map((o) => o.employeeName).join(", "),
+          }),
+        });
+      }
     } catch (err) {
       fail(err);
     }

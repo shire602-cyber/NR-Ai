@@ -67,6 +67,11 @@ establishment id + `YYMMDDHHMMSS` + `.SIF`. Individual banks and exchange houses
 publish their own variants; confirm the agent's template before the first submission.
 The EDR "days on leave" field carries unpaid leave days only (paid annual leave is salary paid in
 full, so it does not explain a lower fixed component); confirm this reading with the WPS agent.
+An employee paid exactly zero (net salary plus expense reimbursement) is left out of the SIF,
+with a warning naming them (pre-validation and the Runs screen): there is nothing to transfer.
+This rule is UNCONFIRMED: an agent may expect every employee on the file, and an omitted employee
+may look unpaid for the month, so confirm unpaid-leave reporting with your WPS agent. A negative
+net is still refused, and a run where every employee is zero has no employees to file.
 Submission and the bank transfer happen outside Muhasib.ai. The WPS status on a run
 (submitted / accepted / rejected) is entered by the user and never inferred.
 
