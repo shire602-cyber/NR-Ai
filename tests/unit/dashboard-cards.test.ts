@@ -173,7 +173,7 @@ function dashboardModel(overrides: Record<string, unknown> = {}, locale: "en" | 
     statsLoading: false,
     recentInvoices: [],
     invoicesLoading: false,
-    journalEntries: [],
+    hasJournalEntries: false,
     compliance: {
       auditReadiness: { score: 90, issues: [] },
       vatStatus: { filingStatus: "up_to_date", nextDue: "2026-04-28" },
@@ -331,9 +331,34 @@ describe("T-841 DashboardOverview and DashboardRecent cards", () => {
     expect(tid("text-profit")).not.toBeNull();
   });
 
+  it("T-1052: the receivables hint and the draft alert come from the server summary", async () => {
+    const summary = {
+      recent: [],
+      totalCount: 5000,
+      draftCount: 3,
+      openCount: 7,
+      overdueCount: 2,
+      needsYouOverdueCount: 2,
+    };
+    const base = { invoiceSummary: summary };
+    // Draft alert only when nothing is revenue yet.
+    await mount(DashboardOverview, { m: dashboardModel(base) });
+    expect(tid("card-draft-not-revenue")).toBeNull();
+    expect(tid("tile-receivables")!.textContent).toMatch(/7/);
+    expect(tid("tile-receivables")!.textContent).toMatch(/2/);
+    const noRevenue = dashboardModel(base) as any;
+    noRevenue.stats = { ...noRevenue.stats, revenue: 0 };
+    await mount(DashboardOverview, { m: noRevenue });
+    expect(tid("card-draft-not-revenue")!.textContent).toMatch(/3/);
+    // While the summary loads there is no alert and no count.
+    const loading = { ...noRevenue, invoiceSummary: undefined, invoicesLoading: true };
+    await mount(DashboardOverview, { m: loading });
+    expect(tid("card-draft-not-revenue")).toBeNull();
+  });
+
   it("omits Recent activity and posted badge from DashboardRecent", async () => {
     const m = dashboardModel({
-      journalEntries: [{ id: "je-1", memo: "Manual entry", date: "2026-03-10" }],
+      hasJournalEntries: true,
       recentInvoices: [
         {
           id: "inv-1",

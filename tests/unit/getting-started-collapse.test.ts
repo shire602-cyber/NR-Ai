@@ -185,7 +185,7 @@ interface ModelOverrides {
   statsLoading?: boolean;
   statsError?: Error | null;
   recentInvoices?: unknown[];
-  journalEntries?: unknown[];
+  hasJournalEntries?: boolean;
   company?: { trnVatNumber?: string | null; baseCurrency?: string | null } | null;
 }
 
@@ -199,7 +199,7 @@ function makeModel(t: Record<string, string>, overrides: ModelOverrides = {}): D
     statsError: null,
     recentInvoices: [],
     invoicesLoading: false,
-    journalEntries: [],
+    hasJournalEntries: false,
     company: { trnVatNumber: "100123456789003", baseCurrency: "AED" },
     ...overrides,
   } as unknown as DashboardModel;
@@ -268,7 +268,7 @@ describe("hasCompanyActivity", () => {
     ).toBe(false);
     expect(
       hasCompanyActivity(
-        makeModel({}, { stats: ZERO_STATS, recentInvoices: [], journalEntries: [] })
+        makeModel({}, { stats: ZERO_STATS, recentInvoices: [], hasJournalEntries: false })
       )
     ).toBe(false);
   });
@@ -277,9 +277,9 @@ describe("hasCompanyActivity", () => {
     expect(
       hasCompanyActivity(makeModel({}, { stats: ZERO_STATS, recentInvoices: [{ id: "inv-1" }] }))
     ).toBe(true);
-    expect(
-      hasCompanyActivity(makeModel({}, { stats: ZERO_STATS, journalEntries: [{ id: "je-1" }] }))
-    ).toBe(true);
+    expect(hasCompanyActivity(makeModel({}, { stats: ZERO_STATS, hasJournalEntries: true }))).toBe(
+      true
+    );
     for (const key of [
       "revenue",
       "expenses",
@@ -512,7 +512,7 @@ describe("T-844 Getting started collapse, dismiss and e-invoice chip", () => {
         null,
         createElement(NeedsYouStrip, {
           companyId: m.selectedCompanyId,
-          invoices: m.recentInvoices,
+          overdueInvoices: m.recentInvoices ? 0 : undefined,
           compliance: null,
           hideEinvoiceChip: gs.einvoiceChipHidden,
         }),
@@ -608,7 +608,7 @@ describe("T-844 Getting started collapse, dismiss and e-invoice chip", () => {
         null,
         createElement(NeedsYouStrip, {
           companyId: m.selectedCompanyId,
-          invoices: m.recentInvoices,
+          overdueInvoices: m.recentInvoices ? 0 : undefined,
           compliance: null,
           hideEinvoiceChip: gs.einvoiceChipHidden,
         }),
@@ -631,7 +631,7 @@ describe("T-844 Getting started collapse, dismiss and e-invoice chip", () => {
     const HiddenHost: ComponentType = () =>
       createElement(NeedsYouStrip, {
         companyId: "c1",
-        invoices: [],
+        overdueInvoices: 0,
         compliance: null,
         hideEinvoiceChip: true,
       });
@@ -646,7 +646,7 @@ describe("T-844 Getting started collapse, dismiss and e-invoice chip", () => {
     const VisibleHost: ComponentType = () =>
       createElement(NeedsYouStrip, {
         companyId: "c1",
-        invoices: [],
+        overdueInvoices: 0,
         compliance: null,
         hideEinvoiceChip: false,
       });
@@ -686,7 +686,7 @@ describe("T-844 Getting started collapse, dismiss and e-invoice chip", () => {
         createElement("h1", { tabIndex: -1 }, "Overview"),
         createElement(NeedsYouStrip, {
           companyId: m.selectedCompanyId,
-          invoices: m.recentInvoices,
+          overdueInvoices: m.recentInvoices ? 0 : undefined,
           compliance: null,
           hideEinvoiceChip: gs.einvoiceChipHidden,
         }),
@@ -729,7 +729,7 @@ describe("T-844 Getting started collapse, dismiss and e-invoice chip", () => {
     const HiddenHost: ComponentType = () =>
       createElement(NeedsYouStrip, {
         companyId: "c1",
-        invoices: [],
+        overdueInvoices: 0,
         compliance: null,
         hideEinvoiceChip: true,
       });

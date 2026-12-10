@@ -121,7 +121,7 @@ function otherRead(path: string) {
 }
 
 describe("NeedsYouStrip e-invoicing readiness chip", () => {
-  const strip = { companyId: "c1", invoices: [], compliance: null };
+  const strip = { companyId: "c1", overdueInvoices: 0, compliance: null };
 
   it("shows the readiness chip and hides all-clear when readiness is incomplete", async () => {
     const { NeedsYouStrip } = await import("../../client/src/pages/dashboard/NeedsYouStrip");
@@ -193,7 +193,7 @@ describe("NeedsYouStrip e-invoicing readiness chip", () => {
     const { NeedsYouStrip } = await import("../../client/src/pages/dashboard/NeedsYouStrip");
     await mount(
       NeedsYouStrip as never,
-      { companyId: "c1", invoices: undefined, compliance: null },
+      { companyId: "c1", overdueInvoices: undefined, compliance: null },
       (p) => (p.includes("/einvoicing/readiness") ? ok(incompleteReadiness) : otherRead(p))
     );
     expect(tid("needs-you-einvoice-readiness")).not.toBeNull();
@@ -217,7 +217,7 @@ describe("NeedsYouStrip e-invoicing readiness chip", () => {
     const { NeedsYouStrip } = await import("../../client/src/pages/dashboard/NeedsYouStrip");
     await mount(
       NeedsYouStrip as never,
-      { companyId: "c1", invoices: undefined, compliance: null },
+      { companyId: "c1", overdueInvoices: undefined, compliance: null },
       (p) => (p.includes("/einvoicing/readiness") ? ok(completeReadiness) : otherRead(p))
     );
     expect(tid("dashboard-needs-you")).toBeNull();

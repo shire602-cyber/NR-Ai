@@ -130,3 +130,16 @@ export interface BudgetVsActualRow {
   variancePercent: number;
   favourable: boolean;
 }
+
+/** GET /api/companies/:companyId/invoices/dashboard-summary (server/services/dashboard-invoice-summary.ts). */
+export interface DashboardInvoiceSummary {
+  /** The newest rows (list shape plus balances), at most 4. */
+  recent: any[];
+  totalCount: number;
+  draftCount: number;
+  /** Sent / part-paid, not a credit note, still owing under the settlement rule. */
+  openCount: number;
+  overdueCount: number;
+  /** Looser Needs-you rule: sent / part-paid and due before today. */
+  needsYouOverdueCount: number;
+}
