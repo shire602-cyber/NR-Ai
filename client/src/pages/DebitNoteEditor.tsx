@@ -229,6 +229,8 @@ export default function DebitNoteEditor() {
       return setError(t["purchases.debitNote.lineRequired"]);
     if (!lines.every(returnQuantityValid))
       return setError(t["purchases.debitNote.quantityInvalid"]);
+    if (lines.some((l) => l.priceOnly && !l.accountId))
+      return setError(t["purchases.debitNote.priceOnlyAccountRequired"]);
     if (applyNow && billId && bill && PAYABLE_BILL_STATUSES.includes(bill.status)) {
       const listed = bills.find((b) => b.id === billId);
       if (!listed) return block(t["purchases.debitNote.billNotInList"]);

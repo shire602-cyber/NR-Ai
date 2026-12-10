@@ -156,4 +156,15 @@ describe("T-1073 debit note quantity on a stocked bill", () => {
     expect(await bal(t, "1070")).toBe(100_000);
     expect(await bal(t, "5000")).toBe(-20_000);
   });
+
+  it("a product with no cost of sales account of its own shows the stock engine's default (5005)", async () => {
+    const t = await h.createTenant();
+    const p = await product(t);
+    const bill = await stockedBill(t, p.id, 2);
+    const got = await t.as.get(`/api/bills/${bill.id}`);
+    expect(got.status, got.text).toBe(200);
+    const cogs = await accountByCode(t, "5005");
+    expect(got.body.line_items[0].stock_item).toBe(true);
+    expect(got.body.line_items[0].product_cogs_account_id).toBe(cogs.id);
+  });
 });

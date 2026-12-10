@@ -402,7 +402,7 @@ export class ReceiptStorage extends SalesStorage {
           "RECEIPT_HAS_BILL",
           409,
           { billId: billed.id },
-          "This receipt has a bill. Approve that bill instead of posting the receipt"
+          "This receipt has a bill. Resubmit or void that bill instead of posting the receipt"
         );
       }
       const { entry } = await postJournal(

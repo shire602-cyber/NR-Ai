@@ -100,6 +100,7 @@ import {
 } from "../../shared/validators/bills";
 import { zUuid } from "../../shared/validators/primitives";
 import { fromFils, toFils } from "../../shared/money";
+import { INVENTORY_CODES } from "../services/inventory/store";
 import { receipts } from "../../shared/schema";
 import { scopedGet } from "../tenancy";
 import { parseReportDate, uaeToday } from "../reporting";
@@ -204,11 +205,15 @@ async function billWithLines(billId: string) {
     pool.query(
       `SELECT bli.*,
               (p.product_type = 'inventory' AND p.track_inventory IS NOT FALSE) AS stock_item,
-              p.cogs_account_id AS product_cogs_account_id
+              COALESCE(p.cogs_account_id, (
+                SELECT a.id FROM accounts a
+                 WHERE a.code = $2
+                   AND a.company_id = (SELECT company_id FROM vendor_bills WHERE id = bli.bill_id)
+                 LIMIT 1)) AS product_cogs_account_id
          FROM bill_line_items bli
          LEFT JOIN products p ON p.id = bli.product_id
         WHERE bli.bill_id = $1 ORDER BY bli.created_at ASC`,
-      [billId]
+      [billId, INVENTORY_CODES.COGS]
     ),
     pool.query(
       "SELECT * FROM bill_payments WHERE bill_id = $1 ORDER BY payment_date DESC, created_at DESC",

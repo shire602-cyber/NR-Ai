@@ -203,6 +203,7 @@
   "purchases.debitNote.quantityInvalid": "يجب أن تكون الوحدات المرتجعة عددًا صحيحًا من 1 حتى الكمية المفوترة.",
   "purchases.debitNote.priceOnly": "تخفيض سعر فقط، دون إرجاع بضاعة",
   "purchases.debitNote.priceOnlyHint": "يبقى المخزون وقيمته كما هما. يُسجَّل الخصم في حساب تكلفة المبيعات أدناه، ويمكنك تغييره.",
+  "purchases.debitNote.priceOnlyAccountRequired": "اختر الحساب الذي يُسجَّل فيه تخفيض السعر لكل بند محدد كتخفيض سعر فقط.",
   "purchases.debitNote.removeLine": "حذف البند {n}",
   "purchases.debitNote.total": "الإجمالي",
   "purchases.debitNote.remaining": "المتبقي للتطبيق",

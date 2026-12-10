@@ -203,6 +203,7 @@
   "purchases.debitNote.quantityInvalid": "Units returned must be a whole number from 1 up to the quantity billed.",
   "purchases.debitNote.priceOnly": "Price reduction only, nothing returned",
   "purchases.debitNote.priceOnlyHint": "Stock and its value stay the same. The credit goes to the cost of sales account below; you can change it.",
+  "purchases.debitNote.priceOnlyAccountRequired": "Choose the account for the price reduction on each line marked price reduction only.",
   "purchases.debitNote.removeLine": "Remove line {n}",
   "purchases.debitNote.total": "Total",
   "purchases.debitNote.remaining": "Left to apply",
