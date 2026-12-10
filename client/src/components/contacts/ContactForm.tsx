@@ -30,6 +30,7 @@ import {
   formSpanFull,
 } from "@/components/ui/form-layout";
 import { useFormGate } from "@/hooks/use-form-gate";
+import { useSubmitGate } from "@/hooks/use-submit-gate";
 import { useTranslation } from "@/lib/i18n";
 import { useDefaultCompany } from "@/hooks/useDefaultCompany";
 import { withoutControlAccounts } from "@/lib/control-account-options";
@@ -122,7 +123,7 @@ export function ContactForm({
   pending = false,
 }: {
   contact?: ContactRow | null;
-  onSubmit: (data: ReturnType<typeof contactBodyFromForm>) => void;
+  onSubmit: (data: ReturnType<typeof contactBodyFromForm>, settle: () => void) => void;
   onCancel: () => void;
   /** True while the save request is in flight: Save is disabled and a second submit is ignored. */
   pending?: boolean;
@@ -199,6 +200,7 @@ export function ContactForm({
     },
   ];
   const gate = useFormGate(checks);
+  const submitGate = useSubmitGate();
 
   const regLabel = (type: TaxRegistrationType) => t[`forms.contact.reg_${type}`];
 
@@ -212,7 +214,9 @@ export function ContactForm({
         if (!gate.attempt()) {
           return;
         }
-        onSubmit(contactBodyFromForm(f));
+        const body = contactBodyFromForm(f);
+        if (!submitGate.begin()) return;
+        onSubmit(body, () => submitGate.end());
       }}
     >
       <ErrorSummary items={gate.summary} />
