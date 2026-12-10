@@ -213,8 +213,9 @@ async function reserveCheckout(
     // Open sessions also include checkouts created before returning customers were reserved.
     if (session.status === "open") {
       if (isSameCheckout(session, expected)) return { reuseUrl: session.url as string };
-      // Expire before anything new is created. If Stripe says it already completed, let the
-      // reconcile path below decide instead of creating a second payable session.
+      // Expire before anything new is created. If the expire fails (for example the customer just
+      // paid it), refuse with "checkout in progress": nothing new is created, and the completion
+      // webhook or the next attempt settles it.
       try {
         await stripeClient.checkout.sessions.expire(session.id);
       } catch {
@@ -292,6 +293,46 @@ async function releaseCheckoutReservation(
   }
 }
 
+function stripeTaxMissing(): boolean {
+  return (
+    process.env.NODE_ENV === "production" &&
+    !process.env.STRIPE_TAX_RATE_VAT &&
+    process.env.STRIPE_AUTOMATIC_TAX !== "true"
+  );
+}
+
+const MISSING_TAX_MESSAGE =
+  "No Stripe tax is configured: subscription checkouts will charge no VAT. Set STRIPE_TAX_RATE_VAT or STRIPE_AUTOMATIC_TAX=true.";
+
+/** Log line at each checkout start (names only, never values). Never blocks checkout. */
+export function logMissingStripeTaxConfig(): void {
+  if (stripeTaxMissing()) {
+    log.error({ missing: ["STRIPE_TAX_RATE_VAT", "STRIPE_AUTOMATIC_TAX"] }, MISSING_TAX_MESSAGE);
+  }
+}
+
+let missingTaxAlerted = false;
+
+/**
+ * At startup: the same log line plus one ops alert per process start. Never throws and never
+ * waits on the alert, so a failing alert or missing email setup cannot delay or stop startup.
+ */
+export function checkStripeTaxConfigAtStartup(): void {
+  try {
+    if (!stripeTaxMissing()) return;
+    logMissingStripeTaxConfig();
+    if (missingTaxAlerted) return;
+    missingTaxAlerted = true;
+    void import("./monitoring")
+      .then(({ captureException }) =>
+        captureException(new Error(MISSING_TAX_MESSAGE), { code: "STRIPE_TAX_NOT_CONFIGURED" })
+      )
+      .catch(() => undefined);
+  } catch {
+    // Startup must never fail because of this check.
+  }
+}
+
 export async function createCheckoutSession(
   companyId: string,
   planId: string,
@@ -303,6 +344,7 @@ export async function createCheckoutSession(
   if (!stripeClient) throw new Error("Stripe not configured");
 
   const priceId = await requireStripePriceId(planId, billingCycle);
+  logMissingStripeTaxConfig();
 
   // Get or create Stripe customer
   let subscription = await storage.getSubscription(companyId);
