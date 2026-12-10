@@ -236,3 +236,5 @@ practical, non-obvious things that rules don't say.
 - 2026-12-10: Windows PC1: the Arabic PDF title DB test t551 fails on the base too. Run DB tests with --config tests/db/vitest.config.ts (there is no vitest.db.config.ts).
 - 2026-12-10: Briefs with a stop condition (small gain, unsafe) must be obeyed: stop and report, do not widen scope. Filter journal dates with the settlement.ts helpers; ENTRY_LOCAL_DATE_SQL is for SELECT/GROUP BY only.
 - 2026-12-10: Before fixing an e-invoice provider hazard, check which providers production can resolve (only A-Cube) and its capabilities. A new 409 from refreshAndPersist silently drops webhook events.
+- 2026-12-10: requireFeature() and the central plan policy gate writes only; on a GET, requireCustomer adds only the userType check.
+- 2026-12-10: An equality test whose "old" side calls refactored code proves only the wrapper. Copy the base function into the test or pin figures.

@@ -3142,3 +3142,4 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - 2026-12-10 | Closed #1352 (T-1050 parked). Neon reviews: #1335 and #1336 approve, minor notes only
 - 2026-12-10 | MERGED Train 12 #1333 (eb7e739ad), 13 PRs. Train 13 assembling. Back to PC2: #1338 (broken DB test), #1343 (costing dialog). Fable re-checking #1324 #1327 #1359
 - 2026-12-10 | Neon reviews 19 of 24 done. #1346 and #1339 back to PC2; #1338 fixed (d8eaae13b). Cleared for Train 13 wave B: #1338 #1340 #1348 #1350 #1358 #1361 #1362
+- 2026-12-10 | Fable approved #1324 #1327 #1359 (and #1359+#1361 as a pair). Train 13 wave A merged (21 PRs); wave B cleared (12). Last batch in review: #1353 #1354 #1355 #1357 #1360
