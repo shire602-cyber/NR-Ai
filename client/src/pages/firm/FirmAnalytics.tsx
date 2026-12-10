@@ -2,12 +2,16 @@ import { useQuery } from "@tanstack/react-query";
 import { PracticeNav } from "@/components/firm/PracticeNav";
 import { PageHeader } from "@/components/ui/page-header";
 import { SectionCard } from "@/components/ui/section-card";
-import { StatCard } from "@/components/ui/stat-card";
+import { StatCard, type StatCardProps, type StatDelta } from "@/components/ui/stat-card";
+import { LoadErrorState } from "@/components/ui/load-error-state";
+import { StaleDataNotice } from "@/components/ui/stale-data-notice";
 import { Money } from "@/components/ui/money";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { RankedBars, type RankedBarItem } from "@/components/ui/ranked-bars";
 import { formatMessage, useTranslation } from "@/lib/i18n";
+import { apiRequest } from "@/lib/queryClient";
+import { hasReadData, queryReadState } from "@/lib/queryReadState";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -28,6 +32,73 @@ interface UtilizationData {
 interface HealthSummaryData {
   healthDistribution: { healthy: number; attention: number; critical: number };
   topIssues: { type: string; count: number; affectedClients: number }[];
+}
+
+interface ComparisonSide {
+  start: string;
+  end: string;
+  revenue: number | null;
+  revenueUnknownCount: number;
+  receipts: number;
+  invoices: number;
+}
+
+interface ComparisonResponse {
+  granularity: "month" | "quarter";
+  current: ComparisonSide;
+  previous: ComparisonSide;
+  deltas: { revenuePct: number | null; receiptsPct: number; invoicesPct: number };
+}
+
+type PeriodCardKey = "revenue" | "receipts" | "invoices";
+
+function toFiniteNumber(value: number | null | undefined): number | null {
+  return value !== null && value !== undefined && Number.isFinite(value) ? value : null;
+}
+
+function buildPeriodDelta(
+  pct: number | null | undefined,
+  allowed: boolean,
+  context: string
+): StatDelta | undefined {
+  if (!allowed || pct === null || pct === undefined || !Number.isFinite(pct)) {
+    return undefined;
+  }
+  const value = Object.is(pct, -0) ? 0 : pct;
+  const direction: StatDelta["direction"] = value > 0 ? "up" : value < 0 ? "down" : "flat";
+  const tone: StatDelta["tone"] = value > 0 ? "positive" : value < 0 ? "negative" : "neutral";
+  const label = `${value > 0 ? "+" : ""}${value}%`;
+  return { label, direction, tone, context };
+}
+
+function buildPeriodCard(
+  key: PeriodCardKey,
+  currentRaw: number | null | undefined,
+  previousRaw: number | null | undefined,
+  pct: number | null | undefined,
+  periodContext: string,
+  noPriorHint: string
+): Pick<StatCardProps, "value" | "delta" | "hint" | "testId"> {
+  const current = toFiniteNumber(currentRaw);
+  const previous = toFiniteNumber(previousRaw);
+  const allowDelta =
+    current !== null && previous !== null && (key === "revenue" ? previous !== 0 : previous > 0);
+  const delta = buildPeriodDelta(pct, allowDelta, periodContext);
+  const hint = current !== null && previous === 0 ? noPriorHint : undefined;
+  const value =
+    key === "revenue" ? (
+      <Money amount={current} currency="AED" />
+    ) : current !== null ? (
+      current
+    ) : (
+      "—"
+    );
+  return {
+    value,
+    delta,
+    hint,
+    testId: `analytics-period-${key}`,
+  };
 }
 
 const ISSUE_LABEL: Record<string, string> = {
@@ -53,6 +124,17 @@ export default function FirmAnalytics() {
   });
   const { data: health, isLoading: healthLoading } = useQuery<HealthSummaryData>({
     queryKey: ["/api/firm/analytics/client-health-summary"],
+  });
+  const comparisonQuery = useQuery<ComparisonResponse>({
+    queryKey: ["/api/firm/command-center/metrics/comparison", "month"],
+    queryFn: ({ signal }) =>
+      apiRequest(
+        "GET",
+        "/api/firm/command-center/metrics/comparison?granularity=month",
+        undefined,
+        undefined,
+        { signal }
+      ),
   });
 
   const header = (
@@ -97,6 +179,14 @@ export default function FirmAnalytics() {
         .map((r) => ({ id: r.key, label: r.label, value: r.value, display: r.value }))
     : [];
 
+  const comparisonState = queryReadState(comparisonQuery);
+  const comparison = hasReadData(comparisonState) ? comparisonQuery.data : undefined;
+  const periodContext = t["firmOps.analyticsPeriodContext"];
+  const noPriorHint = t["firmOps.analyticsPeriodNoPrior"];
+  const unknownRevenueCount = comparison
+    ? Math.max(comparison.current.revenueUnknownCount, comparison.previous.revenueUnknownCount)
+    : 0;
+
   return (
     <div className="space-y-6">
       {header}
@@ -130,6 +220,76 @@ export default function FirmAnalytics() {
           value={utilization?.clientsPerStaff ?? 0}
         />
       </div>
+
+      <section className="space-y-3" aria-labelledby="analytics-period-heading">
+        <h2 id="analytics-period-heading" className="text-h3 font-semibold text-foreground">
+          {t["firmOps.analyticsPeriodHeading"]}
+        </h2>
+        {comparisonState === "pending" ? (
+          <div className="grid gap-4 sm:grid-cols-3">
+            {[0, 1, 2].map((i) => (
+              <Skeleton key={i} className="h-28" />
+            ))}
+          </div>
+        ) : comparisonState === "error" ? (
+          <LoadErrorState
+            compact
+            error={comparisonQuery.error}
+            onRetry={() => void comparisonQuery.refetch()}
+            testId="analytics-comparison-error"
+          />
+        ) : comparison ? (
+          <>
+            {comparisonState === "stale" && (
+              <StaleDataNotice
+                onRetry={() => void comparisonQuery.refetch()}
+                testId="analytics-comparison-stale"
+              />
+            )}
+            <div className="grid gap-4 sm:grid-cols-3">
+              <StatCard
+                label={t["firmCommandCenter.revenueExVat"]}
+                {...buildPeriodCard(
+                  "revenue",
+                  comparison.current.revenue,
+                  comparison.previous.revenue,
+                  comparison.deltas.revenuePct,
+                  periodContext,
+                  noPriorHint
+                )}
+              />
+              <StatCard
+                label={t["firmOps.analyticsPeriodReceipts"]}
+                {...buildPeriodCard(
+                  "receipts",
+                  comparison.current.receipts,
+                  comparison.previous.receipts,
+                  comparison.deltas.receiptsPct,
+                  periodContext,
+                  noPriorHint
+                )}
+              />
+              <StatCard
+                label={t["firmOps.analyticsPeriodInvoices"]}
+                {...buildPeriodCard(
+                  "invoices",
+                  comparison.current.invoices,
+                  comparison.previous.invoices,
+                  comparison.deltas.invoicesPct,
+                  periodContext,
+                  noPriorHint
+                )}
+              />
+            </div>
+            <p className="text-caption text-muted-foreground" data-testid="revenue-basis">
+              {t["firmCommandCenter.revenueBasis"]}
+              {unknownRevenueCount > 0
+                ? ` ${formatMessage(t["firmAr.partialNote"], { count: unknownRevenueCount })}`
+                : null}
+            </p>
+          </>
+        ) : null}
+      </section>
 
       <div className="grid items-start gap-6 xl:grid-cols-3">
         <SectionCard className="xl:col-span-2" title={t["firmOps.revenueByClient"]}>
