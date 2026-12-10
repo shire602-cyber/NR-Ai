@@ -893,13 +893,19 @@ async function handleSubscriptionDeleted(sub: Stripe.Subscription): Promise<void
 
 // ─── Subscription invoices, dunning, referral rewards (W5-B, R19-11, R19-16) ──
 
-/** UAE VAT: Stripe subscription prices are VAT-inclusive; 5/105 of the total is VAT. */
-export function splitVatInclusive(
-  totalFils: number,
-  ratePct = 5
-): { netFils: number; vatFils: number } {
-  const vatFils = Math.round((totalFils * ratePct) / (100 + ratePct));
-  return { netFils: totalFils - vatFils, vatFils };
+/**
+ * Tax and net as Stripe charged them on a subscription invoice. The invoice total is after any
+ * discount and includes proration; the tax is whatever Stripe collected (zero when none). The net
+ * is the total less that tax, so net + tax always equals the total Stripe charged.
+ */
+export function stripeInvoiceTaxFils(invoice: {
+  tax?: number | null;
+  total_tax_amounts?: Array<{ amount?: number | null }> | null;
+  total_taxes?: Array<{ amount?: number | null }> | null;
+}): number {
+  const lines = invoice.total_tax_amounts ?? invoice.total_taxes;
+  if (Array.isArray(lines)) return lines.reduce((sum, t) => sum + (t.amount ?? 0), 0);
+  return invoice.tax ?? 0;
 }
 
 async function companyByStripeCustomer(customerId: string | null | undefined) {
@@ -928,14 +934,15 @@ async function nextBillingNumber(kind: "invoice" | "receipt"): Promise<string> {
 }
 
 /**
- * Record a paid Stripe invoice as a VAT-inclusive tax invoice + receipt for
- * the customer (idempotent per Stripe invoice), clear dunning, and apply the
+ * Record a paid Stripe invoice as a tax invoice + receipt for
+ * the customer, with the tax exactly as Stripe charged it (idempotent per Stripe invoice), clear dunning, and apply the
  * referral reward on the referred customer's first paid invoice.
  */
 export async function recordPaidSubscriptionInvoice(invoice: {
   id: string;
   customer: string | null;
-  total: number; // minor units (fils for AED)
+  total: number; // minor units (fils for AED), as Stripe charged it
+  taxFils: number; // tax Stripe collected on the invoice; 0 when none
   discountFils?: number;
   currency: string;
   periodStart?: number | null;
@@ -946,7 +953,8 @@ export async function recordPaidSubscriptionInvoice(invoice: {
     log.warn({ invoiceId: invoice.id }, "Paid invoice for unknown Stripe customer");
     return null;
   }
-  const { netFils, vatFils } = splitVatInclusive(invoice.total);
+  const vatFils = invoice.taxFils;
+  const netFils = invoice.total - vatFils;
   let invoiceNumber = "";
   for (const kind of ["invoice", "receipt"] as const) {
     const number = await nextBillingNumber(kind);
@@ -1005,6 +1013,7 @@ async function handleInvoicePaid(invoice: Stripe.Invoice): Promise<void> {
     id: invoice.id,
     customer: customerIdOf(invoice),
     total: invoice.total ?? 0,
+    taxFils: stripeInvoiceTaxFils(invoice as unknown as Parameters<typeof stripeInvoiceTaxFils>[0]),
     discountFils: discount,
     currency: invoice.currency ?? "aed",
     periodStart: invoice.period_start,

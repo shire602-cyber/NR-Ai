@@ -1044,7 +1044,8 @@ function BillingDocuments({ companyId }: { companyId: string }) {
                 {d.kind === "invoice" ? c.invoice : c.receipt} · <bdi>{d.number}</bdi>
               </span>
               <span className="text-muted-foreground">
-                {c.vat} {money(d.vatFils, d.currency)} · {c.total} {money(d.totalFils, d.currency)}
+                {d.vatFils > 0 ? `${c.vat} ${money(d.vatFils, d.currency)} · ` : ""}
+                {c.total} {money(d.totalFils, d.currency)}
               </span>
             </div>
           ))
