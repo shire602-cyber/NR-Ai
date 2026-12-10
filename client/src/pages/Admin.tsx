@@ -55,7 +55,7 @@ import {
 } from "@/components/ui/table";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
-import { exportToExcel } from "@/lib/export";
+import { exportFailureToast, exportToExcel } from "@/lib/export";
 import type { User, Company, AuditLog } from "@shared/schema";
 
 /** `/api/admin/users` row: the user plus the number of live companies they belong to. */
@@ -196,7 +196,7 @@ export default function Admin() {
             <Button
               variant="outline"
               size="sm"
-              onClick={() => void exportAdminData()}
+              onClick={() => void exportAdminData().catch((e) => toast(exportFailureToast(e)))}
               data-testid="button-export-data"
             >
               <Download className="w-4 h-4 me-2" />
