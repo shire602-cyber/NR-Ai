@@ -2789,6 +2789,42 @@ export async function unmatchTransaction(input: {
         }
       }
     }
+    // T-1071: an entry this unmatch would reverse may be the second leg of a transfer matched by
+    // another bank line. Reversing it would leave that line matched to a reversed entry, so the
+    // other line must be unmatched first. The entry row lock serialises against a concurrent
+    // second-leg match (applyMatch takes bank line then entry, as here).
+    const groupTxnIds = new Set(txnIds);
+    const reversingEntryIds = [
+      ...new Set(
+        group
+          .filter((m) => m.journalEntryId && (m.createdJournal || m.status === "pending"))
+          .map((m) => m.journalEntryId as string)
+      ),
+    ].sort();
+    for (const entryId of reversingEntryIds) {
+      await tx
+        .select({ id: journalEntries.id })
+        .from(journalEntries)
+        .where(and(eq(journalEntries.id, entryId), eq(journalEntries.companyId, companyId)))
+        .for("update");
+      const others = await tx
+        .select({ bankTransactionId: bankTransactionMatches.bankTransactionId })
+        .from(bankTransactionMatches)
+        .where(
+          and(
+            eq(bankTransactionMatches.companyId, companyId),
+            eq(bankTransactionMatches.journalEntryId, entryId),
+            inArray(bankTransactionMatches.status, ["active", "pending"])
+          )
+        );
+      if (others.some((o) => !groupTxnIds.has(o.bankTransactionId)))
+        throw new DomainError(
+          "UNMATCH_OTHER_LEG_MATCHED",
+          409,
+          undefined,
+          "Another bank line is matched to this entry (the other leg of the transfer). Unmatch that line first."
+        );
+    }
     // Clear bank references before removing or reversing the matched entries below.
     const rows: BankTransaction[] = await tx
       .update(bankTransactions)
