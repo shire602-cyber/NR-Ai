@@ -88,4 +88,25 @@ describe("T-1071 bank transfer legs", () => {
     const st = await statement(t, b.id, "0.00");
     expect(st.body.depositsInTransit).toEqual([]);
   });
+
+  it("two bank accounts sharing one GL account cannot both match one ledger line", async () => {
+    const t = await h.createTenant({ name: "T1071sharedgl" });
+    const a = await bank(t, "Shared A");
+    const b = await bank(t, "Shared B");
+    await h.sql(`UPDATE bank_accounts SET gl_account_id = $1 WHERE id = $2`, [a.gl, b.id]);
+    const other = await bank(t, "Other");
+    const entry = await postJournalEntry(t, {
+      date: "2026-10-10",
+      lines: [
+        { accountId: a.gl, debit: 100 },
+        { accountId: other.gl, credit: 100 },
+      ],
+    });
+    const l1 = await line(t, a.id, "SHARED ONE", "100.00", true);
+    const l2 = await line(t, b.id, "SHARED TWO", "100.00", true);
+    const first = await t.as.post(`${base(t)}/bank-statements/${l1}/match`, matchBody(entry.id));
+    expect(first.status, first.text).toBe(201);
+    const second = await t.as.post(`${base(t)}/bank-statements/${l2}/match`, matchBody(entry.id));
+    expect(second.status, second.text).toBe(409);
+  });
 });

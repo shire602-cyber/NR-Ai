@@ -407,14 +407,16 @@ async function entryAlreadyMatched(
     .select({ id: bankTransactionMatches.id })
     .from(bankTransactionMatches)
     .innerJoin(bankTransactions, eq(bankTransactions.id, bankTransactionMatches.bankTransactionId))
+    .leftJoin(bankAccounts, eq(bankAccounts.id, bankTransactions.bankStatementAccountId))
     .where(
       and(
         eq(bankTransactionMatches.companyId, companyId),
         eq(bankTransactionMatches.journalEntryId, entryId),
         inArray(bankTransactionMatches.status, ["active", "pending"]),
         perBank
-          ? or(
-              eq(bankTransactions.bankStatementAccountId, perBank.bankStatementAccountId),
+          ? // Two bank accounts may share one GL account: a match on that GL takes the line.
+            or(
+              sql`COALESCE(${bankAccounts.glAccountId}, ${bankTransactions.bankAccountId}) = ${perBank.glAccountId}`,
               isNull(bankTransactions.bankStatementAccountId)
             )
           : undefined
