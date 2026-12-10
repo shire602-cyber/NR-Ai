@@ -315,6 +315,7 @@
   "serverErrors.EMAIL_SOURCE_EXISTS_OTHER_STAFF": "قام زميل بربط عنوان المرسل هذا بهذا العميل بالفعل.",
   "serverErrors.EMAIL_SOURCE_PAUSED": "عنوان المرسل هذا مرتبط بهذا العميل لكنه متوقف مؤقتًا. استأنف الربط الحالي بدلًا من ذلك.",
   "serverErrors.EMAIL_VERIFICATION_REQUIRED": "تحقق من بريدك الإلكتروني لإصدار المستندات أو دعوة الآخرين. أرسلنا إليك رابطًا.",
+  "serverErrors.EMAIL_VERIFICATION_REQUIRED_FIRST": "تحقق من بريدك الإلكتروني أولًا. أرسلنا إليك رابطًا، ويمكنك طلب رابط جديد من إعدادات الأمان.",
   "serverErrors.EMIRATE_MISSING": "تحتاج الصفوف المعتمدة بالنسبة الأساسية إلى إمارة قبل إنشاء الإقرار.",
   "serverErrors.EMIRATE_NOT_SET": "حدّد إمارة شركتك في إعدادات الشركة قبل إنشاء إقرار ضريبة القيمة المضافة.",
   "serverErrors.EMIRATE_REQUIRED": "اختر الإمارة لهذا التصحيح.",

@@ -55,6 +55,7 @@ import {
 } from "../services/security/email-verification";
 import {
   emailVerificationState,
+  emailVerifiedNowBody,
   getCompanyMfaPolicy,
   policyCoversRole,
 } from "../services/security/policy";
@@ -326,6 +327,8 @@ async function resolveOAuthUser(
           provider: profile.provider,
           apiKeysRevoked: reset.apiKeysRevoked,
           invitationsRevoked: reset.invitationsRevoked,
+          webhooksDisabled: reset.webhooksDisabled,
+          membershipsRemoved: reset.membershipsRemoved,
         });
       }
     } else {
@@ -1332,6 +1335,15 @@ export function registerAuthRoutes(app: Express): void {
       // R01-06: every device signed in before the reset is signed out.
       await revokeAllUserTokens(record.userId);
       await auditSecurityEvent(req, "auth.password_reset", record.userId, {});
+      if (reset.scrub) {
+        // T-1068: a never-verified account was cleaned up as part of the reset.
+        await auditSecurityEvent(req, "auth.reset_unverified_account", record.userId, {
+          apiKeysRevoked: reset.scrub.apiKeysRevoked,
+          webhooksDisabled: reset.scrub.webhooksDisabled,
+          invitationsRevoked: reset.scrub.invitationsRevoked,
+          membershipsRemoved: reset.scrub.membershipsRemoved,
+        });
+      }
 
       log.info({ userId: record.userId }, "Password reset completed");
 
@@ -1530,6 +1542,10 @@ export function registerAuthRoutes(app: Express): void {
     authMiddleware,
     strictBody(z.object({})),
     asyncHandler(async (req: Request, res: Response) => {
+      // T-1068: no second factor on an account whose mailbox is unproven (a no-op while email
+      // verification gating is off).
+      const unverified = emailVerifiedNowBody((await storage.getUser(req.user!.id))!);
+      if (unverified) return res.status(403).json(unverified);
       if (await isMfaEnabled(req.user!.id)) {
         return res.status(409).json({
           message: "Two-factor authentication is already on",
@@ -1548,6 +1564,8 @@ export function registerAuthRoutes(app: Express): void {
     strictBody(mfaCodeBodySchema),
     asyncHandler(async (req: Request, res: Response) => {
       const { code } = req.body as z.output<typeof mfaCodeBodySchema>;
+      const unverified = emailVerifiedNowBody((await storage.getUser(req.user!.id))!);
+      if (unverified) return res.status(403).json(unverified);
       const result = await confirmEnrollment(req.user!.id, code);
       if (!result.ok) {
         const status = result.code === "MFA_ALREADY_ENABLED" ? 409 : 400;

@@ -30,6 +30,10 @@ import { firmMfaRequirement } from "../services/security/firm-company-mfa";
 import type { NewUserInput } from "./types";
 import { normalizeEmail } from "./helpers";
 import { DomainError } from "../errors";
+import {
+  scrubUnverifiedAccount,
+  type UnverifiedScrubResult,
+} from "../services/unverified-account-scrub";
 import { lockPortalInviteEmail } from "./portal-invite-email";
 
 function validResetToken(tokenHash: string) {
@@ -187,11 +191,11 @@ export class UserStorage {
     userId: string,
     tokenHash: string,
     passwordHash: string
-  ): Promise<boolean> {
+  ): Promise<false | { scrub: UnverifiedScrubResult | null }> {
     return db.transaction(async (tx) => {
       // Email changes and reset requests also take the user lock before touching tokens.
       const [user] = await tx
-        .select({ email: users.email })
+        .select({ email: users.email, emailVerified: users.emailVerified })
         .from(users)
         .where(eq(users.id, userId))
         .for("update");
@@ -207,12 +211,25 @@ export class UserStorage {
         )
         .returning({ id: passwordResetTokens.id });
       if (!used) return false;
-      await tx
-        .update(users)
-        .set({ passwordHash, passwordChangedAt: new Date() })
-        .where(eq(users.id, userId));
+      let scrub: UnverifiedScrubResult | null = null;
+      if (user.emailVerified) {
+        // A verified account keeps its MFA, keys and memberships: a reset never bypasses MFA.
+        await tx
+          .update(users)
+          .set({ passwordHash, passwordChangedAt: new Date() })
+          .where(eq(users.id, userId));
+      } else {
+        // T-1068: the reset link proves the mailbox, so whatever was set up on a never-verified
+        // row beforehand is removed (the same cleanup as an OAuth link), and the address is
+        // now verified.
+        scrub = await scrubUnverifiedAccount(tx, userId, passwordHash);
+        await tx
+          .update(users)
+          .set({ emailVerified: true, emailVerifiedAt: new Date() })
+          .where(eq(users.id, userId));
+      }
       await tx.delete(passwordResetTokens).where(eq(passwordResetTokens.userId, userId));
-      return true;
+      return { scrub };
     });
   }
 

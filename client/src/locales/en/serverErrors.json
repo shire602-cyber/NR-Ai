@@ -315,6 +315,7 @@
   "serverErrors.EMAIL_SOURCE_EXISTS_OTHER_STAFF": "A colleague has already linked this sender to this client.",
   "serverErrors.EMAIL_SOURCE_PAUSED": "This sender is already linked to this client but paused. Resume the existing link instead.",
   "serverErrors.EMAIL_VERIFICATION_REQUIRED": "Verify your email address to issue documents or invite people. We sent you a link.",
+  "serverErrors.EMAIL_VERIFICATION_REQUIRED_FIRST": "Verify your email address first. We sent you a link; you can request a new one in Security settings.",
   "serverErrors.EMIRATE_MISSING": "Approved standard-rated rows need an emirate before a return can be generated.",
   "serverErrors.EMIRATE_NOT_SET": "Set your company's emirate in company settings before generating a VAT return.",
   "serverErrors.EMIRATE_REQUIRED": "Choose an emirate for this correction.",
