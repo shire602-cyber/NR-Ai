@@ -300,4 +300,26 @@ describe("T-1082 A-Cube sandbox sends bypass only the appointment gate", () => {
     await runEInvoiceRetries(now, onlyFor(args.company.id, sandbox.provider));
     expect(sandbox.posts()).toBe(0);
   });
+
+  it("T-1082 g: a sandbox document is blocked at the worker when the provider loses its sandbox endpoint", async () => {
+    const args = await readyInvoice();
+    await selectPartner(args.tenant, "sandbox");
+    const { enqueueEInvoiceSubmission, runEInvoiceRetries } = await workflow();
+    const now = new Date();
+    const sandbox = countingProvider();
+    expect((await enqueueEInvoiceSubmission({ ...args, provider: sandbox.provider, now })).ok).toBe(
+      true
+    );
+    const unproven = countingProvider({ sandboxEndpoint: false });
+
+    await runEInvoiceRetries(now, onlyFor(args.company.id, unproven.provider));
+    expect(unproven.posts()).toBe(0);
+    expect(sandbox.posts()).toBe(0);
+    const [row] = await h.sql(
+      "SELECT last_error_code, provider_message_id FROM einvoice_documents WHERE invoice_id = $1",
+      [args.invoice.id]
+    );
+    expect(row.last_error_code).toBe("EINVOICE_APPOINTMENT_REQUIRED");
+    expect(row.provider_message_id).toBeNull();
+  });
 });
