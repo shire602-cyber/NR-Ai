@@ -999,6 +999,7 @@
   "components.planLockChoosePlan": "Choose a plan",
   "components.planLockUpgrade": "See plans",
   "components.planLockTrialEndedTitle": "Your 14-day trial has ended",
+  "components.planLockPlanEndedTitle": "Your plan has ended",
   "components.planLockTrialEndedBody": "Your workspace is read-only. Choose and activate a paid plan to make changes. Your data is saved.",
   "components.planLockModuleTitle": "{module} is read-only on your plan",
   "components.planLockModuleBody": "Your records stay visible. Upgrade to {plan} to add or change them.",

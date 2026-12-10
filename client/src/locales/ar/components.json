@@ -999,6 +999,7 @@
   "components.planLockChoosePlan": "اختر خطة",
   "components.planLockUpgrade": "عرض الخطط",
   "components.planLockTrialEndedTitle": "انتهت تجربتك المجانية لمدة 14 يومًا",
+  "components.planLockPlanEndedTitle": "انتهت خطتك",
   "components.planLockTrialEndedBody": "مساحة عملك للقراءة فقط. اختر خطة مدفوعة وفعّلها لإجراء تغييرات. بياناتك محفوظة.",
   "components.planLockModuleTitle": "{module} للقراءة فقط في خطتك",
   "components.planLockModuleBody": "تبقى سجلاتك ظاهرة. قم بالترقية إلى {plan} لإضافتها أو تعديلها.",

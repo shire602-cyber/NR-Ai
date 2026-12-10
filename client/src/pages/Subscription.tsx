@@ -34,7 +34,7 @@ import { formatMoneyText, formatAmountDigits } from "@/lib/format-money";
 import { formatDate as formatDisplayDate } from "@/lib/format-date";
 import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
-import { planPhase, planPhraseKey } from "@/lib/plan-state";
+import { isLapsedPlan, planPhase, planPhraseKey } from "@/lib/plan-state";
 import { useToast } from "@/hooks/use-toast";
 import { ApiError } from "@/lib/queryClient";
 import { planContactHref } from "@/lib/planContact";
@@ -167,6 +167,7 @@ function AfterTrialBlock({
   activationRequestedAt,
   endsAt,
   trialEnded,
+  lapsed = false,
   canManage,
   pending,
   onActivate,
@@ -177,6 +178,7 @@ function AfterTrialBlock({
   activationRequestedAt: string | null;
   endsAt: string | null;
   trialEnded: boolean;
+  lapsed?: boolean;
   canManage: boolean;
   pending: boolean;
   onActivate: () => void;
@@ -251,7 +253,17 @@ function AfterTrialBlock({
         </>
       ) : (
         <>
-          <p>{t[trialEnded ? "pages.subscriptionNoChoiceEnded" : "pages.subscriptionNoChoice"]}</p>
+          <p>
+            {
+              t[
+                trialEnded
+                  ? lapsed
+                    ? "pages.subscriptionNoChoicePlanEnded"
+                    : "pages.subscriptionNoChoiceEnded"
+                  : "pages.subscriptionNoChoice"
+              ]
+            }
+          </p>
           <Button
             size="sm"
             variant="outline"
@@ -451,11 +463,12 @@ export default function Subscription() {
   });
   const chosenPhrase = chosenPlan ? t[planPhraseKey(chosenPlan.planId)] : "";
 
+  const planLapsed = planState === "expired" && isLapsedPlan(subscription?.status);
   const statusTitle =
     planState === "trial"
       ? formatMessage(t["pages.subscriptionTrialOf"], { plan: t[planNameKey(TOP_PLAN_ID)] })
       : planState === "expired"
-        ? t["pages.subscriptionNoPlan"]
+        ? t[planLapsed ? "pages.subscriptionPlanEnded" : "pages.subscriptionNoPlan"]
         : activePlanId
           ? t[planNameKey(activePlanId)]
           : t["pages.subscriptionFirmBilled"];
@@ -536,7 +549,13 @@ export default function Subscription() {
           <Alert
             tone="warning"
             icon={Lock}
-            title={t["components.planLockTrialEndedTitle"]}
+            title={
+              t[
+                planLapsed
+                  ? "components.planLockPlanEndedTitle"
+                  : "components.planLockTrialEndedTitle"
+              ]
+            }
             data-testid="trial-banner"
             data-trial-state="ended"
             data-plan-phase={phase.key}
@@ -664,6 +683,7 @@ export default function Subscription() {
                   activationRequestedAt={activationRequestedAt ?? null}
                   endsAt={trial?.endsAt ?? entitlement?.trialEndsAt ?? null}
                   trialEnded={planState === "expired"}
+                  lapsed={planLapsed}
                   canManage={canManageBilling}
                   pending={activate.isPending}
                   onActivate={() =>

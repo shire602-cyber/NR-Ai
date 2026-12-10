@@ -14,7 +14,7 @@ import { useSessionActions } from "@/hooks/useSessionActions";
 import { useCompanySubscription } from "@/hooks/useSubscription";
 import { formatMessage, useTranslation } from "@/lib/i18n";
 import { ApiError } from "@/lib/queryClient";
-import { planPhraseKey } from "@/lib/plan-state";
+import { isLapsedPlan, planPhraseKey } from "@/lib/plan-state";
 import { PLAN_LIMIT_EVENT, type PlanLimitDetail } from "@/lib/plan-limit";
 import { TrialReadOnlyContext } from "@/lib/trial-access";
 
@@ -150,7 +150,13 @@ export function TrialAccessGate({
       <Lock className="size-4 shrink-0" aria-hidden />
       <div className="min-w-0 flex-1">
         <h2 id="trial-readonly-title" className="text-sm font-semibold">
-          {t["components.planLockTrialEndedTitle"]}
+          {
+            t[
+              isLapsedPlan(data.subscription?.status)
+                ? "components.planLockPlanEndedTitle"
+                : "components.planLockTrialEndedTitle"
+            ]
+          }
         </h2>
         <p className="text-sm text-muted-foreground">
           {requested

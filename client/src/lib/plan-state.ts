@@ -49,3 +49,8 @@ export function planCta(phase: PlanPhase): PlanCta {
 export function planPhraseKey(planId: string): string {
   return `marketing.prPlanPhrase_${planId}`;
 }
+
+/** A paid plan that was cancelled lapses to the no-plan state; the subscription status says so. */
+export function isLapsedPlan(status: string | null | undefined): boolean {
+  return typeof status === "string" && status.trim().toLowerCase() === "canceled";
+}
