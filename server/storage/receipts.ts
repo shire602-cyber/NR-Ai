@@ -2,9 +2,15 @@
 // Domain classes are chained with `extends` and composed into DatabaseStorage in
 // server/storage.ts (R20-09); import `storage` from "./storage", not these classes.
 
-import { receipts, type InsertReceipt, type JournalEntry, type Receipt } from "@shared/schema";
+import {
+  receipts,
+  vendorBills,
+  type InsertReceipt,
+  type JournalEntry,
+  type Receipt,
+} from "@shared/schema";
 import { db, rowsFromResult, type AppDatabase } from "../db";
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, ne, sql } from "drizzle-orm";
 import { DomainError } from "../errors";
 import { legacyLinesToInput } from "../ledger/legacy";
 import { postJournal, reverseBySource, withLedgerTx } from "../ledger";
@@ -375,6 +381,30 @@ export class ReceiptStorage extends SalesStorage {
           "Receipt has already been posted"
         );
       }
+      // T-1073: a receipt turned into a bill is booked by that bill (the claim above holds the
+      // receipt row, the same lock POST /bills/from-receipt takes). Only a VOID bill frees the
+      // receipt: a rejected bill can be resubmitted and approved. Manual post and autopilot both
+      // come through here.
+      const [billed] = await tx
+        .select({ id: vendorBills.id })
+        .from(vendorBills)
+        .where(
+          and(
+            eq(vendorBills.companyId, args.companyId),
+            eq(vendorBills.origin, "receipt"),
+            eq(vendorBills.originRef, args.receiptId),
+            ne(vendorBills.status, "void")
+          )
+        )
+        .limit(1);
+      if (billed) {
+        throw new DomainError(
+          "RECEIPT_HAS_BILL",
+          409,
+          { billId: billed.id },
+          "This receipt has a bill. Resubmit or void that bill instead of posting the receipt"
+        );
+      }
       const { entry } = await postJournal(
         {
           companyId: args.companyId,
@@ -429,6 +459,29 @@ export class ReceiptStorage extends SalesStorage {
           409,
           undefined,
           "The receipt changed. Reload it before revising."
+        );
+      }
+      // T-1073: a revision reverses this receipt's journal, which would leave a bank line matched
+      // to a reversed entry. The entry row is locked first (applyMatch takes bank line, then
+      // entry), so a match racing this call either shows below or finds the entry reversed and
+      // fails. Unmatch in Bank reconciliation first.
+      await tx.execute(
+        sql`SELECT id FROM journal_entries
+             WHERE id = ${locked.journalEntryId} AND company_id = ${args.companyId} FOR UPDATE`
+      );
+      const matched = rowsFromResult(
+        await tx.execute(
+          sql`SELECT 1 FROM bank_transaction_matches
+               WHERE company_id = ${args.companyId} AND journal_entry_id = ${locked.journalEntryId}
+                 AND status IN ('active', 'pending') LIMIT 1`
+        )
+      );
+      if (matched.length > 0) {
+        throw new DomainError(
+          "RECEIPT_BANK_MATCHED",
+          409,
+          { receiptId: args.receiptId },
+          "This receipt is matched to a bank transaction. Unmatch it in Bank reconciliation, edit the receipt, then match it again."
         );
       }
       const ctx = { actorId: args.userId, tx, companyId: args.companyId };

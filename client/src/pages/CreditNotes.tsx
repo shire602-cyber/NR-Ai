@@ -66,6 +66,7 @@ import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { UpgradePrompt } from "@/components/UpgradePrompt";
 import { formatDate } from "@/lib/format";
 import { apiRequest, queryClient } from "@/lib/queryClient";
+import { markCompanyFiguresStale } from "@/lib/company-figures";
 import { Plus, CalendarIcon, Trash2, Download, FileText, Loader2, Ban } from "lucide-react";
 import { cn } from "@/lib/utils";
 import {
@@ -260,7 +261,10 @@ export default function CreditNotes() {
       action === "delete"
         ? apiRequest("DELETE", `/api/credit-notes/${id}`)
         : apiRequest("POST", `/api/credit-notes/${id}/${action}`, {}),
-    onSuccess: () => {
+    onMutate: () => ({ companyId: selectedCompanyId }),
+    onSuccess: (_r: unknown, vars: { id: string; action: "issue" | "void" | "delete" }, ctx) => {
+      if (vars.action !== "delete" && ctx?.companyId)
+        markCompanyFiguresStale(queryClient, ctx.companyId);
       queryClient.invalidateQueries({
         queryKey: ["/api/companies", selectedCompanyId, "credit-notes"],
       });

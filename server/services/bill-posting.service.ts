@@ -880,6 +880,27 @@ export async function postBillJournal(
   return result;
 }
 
+/**
+ * T-1073: a live (not voided) supplier debit note on the bill already reversed part of its
+ * expense, VAT and A/P. Voiding or revising the bill under it would reverse the same amounts a
+ * second time, so the note is voided first. Runs under the bill's row lock (reverseBillJournal calls it, so void, revise and an import rollback all get it).
+ */
+export async function assertNoLiveDebitNotes(tx: LedgerTx, billId: string, companyId: string) {
+  const notes = await txRows(
+    tx,
+    `SELECT 1 FROM vendor_debit_notes WHERE bill_id = $1 AND company_id = $2 AND status <> 'void' LIMIT 1`,
+    [billId, companyId]
+  );
+  if (notes.length) {
+    throw new DomainError(
+      "DEBIT_NOTE_ON_BILL",
+      409,
+      undefined,
+      "This bill has a supplier debit note. Void the debit note first"
+    );
+  }
+}
+
 /** Reverse (or void) every posted journal of the bill, inside `tx`. */
 export async function reverseBillJournal(
   tx: LedgerTx,
@@ -896,6 +917,7 @@ export async function reverseBillJournal(
     revisionProductIds?: string[] | null;
   } = {}
 ) {
+  await assertNoLiveDebitNotes(tx, bill.id, bill.company_id);
   let extraProductIds: string[] = [];
   if (opts.revisionProductIds === null) {
     const rows = await txRows<{ product_id: string | null }>(

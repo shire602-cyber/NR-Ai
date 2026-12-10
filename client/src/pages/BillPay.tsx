@@ -108,6 +108,7 @@ import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { formatCurrency, formatDate } from "@/lib/format";
 import { statusLabel } from "@/lib/status-label";
 import { apiRequest, queryClient } from "@/lib/queryClient";
+import { markCompanyFiguresStale } from "@/lib/company-figures";
 import { ReasonDialog } from "@/components/ReasonDialog";
 import {
   AlertDialog,
@@ -746,8 +747,10 @@ export default function BillPay() {
       await uploadPendingFile(id);
       return out;
     },
-    onSuccess: () => {
+    onMutate: () => ({ companyId }),
+    onSuccess: (_r, _v, ctx) => {
       invalidateBills();
+      if (ctx?.companyId) markCompanyFiguresStale(queryClient, ctx.companyId);
       toast({
         title: translateNow("toasts.billUpdated"),
         description: translateNow("toasts.vendorBillHasBeenUpdatedSuccessfully"),
@@ -782,8 +785,10 @@ export default function BillPay() {
 
   const approveBillMutation = useMutation({
     mutationFn: (id: string) => apiRequest("POST", `/api/bills/${id}/approve`),
-    onSuccess: () => {
+    onMutate: () => ({ companyId }),
+    onSuccess: (_r, _v, ctx) => {
       invalidateBills();
+      if (ctx?.companyId) markCompanyFiguresStale(queryClient, ctx.companyId);
       toast({
         title: translateNow("toasts.billApproved"),
         description: translateNow("toasts.theBillHasBeenApproved"),
@@ -802,8 +807,11 @@ export default function BillPay() {
   const billActionMutation = useMutation({
     mutationFn: ({ id, action, reason }: { id: string; action: BillAction; reason?: string }) =>
       apiRequest("POST", `/api/bills/${id}/${action}`, action === "submit" ? {} : { reason }),
-    onSuccess: (_r: unknown, vars: { id: string; action: BillAction; reason?: string }) => {
+    onMutate: () => ({ companyId }),
+    onSuccess: (_r: unknown, vars: { id: string; action: BillAction; reason?: string }, ctx) => {
       invalidateBills();
+      if (vars.action === "void" && ctx?.companyId)
+        markCompanyFiguresStale(queryClient, ctx.companyId);
       toast({
         title:
           vars.action === "void" ? c.voided : vars.action === "reject" ? c.rejected : c.submitted,
@@ -827,8 +835,10 @@ export default function BillPay() {
       };
       return apiRequest("POST", `/api/bills/${billId}/payments`, payload);
     },
-    onSuccess: (result: any, { currency }) => {
+    onMutate: () => ({ companyId }),
+    onSuccess: (result: any, { currency }, ctx) => {
       invalidateBills();
+      if (ctx?.companyId) markCompanyFiguresStale(queryClient, ctx.companyId);
       toast({
         title: translateNow("toasts.paymentRecorded"),
         description: formatMessage(translateNow("toasts.paymentRecordedBillStatus"), {
