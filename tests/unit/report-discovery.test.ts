@@ -86,6 +86,7 @@ function read(path: string): string {
 const REPORT_TAB_MODULES: Record<string, string> = {
   pl: "ProfitLossTab",
   bs: "BalanceSheetTab",
+  cf: "CashFlowTab",
   vat: "VatTab",
   tax: "CorporateTaxTab",
   sales: "SalesTab",
@@ -2323,7 +2324,7 @@ describe("report discoverability", () => {
     expect(reportsSource).toContain("/month-end/checklist");
     expect(reportsSource).toContain('data-testid="tab-month-end-close-status"');
     expect(reportsSource).toContain("reportActionContextByPersonaReportId.get");
-    expect(catalogSource).toContain("/financial-statements?tab=cash-flow");
+    expect(catalogSource).toContain('tab: "cf"');
     expect(catalogSource).toContain('id: "ar-aging"');
     expect(catalogSource).toContain('id: "ap-aging"');
     expect(catalogSource).toContain('tab: "sales"');
@@ -3002,6 +3003,7 @@ describe("report discoverability", () => {
     expect(reportTabs).toEqual([
       "pl",
       "bs",
+      "cf",
       "vat",
       "tax",
       "trial",
