@@ -95,19 +95,7 @@ export const payableStatusSql = (b: string) =>
 
 /** The settlement components of invoice alias `i`, each a numeric SQL expression. */
 export function receivableSettlementPartsSql(i: string, opts: SettlementOptions = {}) {
-  return {
-    paid: `COALESCE((SELECT SUM(sp.amount) FROM invoice_payments sp
-                      WHERE sp.invoice_id = ${i}.id AND sp.company_id = ${i}.company_id${upTo(
-                        "sp.date",
-                        opts
-                      )}), 0)`,
-    /**
-     * GROSS credit noted against the invoice: every issued credit note, whether it reduced A/R or
-     * went to customer credit 2055. Use for "how much of this document has been credited" guards
-     * (fully credited, credit the remaining, void-with-credits, bad-debt relief) and for the
-     * amountCredited figure shown to users. NOT a settlement amount. T-1083.
-     */
-    creditNoted: `(COALESCE((SELECT SUM(-scn.total) FROM invoices scn
+  const creditNoted = `(COALESCE((SELECT SUM(-scn.total) FROM invoices scn
                            WHERE scn.original_invoice_id = ${i}.id
                              AND scn.company_id = ${i}.company_id
                              AND scn.invoice_type = 'credit_note'
@@ -124,7 +112,34 @@ export function receivableSettlementPartsSql(i: string, opts: SettlementOptions 
                                                 AND sm.company_id = slc.company_id)${upTo(
                                                   "slc.date",
                                                   opts
-                                                )}), 0))`,
+                                                )}), 0))`;
+  return {
+    paid: `COALESCE((SELECT SUM(sp.amount) FROM invoice_payments sp
+                      WHERE sp.invoice_id = ${i}.id AND sp.company_id = ${i}.company_id${upTo(
+                        "sp.date",
+                        opts
+                      )}), 0)`,
+    /**
+     * GROSS credit noted against the invoice: every issued credit note, whether it reduced A/R or
+     * went to customer credit 2055. Use for "how much of this document has been credited" guards
+     * (fully credited, credit the remaining, void-with-credits, bad-debt relief) and for the
+     * amountCredited figure shown to users. NOT a settlement amount. T-1083.
+     */
+    creditNoted,
+    /**
+     * Everything credited or credited-and-applied against the invoice, each credit counted once:
+     * creditNoted (gross) plus applied customer credit, except applications of a credit that arose
+     * from one of this invoice's OWN credit notes (that credit is already in creditNoted). Use for
+     * the shown amountCredited and bad-debt relief. NOT a settlement amount.
+     */
+    creditedOrApplied: `(${creditNoted} + COALESCE((SELECT SUM(sa2.amount) FROM customer_credit_allocations sa2
+                         JOIN customer_credits sc2 ON sc2.id = sa2.credit_id
+                         WHERE sa2.invoice_id = ${i}.id AND sa2.company_id = ${i}.company_id
+                           AND sa2.kind = 'apply'
+                           AND NOT (sc2.source_type = 'credit_note' AND EXISTS (
+                                 SELECT 1 FROM invoices own WHERE own.id = sc2.source_id
+                                   AND own.company_id = sa2.company_id
+                                   AND own.original_invoice_id = ${i}.id))${upTo("sa2.date", opts)}), 0))`,
     /**
      * NET credit that settled the invoice: creditNoted minus the part that went to customer credit
      * 2055 (that part settles only when applied, see `applied`). Use only for open balances.

@@ -437,6 +437,8 @@ export async function invoiceSettlement(
   creditedFils: number;
   /** GROSS credit noted against the invoice (every issued credit note); for "already credited" guards. */
   creditNotedFils: number;
+  /** Gross credit notes plus applied credit, each credit once (own-note credit not re-counted). */
+  creditedOrAppliedFils: number;
   appliedFils: number;
 }> {
   const parts = receivableSettlementPartsSql("si");
@@ -444,6 +446,7 @@ export async function invoiceSettlement(
     SELECT ${sql.raw(parts.paid)}::text AS paid,
            ${sql.raw(parts.credited)}::text AS credited,
            ${sql.raw(parts.creditNoted)}::text AS credit_noted,
+           ${sql.raw(parts.creditedOrApplied)}::text AS credited_or_applied,
            ${sql.raw(parts.applied)}::text AS applied
       FROM invoices si WHERE si.id = ${invoiceId}
   `);
@@ -452,6 +455,7 @@ export async function invoiceSettlement(
     paidFils: toFils(row?.paid ?? "0", { rounding: "halfUp" }),
     creditedFils: toFils(row?.credited ?? "0", { rounding: "halfUp" }),
     creditNotedFils: toFils(row?.credit_noted ?? "0", { rounding: "halfUp" }),
+    creditedOrAppliedFils: toFils(row?.credited_or_applied ?? "0", { rounding: "halfUp" }),
     appliedFils: toFils(row?.applied ?? "0", { rounding: "halfUp" }),
   };
 }

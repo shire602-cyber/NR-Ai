@@ -128,4 +128,71 @@ describe("T-1083 gross credit guards after a payment reversal", () => {
     expect(Number(claim.body.outstandingAmount)).toBe(945);
     expect(Number(claim.body.vatAmount)).toBe(45);
   });
+
+  it("no reversal: paid 1,050, note 105, credit the rest = 945, customer_credits = GL 2055", async () => {
+    const { t, inv } = await setup();
+    await payAndPartCredit(t, inv);
+    const rest = await t.as.post(`${base(t)}/invoices/${inv}/credit-note`, {
+      date: dubaiDaysAgo(5),
+    });
+    expect(rest.status, rest.text).toBe(201);
+    expect(Math.abs(Number(rest.body.total))).toBe(945);
+    const [cc] = await h.sql<{ n: string }>(
+      `SELECT COALESCE(SUM(amount),0)::text AS n FROM customer_credits WHERE company_id = $1`,
+      [t.company.id]
+    );
+    const [gl] = await h.sql<{ n: string }>(
+      `SELECT COALESCE(SUM(jl.credit - jl.debit),0)::text AS n FROM journal_lines jl
+         JOIN journal_entries je ON je.id = jl.entry_id JOIN accounts a ON a.id = jl.account_id
+        WHERE je.company_id = $1 AND je.status = 'posted' AND a.code = '2055'`,
+      [t.company.id]
+    );
+    expect(Number(cc.n)).toBe(Number(gl.n));
+    expect(Number(cc.n)).toBe(1050);
+  });
+
+  /** Reverse the payment, then apply the note's own 2055 credit back to its invoice. */
+  async function reverseAndApplyOwnCredit(t: Tenant, inv: string, age: number) {
+    const { paymentId } = await payAndPartCredit(t, inv, age);
+    await reverse(t, paymentId);
+    const credits = await t.as.get(`${base(t)}/customer-credits`);
+    const credit = credits.body.find((x: { sourceType: string }) => x.sourceType === "credit_note");
+    const apply = await t.as.post(`${base(t)}/customer-credits/${credit.id}/apply`, {
+      invoiceId: inv,
+      amount: 105,
+    });
+    expect(apply.status, apply.text).toBe(201);
+  }
+
+  it("a note's own credit applied back to its invoice is counted once in amountCredited (105, not 210)", async () => {
+    const { t, inv } = await setup();
+    await reverseAndApplyOwnCredit(t, inv, 30);
+    const list = await t.as.get(`${base(t)}/invoices?all=true`);
+    const row = list.body.find((i: { id: string }) => i.id === inv);
+    expect(row.amountCredited).toBe(105);
+    expect(row.openBalance).toBe(945);
+    const one = await t.as.get(`/api/invoices/${inv}`);
+    expect(Number(one.body.settlement.amountCredited)).toBe(105);
+    expect(Number(one.body.settlement.amountDue)).toBe(945);
+  });
+
+  it("bad-debt relief does not count a note's own applied credit twice (945 outstanding, not 840)", async () => {
+    const { t, inv, age } = await setup(230);
+    await reverseAndApplyOwnCredit(t, inv, age);
+    const w = await t.as.post(`${base(t)}/invoices/${inv}/write-off`, {
+      date: dubaiToday(),
+      reason: "Insolvency",
+    });
+    expect(w.status, w.text).toBe(201);
+    const claim = await t.as.post(`${base(t)}/vat/bad-debt-relief`, {
+      invoiceId: inv,
+      claimDate: dubaiToday(),
+      writtenOff: true,
+      customerNotified: true,
+      customerNotifiedAt: dubaiToday(),
+    });
+    expect(claim.status, claim.text).toBe(201);
+    expect(Number(claim.body.outstandingAmount)).toBe(945);
+    expect(Number(claim.body.vatAmount)).toBe(45);
+  });
 });

@@ -206,8 +206,7 @@ export async function createBadDebtReliefClaim(input: {
         "Write the debt off in the accounts first (invoice write-off), then claim the relief"
       );
     }
-    const unpaidDoc =
-      totals.totalFils - (s.paidFils - writtenOffDoc) - s.creditNotedFils - s.appliedFils;
+    const unpaidDoc = totals.totalFils - (s.paidFils - writtenOffDoc) - s.creditedOrAppliedFils;
     const outstandingDoc = Math.min(unpaidDoc, writtenOffDoc);
     if (outstandingDoc <= 0) throw new DomainError("INVOICE_NOT_OUTSTANDING", 422);
     // Split the VAT in document currency, assigning a half-fil tie to the unpaid portion.
