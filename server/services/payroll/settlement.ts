@@ -50,12 +50,24 @@ export interface SettlementRequest {
   paymentAccountId?: string;
 }
 
+export interface SettlementFx {
+  currency: string;
+  baseCurrency: string;
+  rate: string;
+  rateDate: string;
+  stale: boolean;
+  ageDays: number;
+  warning: string | null;
+}
+
 interface Prepared {
   employee: Row & { id: string; full_name: string; nationality: string | null };
   result: SettlementResult;
   unpaidLeaveDays: number;
   leaveEncashmentDays: number;
   provisionFils: number;
+  /** The salary conversion used (null for a base-currency salary), with its stale warning. */
+  fx: SettlementFx | null;
 }
 
 /** Every read uses `tx` when given (the PGlite pool is 1: a pool read inside a tx deadlocks). */
@@ -124,6 +136,7 @@ async function prepare(
     fils(employee.transport_allowance),
     fils(employee.other_allowance),
   ];
+  let fx: SettlementFx | null = null;
   if (salaryCurrency !== baseCurrency) {
     for (let i = 0; i < wageFils.length; i++) {
       if (wageFils[i] === 0) continue;
@@ -136,6 +149,15 @@ async function prepare(
         { tx }
       );
       wageFils[i] = r.convertedFils;
+      fx = {
+        currency: salaryCurrency,
+        baseCurrency,
+        rate: r.rateText,
+        rateDate: r.date,
+        stale: r.stale,
+        ageDays: r.ageDays,
+        warning: r.warning ?? null,
+      };
     }
   }
   const result = calculateSettlement(
@@ -156,7 +178,7 @@ async function prepare(
     },
     settings.params
   );
-  return { employee, result, unpaidLeaveDays, leaveEncashmentDays, provisionFils };
+  return { employee, result, unpaidLeaveDays, leaveEncashmentDays, provisionFils, fx };
 }
 
 export function describeSettlement(p: Prepared) {
@@ -181,6 +203,8 @@ export function describeSettlement(p: Prepared) {
     otherAdditions: fromFils(r.otherAdditionsFils),
     deductions: fromFils(r.deductionsFils),
     net: fromFils(r.netFils),
+    // T-1067: the rate used to convert a foreign-currency salary, shown and kept in the breakdown.
+    fx: p.fx,
   };
 }
 

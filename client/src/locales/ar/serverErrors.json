@@ -323,6 +323,7 @@
   "serverErrors.EMPLOYEE_DUPLICATE": "يوجد موظف بهذه البيانات بالفعل.",
   "serverErrors.EMPLOYEE_HAS_PAYROLL_HISTORY": "لهذا الموظف سجل رواتب ولا يمكن حذفه. أنهِ خدمته بدلًا من ذلك.",
   "serverErrors.EMPLOYEE_NOT_FOUND": "تعذّر العثور على الموظف.",
+  "serverErrors.EMPLOYEE_OPENING_PERIOD_LOCKED": "مخصص مكافأة نهاية الخدمة الافتتاحي لهذا الموظف مسجّل في فترة مغلقة، لذلك لا يمكن حذف الموظف. أعد فتح تلك الفترة وحاول مجددًا، أو أرشف الموظف بدلًا من ذلك.",
   "serverErrors.EMPLOYEE_TERMINATED": "تم إنهاء خدمة هذا الموظف.",
   "serverErrors.ENTRY_ALREADY_MATCHED": "هذا القيد مطابق لسطر بنكي آخر بالفعل.",
   "serverErrors.ENTRY_HAS_NO_LINES": "لا يمكن عكس قيد لا يحتوي على بنود.",

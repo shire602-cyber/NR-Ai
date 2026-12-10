@@ -107,10 +107,38 @@ describe("T-1067 item 1: foreign-currency final settlement", () => {
     expect(pu.body.noticePay).toBe(pa.body.noticePay);
     expect(pu.body.net).toBe(pa.body.net);
     expect(Number(pu.body.gratuity)).toBeGreaterThan(36725);
+    // The rate used is shown (and kept in the breakdown), not dropped.
+    expect(pu.body.fx).toMatchObject({
+      currency: "USD",
+      baseCurrency: "AED",
+      rate: "3.672500",
+      rateDate: "2026-01-01",
+    });
+    expect(typeof pu.body.fx.stale).toBe("boolean");
+    expect(pa.body.fx).toBeNull();
+
+    // The advisory gratuity calculator converts the same way.
+    const gcUsd = await t.as.post(`${base(t)}/payroll/gratuity-calculator`, {
+      employeeId: usd,
+      terminationDate: "2026-10-31",
+    });
+    const gcAed = await t.as.post(`${base(t)}/payroll/gratuity-calculator`, {
+      employeeId: aed,
+      terminationDate: "2026-10-31",
+    });
+    expect(gcUsd.status, gcUsd.text).toBe(200);
+    expect(gcUsd.body.basicSalary).toBe(36725);
+    expect(gcUsd.body.totalGratuity).toBe(gcAed.body.totalGratuity);
+    expect(gcUsd.body.fx.rate).toBe("3.672500");
 
     const posted = await t.as.post(`${base(t)}/payroll/settlements`, body(usd));
     expect(posted.status, posted.text).toBe(201);
     expect(posted.body.net).toBe(pa.body.net);
+    const [stored] = await h.sql<{ breakdown: { fx?: { rate: string } } }>(
+      `SELECT breakdown FROM payroll_settlements WHERE id = $1`,
+      [posted.body.id]
+    );
+    expect(stored.breakdown.fx?.rate).toBe("3.672500");
     // The expense is the AED gratuity plus notice pay, not a negative "release".
     expect(await bal(t, "5028")).toBeGreaterThan(0);
   });
@@ -147,6 +175,66 @@ describe("T-1067 item 2: unpaid leave of a joiner", () => {
     const edit = await t.as.patch(`/api/payroll-items/${row.id}`, { unpaidLeaveDays: 3 });
     expect(edit.status, edit.text).toBe(200);
     expect(edit.body.unpaid_leave_deduction).toBe("1000.00");
+  });
+});
+
+describe("T-1067 item 2b: leave counts only while employed", () => {
+  async function leave(t: Tenant, id: string, start: string, end: string, days: number) {
+    await h.sql(
+      `INSERT INTO leave_requests (company_id, employee_id, leave_type_id, start_date, end_date, days, status)
+       SELECT $1, $2, id, $3::date, $4::date, $5, 'approved' FROM leave_types
+        WHERE company_id = $1 AND code = 'unpaid' LIMIT 1`,
+      [t.company.id, id, start, end, days]
+    );
+  }
+  async function item(runId: string) {
+    const [row] = await h.sql<{
+      unpaid_leave_days: string;
+      unpaid_leave_deduction: string;
+      net_salary: string;
+    }>(
+      `SELECT unpaid_leave_days, unpaid_leave_deduction, net_salary FROM payroll_items
+        WHERE payroll_run_id = $1`,
+      [runId]
+    );
+    return row;
+  }
+
+  it("a leaver on unpaid leave 16-31 Jan, terminated 20 Jan, loses only the 5 employed days", async () => {
+    const t = await h.createTenant({ name: "T1067Leaver" });
+    const id = await employee(t, { fullName: "Leaver", basicSalary: "10000.00" });
+    await h.sql(
+      `UPDATE employees SET status = 'terminated', termination_date = '2026-01-20' WHERE id = $1`,
+      [id]
+    );
+    await leave(t, id, "2026-01-16", "2026-01-31", 16);
+    const row = await item(await run(t, 1));
+    expect(Number(row.unpaid_leave_days)).toBe(5);
+    expect(row.unpaid_leave_deduction).toBe("1666.67");
+    expect(row.net_salary).toBe("4784.94");
+  });
+
+  it("a joiner whose leave starts before joining is deducted only from the join date", async () => {
+    const t = await h.createTenant({ name: "T1067JoinLeave" });
+    const id = await employee(t, {
+      fullName: "Joiner",
+      basicSalary: "10000.00",
+      joinDate: "2026-01-16",
+    });
+    await leave(t, id, "2026-01-10", "2026-01-20", 11);
+    const row = await item(await run(t, 1));
+    expect(Number(row.unpaid_leave_days)).toBe(5);
+    expect(row.unpaid_leave_deduction).toBe("1666.67");
+  });
+
+  it("a full month is unchanged", async () => {
+    const t = await h.createTenant({ name: "T1067FullMonth" });
+    const id = await employee(t, { fullName: "Steady", basicSalary: "10000.00" });
+    await leave(t, id, "2026-01-12", "2026-01-16", 5);
+    const row = await item(await run(t, 1));
+    expect(Number(row.unpaid_leave_days)).toBe(5);
+    expect(row.unpaid_leave_deduction).toBe("1666.67");
+    expect(row.net_salary).toBe("8333.33");
   });
 });
 
@@ -324,6 +412,29 @@ describe("T-1067 item 6: deleting an employee with an opening gratuity", () => {
       [t.company.id]
     );
     expect(entries.length).toBe(2);
+  });
+});
+
+describe("T-1067 item 6b: opening period locked", () => {
+  it("explains why the delete failed and keeps the employee", async () => {
+    const t = await h.createTenant({ name: "T1067DeleteLocked" });
+    const id = await employee(t, {
+      fullName: "Locked",
+      basicSalary: "5000.00",
+      openingGratuityProvision: "10000.00",
+      openingGratuityAsOf: "2026-01-31",
+    });
+    await h.sql(
+      `INSERT INTO month_end_close (company_id, period_end, status, lock_type, lock_scope)
+       VALUES ($1, '2026-01-31', 'locked', 'hard', 'through')`,
+      [t.company.id]
+    );
+    const del = await t.as.delete(`/api/employees/${id}`);
+    expect(del.status, del.text).toBe(409);
+    expect(del.body.code).toBe("EMPLOYEE_OPENING_PERIOD_LOCKED");
+    const rows = await h.sql(`SELECT 1 FROM employees WHERE id = $1`, [id]);
+    expect(rows.length).toBe(1);
+    expect(await bal(t, "2036")).toBe(-1_000_000);
   });
 });
 

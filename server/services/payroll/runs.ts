@@ -493,7 +493,20 @@ export async function calculateRun(
       const unpaidServiceDays = join
         ? await unpaidLeaveDaysBetween(companyId, emp.id, join, serviceEnd, tx)
         : 0;
-      const empLeave = leave.get(emp.id) ?? { paid: 0, unpaid: 0 };
+      // T-1067: leave only counts while employed. A joiner or leaver's days are clipped to
+      // [max(period start, join), min(period end, termination)], like the prorated pay.
+      let empLeave = leave.get(emp.id) ?? { paid: 0, unpaid: 0 };
+      if (employedDays < monthDays) {
+        const from = join && join > periodStart ? join : periodStart;
+        const to = termination && termination < periodEnd ? termination : periodEnd;
+        empLeave =
+          to < from
+            ? { paid: 0, unpaid: 0 }
+            : ((await leaveDaysInRange(companyId, from, to, tx, emp.id)).get(emp.id) ?? {
+                paid: 0,
+                unpaid: 0,
+              });
+      }
       if (
         !emp.has_settlement &&
         !accrued.has(emp.id) &&
