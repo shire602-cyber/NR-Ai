@@ -16,7 +16,7 @@ import {
   localDateSql,
   payableOpenBaseFilsSql,
   payableStatusSql,
-  receivableOpenBaseFilsSql,
+  receivableSettlementSetSql,
   receivableStatusSql,
   unappliedPayableCreditsFilsSql,
   unappliedReceivableCreditsFilsSql,
@@ -323,6 +323,8 @@ function build(
 const LOCAL = localDateSql;
 const AS_OF = { asOf: "$2::date" };
 
+const RECEIVABLE_SETTLEMENT = receivableSettlementSetSql("i", "$1", "$2::date");
+
 const AGED_PAYABLES_SQL = `SELECT co.base_currency,
             (SELECT row_to_json(control) FROM (${CONTROL_BALANCE_SQL}) control) AS control_balance,
             (${unappliedPayableCreditsFilsSql("$1", AS_OF)})::text AS unapplied_fils,
@@ -354,6 +356,26 @@ async function unappliedFils(
   return Number((rows[0] as { fils?: string } | undefined)?.fils ?? 0);
 }
 
+/**
+ * Open invoices as of $2 for company $1. Settled invoices are dropped in SQL (build() skips a
+ * document with no open balance), so they are neither computed into JSON nor sent to Node.
+ */
+export const AGED_RECEIVABLES_SQL = `SELECT i.id, i.number, COALESCE(NULLIF(TRIM(i.customer_name), ''), 'Unknown Customer') AS name,
+              ${LOCAL("i.date")}::text AS date,
+              COALESCE(${LOCAL("i.due_date")}, ${LOCAL("i.date")} + 30)::text AS due,
+              COALESCE(i.currency, co.base_currency) AS currency,
+              ($2::date - COALESCE(${LOCAL("i.due_date")}, ${LOCAL("i.date")} + 30)) AS days,
+              bal.open_fils
+         FROM invoices i
+         JOIN companies co ON co.id = i.company_id${RECEIVABLE_SETTLEMENT.joins}
+        CROSS JOIN LATERAL (SELECT ${RECEIVABLE_SETTLEMENT.openBaseFils} AS open_fils OFFSET 0) bal
+        WHERE i.company_id = $1
+          AND ${receivableStatusSql("i")}
+          AND COALESCE(i.invoice_type, 'invoice') <> 'credit_note'
+          AND ${LOCAL("i.date")} <= $2::date
+          AND bal.open_fils > 0
+        ORDER BY i.date, i.number`;
+
 export async function agedReceivables(
   args: { companyId: string; asOf: IsoDate },
   q: Queryable = pool
@@ -361,23 +383,7 @@ export async function agedReceivables(
   const { companyId, asOf } = args;
   const [{ rows }, control, unapplied, allowance, reportCurrency] = await runReportReads(
     q,
-    () =>
-      q.query(
-        `SELECT i.id, i.number, COALESCE(NULLIF(TRIM(i.customer_name), ''), 'Unknown Customer') AS name,
-              ${LOCAL("i.date")}::text AS date,
-              COALESCE(${LOCAL("i.due_date")}, ${LOCAL("i.date")} + 30)::text AS due,
-              COALESCE(i.currency, co.base_currency) AS currency,
-              ($2::date - COALESCE(${LOCAL("i.due_date")}, ${LOCAL("i.date")} + 30)) AS days,
-              ${receivableOpenBaseFilsSql("i", AS_OF)} AS open_fils
-         FROM invoices i
-         JOIN companies co ON co.id = i.company_id
-        WHERE i.company_id = $1
-          AND ${receivableStatusSql("i")}
-          AND COALESCE(i.invoice_type, 'invoice') <> 'credit_note'
-          AND ${LOCAL("i.date")} <= $2::date
-        ORDER BY i.date, i.number`,
-        [companyId, asOf]
-      ),
+    () => q.query(AGED_RECEIVABLES_SQL, [companyId, asOf]),
     () => controlBalance(companyId, asOf, "receivable", q),
     () => unappliedFils(unappliedReceivableCreditsFilsSql("$1", AS_OF), companyId, asOf, q),
     () => allowanceForDoubtfulDebtsFils(companyId, asOf, q),

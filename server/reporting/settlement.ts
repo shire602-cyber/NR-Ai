@@ -228,3 +228,56 @@ export function unappliedPayableCreditsFilsSql(
   return `COALESCE((SELECT SUM(${documentAmountBaseFilsSql(UNAPPLIED_DEBIT_NOTE_SQL, "vn")})::bigint
                      ${unappliedDebitNotesFromSql(companyParam, opts)}), 0)`;
 }
+
+/**
+ * T-1041: set-based form of the same settlement rule for readers that value MANY documents of one
+ * company (aging). The correlated subqueries above run once per document row; these aggregate each
+ * child table once per company (`GROUP BY` document id, `company_id` inside every aggregate) and
+ * LEFT JOIN the single result row per document. Each child table is aggregated on its own, so the
+ * joins never multiply rows. The figures are those of receivableOpenBaseFilsSql / payableOpenBaseFilsSql:
+ * same filters, sums, `GREATEST(.., 0)`, per-document rounding. Receivables only: bill payments are one indexed
+ * lookup per bill, and the same change measured no gain on payables. `asOf` is a SQL date expression
+ * (required here; the cutoff uses the sargable forms of the Gulf-local date test). Callers that need
+ * one document (or a handful) keep the per-row fragments, which use the document indexes directly.
+ */
+const dueBy = (col: string, asOf: string) => ` AND ${localDateOnOrBeforeSql(col, asOf)}`;
+
+export interface SetBasedSettlement {
+  /** LEFT JOINs to append after `FROM invoices i` / `FROM vendor_bills b` (aliases are fixed). */
+  joins: string;
+  /** Open balance in base-currency fils (bigint), identical to the per-row open*BaseFilsSql. */
+  openBaseFils: string;
+}
+
+/** Set-based settlement of invoices aliased `i`; `companyParam` is the company id placeholder. */
+export function receivableSettlementSetSql(
+  i: string,
+  companyParam: string,
+  asOf: string
+): SetBasedSettlement {
+  const joins = `
+         LEFT JOIN (SELECT sp.invoice_id, SUM(sp.amount) AS paid FROM invoice_payments sp
+                     WHERE sp.company_id = ${companyParam}${dueBy("sp.date", asOf)}
+                     GROUP BY sp.invoice_id) st_paid ON st_paid.invoice_id = ${i}.id
+         LEFT JOIN (SELECT scn.original_invoice_id AS invoice_id, SUM(-scn.total) AS credited
+                      FROM invoices scn
+                     WHERE scn.company_id = ${companyParam} AND scn.original_invoice_id IS NOT NULL
+                       AND scn.invoice_type = 'credit_note'
+                       AND scn.status NOT IN (${list(NON_RECEIVABLE_INVOICE_STATUSES)})${dueBy("scn.date", asOf)}
+                     GROUP BY scn.original_invoice_id) st_cn ON st_cn.invoice_id = ${i}.id
+         LEFT JOIN (SELECT slc.invoice_id, SUM(ABS(slc.total)) AS credited FROM credit_notes slc
+                     WHERE slc.company_id = ${companyParam} AND slc.invoice_id IS NOT NULL
+                       AND slc.status = 'issued' AND slc.journal_entry_id IS NOT NULL
+                       AND NOT EXISTS (SELECT 1 FROM invoices sm
+                                        WHERE sm.legacy_credit_note_id = slc.id
+                                          AND sm.company_id = slc.company_id)${dueBy("slc.date", asOf)}
+                     GROUP BY slc.invoice_id) st_lc ON st_lc.invoice_id = ${i}.id
+         LEFT JOIN (SELECT sa.invoice_id, SUM(sa.amount) AS applied FROM customer_credit_allocations sa
+                     WHERE sa.company_id = ${companyParam} AND sa.invoice_id IS NOT NULL
+                       AND sa.kind = 'apply'${dueBy("sa.date", asOf)}
+                     GROUP BY sa.invoice_id) st_al ON st_al.invoice_id = ${i}.id`;
+  const settled = `(COALESCE(st_paid.paid, 0) + (COALESCE(st_cn.credited, 0) + COALESCE(st_lc.credited, 0)) + COALESCE(st_al.applied, 0))`;
+  const open = `(CASE WHEN COALESCE(${i}.invoice_type, 'invoice') = 'credit_note' THEN 0
+               ELSE GREATEST(${i}.total - ${settled}, 0) END)`;
+  return { joins, openBaseFils: documentAmountBaseFilsSql(open, i) };
+}
