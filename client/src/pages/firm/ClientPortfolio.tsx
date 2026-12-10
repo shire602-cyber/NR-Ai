@@ -94,7 +94,6 @@ import {
   formatDays,
   hasClientService,
   ownerPreview,
-  vatDueSoon,
 } from "./portfolio/helpers";
 import { PriorityBadge, ServiceScopeBadges, StatusBadge } from "./portfolio/badges";
 import { useFirmText } from "./portfolio/text";
@@ -258,6 +257,7 @@ export default function ClientPortfolio() {
     data: bookkeeperDashboard,
     isLoading: bookkeeperLoading,
     isError: bookkeeperError,
+    refetch: refetchBookkeeper,
   } = useQuery<BookkeeperDashboard>({
     queryKey: ["/api/firm/bookkeeper-dashboard"],
   });
@@ -384,7 +384,7 @@ export default function ClientPortfolio() {
                 ops.vat.status !== "filed" &&
                 ops.vat.daysTilDue !== null &&
                 ops.vat.daysTilDue <= 28
-            : hasClientService(c, "vat") && vatDueSoon(c);
+            : false;
         case "vat-group-1":
         case "vat-group-2":
         case "vat-group-3": {
@@ -460,7 +460,11 @@ export default function ClientPortfolio() {
     navigate(`/firm/clients/${id}`);
   };
 
-  if (isLoading) {
+  // The bookkeeper figures drive the attention and VAT-due filters: while they load or fail,
+  // the list must not read as "no clients match" or fall back to another definition.
+  const bookkeeperFilterActive = quickFilter === "attention" || quickFilter === "vat-due";
+
+  if (isLoading || (bookkeeperFilterActive && bookkeeperLoading)) {
     return (
       <div className="flex items-center justify-center h-64">
         <div className="text-muted-foreground">
@@ -471,13 +475,14 @@ export default function ClientPortfolio() {
   }
 
   // A failed load is not an empty firm: never fall through to "No clients yet".
-  if (clientsFailed) {
+  if (clientsFailed || (bookkeeperFilterActive && bookkeeperError)) {
+    const retryBookkeeper = !clientsFailed;
     return (
       <div className="space-y-6">
         <PageHeader eyebrow="Firm" title={<T k="pages.clientPortfolio" />} />
         <LoadErrorState
-          error={clientsError}
-          onRetry={() => void refetchClients()}
+          error={retryBookkeeper ? undefined : clientsError}
+          onRetry={() => void (retryBookkeeper ? refetchBookkeeper() : refetchClients())}
           title={t["firm.portfolioLoadErrorTitle"]}
           description={t["firm.portfolioLoadErrorBody"]}
           testId="portfolio-load-error"
@@ -590,8 +595,8 @@ export default function ClientPortfolio() {
           data-testid="filter-vat-due"
         >
           <Calendar className="w-3.5 h-3.5 me-1.5" aria-hidden />
-          {b("VAT due soon", "ضريبة قيمة مضافة قريبة الاستحقاق")} (
-          {bookkeeperDashboard?.summary.vatDue28Days ?? 0})
+          {b("VAT due soon", "ضريبة قيمة مضافة قريبة الاستحقاق")}
+          {hasBookkeeperCounts ? ` (${bookkeeperDashboard?.summary.vatDue28Days ?? 0})` : null}
         </Button>
         <Button
           size="sm"

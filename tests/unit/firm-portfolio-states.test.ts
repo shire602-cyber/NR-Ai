@@ -340,6 +340,45 @@ describe("firm client portfolio states", () => {
     expect(card!.textContent).not.toContain("0");
   });
 
+  it("VAT due chip shows no count while bookkeeper-dashboard is pending", async () => {
+    state.fixtures["/api/firm/context"] = ownerContext;
+    state.fixtures["/api/firm/clients"] = [client()];
+    state.pending.add("/api/firm/bookkeeper-dashboard");
+    await render();
+
+    const chip = container.querySelector('[data-testid="filter-vat-due"]');
+    expect(chip).not.toBeNull();
+    expect(chip!.textContent).not.toMatch(/\(\d+\)/);
+  });
+
+  it("attention filter shows the loading state, not an empty list, while bookkeeper-dashboard is pending", async () => {
+    state.fixtures["/api/firm/context"] = ownerContext;
+    state.fixtures["/api/firm/clients"] = [client()];
+    state.pending.add("/api/firm/bookkeeper-dashboard");
+    await render();
+
+    await act(async () => {
+      (container.querySelector('[data-testid="filter-attention"]') as HTMLButtonElement).click();
+    });
+    expect(text()).toContain("Loading client portfolio...");
+    expect(text()).not.toContain("No clients match");
+    expect(text()).not.toContain("Try adjusting your search");
+  });
+
+  it("VAT due filter shows the load error with Retry, not an empty list, when bookkeeper-dashboard fails", async () => {
+    state.fixtures["/api/firm/context"] = ownerContext;
+    state.fixtures["/api/firm/clients"] = [client()];
+    state.failing.add("/api/firm/bookkeeper-dashboard");
+    await render();
+
+    await act(async () => {
+      (container.querySelector('[data-testid="filter-vat-due"]') as HTMLButtonElement).click();
+    });
+    expect(container.querySelector('[data-testid="portfolio-load-error"]')).not.toBeNull();
+    expect(text()).toContain("We couldn't load your client portfolio");
+    expect(text()).not.toContain("Try adjusting your search");
+  });
+
   it("Needs attention card shows em dash and hint when bookkeeper-dashboard fails", async () => {
     state.fixtures["/api/firm/context"] = ownerContext;
     state.fixtures["/api/firm/clients"] = [client()];
