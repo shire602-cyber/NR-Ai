@@ -46,4 +46,22 @@ describe("T-1071 repeated-header filter never drops real rows", () => {
     expect(result.rows).toHaveLength(3);
     expect(result.ignored.filter((i: any) => i.reason === "repeated header row")).toHaveLength(2);
   });
+
+  it("drops a slightly different repeated header (renamed or shifted column) and lists it", () => {
+    const text = [
+      HEADER,
+      "01/06/2026,Rent,100.00,,900.00",
+      "Date,Description,Debit,Credit,Balance (AED)",
+      "02/06/2026,Salary,,500.00,1400.00",
+      ",Date,Description,Debit,Credit",
+      "03/06/2026,Credit Card Payment,DR,,1390.00",
+    ].join("\n");
+    const result: any = parseBankCsvText(text, {} as any);
+    expect(result.rows.map((r: any) => r.description)).toEqual([
+      "Rent",
+      "Salary",
+      "Credit Card Payment",
+    ]);
+    expect(result.ignored.filter((i: any) => i.reason === "repeated header row")).toHaveLength(2);
+  });
 });

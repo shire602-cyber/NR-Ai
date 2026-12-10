@@ -873,10 +873,27 @@ function parseTable(
   // A repeated page header is the header row again: every non-empty header cell matches the same
   // column. Words that merely look like a header ("Credit Card Payment", "DR") never qualify.
   const headerCells = headersNorm.map((h, idx) => ({ idx, h })).filter((c) => c.h);
+  // A page header that differs a little ("Balance (AED)", a shifted column) is also a header when
+  // it has 2+ header words and neither its date cell nor any amount cell parses.
+  const looksLikeHeaderRow = (r: RawRecord): boolean => {
+    if (headerCategoryCount(r.fields) < 2) return false;
+    const dateText = (r.fields[mapping.date ?? -1] ?? "").trim();
+    if (
+      dateText &&
+      (!parseStatementDate(dateText, "DMY").error || !parseStatementDate(dateText, "MDY").error)
+    )
+      return false;
+    return (["amount", "debit", "credit", "balance"] as const).every((f) => {
+      const idx = mapping[f];
+      const text = idx == null || idx < 0 ? "" : (r.fields[idx] ?? "").trim();
+      return !text || !parseAmountCell(text, ".").ok;
+    });
+  };
   const isRepeatedHeader = (r: RawRecord): boolean =>
     !headerGuessed &&
     headerCells.length >= 2 &&
-    headerCells.every((c) => normalizeHeader(r.fields[c.idx] ?? "") === c.h);
+    (headerCells.every((c) => normalizeHeader(r.fields[c.idx] ?? "") === c.h) ||
+      looksLikeHeaderRow(r));
   const nonBlankData = records.slice(headerPos + 1).filter((r) => !isBlank(r.fields));
   const repeatedHeaders = nonBlankData.filter(isRepeatedHeader);
   const dataRecords = nonBlankData.filter((r) => !isRepeatedHeader(r));
