@@ -26,8 +26,8 @@
 # Optional:
 #   BACKUP_PREFIX           object prefix (default muhasib/db)
 #   BACKUP_RETENTION_DAYS   prune window (default 30; the Railway workflow sets 14). This prune is the normal
-#                           retention control. A bucket lifecycle expiry on the same prefix (30 days in R2) is
-#                           the backstop, for when the job stops running.
+#                           retention control and runs only after a good upload. Do not add a bucket
+#                           lifecycle expiry: if the job stopped, it would delete every backup.
 #   BACKUP_MAX_TOTAL_BYTES  optional size cap (whole number of bytes; unset = no cap). Counts EVERY object in
 #                           the target, not just the prefix. Before upload, if the existing objects plus the new
 #                           dump and its checksum would exceed the cap, the oldest backup pairs under the prefix
@@ -217,18 +217,18 @@ else
   DEST="s3://$BACKUP_S3_BUCKET/$KEY"
   CUTOFF=$(date -u -d "$BACKUP_RETENTION_DAYS days ago" +%Y-%m-%dT%H:%M:%SZ)
   # The backup above already succeeded: a failed prune (list or delete, e.g. a key without delete rights)
-  # is a warning, never a failure. The bucket lifecycle expiry is the backstop retention.
+  # is a warning, never a failure. BACKUP_MAX_TOTAL_BYTES is the backstop for storage.
   if OLD=$(aws s3api list-objects-v2 --endpoint-url "$BACKUP_S3_ENDPOINT" --bucket "$BACKUP_S3_BUCKET" --prefix "$BACKUP_PREFIX/" \
     --query "Contents[?LastModified<='$CUTOFF'].Key" --output text 2>/dev/null); then
     for old in $OLD; do
       case "$old" in
         "$BACKUP_PREFIX"/*.dump.age|"$BACKUP_PREFIX"/*.dump.age.sha256)
           aws s3 rm --only-show-errors --endpoint-url "$BACKUP_S3_ENDPOINT" "s3://$BACKUP_S3_BUCKET/$old" >/dev/null 2>&1 \
-            || echo "::warning::railway-backup: could not delete an old backup object (key without delete rights?); rely on the bucket lifecycle rule" ;;
+            || echo "::warning::railway-backup: could not delete an old backup object (locked, or key without delete rights?)" ;;
       esac
     done
   else
-    echo "::warning::railway-backup: could not list old backups to prune; rely on the bucket lifecycle rule"
+    echo "::warning::railway-backup: could not list old backups to prune"
   fi
 fi
 
