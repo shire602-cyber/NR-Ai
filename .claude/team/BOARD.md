@@ -687,7 +687,7 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - T-1046 | building PR #1368 (fixing: failing documents could starve old ones; then Fable) | P2 | tax | SPEED: e-invoice event polling re-polls old documents without bound (tax-03, -04) | server/services/einvoice/provider-events.ts | - | by: builder | fable
 - T-1047 | ci PR #1337 (Fable approved, head 19ccc6d4c) | P1 | platform | SPEED CI: build once and share it, cache the browser, drop the duplicate unit run and unused dev server, parallel verify; every check kept (ci-pipeline-01..06) | .github/workflows/ci.yml | - | by: builder | fable
 - T-1048 | ci PR #1355 (PC2) | P2 | platform | SPEED local: incremental tsc, eslint cache, parallel asset compression (ci-pipeline-07, -08) | tsconfig.json, package.json, scripts/precompress-assets.mjs | T-1047 | by: gemini
-- T-1049 | building (PC2) | P2 | platform | SPEED: missing indexes found by the audits, one migration after the Mac's db-indexes report (banking-03, purchases-lists-07, ledger-08) | migrations/, shared/schema/ | PC2 db-indexes report | by: builder | fable
+- T-1049 | ci PR #1367 (Fable approved; migration 0183; release at a quiet time) | P2 | platform | SPEED: missing indexes found by the audits, one migration after the Mac's db-indexes report (banking-03, purchases-lists-07, ledger-08) | migrations/, shared/schema/ | PC2 db-indexes report | by: builder | fable
 
 - T-1050 | parked (Fable: unreachable, A-Cube cannot cancel; #1352 closed, revive only with a cancelling provider) | P2 | tax | E-invoice cancel holds the invoice row lock during the provider call (up to 20-60s): claim+commit, call, then record under the same claim; second concurrent cancel 409; stale claim after the lease must check provider status before retrying unless cancel is proven idempotent. Do NOT touch submit/lookup/dispatch locks (deliberate revocation ordering). DB tests: concurrent cancel, timeout, failed record step, invoice write not blocked | server/services/einvoice/workflow.ts cancelAndPersist, tests/db/einvoice-cancel-concurrency.test.ts | - | by: builder | fable
 - T-1051 | ready | P2 | platform | Object deletion queue holds a DB transaction across storage deletes. FIRST add a request timeout to the S3 and Blob clients (none today), then a claim lease provably longer than it; a late delete must never remove a restored file (PC2 stopped the simple version as unsafe) | server/services/fileStorage.ts, server/services/object-deletion-queue.ts | - | by: builder | fable
@@ -701,7 +701,7 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 
 - T-1056 | building (PC2) PR #1364 (Neon: evidence file may carry over to another client; then Fable) | P1 | firm | VAT workpaper: a data reload during a row edit can reset the emirate to the client default, so saving stores the wrong emirate; also warn before switching period or row drops unsaved edits (prove first) | client/src/pages/firm/portfolio/VatWorkspace.tsx | #1322 | by: builder | fable
 - T-1057 | building (builder, PC2) | P1 | reporting | Retrying a failed report pack later uses today, so it covers the wrong month; use the original due date (prove first) | server/routes/report-delivery.routes.ts | #1362 | by: builder | fable
-- T-1058 | building (PC2) | P2 | tax | A VAT row save that finishes after switching workpapers leaves old rows cached for 60 seconds, so a row can be added twice; refresh the saved workpaper | VAT workpaper client | #1364 | by: gemini | fable
+- T-1058 | building (PC2) PR #1369 (Fable approved, small fixes) | P2 | tax | A VAT row save that finishes after switching workpapers leaves old rows cached for 60 seconds, so a row can be added twice; refresh the saved workpaper | VAT workpaper client | #1364 | by: gemini | fable
 
 ## PR pipeline
 
@@ -3151,3 +3151,4 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - 2026-12-10 | Closed T-1043 (small gain). PC2 fixed #1354 (5b48864fa)
 - 2026-12-10 | #1363 fixed (145b76b8d), Fable approved. T-1055 widened: retry racing a scan. All Neon reviews done; #1357 passed. New, after #1357: journal and account ledger error tests never trigger the failure (books-pages-flow.mjs:739, :806)
 - 2026-12-10 | Neon: #1364 blocking, back to PC2; #1365 approve, test notes to PC2
+- 2026-12-10 | RELEASE NOTE: 0183 (#1367) blocks writes to its tables while it runs, so release at a quiet time. Later, optional: idx_journal_entries_company_entry_number (0027) duplicates the unique constraint
