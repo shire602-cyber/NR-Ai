@@ -3207,3 +3207,4 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - 2026-12-10 | Train 14 = PR #1378 (ea2fe0157, 26 PRs) in CI; Train 15 building on it (#1373 #1374 #1375 #1376 #1377)
 - 2026-12-10 | Train 14 head now f9c181db5: backup rehearsal used Postgres 16 with PG_CLIENT_MAJOR=17; fixed, CI rerunning
 - 2026-12-10 | RELEASE NOTE (T-1071): customers whose bank imports dropped rows must re-import those statements; only missing rows are added
+- 2026-12-10 | Train 15 = PR #1383 (4eac7f397: #1373 #1374 #1375 #1376 #1377 #1380) in CI. Train 16 so far: #1381, #1382 (in review), pc2/t1060-vat-lost-reply, #1349
