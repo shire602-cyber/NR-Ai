@@ -3145,3 +3145,4 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - 2026-12-10 | Fable approved #1324 #1327 #1359 (and #1359+#1361 as a pair). Train 13 wave A merged (21 PRs); wave B cleared (12). Last batch in review: #1353 #1354 #1355 #1357 #1360
 - 2026-12-10 | Train 13 = wave A only (21 PRs). Wave B merge denied to the builder by the auto-mode classifier; not retried, raised with the owner. T-1041 and T-1046 started
 - 2026-12-10 | PC2 fixed #1338 #1339 #1343 #1346; T-1056 is #1364 (Fable). T-1052, T-1043, T-1049 moved to PC2
+- 2026-12-10 | Migrations: T-1049 (PC2) takes 0183; T-1055 waits for it to merge, then 0184
