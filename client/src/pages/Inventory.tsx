@@ -31,6 +31,9 @@ import { DatePicker } from "@/components/ui/date-picker";
 import { Badge, StatusBadge } from "@/components/ui/badge";
 import { PageHeader } from "@/components/ui/page-header";
 import { DataTableCard } from "@/components/ui/data-table";
+import { ListQueryTable } from "@/components/ui/list-query-table";
+import { LoadErrorState } from "@/components/ui/load-error-state";
+import { StaleDataNotice } from "@/components/ui/stale-data-notice";
 import { Money, MoneyCell } from "@/components/ui/money";
 import { RowActions, RowActionButton } from "@/components/ui/row-actions";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
@@ -201,12 +204,11 @@ export default function Inventory() {
   // Paused before the first response (offline or otherwise): nothing is known about the catalogue yet.
   const isWaitingForProducts = productsData === undefined && productsFetchStatus === "paused";
 
-  const { data: movementsList = [], isLoading: isLoadingMovements } = useQuery<InventoryMovement[]>(
-    {
-      queryKey: [`/api/companies/${companyId}/inventory-movements`],
-      enabled: !!companyId && activeTab === "movements",
-    }
-  );
+  const movementsQ = useQuery<InventoryMovement[]>({
+    queryKey: [`/api/companies/${companyId}/inventory-movements`],
+    enabled: !!companyId && activeTab === "movements",
+  });
+  const movementsList = movementsQ.data ?? [];
 
   const { data: ledgerAccounts = [], isLoading: isLoadingAccounts } = useQuery<
     Array<{ id: string; code: string; nameEn: string; nameAr?: string | null; type: string }>
@@ -760,8 +762,10 @@ export default function Inventory() {
               <T k="pageLabels.historyOfAllInventoryChangesAcrossProducts" />
             </p>
           </div>
-          <DataTableCard
-            status={isLoadingMovements ? "loading" : movementsList.length === 0 ? "empty" : "ready"}
+          <ListQueryTable
+            query={movementsQ}
+            rowCount={movementsList.length}
+            loadErrorTestId="movements-error"
             empty={{
               icon: ArrowDownUp,
               title: t["screens.noMovements"],
@@ -827,7 +831,7 @@ export default function Inventory() {
                 ))}
               </TableBody>
             </Table>
-          </DataTableCard>
+          </ListQueryTable>
         </TabsContent>
       </Tabs>
 
@@ -1552,7 +1556,6 @@ function InventoryAccountingTabs({
   const [ageingOpen, setAgeingOpen] = useState(false);
   const [reorderOpen, setReorderOpen] = useState(false);
   const { toast } = useToast();
-  const { t } = useTranslation();
   const base = `/api/companies/${companyId}`;
   const valuation = useQuery<ValuationReport>({
     queryKey: [`${base}/inventory/valuation`],
@@ -1664,20 +1667,18 @@ function InventoryAccountingTabs({
   const nameOf = (p: { name: string; nameAr?: string | null }) =>
     locale === "ar" && p.nameAr ? p.nameAr : p.name;
   const v = valuation.data;
-  const renderLoadError = (testId: string, onRetry: () => void) => (
-    <div
-      role="alert"
-      data-testid={testId}
-      className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border bg-muted/30 px-4 py-3 text-small"
-    >
-      <span className="flex items-center gap-2 text-foreground">
-        <AlertTriangle className="h-4 w-4 shrink-0 text-destructive" aria-hidden />
-        <span>{t["pages.inventoryLoadError"]}</span>
-      </span>
-      <Button type="button" variant="outline" size="sm" onClick={onRetry}>
-        {t["components.errorRetry"]}
-      </Button>
-    </div>
+  const isBlockedLoad = (q: { data: unknown; isLoadingError: boolean; fetchStatus: string }) =>
+    q.data === undefined && (q.isLoadingError || q.fetchStatus === "paused");
+  const renderLoadError = (
+    testId: string,
+    q: { error: unknown; fetchStatus: string; refetch: () => Promise<unknown> }
+  ) => (
+    <LoadErrorState
+      compact
+      error={q.fetchStatus === "paused" ? null : q.error}
+      onRetry={() => void q.refetch()}
+      testId={testId}
+    />
   );
 
   return (
@@ -1695,8 +1696,8 @@ function InventoryAccountingTabs({
             )}
           </CardHeader>
           <CardContent className="space-y-4">
-            {valuation.isError && v === undefined ? (
-              renderLoadError("valuation-error", () => void valuation.refetch())
+            {isBlockedLoad(valuation) ? (
+              renderLoadError("valuation-error", valuation)
             ) : v === undefined ? (
               <div
                 className="h-32 w-full animate-pulse rounded-md bg-muted"
@@ -1812,8 +1813,8 @@ function InventoryAccountingTabs({
             </CardHeader>
             {ageingOpen && (
               <CardContent id="inventory-stock-ageing-panel">
-                {ageing.isError && ageing.data === undefined ? (
-                  renderLoadError("ageing-error", () => void ageing.refetch())
+                {isBlockedLoad(ageing) ? (
+                  renderLoadError("ageing-error", ageing)
                 ) : ageing.data === undefined ? (
                   <div
                     className="h-20 w-full animate-pulse rounded-md bg-muted"
@@ -1854,7 +1855,7 @@ function InventoryAccountingTabs({
                       <span className="tabular-nums" data-testid="reorder-count">
                         ({reorder.data.length})
                       </span>
-                    ) : !reorder.isError ? (
+                    ) : !isBlockedLoad(reorder) ? (
                       <span
                         className="inline-block h-4 w-7 animate-pulse rounded-md bg-muted"
                         aria-busy="true"
@@ -1872,9 +1873,9 @@ function InventoryAccountingTabs({
                 </button>
               </CardTitle>
             </CardHeader>
-            {reorder.isError && reorder.data === undefined ? (
+            {isBlockedLoad(reorder) ? (
               <CardContent id={reorderOpen ? "inventory-reorder-panel" : undefined}>
-                {renderLoadError("reorder-error", () => void reorder.refetch())}
+                {renderLoadError("reorder-error", reorder)}
               </CardContent>
             ) : reorderOpen ? (
               <CardContent id="inventory-reorder-panel">
@@ -1920,8 +1921,8 @@ function InventoryAccountingTabs({
             </Button>
           </CardHeader>
           <CardContent className="space-y-4">
-            {warehousesQ.isError && warehousesQ.data === undefined ? (
-              renderLoadError("warehouses-error", () => void warehousesQ.refetch())
+            {isBlockedLoad(warehousesQ) ? (
+              renderLoadError("warehouses-error", warehousesQ)
             ) : warehousesQ.data === undefined ? (
               <div
                 className="h-24 w-full animate-pulse rounded-md bg-muted"
@@ -1970,7 +1971,12 @@ function InventoryAccountingTabs({
               </SelectContent>
             </Select>
             {(["fromWarehouseId", "toWarehouseId"] as const).map((k) => (
-              <Select key={k} value={tr[k]} onValueChange={(id) => setTr({ ...tr, [k]: id })}>
+              <Select
+                key={k}
+                value={tr[k]}
+                disabled={warehousesQ.data === undefined}
+                onValueChange={(id) => setTr({ ...tr, [k]: id })}
+              >
                 <SelectTrigger aria-label={k === "fromWarehouseId" ? c.from : c.to}>
                   <SelectValue placeholder={k === "fromWarehouseId" ? c.from : c.to} />
                 </SelectTrigger>
@@ -1992,7 +1998,11 @@ function InventoryAccountingTabs({
             />
             <Button
               disabled={
-                !tr.productId || !tr.fromWarehouseId || !tr.toWarehouseId || transfer.isPending
+                warehousesQ.data === undefined ||
+                !tr.productId ||
+                !tr.fromWarehouseId ||
+                !tr.toWarehouseId ||
+                transfer.isPending
               }
               onClick={() => transfer.mutate()}
             >
@@ -2012,8 +2022,8 @@ function InventoryAccountingTabs({
             </Button>
           </CardHeader>
           <CardContent className="space-y-4">
-            {stocktakesQ.isError && stocktakesQ.data === undefined ? (
-              renderLoadError("stocktake-error", () => void stocktakesQ.refetch())
+            {isBlockedLoad(stocktakesQ) ? (
+              renderLoadError("stocktake-error", stocktakesQ)
             ) : stocktakesQ.data === undefined ? (
               <div
                 className="h-24 w-full animate-pulse rounded-md bg-muted"
@@ -2064,16 +2074,37 @@ function InventoryAccountingTabs({
             <DialogTitle>{c.costingMethod}</DialogTitle>
             <DialogDescription>{c.costingHint}</DialogDescription>
           </DialogHeader>
-          {settingsQ.isLoading ? (
-            <div className="space-y-4" aria-busy="true" data-testid="costing-settings-loading">
-              <div className="h-9 w-full animate-pulse rounded-md bg-muted" />
-              <div className="h-11 w-full animate-pulse rounded-md bg-muted" />
-            </div>
+          {settingsQ.data === undefined ? (
+            settingsQ.isLoadingError ? (
+              <LoadErrorState
+                compact
+                error={settingsQ.error}
+                onRetry={() => void settingsQ.refetch()}
+                testId="costing-settings-error"
+              />
+            ) : settingsQ.fetchStatus === "paused" ? (
+              <LoadErrorState
+                compact
+                error={null}
+                onRetry={() => void settingsQ.refetch()}
+                testId="costing-settings-offline"
+              />
+            ) : (
+              <div className="space-y-4" aria-busy="true" data-testid="costing-settings-loading">
+                <div className="h-9 w-full animate-pulse rounded-md bg-muted" />
+                <div className="h-11 w-full animate-pulse rounded-md bg-muted" />
+              </div>
+            )
           ) : (
             <div className="space-y-4">
+              {settingsQ.isRefetchError && (
+                <StaleDataNotice onRetry={() => void settingsQ.refetch()} />
+              )}
               <Select
-                value={settingsQ.data?.costingMethod ?? "weighted_average"}
-                onValueChange={(costingMethod) => saveSettings.mutate({ costingMethod })}
+                value={settingsQ.data.costingMethod}
+                onValueChange={(costingMethod) => {
+                  if (costingMethod) saveSettings.mutate({ costingMethod });
+                }}
               >
                 <SelectTrigger aria-label={c.costingMethod}>
                   <SelectValue />
@@ -2086,7 +2117,7 @@ function InventoryAccountingTabs({
               <label className="flex min-h-11 items-center justify-between gap-3 text-small">
                 {c.allowNegative}
                 <Switch
-                  checked={settingsQ.data?.allowNegativeStock === true}
+                  checked={settingsQ.data.allowNegativeStock}
                   onCheckedChange={(checked) =>
                     saveSettings.mutate({ allowNegativeStock: checked })
                   }
