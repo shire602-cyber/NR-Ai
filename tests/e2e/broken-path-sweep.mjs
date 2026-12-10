@@ -800,6 +800,14 @@ async function mobileMoreSweep(page, state, ctx) {
   const openMore = async () => {
     await page.locator("nav.mobile-nav button").last().click({ timeout: 3000 });
     await page.waitForTimeout(500);
+    const allSections = page.locator('[data-testid="mobile-more-all-sections"]');
+    if (
+      (await allSections.count()) > 0 &&
+      (await allSections.getAttribute("aria-expanded")) === "false"
+    ) {
+      await allSections.click({ timeout: 3000 });
+      await page.waitForTimeout(200);
+    }
   };
   await openMore();
   const rows = await page
