@@ -3201,3 +3201,4 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - 2026-12-10 | RELEASE CHECKLIST (T-1070): STRIPE_TAX_RATE_VAT set on production; webhook sends checkout.session.async_payment_succeeded and async_payment_failed; one test-mode checkout passes (new Stripe call only mocked) BEFORE release. After launch: charge upgrades immediately; missed checkout event
 - 2026-12-10 | RELEASE CHECKLIST (T-1070): Stripe billing portal 'customers can switch plans' must be off
 - 2026-12-10 | T-587 checked: not a launch blocker (drafts only), real design miss. After launch: bill via serviceInvoices; owner told not to use 'New bulk invoice'. N-36 intended, owner's call later
+- 2026-12-10 | Train 14 = PR #1378 (ea2fe0157, 26 PRs) in CI; Train 15 building on it (#1373 #1374 #1375 #1376 #1377)
