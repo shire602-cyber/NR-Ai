@@ -103,36 +103,47 @@ export async function processObjectDeletionQueue(
   const lostClaim = (row: ClaimedRow, what: string) =>
     log.warn({ id: row.id, storageKey: row.storage_key }, `Object deletion claim lost; ${what}`);
 
+  const leaseTooShort = () =>
+    leaseDeadline - objectDeletionDeps.nowMs() < OBJECT_DELETION_MIN_LEASE_FOR_DELETE_MS;
+  // Not enough lease to bound another delete: hand the rest back (only rows still ours).
+  const handBack = async (rest: ClaimedRow[]) => {
+    await pool.query(
+      `UPDATE object_storage_deletions o SET next_attempt_at = now()
+         FROM unnest($1::uuid[], $2::text[]) AS c(id, claim)
+        WHERE o.id = c.id AND o.status = 'pending' AND o.next_attempt_at = c.claim::timestamp`,
+      [rest.map((r) => r.id), rest.map((r) => r.claim)]
+    );
+  };
+
   for (let i = 0; i < rows.length; i += 1) {
     const row = rows[i];
-    if (leaseDeadline - objectDeletionDeps.nowMs() < OBJECT_DELETION_MIN_LEASE_FOR_DELETE_MS) {
-      // Not enough lease to bound another delete: hand the rest back (only rows still ours).
-      const rest = rows.slice(i);
-      await pool.query(
-        `UPDATE object_storage_deletions o SET next_attempt_at = now()
-           FROM unnest($1::uuid[], $2::text[]) AS c(id, claim)
-          WHERE o.id = c.id AND o.status = 'pending' AND o.next_attempt_at = c.claim::timestamp`,
-        [rest.map((r) => r.id), rest.map((r) => r.claim)]
-      );
+    if (leaseTooShort()) {
+      await handBack(rows.slice(i));
+      break;
+    }
+    // A key still referenced by a live row (a restore re-inserted it, or a copy shares it)
+    // must not be deleted: drop the queue entry and keep the object. A database error here is
+    // not a storage failure: it propagates (no attempt, backoff or dead-letter) and the leased
+    // rows become due again.
+    const live = await pool.query(
+      `SELECT 1 FROM company_report_delivery_artifacts WHERE storage_key = $1 LIMIT 1`,
+      [row.storage_key]
+    );
+    if ((live.rowCount ?? 0) > 0) {
+      const done = await pool.query(`DELETE FROM object_storage_deletions WHERE ${ours}`, [
+        row.id,
+        row.claim,
+      ]);
+      if ((done.rowCount ?? 0) > 0) result.stillReferenced += 1;
+      else lostClaim(row, "key was still referenced");
+      continue;
+    }
+    // A slow reference check must not outlast the lease: check again right before the delete.
+    if (leaseTooShort()) {
+      await handBack(rows.slice(i));
       break;
     }
     try {
-      // A key still referenced by a live row (a restore re-inserted it, or a copy shares it)
-      // must not be deleted: drop the queue entry and keep the object. Checked immediately
-      // before the delete, with nothing in between.
-      const live = await pool.query(
-        `SELECT 1 FROM company_report_delivery_artifacts WHERE storage_key = $1 LIMIT 1`,
-        [row.storage_key]
-      );
-      if ((live.rowCount ?? 0) > 0) {
-        const done = await pool.query(`DELETE FROM object_storage_deletions WHERE ${ours}`, [
-          row.id,
-          row.claim,
-        ]);
-        if ((done.rowCount ?? 0) > 0) result.stillReferenced += 1;
-        else lostClaim(row, "key was still referenced");
-        continue;
-      }
       await objectDeletionDeps.deleteObject(row.storage_key);
       const done = await pool.query(`DELETE FROM object_storage_deletions WHERE ${ours}`, [
         row.id,

@@ -5,7 +5,7 @@
  *   - S5 follow-up (W5-A): deleting a report-delivery artifact row (directly or by cascade) deletes
  *     its object-storage copy through a retried queue, never blocking the delete.
  */
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { useHarness, type Tenant } from "./harness";
 
 const h = useHarness();
@@ -497,6 +497,54 @@ describe("T-1051 object deletion queue: claim lease, no transaction across stora
           second.storage_key,
         ])
       ).toHaveLength(0);
+    } finally {
+      restore();
+    }
+  });
+  it("a database error in the reference check is not a storage failure", async () => {
+    const keys = uniq("dberr", 2);
+    const ids = await queue(keys);
+    const { q, restore } = await deps();
+    const { pool } = await import("../../server/db");
+    const realQuery = pool.query.bind(pool);
+    const spy = vi
+      .spyOn(pool, "query")
+      .mockImplementation(((text: unknown, ...rest: unknown[]) =>
+        typeof text === "string" && text.includes("FROM company_report_delivery_artifacts")
+          ? Promise.reject(new Error("connection reset"))
+          : (realQuery as (...a: unknown[]) => unknown)(text, ...rest)) as never);
+    try {
+      const calls: string[] = [];
+      q.objectDeletionDeps.deleteObject = async (k) => void calls.push(k);
+      await expect(q.processObjectDeletionQueue()).rejects.toThrow("connection reset");
+      spy.mockRestore();
+      expect(calls).toHaveLength(0);
+      for (const id of ids) {
+        const row = await rowOf(id);
+        expect(row.attempts).toBe(0);
+        expect(row.status).toBe("pending");
+        expect(row.last_error).toBeNull();
+      }
+    } finally {
+      spy.mockRestore();
+      restore();
+    }
+  });
+
+  it("a slow reference check that eats the lease stops before the delete", async () => {
+    const [key] = uniq("slowcheck");
+    const [id] = await queue([key]);
+    const { q, restore } = await deps();
+    try {
+      const calls: string[] = [];
+      q.objectDeletionDeps.deleteObject = async (k) => void calls.push(k);
+      // Clock: plenty of lease at the first check, none left once the reference check is done.
+      const clock = [0, 0, 1e9];
+      q.objectDeletionDeps.nowMs = () => clock.shift() ?? 1e9;
+      const res = await q.processObjectDeletionQueue();
+      expect(calls).toHaveLength(0);
+      expect(res.deleted).toBe(0);
+      expect((await rowOf(id)).due).toBe(true);
     } finally {
       restore();
     }
