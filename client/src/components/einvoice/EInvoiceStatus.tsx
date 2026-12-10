@@ -43,6 +43,7 @@ import {
 import { formatMessage, useTranslation } from "@/lib/i18n";
 import { formatDate } from "@/lib/format-date";
 import { cn } from "@/lib/utils";
+import { appointmentCopyKey } from "./appointment-environment";
 import {
   DELIVERY_TONE,
   REPORTING_TONE,
@@ -104,9 +105,21 @@ export function FinalizeChecklist({ view }: { view: EInvoiceStatusView }) {
         const Icon = STATE_ICON[state];
         const reason =
           item.state === "blocked" && view.transmission.block
-            ? t[blockKey(view.transmission.block)]
+            ? t[
+                appointmentCopyKey(
+                  blockKey(view.transmission.block),
+                  view.transmission.environment,
+                  view.transmission.providerEnvironment
+                )
+              ]
             : item.state === "failed" && errorKey(item.code)
-              ? t[errorKey(item.code) as string]
+              ? t[
+                  appointmentCopyKey(
+                    errorKey(item.code) as string,
+                    view.transmission.environment,
+                    view.transmission.providerEnvironment
+                  )
+                ]
               : null;
         return (
           <li
@@ -609,7 +622,17 @@ export function EInvoicePanel({ invoiceId, onEdit, compact, className }: EInvoic
           role="note"
         >
           <p className="font-medium text-foreground">{t["einvoicing.notSentTitle"]}</p>
-          <p className="mt-1 text-muted-foreground">{t[blockKey(transmission.block)]}</p>
+          <p className="mt-1 text-muted-foreground">
+            {
+              t[
+                appointmentCopyKey(
+                  blockKey(transmission.block),
+                  transmission.environment,
+                  transmission.providerEnvironment
+                )
+              ]
+            }
+          </p>
           <Link
             href="/settings/einvoicing"
             className="mt-2 inline-block font-medium text-accent underline-offset-4 hover:underline"
@@ -814,7 +837,13 @@ export function EInvoicePanel({ invoiceId, onEdit, compact, className }: EInvoic
               </p>
               <p className="mt-1 text-small text-foreground">
                 {rejectionErrorKey
-                  ? t[rejectionErrorKey]
+                  ? t[
+                      appointmentCopyKey(
+                        rejectionErrorKey,
+                        rejectionEnvironment,
+                        transmission.providerEnvironment
+                      )
+                    ]
                   : (rejection.message ?? t["einvoicing.err_unknown"])}
               </p>
               {rejection.reasons.length > 0 && (
@@ -975,7 +1004,13 @@ export function EInvoicePanel({ invoiceId, onEdit, compact, className }: EInvoic
           data-testid="einvoice-action-error"
         >
           {actionErrorKey
-            ? t[actionErrorKey]
+            ? t[
+                appointmentCopyKey(
+                  actionErrorKey,
+                  transmission.environment,
+                  transmission.providerEnvironment
+                )
+              ]
             : locale === "ar"
               ? t["einvoicing.submissionFailed"]
               : actionError.message}

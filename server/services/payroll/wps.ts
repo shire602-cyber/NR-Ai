@@ -10,6 +10,29 @@ import { fils, num, q, q1 } from "./sql";
 
 const SIF_RUN_STATES = new Set(["calculated", "approved", "paid"]);
 
+/** An employee paid exactly zero this run: not in the SIF, shown as a warning (T-1090). */
+export interface SifOmitted {
+  employeeId: string;
+  employeeName: string;
+}
+
+/**
+ * The SIF input for a run, with the employees paid exactly zero (net + expense reimbursement)
+ * taken out once, here, so the pre-validation, the file, the SCR count and the SCR total all see
+ * the same lines. Derived from the payroll items on every call, so a stored file's later download
+ * and a fresh pre-validation list the same employees.
+ */
+async function sifInputWithOmitted(
+  companyId: string,
+  runId: string
+): Promise<{ input: SifInput; omitted: SifOmitted[] }> {
+  const full = await sifInput(companyId, runId);
+  const omitted = full.lines
+    .filter((l) => l.netFils === 0)
+    .map((l) => ({ employeeId: l.employeeId, employeeName: l.employeeName }));
+  return { input: { ...full, lines: full.lines.filter((l) => l.netFils !== 0) }, omitted };
+}
+
 async function sifInput(companyId: string, runId: string): Promise<SifInput> {
   const run = await q1<{ period_month: number; period_year: number; status: string }>(
     `SELECT period_month, period_year, status FROM payroll_runs WHERE id = $1 AND company_id = $2`,
@@ -72,9 +95,9 @@ async function sifInput(companyId: string, runId: string): Promise<SifInput> {
 }
 
 export async function sifPrevalidation(companyId: string, runId: string) {
-  const input = await sifInput(companyId, runId);
+  const { input, omitted } = await sifInputWithOmitted(companyId, runId);
   const issues = prevalidateSif(input);
-  return { ready: issues.length === 0, issues };
+  return { ready: issues.length === 0, issues, omitted };
 }
 
 export async function downloadRunSif(companyId: string, runId: string) {
@@ -84,11 +107,11 @@ export async function downloadRunSif(companyId: string, runId: string) {
     [runId, companyId]
   );
   if (saved?.content && saved.name) return { content: saved.content, fileName: saved.name };
-  return buildSif(await sifInput(companyId, runId));
+  return buildSif((await sifInputWithOmitted(companyId, runId)).input);
 }
 
 export async function generateRunSif(companyId: string, runId: string): Promise<void> {
-  const file = buildSif(await sifInput(companyId, runId));
+  const file = buildSif((await sifInputWithOmitted(companyId, runId)).input);
   await q(
     `UPDATE payroll_runs SET sif_file_content = $2, sif_file_name = $3, sif_generated_at = NOW()
       WHERE id = $1 AND company_id = $4`,

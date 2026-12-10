@@ -44,6 +44,9 @@ vi.mock("../../client/src/lib/i18n", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../client/src/lib/i18n")>();
   await actual.loadLocale("ar");
   await actual.loadLocale("en");
+  // serverErrors is an on-demand catalog (not part of loadLocale); the page reads it for refusal copy.
+  await actual.loadNamespace("ar", "serverErrors");
+  await actual.loadNamespace("en", "serverErrors");
   return {
     ...actual,
     useTranslation: () => ({ t: actual.t[state.lang], locale: state.lang }),

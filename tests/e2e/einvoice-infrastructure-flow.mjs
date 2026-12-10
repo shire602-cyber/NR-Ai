@@ -832,7 +832,8 @@ async function sendInvoice(browser, persona) {
     assert.equal(response.status(), 202, response.ok() ? undefined : await response.text());
     const queued = sheet.getByTestId("einvoice-queued");
     await queued.waitFor();
-    assert.equal(await queued.textContent(), copies[lang].queued);
+    // T-1066: a sandbox send is qualified on every sent-state label, including the queued one.
+    assert.equal(await queued.textContent(), `${copies[lang].queued} · ${copies[lang].sandbox}`);
     assert.equal(await send.count(), 0);
     const delivery = sheet.getByTestId("einvoice-track-delivery");
     await delivery.getByText(copies[lang].sent, { exact: true }).waitFor({ timeout: 85_000 });
@@ -872,7 +873,9 @@ async function sendInvoice(browser, persona) {
     await sheet.getByTestId("einvoice-history-open").click();
     const history = page.getByTestId("einvoice-history");
     const { delivery: deliveryLabel, queued: queuedLabel } = copies[lang];
-    await history.getByText(`${deliveryLabel}: ${queuedLabel}`, { exact: true }).waitFor();
+    await history
+      .getByText(`${deliveryLabel}: ${queuedLabel} · ${copies[lang].sandbox}`, { exact: true })
+      .waitFor();
     await history.getByText(`${deliveryLabel}: ${receivedInSandbox}`, { exact: true }).waitFor();
     await history.getByText(`${deliveryLabel}: ${acceptedInSandbox}`, { exact: true }).waitFor();
     await history

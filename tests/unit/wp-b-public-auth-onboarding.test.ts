@@ -25,8 +25,10 @@ beforeAll(async () => {
       return [];
     }
   };
-  const { loadLocale } = await import("../../client/src/lib/i18n");
+  const { loadLocale, loadNamespace } = await import("../../client/src/lib/i18n");
   await Promise.all([loadLocale("en"), loadLocale("ar")]);
+  // serverErrors is an on-demand catalog (not part of loadLocale); error copy reads it.
+  await Promise.all([loadNamespace("en", "serverErrors"), loadNamespace("ar", "serverErrors")]);
 });
 
 beforeEach(async () => {

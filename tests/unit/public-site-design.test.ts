@@ -213,7 +213,7 @@ describe("D1 public site", () => {
     expect(container.querySelector('[data-testid="section-savings"]')).toBeNull();
     // No provider is named; the e-invoicing answer says it is built in and included.
     expect(container.textContent).not.toMatch(/A-?Cube|Complyance/i);
-    expect(container.textContent).toContain("accredited service provider, built into");
+    expect(container.textContent).toContain("supports connecting an accredited service provider");
     expect(container.textContent).toContain("Upload a CSV exported from your bank");
     for (const claim of UNSUPPORTED_CLAIMS) {
       expect(container.textContent ?? "", String(claim)).not.toMatch(claim);
@@ -252,7 +252,7 @@ describe("D1 public site", () => {
       expect(stage?.textContent).toContain("بيانات تجريبية");
       expect(container.querySelector(".mz-hero img")).toBeNull();
       expect(container.querySelector('a[hreflang="en"]')?.getAttribute("href")).toBe("/en");
-      expect(container.textContent).toContain("عبر مزوّد خدمة معتمد مدمج في");
+      expect(container.textContent).toContain("ويدعم الربط بمزوّد خدمة معتمد");
       expect(container.textContent).not.toMatch(/A-?Cube|Complyance|أكيوب|كومبلاينس/i);
       expect(container.textContent).toContain("ارفع كشف حسابك البنكي بصيغة CSV");
       expect(container.querySelector('a[href="/ar/migration-guides/zoho"] bdi')?.textContent).toBe(
