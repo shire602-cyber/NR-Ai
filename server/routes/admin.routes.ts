@@ -742,6 +742,13 @@ export function registerAdminRoutes(app: Express): void {
       const { invitationId } = req.params;
       const adminUserId = req.user!.id;
 
+      // Only a pending or expired invitation can be sent again: a revoked or accepted one stays so.
+      const current = (await storage.getInvitations()).find((i) => i.id === invitationId);
+      if (!current) throw new DomainError("INVITATION_NOT_FOUND", 404);
+      if (current.status !== "pending" && current.status !== "expired") {
+        throw new DomainError("INVITATION_NOT_RESENDABLE", 409);
+      }
+
       // Generate new token and extend expiry
       const token = crypto.randomBytes(32).toString("hex");
       const expiresAt = new Date();

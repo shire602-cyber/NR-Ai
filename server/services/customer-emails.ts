@@ -679,6 +679,44 @@ export function buildEmailVerificationEmail(verifyUrl: string, name?: string | n
   });
 }
 
+// ─── Account recovery notice ─────────────────────────────────────
+
+/** Tells the owner that integrations set up before the mailbox was proven were paused. */
+export function buildAccountRecoveryNoticeEmail(
+  settingsUrl: string,
+  name?: string | null
+): BuiltEmail {
+  const content: BilingualEmailContent = {
+    brandName: PRODUCT_NAME,
+    footer: PRODUCT_NAME,
+    heading: {
+      en: "Some access was paused for your safety",
+      ar: "تم إيقاف بعض صلاحيات الوصول مؤقتاً لحمايتكم",
+    },
+    preheader: {
+      en: "API keys, webhooks and scheduled reports were paused. You can turn them back on in Settings.",
+      ar: "تم إيقاف مفاتيح API وخطافات الويب والتقارير المجدولة. يمكنكم إعادة تشغيلها من الإعدادات.",
+    },
+    paragraphs: {
+      en: [
+        name ? `Hello ${isolateInline(name)},` : "Hello,",
+        "When you confirmed your email address, we paused the API keys, webhooks and scheduled reports that were set up on your account before that. This is a safety step.",
+        "If you set them up yourself, you can turn them back on in Settings.",
+      ],
+      ar: [
+        arabicOnly(name) ? `مرحباً ${isolateInline(arabicOnly(name) as string)}،` : "مرحباً،",
+        "عند تأكيد عنوان بريدكم الإلكتروني، أوقفنا مؤقتاً مفاتيح API وخطافات الويب والتقارير المجدولة التي أُعدّت على حسابكم قبل ذلك. هذه خطوة احترازية.",
+        "إذا كنتم أنتم من أعدّها فيمكنكم إعادة تشغيلها من الإعدادات.",
+      ],
+    },
+    button: { url: settingsUrl, label: { en: "Open Settings", ar: "فتح الإعدادات" } },
+  };
+  return buildCustomerEmail(content, "bilingual", {
+    en: "Some access on your account was paused",
+    ar: "تم إيقاف بعض صلاحيات الوصول على حسابكم مؤقتاً",
+  });
+}
+
 // ─── Password reset ──────────────────────────────────────────────
 
 export function buildPasswordResetEmail(resetUrl: string): BuiltEmail {

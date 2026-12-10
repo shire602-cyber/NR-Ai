@@ -3,6 +3,7 @@
 
 import type { AccountLedgerOptions, AccountLedgerResult } from "../reporting/account-ledger";
 import type { LedgerTx } from "../ledger/types";
+import type { UnverifiedScrubResult } from "../services/unverified-account-scrub";
 import type {
   MigrationBatch,
   MigrationBatchFile,
@@ -345,7 +346,11 @@ export interface IStorage {
   findValidPasswordResetToken(
     tokenHash: string
   ): Promise<{ id: string; userId: string } | undefined>;
-  resetPasswordWithToken(userId: string, tokenHash: string, passwordHash: string): Promise<boolean>;
+  resetPasswordWithToken(
+    userId: string,
+    tokenHash: string,
+    passwordHash: string
+  ): Promise<false | { scrub: UnverifiedScrubResult | null }>;
 
   // Companies
   getCompany(id: string): Promise<Company | undefined>;

@@ -497,7 +497,11 @@ describe("[P06] login, roles and firm access on the pilot setting", () => {
     expect(
       await h.sql("SELECT email_verified FROM users WHERE lower(email) = $1", [email])
     ).toEqual([{ email_verified: false }]);
-    const verify = await h.anon.post("/api/auth/verify-email", { token });
+    const first = await login(email, STRONG);
+    expect(first.status, first.text).toBe(200);
+    const verify = await h.client(first.body.token as string).post("/api/auth/verify-email", {
+      token,
+    });
     expect(verify.status, verify.text).toBe(200);
     expect(
       await h.sql("SELECT email_verified FROM users WHERE lower(email) = $1", [email])
