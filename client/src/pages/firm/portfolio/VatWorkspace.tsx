@@ -852,7 +852,7 @@ export function VatWorkspaceView({
   ] as const;
   const loadedForm = editedRow ? formFromRow(editedRow) : null;
   const rowFormDirty = loadedForm
-    ? [...TEXT_FIELDS, "documentDate", "rowCategory", "vat201Box"].some(
+    ? [...TEXT_FIELDS, "documentDate", "rowCategory", "vat201Box", "emirate", "status"].some(
         (field) =>
           (rowForm as Record<string, unknown>)[field] !==
           (loadedForm as Record<string, unknown>)[field]

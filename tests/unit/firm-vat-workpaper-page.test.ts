@@ -34,7 +34,7 @@ const summary = (id: string) => ({
   totalsSnapshot: {},
   updatedAt: "2026-04-01T00:00:00.000Z",
 });
-const row = (id: string, sourceMethod: string) => ({
+const row = (id: string, sourceMethod: string, overrides: Record<string, unknown> = {}) => ({
   id,
   rowCategory: "standard_sale",
   vat201Box: "box1bDubaiAmount",
@@ -52,6 +52,7 @@ const row = (id: string, sourceMethod: string) => ({
   notes: null,
   auditReason: null,
   journalEntryId: null,
+  ...overrides,
 });
 
 interface MockOptions {
@@ -59,6 +60,10 @@ interface MockOptions {
   lists?: Record<string, string[]>;
   /** Which company a workpaper detail belongs to (default: client-1). */
   owners?: Record<string, string>;
+  /** Rows returned by workpaper detail (default: r1 ocr + r2 manual). */
+  rows?: Array<ReturnType<typeof row>>;
+  /** Custom response for GET /api/firm/clients (default: 200 with `clients`). */
+  clientsReply?: () => { status: number; body: unknown };
 }
 let postedWorkpapers = 0;
 
@@ -71,6 +76,13 @@ function mockFetch(clients: Array<{ id: string; name: string }>, options: MockOp
       const path = url.pathname;
       const wpId = path.match(/^\/api\/firm\/vat-workpapers\/([^/]+)$/)?.[1];
       if (wpId) detailRequests.push(wpId);
+      if (path === "/api/firm/clients" && options.clientsReply) {
+        const reply = options.clientsReply();
+        return new Response(JSON.stringify(reply.body), {
+          status: reply.status,
+          headers: { "content-type": "application/json" },
+        });
+      }
       let body: unknown = {};
       if (path === "/api/firm/clients") body = clients.map((c) => ({ assignedStaff: [], ...c }));
       else if (path === "/api/firm/bookkeeper-dashboard") body = dashboard;
@@ -90,7 +102,7 @@ function mockFetch(clients: Array<{ id: string; name: string }>, options: MockOp
         body = {
           workpaper: { ...summary(wpId), companyId: owner },
           company: { id: owner, name: "Client LLC", trnVatNumber: null },
-          rows: [row("r1", "ocr"), row("r2", "manual")],
+          rows: options.rows ?? [row("r1", "ocr"), row("r2", "manual")],
           attachments: [],
           totals: {},
           warnings: [{ code: "IMPORT_RECOVERY_MIRROR_OFF", message: "Mirror is off" }],
@@ -186,6 +198,39 @@ afterEach(() => {
 afterAll(() => queryClient.clear());
 
 const q = (id: string) => document.body.querySelector(`[data-testid="${id}"]`);
+
+const entryFormRow = () =>
+  document.body.querySelector('input[placeholder="INV-1001"]')?.closest("tr") ?? null;
+
+async function clickEditRow(invoiceNumber: string) {
+  const tbody = entryFormRow()?.closest("tbody");
+  const tr = Array.from(tbody?.querySelectorAll("tr") ?? []).find((el) =>
+    el.textContent?.includes(invoiceNumber)
+  );
+  expect(tr).toBeDefined();
+  const edit = Array.from(tr!.querySelectorAll("button")).find(
+    (b) => b.textContent?.trim() === "Edit"
+  );
+  expect(edit).toBeDefined();
+  await act(async () => edit!.click());
+  for (let i = 0; i < 5; i++) await act(async () => new Promise((r) => setTimeout(r, 10)));
+}
+
+async function pickOption(trigger: Element | null, label: string) {
+  expect(trigger).not.toBeNull();
+  await act(async () => {
+    trigger!.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })
+    );
+  });
+  for (let i = 0; i < 5; i++) await act(async () => new Promise((r) => setTimeout(r, 10)));
+  const option = Array.from(document.body.querySelectorAll('[role="option"]')).find(
+    (o) => o.textContent?.trim() === label
+  );
+  expect(option).toBeDefined();
+  await act(async () => (option as HTMLElement).click());
+  for (let i = 0; i < 5; i++) await act(async () => new Promise((r) => setTimeout(r, 10)));
+}
 
 describe("T-966 firm VAT workpaper page", () => {
   it("opens from a direct URL and keeps the workpaper named in ?workpaper=", async () => {
@@ -331,4 +376,103 @@ describe("T-966 firm VAT workpaper page", () => {
     await act(async () => open!.click());
     expect(loc.history?.at(-1)).toBe(PAGE);
   }, 60_000);
+
+  it("shows load error (not not-found) on 403 MFA_ENROLLMENT_REQUIRED", async () => {
+    mockFetch([], {
+      clientsReply: () => ({
+        status: 403,
+        body: { code: "MFA_ENROLLMENT_REQUIRED", message: "MFA required" },
+      }),
+    });
+    await mountAt(PAGE);
+    expect(q("load-error-forbidden")).not.toBeNull();
+    expect(q("vat-workpaper-not-found")).toBeNull();
+    expect(q("vat-workpaper-page")).toBeNull();
+    expect(document.body.querySelector('a[href="/settings/security"]')).not.toBeNull();
+  }, 60_000);
+
+  it("shows load error (not not-found) when /api/firm/clients returns 401", async () => {
+    mockFetch([], {
+      clientsReply: () => ({ status: 401, body: { message: "Unauthorized" } }),
+    });
+    await mountAt(PAGE);
+    expect(q("load-error-forbidden")).not.toBeNull();
+    expect(q("vat-workpaper-not-found")).toBeNull();
+    expect(q("vat-workpaper-page")).toBeNull();
+  }, 60_000);
+
+  it("shows Retry on /api/firm/clients server error and refetches on click", async () => {
+    const prevDefaults = queryClient.getDefaultOptions();
+    queryClient.setDefaultOptions({
+      ...prevDefaults,
+      queries: { ...prevDefaults.queries, retry: false },
+    });
+    let clientAttempts = 0;
+    try {
+      mockFetch([], {
+        clientsReply: () => {
+          clientAttempts++;
+          if (clientAttempts === 1) {
+            return { status: 500, body: { message: "Server error" } };
+          }
+          return {
+            status: 200,
+            body: [{ id: CLIENT_ID, name: "Client LLC", assignedStaff: [] }],
+          };
+        },
+      });
+      await mountAt(PAGE);
+      expect(q("load-error-server")).not.toBeNull();
+      expect(q("vat-workpaper-not-found")).toBeNull();
+      const retry = q("load-error-server")!.querySelector("button") as HTMLButtonElement | null;
+      expect(retry).not.toBeNull();
+      await act(async () => retry!.click());
+      for (let i = 0; i < 30; i++) await act(async () => new Promise((r) => setTimeout(r, 30)));
+      expect(clientAttempts).toBe(2);
+      expect(q("vat-workpaper-page")).not.toBeNull();
+    } finally {
+      queryClient.setDefaultOptions(prevDefaults);
+    }
+  }, 60_000);
+
+  it("asks before leaving when an edited row's emirate changes", async () => {
+    mockFetch([{ id: CLIENT_ID, name: "Client LLC" }]);
+    const loc = await mountAt(PAGE);
+    await clickEditRow("INV-r1");
+    const selects = entryFormRow()!.querySelectorAll('[role="combobox"]');
+    await pickOption(selects[1], "Abu Dhabi");
+    await act(async () => (q("button-vat-workpaper-back") as HTMLButtonElement).click());
+    expect(q("dialog-leave-without-saving")).not.toBeNull();
+    expect(loc.history?.at(-1)).not.toBe("/firm/command-center?tab=plan");
+  }, 60_000);
+
+  it("asks before leaving when an edited row's status changes", async () => {
+    mockFetch([{ id: CLIENT_ID, name: "Client LLC" }]);
+    const loc = await mountAt(PAGE);
+    await clickEditRow("INV-r1");
+    const selects = entryFormRow()!.querySelectorAll('[role="combobox"]');
+    await pickOption(selects[2], "Excluded");
+    await act(async () => (q("button-vat-workpaper-back") as HTMLButtonElement).click());
+    expect(q("dialog-leave-without-saving")).not.toBeNull();
+    expect(loc.history?.at(-1)).not.toBe("/firm/command-center?tab=plan");
+  }, 60_000);
+
+  it.each([
+    { label: "emirate is null (approved)", id: "r-null", emirate: null, status: "approved" },
+    { label: 'emirate is "Dubai" (excluded)', id: "r-cap", emirate: "Dubai", status: "excluded" },
+  ])(
+    "does not ask before leaving when opening and closing an untouched row whose $label",
+    async ({ id, emirate, status }) => {
+      mockFetch([{ id: CLIENT_ID, name: "Client LLC" }], {
+        rows: [row(id, "manual", { emirate, status })],
+      });
+      const loc = await mountAt(PAGE);
+      await clickEditRow(`INV-${id}`);
+      expect(entryFormRow()?.textContent).toContain("editing");
+      await act(async () => (q("button-vat-workpaper-back") as HTMLButtonElement).click());
+      expect(q("dialog-leave-without-saving")).toBeNull();
+      expect(loc.history?.at(-1)).toBe("/firm/command-center?tab=plan");
+    },
+    60_000
+  );
 });

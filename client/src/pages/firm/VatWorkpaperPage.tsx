@@ -5,7 +5,6 @@ import { AlertCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { LoadErrorState } from "@/components/ui/load-error-state";
 import { T } from "@/components/layout/T";
-import { classifyLoadError } from "@/lib/loadError";
 import { useTranslation } from "@/lib/i18n";
 import type { BookkeeperDashboard, ClientWithStats } from "./portfolio/types";
 import { VatWorkspaceView } from "./portfolio/VatWorkspace";
@@ -64,16 +63,14 @@ export default function VatWorkpaperPage() {
     );
   }
 
+  // A failed or unloaded list is never "Client not found": show the load error instead.
   if (!clients) {
-    const kind = classifyLoadError(clientsError);
-    if (kind === "server" || kind === "offline") {
-      return (
-        <div className="space-y-3">
-          <LoadErrorState error={clientsError} onRetry={() => void refetchClients()} />
-          <div className="flex justify-center">{back}</div>
-        </div>
-      );
-    }
+    return (
+      <div className="space-y-3">
+        <LoadErrorState error={clientsError} onRetry={() => void refetchClients()} />
+        <div className="flex justify-center">{back}</div>
+      </div>
+    );
   }
 
   if (!client) {
