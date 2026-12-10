@@ -214,7 +214,7 @@ export async function resolveDocumentRate(
 }
 
 /** Company-scoped product / cost-centre ids on lines must belong to the company (404 otherwise). */
-async function assertLineRefs(
+export async function assertLineRefs(
   companyId: string,
   lines: SalesLineInput[],
   q: LedgerTx = db
