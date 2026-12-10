@@ -74,6 +74,7 @@ import { useToast } from "@/hooks/use-toast";
 import { useDefaultCompany } from "@/hooks/useDefaultCompany";
 import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { apiRequest, queryClient } from "@/lib/queryClient";
+import { markCompanyFiguresStale } from "@/lib/company-figures";
 import { apiUrl } from "@/lib/api";
 import { getAuthHeaders } from "@/lib/auth";
 import { clearCsrfToken, withCsrfHeader } from "@/lib/csrf";
@@ -618,6 +619,7 @@ function CompanyReceipts({
       ),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/companies", companyId, "journal-entries"] });
+      if (companyId) markCompanyFiguresStale(queryClient, companyId);
       toast({
         title: tr("Expense posted successfully", "تم ترحيل المصروف"),
         description: tr("Journal entry has been created.", "تم إنشاء قيد اليومية."),
@@ -658,6 +660,7 @@ function CompanyReceipts({
       if (draft.source) removeReceipt(draft.source.id);
       setManualDraft(null);
       void refreshReceiptsAfterWrite(queryClient, ["/api/companies", draft.companyId, "receipts"]);
+      markCompanyFiguresStale(queryClient, draft.companyId);
       toast({
         title: tr("Expense created successfully", "تم إنشاء المصروف"),
         description: tr(
