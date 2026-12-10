@@ -69,6 +69,13 @@ import {
   type ImportKind,
   type SourceSystem,
 } from "./mappers";
+import {
+  checkTbForeign,
+  foreignPlans,
+  linkedBankCurrencies,
+  normaliseCurrencyCell,
+  type TbForeignRow,
+} from "./tb-foreign";
 
 export * from "./mappers";
 
@@ -182,6 +189,66 @@ const clean = (v: unknown) => (typeof v === "string" ? v.trim() : "");
 const isTotalLabel = (v: unknown) => /^(grand\s+)?totals?:?$/i.test(clean(v));
 const TOTAL_ROW_MESSAGE = "This looks like a total row from the report; delete it from the file";
 
+/** Parse the optional currency / foreign amount cells of one trial balance row. */
+function readForeignColumns(
+  r: Record<string, string>,
+  baseNet: number,
+  code: string,
+  err: (code: string, message: string) => void
+): { currency?: string; foreignFils?: number } {
+  const cur = normaliseCurrencyCell(clean(r.currency));
+  const rawD = clean(r.foreignDebit);
+  const rawC = clean(r.foreignCredit);
+  const rawA = clean(r.foreignAmount);
+  let foreign: number | null = null;
+  if (rawD || rawC || rawA) {
+    const d = rawD ? moneyToFils(rawD) : 0;
+    const c = rawC ? moneyToFils(rawC) : 0;
+    const a = rawA ? moneyToFils(rawA) : 0;
+    if (
+      d === null ||
+      c === null ||
+      a === null ||
+      moneySide(rawD) === "cr" ||
+      moneySide(rawC) === "dr"
+    ) {
+      err(
+        "INVALID_FOREIGN_AMOUNT",
+        `Account ${code}: the foreign amount must be written like 1,234.50 (at most 2 decimals) in the column that matches its side`
+      );
+      return {};
+    }
+    if (rawD || rawC) foreign = d - c;
+    else {
+      const side = moneySide(rawA);
+      foreign = side ? (side === "cr" ? -Math.abs(a) : Math.abs(a)) : a;
+    }
+  }
+  const isoOk = /^[A-Z]{3}$/.test(cur);
+  if (foreign) {
+    if (!cur) {
+      err(
+        "FOREIGN_CURRENCY_REQUIRED",
+        `Account ${code}: a foreign amount needs its Currency (for example USD)`
+      );
+      return {};
+    }
+    if (!isoOk) {
+      err("INVALID_CURRENCY", `Currency "${cur}" is not an ISO 4217 code`);
+      return {};
+    }
+    if (Math.sign(foreign) !== Math.sign(baseNet)) {
+      err(
+        "FOREIGN_SIDE_MISMATCH",
+        `Account ${code}: the foreign amount must be on the same side (debit or credit) as the base amount`
+      );
+    }
+  }
+  // A currency cell that is not an ISO code and has no amount behind it is ignored, as before.
+  if (!isoOk) return {};
+  return foreign ? { currency: cur, foreignFils: foreign } : { currency: cur };
+}
+
 function normaliseRows(
   kind: ImportKind,
   system: SourceSystem,
@@ -279,6 +346,9 @@ function normaliseRows(
           if (!invalid && !r.debit && !r.credit && !r.balance) noAmountRows.push(row);
           return;
         }
+        // T-1087: optional currency and foreign balance (a bank account held in a foreign
+        // currency). Checks that need the chart or the base currency run in validateImport.
+        const fx = readForeignColumns(r, debitFils - creditFils, split.code, err);
         const first = firstRowOfCode.get(split.code);
         if (first !== undefined) {
           warn(
@@ -286,7 +356,7 @@ function normaliseRows(
             `Account ${split.code} already appears on row ${first}; the amounts are added together`
           );
         } else firstRowOfCode.set(split.code, row);
-        out.push({ code: split.code, name: split.name, debitFils, creditFils });
+        out.push({ code: split.code, name: split.name, debitFils, creditFils, ...fx });
         break;
       }
       case "customers":
@@ -1025,6 +1095,15 @@ export async function validateImport(companyId: string, jobId: string): Promise<
           `Debits (${fromFils(debit)}) and credits (${fromFils(credit)}) differ by ${fromFils(Math.abs(debit - credit))}`
         );
       }
+      // T-1087: currency and foreign amount of bank / cash accounts.
+      for (const f of checkTbForeign(
+        rows as unknown as TbForeignRow[],
+        existing,
+        await linkedBankCurrencies(companyId),
+        await companyBaseCurrency(companyId)
+      )) {
+        (f.level === "error" ? err : warn)(f.row, f.code, f.message);
+      }
       if (state.tb)
         err(
           null,
@@ -1498,6 +1577,11 @@ async function commitTrialBalance(
     [...net.keys()].map((code) => existing.get(code)?.id ?? "")
   );
   const lines: PostJournalLineInput[] = [];
+  // T-1087: the foreign amount the file states, on the base amount's side; the base stays exact.
+  const fxPlans = foreignPlans(
+    rows as unknown as TbForeignRow[],
+    await companyBaseCurrency(companyId)
+  );
   for (const [code, fils] of net) {
     if (fils === 0) continue;
     const acct = existing.get(code)!;
@@ -1524,10 +1608,32 @@ async function commitTrialBalance(
     // C1 (RM4): validateImport refused every other control balance. D1 (N4): VAT of the open
     // tax period is posted on the VAT accounts as their own opening leg (the return settles it).
     const leg = ledger === "vat" ? { controlLeg: ledger } : {};
+    const plan = fxPlans.get(code);
+    const fx = plan
+      ? {
+          foreignCurrency: plan.currency,
+          exchangeRate: plan.rate,
+          ...(fils > 0
+            ? { foreignDebit: fromFils(Math.abs(plan.foreignFils)) }
+            : { foreignCredit: fromFils(Math.abs(plan.foreignFils)) }),
+        }
+      : {};
     lines.push(
       fils > 0
-        ? { accountId: acct.id, debitFils: fils, ...journalLine("openingBalanceLine"), ...leg }
-        : { accountId: acct.id, creditFils: -fils, ...journalLine("openingBalanceLine"), ...leg }
+        ? {
+            accountId: acct.id,
+            debitFils: fils,
+            ...journalLine("openingBalanceLine"),
+            ...leg,
+            ...fx,
+          }
+        : {
+            accountId: acct.id,
+            creditFils: -fils,
+            ...journalLine("openingBalanceLine"),
+            ...leg,
+            ...fx,
+          }
     );
   }
   if (deferred !== 0) {
