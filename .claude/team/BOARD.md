@@ -730,6 +730,7 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - T-1084 | building | P0 | platform | RELEASE: restore and rehearsal tools use Postgres 16 but production is 17 | scripts/rehearsal/run.mjs, docs/BACKUP_RESTORE_DRILL.md | #1378 | by: pc2 (gemini) | -
 - T-1085 | later | P2 | platform | AFTER LAUNCH: run CI databases on Postgres 17 like production | .github/workflows/ci.yml | - | by: builder | -
 - T-1086 | later | P2 | frontend | AFTER LAUNCH: a save still running when the user moves to another record can send them back to the list and lose the new draft (add mounted check) | Quotes, PurchaseOrders, BillPay, RecurringInvoices, Invoices | - | by: gemini | fable
+- T-1087 | ready | P1 | ledger | LAUNCH if approved by Mon 14 Dec noon: imported opening balance on a foreign-currency bank blocks its reconciliation | server/services/migration-import | T-1071 | by: pc2 | fable
 
 ## PR pipeline
 
