@@ -28,6 +28,13 @@ describe("missing Stripe tax setting (T-1070)", () => {
     expect(m.error).toHaveBeenCalledTimes(2);
     expect(m.capture).toHaveBeenCalledTimes(1);
     expect(JSON.stringify(m.capture.mock.calls)).not.toMatch(/=/);
+    // The alert email states the problem instead of arriving blank.
+    const { summariseForAlert } = await import("../../server/services/ops-alerts");
+    const [error, context] = m.capture.mock.calls[0];
+    const summary = summariseForAlert(error, context);
+    expect(summary.message).toBe(error.message);
+    expect(summary.message).not.toBe("");
+    expect(summary.where).toBe("job:stripe-tax-config");
   });
 
   it("does not alert per checkout, only logs", async () => {

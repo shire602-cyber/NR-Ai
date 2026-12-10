@@ -325,7 +325,10 @@ export function checkStripeTaxConfigAtStartup(): void {
     missingTaxAlerted = true;
     void import("./monitoring")
       .then(({ captureException }) =>
-        captureException(new Error(MISSING_TAX_MESSAGE), { code: "STRIPE_TAX_NOT_CONFIGURED" })
+        captureException(new Error(MISSING_TAX_MESSAGE), {
+          code: "STRIPE_TAX_NOT_CONFIGURED",
+          jobName: "stripe-tax-config",
+        })
       )
       .catch(() => undefined);
   } catch {
