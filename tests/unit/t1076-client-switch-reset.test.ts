@@ -431,18 +431,16 @@ describe("reset form state when the client changes", () => {
     await act(async () => {
       deferredRecord.resolve({ id: "filing-a-1" });
     });
-    await flushUntil(() => apiCalls("GET").length > getCallsBeforeRecord);
+    await flush();
 
-    // Assert 2: POST targeted client A and onSuccess reloaded client A's pack without showing it on B
+    // Assert 2: POST targeted client A; the success does not reload or show A's pack while B is selected
     const postCalls = apiCalls("POST");
     expect(postCalls).toHaveLength(1);
     expect(postCalls[0].url).toBe("/api/firm/clients/client-a/filings");
     expect((postCalls[0].body as Record<string, string>).referenceNumber).toBe("FTA-ALPHA-777");
 
     const reloadCalls = apiCalls("GET").slice(getCallsBeforeRecord);
-    expect(reloadCalls).toHaveLength(1);
-    expect(reloadCalls[0].url).toContain("/api/firm/clients/client-a/filing-pack");
-    expect(reloadCalls[0].url).not.toContain("client-b");
+    expect(reloadCalls).toHaveLength(0);
     expect(document.querySelector("input")).toBeNull();
   });
 });

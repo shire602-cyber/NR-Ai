@@ -417,9 +417,12 @@ function ComposeTab({ whatsappConfigured = false }: { whatsappConfigured?: boole
     const recipient = recipientForClient(client);
     setRecipientEmail(recipient.email);
     setRecipientPhone(recipient.phone);
-    setBody("");
-    setSubject("");
-    setSelectedTemplate("");
+    // Switching from a client clears the draft written for it; the first pick keeps what was typed.
+    if (companyId) {
+      setBody("");
+      setSubject("");
+      setSelectedTemplate("");
+    }
   }
 
   function handleSend() {
