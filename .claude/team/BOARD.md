@@ -3162,3 +3162,4 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - 2026-12-10 | T-1046 #1368 approved. Later owner decision, not urgent: stop polling delivered e-invoices the buyer never accepts after N days
 - 2026-12-10 | RELEASE NOTE: release #1364 together with #1322 (receipt carry-over on the new VAT page). If #1372 reaches main first: take #1322's side in PracticePlanTab.tsx and drop #1372's test
 - 2026-12-10 | CI backlog: 20 jobs running, 364 queued; owner given a command to clear redundant runs. RELEASE NOTE: with #1373, don't deploy around the hourly report scan
+- 2026-12-10 | CI queue cleared (redundant runs cancelled 09:51Z); Train 13 and #1372 now running. #1334 (R2 backup, other session) to the next train if Fable approves. #1372: Mac relays the owner's OK; waiting for it in this chat
