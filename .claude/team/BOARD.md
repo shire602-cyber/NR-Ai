@@ -711,7 +711,7 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - T-1065 | train 15 PR #1374 (d6779dc68) | P1 | frontend | LAUNCH BLOCKER: public copy says e-invoices are sent live through an accredited provider; neutralise it (sandbox only today) | client/src/locales | - | by: gemini | -
 - T-1066 | ready | P1 | tax | LAUNCH BLOCKER (owner 2026-12-10: launch on the A-Cube sandbox): customers must see clearly, in both languages, that a sandbox e-invoice is a test and not legally sent | e-invoice screens (list from T-1065) | T-1065 | by: gemini | fable
 - T-1067 | building | P0 | ledger | LAUNCH BLOCKER: payroll audit (7 possible bugs: foreign-currency final settlement, partial-month unpaid leave, reconciled payment reversal, gratuity 2036 ties, approver access) | server/services/payroll/ | - | by: builder | fable
-- T-1068 | building | P0 | platform | LAUNCH: harden account recovery (details with the chief, not here) | server/routes/auth.routes.ts | - | by: builder | fable
+- T-1068 | fable_review (local only) | P0 | platform | LAUNCH: harden account recovery (details with the chief, not here) | server/routes/auth.routes.ts | - | by: builder | fable
 - T-1069 | building | P0 | tax | LAUNCH BLOCKER: VAT audit (settlement refusal, pre-registration bills, group returns) | server/tax | - | by: builder | fable
 - T-1070 | train 15 PR #1377 (81c6bfc90, Fable approved) | P0 | platform | LAUNCH BLOCKER: subscription billing audit (checkout lockout, VAT on our invoices, unpaid access, late payment, multi-company, storage) | server/services/stripe.service.ts | - | by: pc2 | fable
 - T-1071 | building | P0 | ledger | LAUNCH BLOCKER: banking audit (dropped import rows, transfers, reconciliation statement, linked drafts, excluded lines) | server/services/bank-* | - | by: pc2 | fable
@@ -3200,3 +3200,4 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - 2026-12-10 | OWNER ASKED: extra companies covered up to plan limit? failed payment = 7 days then read-only? (T-1070). T-1070 and T-1072 with Fable
 - 2026-12-10 | RELEASE CHECKLIST (T-1070): STRIPE_TAX_RATE_VAT set on production; webhook sends checkout.session.async_payment_succeeded and async_payment_failed; one test-mode checkout passes (new Stripe call only mocked) BEFORE release. After launch: charge upgrades immediately; missed checkout event
 - 2026-12-10 | RELEASE CHECKLIST (T-1070): Stripe billing portal 'customers can switch plans' must be off
+- 2026-12-10 | T-587 checked: not a launch blocker (drafts only), real design miss. After launch: bill via serviceInvoices; owner told not to use 'New bulk invoice'. N-36 intended, owner's call later
