@@ -2535,7 +2535,7 @@ async function assertCreditFits(
   creditNote: Invoice,
   cnLines: InvoiceLine[],
   mode: "lines" | "remaining"
-): Promise<{ cnTotalFils: number; remaining: number }> {
+): Promise<{ cnTotalFils: number; remaining: number; creditedFils: number }> {
   const cnTotalFils = toFils(-creditNote.total, { rounding: "halfUp" });
   // Cap: never credit more than the invoice total in aggregate.
   const s = await invoiceSettlement(tx, original.id);
@@ -2563,7 +2563,7 @@ async function assertCreditFits(
       .where(eq(invoiceLines.invoiceId, original.id));
     await creditTaxBalances(tx, original, originalLines, { document: creditNote, lines: cnLines });
   }
-  return { cnTotalFils, remaining };
+  return { cnTotalFils, remaining, creditedFils: s.creditedFils };
 }
 
 /** Issue a draft credit note: post its mirrored entry and move it to sent. */
@@ -2587,7 +2587,7 @@ async function issueCreditNoteLocked(
           totalFils: toFils(-creditNote.total, { rounding: "halfUp" }),
         } as unknown as SalesDocumentTotals)
       : totalsForStoredDocument(creditNote, cnLines);
-  const { cnTotalFils, remaining } = await assertCreditFits(
+  const { cnTotalFils, remaining, creditedFils } = await assertCreditFits(
     tx,
     original,
     creditNote,
@@ -2649,7 +2649,7 @@ async function issueCreditNoteLocked(
     journalEntryId: posted.entryId,
     customerCreditId: posted.customerCreditId,
     customerCreditFils: posted.customerCreditFils,
-    capped: mode === "remaining" && s.creditedFils > 0,
+    capped: mode === "remaining" && creditedFils > 0,
   };
 }
 
