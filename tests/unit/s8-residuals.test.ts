@@ -2,7 +2,7 @@
  * S8 final sweep (unit): R07-15 invoice-form margin-scheme totals match the server engine;
  * W5-A object-storage deletion helpers (strict delete + retry backoff).
  */
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   computeInvoiceFormLine,
   computeInvoiceFormTotals,
@@ -115,5 +115,37 @@ describe("[S8][W5-A] object-storage deletion helpers", () => {
   it("backs off exponentially, capped at one day", () => {
     expect([1, 2, 3, 4].map(objectDeletionBackoffMinutes)).toEqual([1, 2, 4, 8]);
     expect(objectDeletionBackoffMinutes(30)).toBe(24 * 60);
+  });
+});
+
+describe("T-1051 storage delete timeout", () => {
+  it("a delete that never answers fails with an unknown-outcome timeout", async () => {
+    const { __setObjectStoreForTests, deleteObjectOrThrow } =
+      await import("../../server/services/fileStorage");
+    __setObjectStoreForTests({
+      put: async (k) => k,
+      get: async () => null,
+      del: () => new Promise<void>(() => undefined),
+    });
+    try {
+      await expect(
+        deleteObjectOrThrow("report-artifacts/x.pdf", undefined, { timeoutMs: 20 })
+      ).rejects.toThrow(/timed out after 20ms/);
+    } finally {
+      __setObjectStoreForTests(null);
+    }
+  });
+
+  it("a delete that answers in time is unaffected", async () => {
+    const { __setObjectStoreForTests, deleteObjectOrThrow } =
+      await import("../../server/services/fileStorage");
+    const del = vi.fn(async () => undefined);
+    __setObjectStoreForTests({ put: async (k) => k, get: async () => null, del });
+    try {
+      await deleteObjectOrThrow("report-artifacts/x.pdf", undefined, { timeoutMs: 1000 });
+      expect(del).toHaveBeenCalledWith("report-artifacts/x.pdf");
+    } finally {
+      __setObjectStoreForTests(null);
+    }
   });
 });

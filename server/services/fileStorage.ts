@@ -359,11 +359,15 @@ export async function deleteObject(
  */
 export async function deleteObjectOrThrow(
   ref: string,
-  prefixes: readonly string[] = OBJECT_PREFIXES
+  prefixes: readonly string[] = OBJECT_PREFIXES,
+  opts: { timeoutMs?: number } = {}
 ): Promise<void> {
+  const timeoutMs = opts.timeoutMs ?? OBJECT_DELETE_TIMEOUT_MS;
   if (VERCEL_BLOB_URL.test(ref)) {
     const { del } = await loadVercelBlob();
-    await del(ref, { token: process.env.BLOB_READ_WRITE_TOKEN });
+    await withDeleteTimeout(timeoutMs, (signal) =>
+      del(ref, { token: process.env.BLOB_READ_WRITE_TOKEN, abortSignal: signal })
+    );
     return;
   }
   let key: string;
@@ -373,19 +377,61 @@ export async function deleteObjectOrThrow(
     return;
   }
   if (adapterOverride) {
-    await adapterOverride.del(key);
+    const adapter = adapterOverride;
+    await withDeleteTimeout(timeoutMs, () => adapter.del(key));
     return;
   }
   const s3 = getS3();
   if (s3) {
     // S3 DeleteObject is idempotent: a missing key is a 204, so any error is a real failure.
-    await s3.send(new DeleteObjectCommand({ Bucket: process.env.S3_BUCKET!, Key: key }));
+    await withDeleteTimeout(timeoutMs, (signal) =>
+      s3.send(new DeleteObjectCommand({ Bucket: process.env.S3_BUCKET!, Key: key }), {
+        abortSignal: signal,
+      })
+    );
     return;
   }
   try {
-    await fs.unlink(path.join(projectRoot, "uploads", key));
+    await withDeleteTimeout(timeoutMs, () => fs.unlink(path.join(projectRoot, "uploads", key)));
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+  }
+}
+
+/**
+ * Upper bound for one storage delete request (S8 / T-1051). Only deletes are bounded; uploads and
+ * downloads keep the SDK defaults. A timeout is "unknown": aborting the request does not prove
+ * the store did not carry the delete out, and a delete can still land after the abort. Callers
+ * treat it as a failure to retry, and the deletion queue's lease covers the late landing
+ * (OBJECT_DELETE_LATE_LANDING_MS).
+ */
+export const OBJECT_DELETE_TIMEOUT_MS = 20_000;
+/** Extra time after a timed-out delete during which it may still land at the store. */
+export const OBJECT_DELETE_LATE_LANDING_MS = 30_000;
+
+export class ObjectDeleteTimeoutError extends Error {
+  constructor(ms: number) {
+    super(`Object storage delete timed out after ${ms}ms (outcome unknown)`);
+    this.name = "ObjectDeleteTimeoutError";
+  }
+}
+
+async function withDeleteTimeout<T>(
+  ms: number,
+  run: (signal: AbortSignal) => Promise<T>
+): Promise<T> {
+  const controller = new AbortController();
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      reject(new ObjectDeleteTimeoutError(ms));
+    }, ms);
+  });
+  try {
+    return await Promise.race([run(controller.signal), timeout]);
+  } finally {
+    clearTimeout(timer);
   }
 }
 

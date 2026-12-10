@@ -14,7 +14,11 @@
 import { pool } from "../db";
 import { createLogger } from "../config/logger";
 import { listJobs, registerJob } from "../platform/job-registry";
-import { deleteObjectOrThrow } from "./fileStorage";
+import {
+  deleteObjectOrThrow,
+  OBJECT_DELETE_LATE_LANDING_MS,
+  OBJECT_DELETE_TIMEOUT_MS,
+} from "./fileStorage";
 
 const log = createLogger("object-deletion-queue");
 
@@ -32,69 +36,139 @@ export interface ObjectDeletionSweepResult {
   stillReferenced: number;
 }
 
-export async function processObjectDeletionQueue(
-  opts: { limit?: number } = {}
-): Promise<ObjectDeletionSweepResult> {
-  const limit = Math.max(1, Math.min(500, opts.limit ?? 100));
-  const result: ObjectDeletionSweepResult = { deleted: 0, failed: 0, dead: 0, stillReferenced: 0 };
-  const client = await pool.connect();
-  try {
-    await client.query("BEGIN");
-    const { rows } = (await client.query(
-      `SELECT id, storage_key, attempts FROM object_storage_deletions
+/**
+ * T-1051: claim lease. A sweep claims up to `limit` due rows in one short statement
+ * (FOR UPDATE SKIP LOCKED) and pushes each row's next_attempt_at forward by this lease; the
+ * claim value itself is the ownership token. No transaction is held while storage is called.
+ */
+export const OBJECT_DELETION_LEASE_MS = 5 * 60 * 1000;
+/** A delete may only start with this much lease left: its timeout plus a late landing. */
+export const OBJECT_DELETION_MIN_LEASE_FOR_DELETE_MS =
+  OBJECT_DELETE_TIMEOUT_MS + OBJECT_DELETE_LATE_LANDING_MS;
+
+export interface ClaimedRow {
+  id: string;
+  storage_key: string;
+  attempts: number;
+  claim: string;
+}
+
+/** Test seams: the delete call and the monotonic clock. */
+export const objectDeletionDeps = {
+  deleteObject: deleteObjectOrThrow as (ref: string) => Promise<void>,
+  nowMs: () => performance.now(),
+};
+
+/**
+ * Short claim: one atomic statement. The returned deadline is measured from before the statement
+ * was sent, so the local deadline never outlasts the database one. The random microsecond offset
+ * makes each claim value unique even for two claims of the same row in the same clock tick.
+ */
+export async function claimDueObjectDeletions(
+  limit: number,
+  leaseMs: number
+): Promise<{ rows: ClaimedRow[]; leaseDeadline: number }> {
+  const claimStart = objectDeletionDeps.nowMs();
+  const { rows } = (await pool.query(
+    `WITH due AS (
+       SELECT id FROM object_storage_deletions
         WHERE status = 'pending' AND next_attempt_at <= now()
         ORDER BY next_attempt_at
         LIMIT $1
-        FOR UPDATE SKIP LOCKED`,
-      [limit]
-    )) as { rows: Array<{ id: string; storage_key: string; attempts: number }> };
-    for (const row of rows) {
-      try {
-        // A key still referenced by a live row (a restore re-inserted it, or a copy shares it)
-        // must not be deleted: drop the queue entry and keep the object.
-        const live = await client.query(
-          `SELECT 1 FROM company_report_delivery_artifacts WHERE storage_key = $1 LIMIT 1`,
-          [row.storage_key]
-        );
-        if ((live.rowCount ?? 0) > 0) {
-          await client.query(`DELETE FROM object_storage_deletions WHERE id = $1`, [row.id]);
-          result.stillReferenced += 1;
-          continue;
-        }
-        await deleteObjectOrThrow(row.storage_key);
-        await client.query(`DELETE FROM object_storage_deletions WHERE id = $1`, [row.id]);
-        result.deleted += 1;
-      } catch (err) {
-        const attempts = Number(row.attempts) + 1;
-        const dead = attempts >= OBJECT_DELETION_MAX_ATTEMPTS;
-        const message = err instanceof Error ? err.message : String(err);
-        await client.query(
-          `UPDATE object_storage_deletions
-              SET attempts = $2, last_error = $3, status = $4,
-                  next_attempt_at = now() + ($5::int * interval '1 minute')
-            WHERE id = $1`,
-          [
-            row.id,
-            attempts,
-            message.slice(0, 1000),
-            dead ? "dead" : "pending",
-            objectDeletionBackoffMinutes(attempts),
-          ]
-        );
-        if (dead) result.dead += 1;
-        else result.failed += 1;
-        log.warn(
-          { id: row.id, storageKey: row.storage_key, attempts, dead, err: message },
-          "Object storage deletion failed; will retry"
-        );
-      }
+        FOR UPDATE SKIP LOCKED
+     )
+     UPDATE object_storage_deletions o
+        SET next_attempt_at = clock_timestamp()
+              + ($2::int * interval '1 millisecond')
+              + (floor(random() * 1000)::int * interval '1 microsecond')
+       FROM due
+      WHERE o.id = due.id
+      RETURNING o.id, o.storage_key, o.attempts, o.next_attempt_at::text AS claim`,
+    [limit, Math.round(leaseMs)]
+  )) as { rows: ClaimedRow[] };
+  return { rows, leaseDeadline: claimStart + leaseMs };
+}
+
+export async function processObjectDeletionQueue(
+  opts: { limit?: number; leaseMs?: number } = {}
+): Promise<ObjectDeletionSweepResult> {
+  const limit = Math.max(1, Math.min(500, opts.limit ?? 100));
+  const leaseMs = opts.leaseMs ?? OBJECT_DELETION_LEASE_MS;
+  const result: ObjectDeletionSweepResult = { deleted: 0, failed: 0, dead: 0, stillReferenced: 0 };
+  const { rows, leaseDeadline } = await claimDueObjectDeletions(limit, leaseMs);
+
+  // Every finishing write is conditional on the claim still being ours: after the lease ran out
+  // another sweep may have re-claimed the row, and a late finisher must change nothing.
+  const ours = `id = $1 AND status = 'pending' AND next_attempt_at = $2::timestamp`;
+  const lostClaim = (row: ClaimedRow, what: string) =>
+    log.warn({ id: row.id, storageKey: row.storage_key }, `Object deletion claim lost; ${what}`);
+
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i];
+    if (leaseDeadline - objectDeletionDeps.nowMs() < OBJECT_DELETION_MIN_LEASE_FOR_DELETE_MS) {
+      // Not enough lease to bound another delete: hand the rest back (only rows still ours).
+      const rest = rows.slice(i);
+      await pool.query(
+        `UPDATE object_storage_deletions o SET next_attempt_at = now()
+           FROM unnest($1::uuid[], $2::text[]) AS c(id, claim)
+          WHERE o.id = c.id AND o.status = 'pending' AND o.next_attempt_at = c.claim::timestamp`,
+        [rest.map((r) => r.id), rest.map((r) => r.claim)]
+      );
+      break;
     }
-    await client.query("COMMIT");
-  } catch (err) {
-    await client.query("ROLLBACK").catch(() => undefined);
-    throw err;
-  } finally {
-    client.release();
+    try {
+      // A key still referenced by a live row (a restore re-inserted it, or a copy shares it)
+      // must not be deleted: drop the queue entry and keep the object. Checked immediately
+      // before the delete, with nothing in between.
+      const live = await pool.query(
+        `SELECT 1 FROM company_report_delivery_artifacts WHERE storage_key = $1 LIMIT 1`,
+        [row.storage_key]
+      );
+      if ((live.rowCount ?? 0) > 0) {
+        const done = await pool.query(`DELETE FROM object_storage_deletions WHERE ${ours}`, [
+          row.id,
+          row.claim,
+        ]);
+        if ((done.rowCount ?? 0) > 0) result.stillReferenced += 1;
+        else lostClaim(row, "key was still referenced");
+        continue;
+      }
+      await objectDeletionDeps.deleteObject(row.storage_key);
+      const done = await pool.query(`DELETE FROM object_storage_deletions WHERE ${ours}`, [
+        row.id,
+        row.claim,
+      ]);
+      if ((done.rowCount ?? 0) > 0) result.deleted += 1;
+      else lostClaim(row, "object was deleted but the row is another sweep's");
+    } catch (err) {
+      const attempts = Number(row.attempts) + 1;
+      const dead = attempts >= OBJECT_DELETION_MAX_ATTEMPTS;
+      const message = err instanceof Error ? err.message : String(err);
+      const done = await pool.query(
+        `UPDATE object_storage_deletions
+            SET attempts = $3, last_error = $4, status = $5,
+                next_attempt_at = now() + ($6::int * interval '1 minute')
+          WHERE ${ours}`,
+        [
+          row.id,
+          row.claim,
+          attempts,
+          message.slice(0, 1000),
+          dead ? "dead" : "pending",
+          objectDeletionBackoffMinutes(attempts),
+        ]
+      );
+      if ((done.rowCount ?? 0) === 0) {
+        lostClaim(row, `failure not recorded (${message})`);
+        continue;
+      }
+      if (dead) result.dead += 1;
+      else result.failed += 1;
+      log.warn(
+        { id: row.id, storageKey: row.storage_key, attempts, dead, err: message },
+        "Object storage deletion failed; will retry"
+      );
+    }
   }
   return result;
 }
