@@ -122,6 +122,7 @@ import { useUnsavedChangesGuard } from "@/hooks/useUnsavedChangesGuard";
 import { shouldOpenTaxReady } from "@/components/einvoice/use-tax-ready-prompt";
 import { taxReadyKey, type TaxReadyState } from "@/components/einvoice/tax-identity";
 import { uploadInvoiceAttachment } from "@/lib/invoice-documents";
+import { DraftChangedDialog } from "@/components/invoices/DraftChangedDialog";
 import { draftChangedFingerprint, isDraftChanged } from "@/lib/invoice-draft-conflict";
 import { blockingCount, einvoiceChecks, invoiceFormChecks } from "@/lib/invoice-checks";
 import { dueDateFromTerms, termsFromDays } from "@shared/sales-documents";
@@ -226,11 +227,6 @@ const InvoiceActivityLog = lazy(() =>
 const InvoiceChecksPanel = lazy(() =>
   import("@/components/invoices/InvoiceChecksPanel").then((m) => ({
     default: m.InvoiceChecksPanel,
-  }))
-);
-const DraftChangedDialog = lazy(() =>
-  import("@/components/invoices/DraftChangedDialog").then((m) => ({
-    default: m.DraftChangedDialog,
   }))
 );
 const LeaveWithoutSavingDialog = lazy(() =>
@@ -846,6 +842,7 @@ export default function Invoices() {
       setEditorOpen(false);
       setEditingInvoice(null);
       setDraftFingerprint(null);
+      setDraftConflict(null);
       form.reset({
         companyId: selectedCompanyId,
         ...BLANK_HEADER,
@@ -3621,15 +3618,13 @@ export default function Invoices() {
       </Dialog>
 
       {draftConflict && (
-        <Suspense fallback={null}>
-          <DraftChangedDialog
-            open
-            busy={editMutation.isPending}
-            onLoadLatest={() => void loadLatestDraft()}
-            onSaveAnyway={() => void saveMineAnyway()}
-            onKeepEditing={() => setDraftConflict(null)}
-          />
-        </Suspense>
+        <DraftChangedDialog
+          open
+          busy={editMutation.isPending}
+          onLoadLatest={() => void loadLatestDraft()}
+          onSaveAnyway={() => void saveMineAnyway()}
+          onKeepEditing={() => setDraftConflict(null)}
+        />
       )}
 
       {invoiceToWriteOff && (

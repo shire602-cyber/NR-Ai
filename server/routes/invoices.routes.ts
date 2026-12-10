@@ -751,7 +751,7 @@ export function registerInvoiceRoutes(app: Express) {
               "DRAFT_CHANGED",
               409,
               { draftFingerprint: latest },
-              "This draft was changed elsewhere since you opened it."
+              "This draft has changed since you opened it."
             );
         }
         await lockPeriodPolicy(tx, draft.companyId, "shared");

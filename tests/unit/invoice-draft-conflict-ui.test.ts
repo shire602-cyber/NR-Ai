@@ -111,7 +111,7 @@ async function openAndSave(putResults: Array<"conflict" | "ok">) {
       const result = putResults[putIndex++] ?? "ok";
       await real(method, url, ...rest);
       if (result === "conflict") {
-        const err = new qc.ApiError("This draft was changed elsewhere since you opened it.");
+        const err = new qc.ApiError("This draft has changed since you opened it.");
         err.status = 409;
         err.body = { code: "DRAFT_CHANGED", details: { draftFingerprint: "fp-latest" } };
         throw err;
@@ -146,7 +146,7 @@ describe("draft edit conflict screen", () => {
     await openAndSave(["conflict", "ok"]);
     await flushUntil(() => !!byTestId("dialog-draft-changed"));
     const dialog = byTestId("dialog-draft-changed")!;
-    expect(dialog.textContent).toContain("This draft was changed elsewhere since you opened it.");
+    expect(dialog.textContent).toContain("This draft has changed since you opened it.");
     expect(dialog.getAttribute("role")).toBe("alertdialog");
     expect(puts()).toHaveLength(1);
     expect((byTestId("input-customer-name") as HTMLInputElement).value).toBe("My Typed Customer");

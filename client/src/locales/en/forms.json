@@ -444,7 +444,7 @@
   "forms.invoice.viewTitle": "Invoice {number}",
   "forms.preview.footnoteIssued": "Preview of the invoice. The issued PDF follows your invoice branding.",
   "forms.invoice.issuedDesc": "Issued invoice. Download it, share it, record a payment or issue a credit note.",
-  "forms.serverErrors.DRAFT_CHANGED": "This draft was changed elsewhere since you opened it.",
+  "forms.serverErrors.DRAFT_CHANGED": "This draft has changed since you opened it.",
   "forms.serverErrors.INVOICE_ISSUED_IMMUTABLE": "This invoice is issued, so only its notes, payment terms, due date and language can change. Issue a credit note to correct anything else.",
   "forms.serverErrors.INVOICE_HAS_POSTED_JE": "This invoice already has a posted entry, so it cannot be edited or removed. Void it or issue a credit note.",
   "forms.serverErrors.USE_PAYMENT_ENDPOINT": "Record a payment with the Record payment action instead of changing the status.",
