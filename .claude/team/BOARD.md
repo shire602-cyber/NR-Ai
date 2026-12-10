@@ -703,7 +703,8 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - T-1057 | building (builder, PC2) | P1 | reporting | Retrying a failed report pack later uses today, so it covers the wrong month; use the original due date (prove first) | server/routes/report-delivery.routes.ts | #1362 | by: builder | fable
 - T-1058 | ci PR #1369 (Fable approved; after #1364) | P2 | tax | A VAT row save that finishes after switching workpapers leaves old rows cached for 60 seconds, so a row can be added twice; refresh the saved workpaper | VAT workpaper client | #1364 | by: gemini | fable
 - T-1059 | owner OK needed: PR #1372 to main (Fable approved) | P1 | firm | HOTFIX to main (owner OK needed to merge): VAT evidence file stays attached when switching clients in the old VAT window | client PracticePlanTab.tsx, VatWorkspaceDialog | - | by: builder | fable
-- T-1060 | ready | P3 | tax | If a VAT row saves but its reply is lost, pressing Add again saves it twice; refresh the workpaper after an error too | VAT workpaper client | #1369 | by: gemini | fable
+- T-1060 | building (PC2, local) | P3 | tax | If a VAT row saves but its reply is lost, pressing Add again saves it twice; refresh the workpaper after an error too | VAT workpaper client | #1369 | by: gemini | fable
+- T-1061 | ready | P3 | platform | If the app stops while sending an email, the outbox resends it, so it can arrive twice; pass a stable idempotency key per email where the provider supports it (keep resending otherwise) | server/outbox/ | - | by: builder | fable
 
 ## PR pipeline
 
