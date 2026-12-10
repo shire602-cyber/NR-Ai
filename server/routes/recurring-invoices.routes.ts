@@ -25,6 +25,7 @@ import {
 } from "../../shared/validators/quotes";
 import type { InvoiceLineInput } from "../../shared/validators/invoices";
 import { assertLineRefs } from "./invoices.routes";
+import { newRefsOnly } from "../services/recurring-line-refs";
 import { prepareSalesLines } from "../services/invoice-lifecycle";
 import { fromFils } from "../../shared/money";
 import { customerContacts, type CustomerContact, type RecurringInvoice } from "../../shared/schema";
@@ -214,7 +215,8 @@ export function registerRecurringInvoiceRoutes(app: Express) {
       if (body.autoSend !== undefined) patch.autoSend = body.autoSend;
       if (body.sendToEmail !== undefined) patch.sendToEmail = body.sendToEmail;
       if (body.lines !== undefined) {
-        await assertLineRefs(existing.companyId, body.lines);
+        // Only ids this template did not already hold: a stale one must not block other edits.
+        await assertLineRefs(existing.companyId, newRefsOnly(body.lines, existing.linesJson));
         patch.linesJson = canonicalTemplateLines(body.lines);
       }
       const autoSend = patch.autoSend ?? existing.autoSend;

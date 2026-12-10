@@ -646,5 +646,16 @@
   "invoices.receiptPost.paymentAccountFallback": "حساب الدفع",
   "invoices.line.more": "المزيد",
   "invoices.line.moreCustom": "مخصّص",
-  "invoices.details": "التفاصيل"
+  "invoices.details": "التفاصيل",
+  "invoices.recurring.line.discountPercent": "خصم {value}%",
+  "invoices.recurring.line.discountAmount": "خصم {value}",
+  "invoices.recurring.line.product": "المنتج: {name}",
+  "invoices.recurring.line.costCentre": "مركز التكلفة: {name}",
+  "invoices.recurring.line.incomeAccount": "حساب الإيرادات: {name}",
+  "invoices.recurring.line.marginScheme": "نظام هامش الربح",
+  "invoices.recurring.line.marginLocked": "الكمية والسعر وضريبة القيمة المضافة مقفلة لأن هذا البند يستخدم نظام هامش الربح، وتكلفة الشراء لن تتطابق بعد التغيير.",
+  "invoices.recurring.line.goneProduct": "المنتج في هذا البند لم يعد موجوداً، ولن يُصدر هذا القالب فواتير حتى تزيله.",
+  "invoices.recurring.line.goneCostCentre": "مركز التكلفة في هذا البند لم يعد موجوداً، ولن يُصدر هذا القالب فواتير حتى تزيله.",
+  "invoices.recurring.line.goneIncomeAccount": "حساب الإيرادات في هذا البند لم يعد موجوداً، ولن يُصدر هذا القالب فواتير حتى تزيله.",
+  "invoices.recurring.line.clear": "إزالة"
 }

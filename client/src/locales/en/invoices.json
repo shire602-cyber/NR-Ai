@@ -646,5 +646,16 @@
   "invoices.receiptPost.paymentAccountFallback": "Payment account",
   "invoices.line.more": "More",
   "invoices.line.moreCustom": "Custom",
-  "invoices.details": "Details"
+  "invoices.details": "Details",
+  "invoices.recurring.line.discountPercent": "Discount {value}%",
+  "invoices.recurring.line.discountAmount": "Discount {value}",
+  "invoices.recurring.line.product": "Product: {name}",
+  "invoices.recurring.line.costCentre": "Cost centre: {name}",
+  "invoices.recurring.line.incomeAccount": "Income account: {name}",
+  "invoices.recurring.line.marginScheme": "Profit-margin scheme",
+  "invoices.recurring.line.marginLocked": "Quantity, price and VAT are locked because this line uses the profit-margin scheme and its purchase cost would no longer match.",
+  "invoices.recurring.line.goneProduct": "The product on this line no longer exists, so this template cannot bill until you clear it.",
+  "invoices.recurring.line.goneCostCentre": "The cost centre on this line no longer exists, so this template cannot bill until you clear it.",
+  "invoices.recurring.line.goneIncomeAccount": "The income account on this line no longer exists, so this template cannot bill until you clear it.",
+  "invoices.recurring.line.clear": "Clear"
 }

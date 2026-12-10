@@ -1066,6 +1066,9 @@ export default function Invoices() {
   };
   // WQ1 (7.13): "Make recurring" opens the recurring-invoice editor seeded from this invoice
   // (the old set-recurring endpoint answered 410 and is gone).
+  /** T-1080: only normal, non-void invoices can seed a recurring template (not credit notes). */
+  const canMakeRecurring = (inv: { invoiceType?: string | null; status?: string | null }) =>
+    (inv.invoiceType ?? "invoice") === "invoice" && inv.status !== "void";
   const openRecurring = (invoice: Invoice) =>
     navigate(`/recurring-invoices/new?fromInvoice=${encodeURIComponent(invoice.id)}`);
   // WQ1 (7.15): a credit note opens the credit-note editor with the invoice's lines prefilled,
@@ -1624,17 +1627,19 @@ export default function Invoices() {
             {t["invoices.actionCreateCreditNote"]}
           </Button>
         )}
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={() => openRecurring(editingInvoice)}
-          data-testid="button-issued-make-recurring"
-          {...gate("documents.write")}
-        >
-          <RefreshCw aria-hidden />
-          {t["invoices.makeRecurring"]}
-        </Button>
+        {canMakeRecurring(editingInvoice) && (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => openRecurring(editingInvoice)}
+            data-testid="button-issued-make-recurring"
+            {...gate("documents.write")}
+          >
+            <RefreshCw aria-hidden />
+            {t["invoices.makeRecurring"]}
+          </Button>
+        )}
       </div>
     ) : null;
 
@@ -3201,14 +3206,16 @@ export default function Invoices() {
                                   </DropdownMenuGroup>
                                   <DropdownMenuSeparator />
                                   <DropdownMenuGroup>
-                                    <DropdownMenuItem
-                                      onSelect={() => openRecurring(invoice)}
-                                      data-testid={`button-set-recurring-${invoice.id}`}
-                                      {...gate("documents.write")}
-                                    >
-                                      <RefreshCw aria-hidden />
-                                      {t["invoices.makeRecurring"]}
-                                    </DropdownMenuItem>
+                                    {canMakeRecurring(invoice) && (
+                                      <DropdownMenuItem
+                                        onSelect={() => openRecurring(invoice)}
+                                        data-testid={`button-set-recurring-${invoice.id}`}
+                                        {...gate("documents.write")}
+                                      >
+                                        <RefreshCw aria-hidden />
+                                        {t["invoices.makeRecurring"]}
+                                      </DropdownMenuItem>
+                                    )}
                                     {invoiceRowActions(invoice as any).canCreateCreditNote && (
                                       <DropdownMenuItem
                                         onSelect={() => requestCreditNote(invoice)}

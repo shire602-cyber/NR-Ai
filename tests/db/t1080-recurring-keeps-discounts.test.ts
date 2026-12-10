@@ -305,3 +305,101 @@ describe("T-1080 recurring invoices keep the source invoice's amounts", () => {
     expect(acct.status, acct.text).toBe(422);
   });
 });
+
+describe("T-1080 stale ids in a template", () => {
+  async function staleSetup(name: string) {
+    const t = await h.createTenant({ name, planId: "professional" });
+    const ref = await setup(t);
+    const spare = await t.as.post(`/api/companies/${t.company.id}/products`, {
+      name: "Spare",
+      unitPrice: 5,
+      costPrice: 0,
+    });
+    const cc2 = (
+      await h.sql<{ id: string }>(
+        `INSERT INTO cost_centers (company_id, code, name) VALUES ($1,'CC2','South') RETURNING id`,
+        [t.company.id]
+      )
+    )[0].id;
+    const inc = (
+      await h.sql<{ id: string }>(
+        `INSERT INTO accounts (company_id, code, name_en, name_ar, type, is_active)
+         VALUES ($1,'4999','Spare income','دخل','income',true) RETURNING id`,
+        [t.company.id]
+      )
+    )[0].id;
+    const res = await t.as.post(`/api/companies/${t.company.id}/recurring-invoices`, {
+      customerName: "Acme",
+      frequency: "monthly",
+      startDate: today(),
+      lines: [
+        {
+          description: "L",
+          quantity: 1,
+          unitPrice: 10,
+          vatRate: 0.05,
+          productId: spare.body.id,
+          costCenterId: cc2,
+          revenueAccountId: inc,
+        },
+      ],
+    });
+    expect(res.status, res.text).toBe(200);
+    await h.sql(`UPDATE recurring_invoices SET next_run_date = $2 WHERE id = $1`, [
+      res.body.id,
+      today(),
+    ]);
+    return { t, ref, id: res.body.id as string, spare: spare.body.id as string, cc2, inc };
+  }
+  const status = async (id: string) =>
+    (
+      await h.sql(
+        `SELECT last_run_status, last_run_message, last_generated_invoice_id, is_active
+           FROM recurring_invoices WHERE id = $1`,
+        [id]
+      )
+    )[0];
+
+  it.each([
+    ["product", `DELETE FROM products WHERE id = $1`, "spare", "a product"],
+    ["cost centre", `DELETE FROM cost_centers WHERE id = $1`, "cc2", "a cost centre"],
+    ["income account", `DELETE FROM accounts WHERE id = $1`, "inc", "an income account"],
+  ])(
+    "a deleted %s is reported on the template, not a silent failure",
+    async (_k, del, key, text) => {
+      const s = await staleSetup(`T1080Gone-${key}`);
+      await h.sql(del, [(s as Record<string, unknown>)[key]]);
+      await tick();
+      const row = await status(s.id);
+      expect(row.last_run_status).toBe("invalid");
+      expect(row.last_run_message).toContain(text);
+      expect(row.last_generated_invoice_id).toBeNull();
+    }
+  );
+
+  it("an archived income account that still exists keeps billing", async () => {
+    const s = await staleSetup("T1080Archived");
+    await h.sql(`UPDATE accounts SET is_active = false, is_archived = true WHERE id = $1`, [s.inc]);
+    await tick();
+    const row = await status(s.id);
+    expect(row.last_generated_invoice_id, row.last_run_message).toBeTruthy();
+  });
+
+  it("a stale id does not block editing other fields, but a new stale id is refused", async () => {
+    const s = await staleSetup("T1080Edit");
+    const before = (await s.t.as.get(`/api/recurring-invoices/${s.id}`)).body;
+    await h.sql(`DELETE FROM products WHERE id = $1`, [s.spare]);
+    const lines = JSON.parse(before.linesJson).map((l: Record<string, unknown>) =>
+      recurringLinePayload(toFormLine(l))
+    );
+    const ok = await s.t.as.patch(`/api/recurring-invoices/${s.id}`, {
+      endDate: "2031-01-01",
+      lines,
+    });
+    expect(ok.status, ok.text).toBe(200);
+    const bad = await s.t.as.patch(`/api/recurring-invoices/${s.id}`, {
+      lines: [{ ...lines[0], productId: "99999999-9999-4999-8999-999999999999" }],
+    });
+    expect(bad.status, bad.text).toBe(404);
+  });
+});

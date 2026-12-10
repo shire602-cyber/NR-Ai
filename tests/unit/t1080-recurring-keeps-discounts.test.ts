@@ -8,6 +8,7 @@
 import { describe, expect, it } from "vitest";
 import { createRecurringInvoiceSchema } from "../../shared/validators/quotes";
 import { canonicalTemplateLines } from "../../server/routes/recurring-invoices.routes";
+import { newRefsOnly } from "../../server/services/recurring-line-refs";
 import { prepareSalesLines } from "../../server/services/invoice-lifecycle";
 import { computeInvoiceFormTotals } from "../../client/src/lib/invoice-totals";
 import {
@@ -214,5 +215,25 @@ describe("T-1080 recurring template lines", () => {
       recurringBlockReason({ discountType: null, discountValue: null, reverseCharge: false })
     ).toBeNull();
     expect(recurringBlockReason({ discountType: "percent", discountValue: 0 })).toBeNull();
+  });
+
+  it("only ids the stored template did not already hold are checked", () => {
+    const stored = JSON.stringify([{ description: "x", productId: UUID_P, costCenterId: UUID_C }]);
+    const out = newRefsOnly(
+      [
+        {
+          productId: UUID_P,
+          costCenterId: "44444444-4444-4444-8444-444444444444",
+          revenueAccountId: UUID_A,
+        },
+      ],
+      stored
+    );
+    expect(out[0]).toEqual({
+      productId: null,
+      costCenterId: "44444444-4444-4444-8444-444444444444",
+      revenueAccountId: UUID_A,
+    });
+    expect(newRefsOnly([{ productId: UUID_P }], "not json")[0].productId).toBe(UUID_P);
   });
 });

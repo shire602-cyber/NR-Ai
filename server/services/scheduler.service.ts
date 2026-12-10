@@ -19,6 +19,7 @@ import { assertPeriodNotLocked, lockPeriodPolicy } from "./period-lock.service";
 import { allocateInvoiceNumber } from "./invoice-numbering.service";
 import { claimInvoiceSlot } from "./billing/invoice-quota";
 import { invoiceLinesSchema, type InvoiceLineInput } from "../../shared/validators/invoices";
+import { missingLineRefs, missingRefsMessage } from "./recurring-line-refs";
 import { dueDateFromTerms, prepareSalesLines, termsFromDays } from "./invoice-lifecycle";
 import { issueInvoice, resolveCustomerHeader } from "./invoice-posting.service";
 import { getRate } from "./fx/rates";
@@ -840,6 +841,10 @@ export async function generateDueRecurringInvoices(): Promise<number> {
           );
           return note("invalid", "Template lines are invalid; template disabled", true);
         }
+        // T-1080: a deleted product, cost centre or income account is reported on the template
+        // (it is not billed until edited) instead of failing on the insert with only a log line.
+        const gone = await missingLineRefs(tx, template.companyId, parsedLines);
+        if (gone.length > 0) return note("invalid", missingRefsMessage(gone));
         let prepared: ReturnType<typeof prepareSalesLines>;
         try {
           prepared = prepareSalesLines(

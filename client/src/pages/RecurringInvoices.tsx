@@ -77,6 +77,7 @@ import type { RecurringInvoice } from "@shared/schema";
 import { cn } from "@/lib/utils";
 import { parseCalendarDate } from "@/lib/format-date";
 import { matchesRecurringSearch } from "@/lib/recurring-search";
+import { RecurringLineCaptions } from "@/components/RecurringLineCaptions";
 import { computeInvoiceFormTotals } from "@/lib/invoice-totals";
 import {
   recurringBlockReason,
@@ -166,6 +167,27 @@ export default function RecurringInvoices() {
   >({
     queryKey: ["/api/companies", selectedCompanyId, "customer-contacts"],
     enabled: !!selectedCompanyId,
+  });
+
+  // T-1080: names for the references a line carries, so a deleted one can be shown and cleared.
+  const refsEnabled = !!selectedCompanyId && (editorOpen || !!editor);
+  type RefRow = {
+    id: string;
+    name?: string | null;
+    nameEn?: string | null;
+    nameAr?: string | null;
+  };
+  const { data: refProducts } = useQuery<RefRow[]>({
+    queryKey: ["/api/companies", selectedCompanyId, "products"],
+    enabled: refsEnabled,
+  });
+  const { data: refCostCentres } = useQuery<RefRow[]>({
+    queryKey: ["/api/companies", selectedCompanyId, "cost-centers"],
+    enabled: refsEnabled,
+  });
+  const { data: refAccounts } = useQuery<RefRow[]>({
+    queryKey: ["/api/companies", selectedCompanyId, "accounts"],
+    enabled: refsEnabled,
   });
 
   const form = useForm<RecurringInvoiceFormData>({
@@ -837,25 +859,38 @@ export default function RecurringInvoices() {
                   canRemove={fields.length > 1}
                   gridClassName="sm:grid-cols-[6rem_8rem_7rem_minmax(0,1fr)]"
                   main={
-                    <FormField
-                      control={form.control}
-                      name={`lines.${index}.description`}
-                      render={({ field }) => (
-                        <FormItem>
-                          <FormControl>
-                            <Input
-                              {...field}
-                              dir="auto"
-                              placeholder={t.description}
-                              aria-label={formatMessage(t["forms.lineDescription"], {
-                                n: index + 1,
-                              })}
-                            />
-                          </FormControl>
-                          <FormMessage />
-                        </FormItem>
-                      )}
-                    />
+                    <>
+                      <FormField
+                        control={form.control}
+                        name={`lines.${index}.description`}
+                        render={({ field }) => (
+                          <FormItem>
+                            <FormControl>
+                              <Input
+                                {...field}
+                                dir="auto"
+                                placeholder={t.description}
+                                aria-label={formatMessage(t["forms.lineDescription"], {
+                                  n: index + 1,
+                                })}
+                              />
+                            </FormControl>
+                            <FormMessage />
+                          </FormItem>
+                        )}
+                      />
+                      <RecurringLineCaptions
+                        line={watchedLines[index]}
+                        lists={{
+                          products: refProducts,
+                          costCentres: refCostCentres,
+                          accounts: refAccounts,
+                        }}
+                        onClear={(key) =>
+                          form.setValue(`lines.${index}.${key}`, undefined, { shouldDirty: true })
+                        }
+                      />
+                    </>
                   }
                 >
                   <FormField
@@ -865,7 +900,12 @@ export default function RecurringInvoices() {
                       <FormItem>
                         <FormLabel className={lineLabelClass}>{t["forms.col.qty"]}</FormLabel>
                         <FormControl>
-                          <Input {...field} type="number" step="0.01" />
+                          <Input
+                            {...field}
+                            type="number"
+                            step="0.01"
+                            disabled={!!watchedLines[index]?.marginScheme}
+                          />
                         </FormControl>
                         <FormMessage />
                       </FormItem>
@@ -878,7 +918,12 @@ export default function RecurringInvoices() {
                       <FormItem>
                         <FormLabel className={lineLabelClass}>{t["forms.col.unitPrice"]}</FormLabel>
                         <FormControl>
-                          <Input {...field} type="number" step="0.01" />
+                          <Input
+                            {...field}
+                            type="number"
+                            step="0.01"
+                            disabled={!!watchedLines[index]?.marginScheme}
+                          />
                         </FormControl>
                         <FormMessage />
                       </FormItem>
@@ -893,6 +938,7 @@ export default function RecurringInvoices() {
                         <Select
                           onValueChange={(val) => field.onChange(parseFloat(val))}
                           defaultValue={String(field.value)}
+                          disabled={!!watchedLines[index]?.marginScheme}
                         >
                           <FormControl>
                             <SelectTrigger>
