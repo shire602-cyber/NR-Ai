@@ -17,7 +17,7 @@ const captures = (src: string) => src.match(/onMutate: \(\) => \(\{ companyId/g)
 
 describe("T-1073 figures go stale after ledger saves", () => {
   it.each([
-    ["BillPay.tsx", 4], // revise, approve, void, pay
+    ["BillPay.tsx", 5], // revise, approve, void, pay, pay with no answer
     ["DebitNoteEditor.tsx", 2], // issue (+ applied-failed path where the note still posted)
     ["DebitNotes.tsx", 2], // void, apply
     ["CreditNotes.tsx", 1], // issue / void
