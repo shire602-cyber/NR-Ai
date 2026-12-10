@@ -120,7 +120,7 @@ export const handleGetFirmClients = async (req: Request, res: Response) => {
 
   if (queryString(req.query.view) === "names") {
     const rows = clientCompanies
-      .map((c) => ({ id: c.id, name: c.name }))
+      .map((c) => ({ id: c.id, name: c.name, createdAt: c.createdAt }))
       .sort((a, b) => a.name.localeCompare(b.name));
     res.setHeader("X-Total-Count", String(rows.length));
     return res.json(rows);
