@@ -3,7 +3,7 @@
 // middleware order) stay in firm.routes.ts.
 import { isVatFilingRecorded } from "../../../shared/vat-filing-status";
 import { isVatRegistered } from "../../../shared/vat-registration";
-import { activeVatReturnFilter } from "../../tax/vat-filing-filter";
+import { activeVatReturnFilter, vatFilingOutstandingFilter } from "../../tax/vat-filing-filter";
 import { CLIENT_SERVICE_OPTIONS } from "@shared/client-services";
 import type { Request, Response } from "express";
 import {
@@ -14,7 +14,7 @@ import {
   resolveNrClientVatPeriodStartMonth,
   vatCohortFromPeriodStart,
 } from "../../services/firm-clients.service";
-import { and, count, eq, inArray, max, sql } from "drizzle-orm";
+import { and, asc, count, eq, inArray, max, sql } from "drizzle-orm";
 import {
   bankTransactions,
   companies,
@@ -156,6 +156,16 @@ export async function buildBookkeeperDashboard(
     submittedAt: Date | null;
     updatedAt: Date | null;
   };
+  type OutstandingVatRow = {
+    companyId: string;
+    id: string;
+    status: string;
+    ftaReferenceNumber: string | null;
+    dueDate: Date;
+    periodStart: Date;
+    periodEnd: Date;
+    payableTax: number;
+  };
   type CorporateTaxRow = {
     companyId: string;
     taxPeriodStart: Date;
@@ -185,6 +195,7 @@ export async function buildBookkeeperDashboard(
 
   const [
     vatRows,
+    outstandingVatRows,
     corporateTaxRows,
     invoiceRows,
     receiptRows,
@@ -214,6 +225,22 @@ export async function buildBookkeeperDashboard(
           activeVatReturnFilter
         )
       ) as Promise<VatRow[]>,
+    db
+      .selectDistinctOn([vatReturns.companyId], {
+        companyId: vatReturns.companyId,
+        id: vatReturns.id,
+        status: vatReturns.status,
+        ftaReferenceNumber: vatReturns.ftaReferenceNumber,
+        dueDate: vatReturns.dueDate,
+        periodStart: vatReturns.periodStart,
+        periodEnd: vatReturns.periodEnd,
+        payableTax: vatReturns.box14PayableTax,
+      })
+      .from(vatReturns)
+      .where(and(inArray(vatReturns.companyId, clientIds), vatFilingOutstandingFilter))
+      .orderBy(vatReturns.companyId, asc(vatReturns.dueDate), asc(vatReturns.periodEnd)) as Promise<
+      OutstandingVatRow[]
+    >,
     db
       .select({
         companyId: corporateTaxReturns.companyId,
@@ -267,6 +294,9 @@ export async function buildBookkeeperDashboard(
   ]);
 
   const vatMap = new Map<string, VatRow>(vatRows.map((row) => [row.companyId, row]));
+  const outstandingVatMap = new Map<string, OutstandingVatRow>(
+    outstandingVatRows.map((row) => [row.companyId, row])
+  );
   const corporateTaxMap = new Map<string, CorporateTaxRow>(
     corporateTaxRows.map((row) => [row.companyId, row])
   );
@@ -296,12 +326,14 @@ export async function buildBookkeeperDashboard(
       company.vatFilingFrequency
     );
     const latestVat = vatMap.get(company.id) ?? null;
-    const openVat =
-      latestVat &&
-      !isVatFilingRecorded(latestVat.status, latestVat.ftaReferenceNumber) &&
-      (!vatRegistered || new Date(latestVat.dueDate) <= plannedVat.dueDate)
+    const openVat = vatRegistered
+      ? latestVat &&
+        !isVatFilingRecorded(latestVat.status, latestVat.ftaReferenceNumber) &&
+        new Date(latestVat.dueDate) <= plannedVat.dueDate
         ? latestVat
-        : null;
+        : null
+      : (outstandingVatMap.get(company.id) ?? null);
+    const displayVat = openVat ?? latestVat;
     const expectVatReturn = vatRegistered || openVat !== null;
     const vatWindow = openVat ?? (expectVatReturn ? plannedVat : null);
     const vatDueDate = openVat ? openVat.dueDate : expectVatReturn ? plannedVat.dueDate : null;
@@ -347,6 +379,7 @@ export async function buildBookkeeperDashboard(
       vatBlockers.push("VAT return pending review");
 
     const vatFiled =
+      !openVat &&
       latestVat &&
       isVatFilingRecorded(latestVat.status, latestVat.ftaReferenceNumber) &&
       new Date(latestVat.periodEnd) >= plannedVat.periodEnd;
@@ -490,7 +523,7 @@ export async function buildBookkeeperDashboard(
         dueDate: shortIso(vatDueDate),
         daysTilDue: vatDaysTilDue,
         status: vatFiled ? "filed" : vatPriority,
-        payableTax: latestVat ? Number(latestVat.payableTax ?? 0) : null,
+        payableTax: displayVat ? Number(displayVat.payableTax ?? 0) : null,
         blockers: hasVatService ? vatBlockers : [],
       },
       corporateTax: {

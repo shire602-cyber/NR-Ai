@@ -1,4 +1,4 @@
-import { and, count, desc, eq, gte, inArray, lt, lte, max, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, inArray, lt, lte, max, sql } from "drizzle-orm";
 
 import { isVatFilingRecorded } from "../../shared/vat-filing-status";
 import { isVatRegistered } from "../../shared/vat-registration";
@@ -686,27 +686,46 @@ export async function buildFirmValueOps(
     periodEnd: Date;
     payableTax: number;
   };
-  const vatRows = (await db
-    .select({
-      companyId: vatReturns.companyId,
-      id: vatReturns.id,
-      status: vatReturns.status,
-      ftaReferenceNumber: vatReturns.ftaReferenceNumber,
-      dueDate: vatReturns.dueDate,
-      periodStart: vatReturns.periodStart,
-      periodEnd: vatReturns.periodEnd,
-      payableTax: vatReturns.box14PayableTax,
-    })
-    .from(vatReturns)
-    .innerJoin(
-      latestVatSub,
-      and(
-        eq(vatReturns.companyId, latestVatSub.companyId),
-        eq(vatReturns.periodEnd, latestVatSub.maxPeriodEnd),
-        activeVatReturnFilter
-      )
-    )) as VatRow[];
+  const [vatRows, outstandingVatRows] = await Promise.all([
+    db
+      .select({
+        companyId: vatReturns.companyId,
+        id: vatReturns.id,
+        status: vatReturns.status,
+        ftaReferenceNumber: vatReturns.ftaReferenceNumber,
+        dueDate: vatReturns.dueDate,
+        periodStart: vatReturns.periodStart,
+        periodEnd: vatReturns.periodEnd,
+        payableTax: vatReturns.box14PayableTax,
+      })
+      .from(vatReturns)
+      .innerJoin(
+        latestVatSub,
+        and(
+          eq(vatReturns.companyId, latestVatSub.companyId),
+          eq(vatReturns.periodEnd, latestVatSub.maxPeriodEnd),
+          activeVatReturnFilter
+        )
+      ) as Promise<VatRow[]>,
+    db
+      .selectDistinctOn([vatReturns.companyId], {
+        companyId: vatReturns.companyId,
+        id: vatReturns.id,
+        status: vatReturns.status,
+        ftaReferenceNumber: vatReturns.ftaReferenceNumber,
+        dueDate: vatReturns.dueDate,
+        periodStart: vatReturns.periodStart,
+        periodEnd: vatReturns.periodEnd,
+        payableTax: vatReturns.box14PayableTax,
+      })
+      .from(vatReturns)
+      .where(and(inArray(vatReturns.companyId, companyIds), vatFilingOutstandingFilter))
+      .orderBy(vatReturns.companyId, asc(vatReturns.dueDate), asc(vatReturns.periodEnd)) as Promise<
+      VatRow[]
+    >,
+  ]);
   const vatMap = new Map(vatRows.map((r) => [r.companyId, r]));
+  const outstandingVatMap = new Map(outstandingVatRows.map((r) => [r.companyId, r]));
 
   type ArchiveAggRow = { companyId: string; filedReturns: number; latestFiledAt: Date | null };
   const archiveRows = (await db
@@ -787,7 +806,10 @@ export async function buildFirmValueOps(
     const doc = documentMap.get(company.id);
     const comp = complianceMap.get(company.id);
     const cal = calendarMap.get(company.id);
-    const vat = vatMap.get(company.id);
+    const vatRegistered = isVatRegistered(company);
+    const vat = vatRegistered
+      ? vatMap.get(company.id)
+      : (outstandingVatMap.get(company.id) ?? vatMap.get(company.id));
     const archive = archiveMap.get(company.id);
     const anomaly = anomalyMap.get(company.id);
     const trial = trialMap.get(company.id);
@@ -815,9 +837,9 @@ export async function buildFirmValueOps(
     const anomalyCount = asNumber(anomaly?.open);
     const criticalAnomalies = asNumber(anomaly?.critical);
     const overdueTasks = asNumber(comp?.overdueTasks) + asNumber(cal?.overdue);
-    const vatRegistered = isVatRegistered(company);
     const daysToVatDue = daysUntil(vat?.dueDate, now);
     const vatOpen = !isVatFilingRecorded(vat?.status ?? "", vat?.ftaReferenceNumber);
+    const vatExpected = vatRegistered || (Boolean(vat) && vatOpen);
     const vatOverdue = vatOpen && daysToVatDue !== null && daysToVatDue < 0;
     const vatDueSoon = vatOpen && daysToVatDue !== null && daysToVatDue <= 14;
     const trialDiscrepancy = aed(trial?.differenceFils ?? 0);
@@ -832,12 +854,11 @@ export async function buildFirmValueOps(
     const hasArchivedReturn = asNumber(archive?.filedReturns) > 0;
     const hasBankFeedData = (bank?.total ?? 0) > 0;
 
-    const skipMissingVatPenalty = !vatRegistered && !vat;
     const auditDefense = clampScore(
       100 -
-        (!company.trnVatNumber ? 18 : 0) -
-        (!vat && !skipMissingVatPenalty ? 18 : 0) -
-        (vatOpen && !skipMissingVatPenalty ? 10 : 0) -
+        (vatExpected && !company.trnVatNumber ? 18 : 0) -
+        (vatExpected && !vat ? 18 : 0) -
+        (vatExpected && vatOpen ? 10 : 0) -
         (!hasArchivedReturn ? 10 : 0) -
         (asNumber(doc?.bankStatements) === 0 ? 10 : 0) -
         Math.min(missingDocuments * 4, 20) -
@@ -855,7 +876,7 @@ export async function buildFirmValueOps(
       (vatOverdue ? 45 : vatDueSoon ? 28 : 0) +
         Math.min(overdueDocuments * 10, 25) +
         Math.min(overdueTasks * 12, 30) +
-        (!company.trnVatNumber ? 10 : 0) +
+        (vatExpected && !company.trnVatNumber ? 10 : 0) +
         (!company.corporateTaxId ? 5 : 0)
     );
     const complianceRisk = clampScore(
@@ -866,7 +887,7 @@ export async function buildFirmValueOps(
     );
     const migrationReadiness = clampScore(
       100 -
-        (!company.trnVatNumber ? 15 : 0) -
+        (vatExpected && !company.trnVatNumber ? 15 : 0) -
         (!company.contactEmail && !company.contactPhone ? 12 : 0) -
         (!hasBankFeedData ? 18 : 0) -
         (asNumber(invoice?.invoiceCount90d) === 0 ? 12 : 0) -

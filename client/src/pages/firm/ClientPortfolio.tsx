@@ -91,7 +91,6 @@ import type {
 } from "./portfolio/types";
 import {
   attentionClientCount,
-  clientNeedsAttention,
   formatDays,
   hasClientService,
   ownerPreview,
@@ -263,6 +262,8 @@ export default function ClientPortfolio() {
     queryKey: ["/api/firm/bookkeeper-dashboard"],
   });
   const attentionCount = attentionClientCount(bookkeeperDashboard?.summary);
+  const hasBookkeeperCounts =
+    Boolean(bookkeeperDashboard) && !bookkeeperLoading && !bookkeeperError;
 
   const bookkeeperByClientId = useMemo(() => {
     return new Map(
@@ -376,9 +377,7 @@ export default function ClientPortfolio() {
         case "critical":
           return ops?.priority === "critical";
         case "attention":
-          return ops
-            ? ops.priority === "attention" || ops.priority === "critical"
-            : clientNeedsAttention(c);
+          return ops ? ops.priority === "attention" || ops.priority === "critical" : false;
         case "vat-due":
           return ops
             ? hasClientService(ops, "vat") &&
@@ -580,7 +579,8 @@ export default function ClientPortfolio() {
           data-testid="filter-attention"
         >
           <AlertTriangle className="w-3.5 h-3.5 me-1.5" aria-hidden />
-          {b("Needs attention", "يحتاج انتباهًا")} ({attentionCount})
+          {b("Needs attention", "يحتاج انتباهًا")}
+          {hasBookkeeperCounts ? ` (${attentionCount})` : null}
         </Button>
         <Button
           size="sm"
