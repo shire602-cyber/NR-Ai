@@ -17,6 +17,7 @@ import {
   buildReportDeliveryNotificationForPlan,
   buildReportDeliveryNotificationInput,
   buildReportDeliveryRunInput,
+  readReportDeliveryPeriodClock,
   getReportDeliveryPlan,
   getReportDeliveryPlans,
   isReportDeliveryPersona,
@@ -393,12 +394,14 @@ export function registerReportDeliveryRoutes(app: Express) {
         });
       }
 
+      const sendClock = new Date();
       const queuedRun = await storage.createReportDeliveryRun(
         buildReportDeliveryRunInput({
           companyId,
           queuedBy: userId,
           plan: delivery.plan,
           scheduledFor: new Date(),
+          periodClock: sendClock,
         })
       );
       const { run, notification } = await executeAndNotify({
@@ -407,6 +410,7 @@ export function registerReportDeliveryRoutes(app: Express) {
         plan: delivery.plan,
         run: queuedRun,
         scheduledFor: new Date(),
+        periodNow: sendClock,
       });
 
       res.status(201).json({
@@ -473,9 +477,11 @@ export function registerReportDeliveryRoutes(app: Express) {
       // A manual retry supersedes the outbox's own retries of the old run (no double send).
       await cancelPendingRunEmails(failedRun);
       // T-1057: a retry covers the period of the run it retries, however late.
-      const periodNow = await retryPeriodClock(delivery.plan.cadence, failedRun, (id) =>
-        storage.getReportDeliveryRun(companyId, id)
-      );
+      const periodNow =
+        readReportDeliveryPeriodClock(failedRun.snapshot) ??
+        (await retryPeriodClock(delivery.plan.cadence, failedRun, (id) =>
+          storage.getReportDeliveryRun(companyId, id)
+        ));
       const queuedRun = await storage.createReportDeliveryRun(
         buildReportDeliveryRunInput({
           companyId,
@@ -483,6 +489,7 @@ export function registerReportDeliveryRoutes(app: Express) {
           plan: delivery.plan,
           retriedFromRunId: failedRun.id,
           scheduledFor: new Date(),
+          periodClock: periodNow,
         })
       );
       const { run, notification } = await executeAndNotify({

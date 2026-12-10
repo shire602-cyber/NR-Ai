@@ -16,18 +16,21 @@ type Run = {
   scheduledFor: Date;
   createdAt: Date;
   retriedFromRunId: string | null;
+  snapshot: Record<string, unknown>;
 };
 
 const run = (
   id: string,
   scheduledFor: string,
   createdAt: string,
-  from: string | null = null
+  from: string | null = null,
+  snapshot: Record<string, unknown> = {}
 ): Run => ({
   id,
   scheduledFor: new Date(scheduledFor),
   createdAt: new Date(createdAt),
   retriedFromRunId: from,
+  snapshot,
 });
 
 /** The period the retry's pack covers, through the real deliveryPeriod. */
@@ -97,5 +100,57 @@ describe("T-1057 a retried report pack keeps the original month", () => {
     expect(await retryPeriodClock("Monthly", orphan, async () => undefined)).toBeUndefined();
     const loop = run("l", "2026-07-08T09:00:00.000Z", "2026-07-08T09:00:00.000Z", "l");
     expect(await retryPeriodClock("Monthly", loop, async () => loop)).toBeUndefined();
+  });
+
+  describe("runs that store their period clock", () => {
+    it("a stored clock wins over inference and over an edited cadence", async () => {
+      // First-ever month-end run scanned after UAE midnight: window 17:00 UTC on Jan 31.
+      const failed = run("r", "2026-01-31T21:00:00.000Z", "2026-01-31T21:00:05.000Z", null, {
+        periodClock: "2026-01-31T17:00:00.000Z",
+      });
+      expect(await retryPeriod("Month-end close", failed)).toEqual({
+        from: "2026-01-01",
+        to: "2026-01-31",
+      });
+      // Cadence edited to weekly afterwards: still the stored clock, month to date.
+      expect(await retryPeriod("Weekly on Monday", failed)).toEqual({
+        from: "2026-01-01",
+        to: "2026-01-31",
+      });
+    });
+
+    it("weekly after skipped windows keeps the original date, not today", async () => {
+      const failed = run("r", "2026-06-22T08:00:00.000Z", "2026-06-24T09:00:00.000Z", null, {
+        periodClock: "2026-06-22T08:00:00.000Z",
+      });
+      expect(await retryPeriod("Weekly on Monday", failed)).toEqual({
+        from: "2026-06-01",
+        to: "2026-06-22",
+      });
+    });
+
+    it("a retry of a retry finds the key on the run it copied it from or on the first run", async () => {
+      const first = run("a", "2026-06-01T08:00:00.000Z", "2026-06-01T08:05:00.000Z", null, {
+        periodClock: "2026-06-01T08:00:00.000Z",
+      });
+      const second = run("b", "2026-07-08T09:00:00.000Z", "2026-07-08T09:00:01.000Z", "a");
+      const third = run("c", "2026-08-20T09:00:00.000Z", "2026-08-20T09:00:01.000Z", "b");
+      expect(await retryPeriod("Monthly", third, [first, second])).toEqual({
+        from: "2026-05-01",
+        to: "2026-05-31",
+      });
+    });
+
+    it("a malformed or non-string key is ignored and the old inference applies", async () => {
+      for (const bad of ["not-a-date", 12, null, "2026-06-01", "2026-13-40T00:00:00.000Z"]) {
+        const failed = run("r", "2026-06-01T08:00:00.000Z", "2026-06-01T08:05:00.000Z", null, {
+          periodClock: bad,
+        });
+        expect(await retryPeriod("Monthly", failed)).toEqual({
+          from: "2026-05-01",
+          to: "2026-05-31",
+        });
+      }
+    });
   });
 });

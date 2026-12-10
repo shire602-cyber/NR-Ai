@@ -605,6 +605,15 @@ describe("report delivery subscriptions", () => {
     expect(executeReportDeliveryRun).toHaveBeenCalledWith(
       expect.objectContaining({ companyId, runId: "run-1" })
     );
+    // T-1057: send-now takes its period from the real clock and stores that same clock.
+    const sendCall = vi.mocked(executeReportDeliveryRun).mock.calls.at(-1)![0] as any;
+    expect(sendCall.now).toBeInstanceOf(Date);
+    expect(Math.abs(sendCall.now.getTime() - Date.now())).toBeLessThan(60_000);
+    expect(vi.mocked(storage.createReportDeliveryRun).mock.calls.at(-1)![0].snapshot).toMatchObject(
+      {
+        periodClock: sendCall.now.toISOString(),
+      }
+    );
     expect(createAndEmitNotification).toHaveBeenCalledWith(
       expect.objectContaining({ title: "Report delivery sent: Owner weekly executive delivery" })
     );
@@ -732,6 +741,48 @@ describe("report delivery subscriptions", () => {
         retriedFromRunId: "failed-run-1",
         queuedBy: userId,
         status: "queued",
+      })
+    );
+  });
+
+  it("retries with the original run's period clock and stores it on the retry", async () => {
+    vi.mocked(storage.getReportDeliveryRun).mockResolvedValue({
+      id: "failed-run-1",
+      companyId,
+      subscriptionId: "owner-weekly-executive-delivery",
+      status: "failed",
+      readinessStatus: "ready",
+      notificationId: null,
+      retriedFromRunId: null,
+      errorMessage: "Email provider down",
+      scheduledFor: new Date("2026-06-22T08:00:00.000Z"),
+      queuedBy: userId,
+      channel: "Google Sheets plus email summary",
+      format: "Management pack workbook",
+      recipients: "Owner",
+      deliveryGuardrail: "Review guardrail",
+      reportCount: 6,
+      readyReportCount: 6,
+      triggerRuleCount: 2,
+      snapshot: { periodClock: "2026-06-22T08:00:00.000Z" },
+      createdAt: new Date("2026-06-24T09:00:00.000Z"),
+      updatedAt: new Date("2026-06-24T09:00:00.000Z"),
+    } as any);
+
+    const res = await request(
+      appWithRoutes(),
+      "POST",
+      `/api/companies/${companyId}/report-delivery/runs/failed-run-1/retry`
+    );
+
+    expect(res.status).toBe(201);
+    expect(executeReportDeliveryRun).toHaveBeenCalledWith(
+      expect.objectContaining({ now: new Date("2026-06-22T08:00:00.000Z") })
+    );
+    expect(storage.createReportDeliveryRun).toHaveBeenCalledWith(
+      expect.objectContaining({
+        retriedFromRunId: "failed-run-1",
+        snapshot: expect.objectContaining({ periodClock: "2026-06-22T08:00:00.000Z" }),
       })
     );
   });

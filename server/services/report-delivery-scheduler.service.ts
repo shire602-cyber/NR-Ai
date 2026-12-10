@@ -10,6 +10,7 @@ import {
   estimateReportDeliveryNextRun,
   getReportDeliveryPlans,
   latestReportDeliveryWindowStart,
+  readReportDeliveryPeriodClock,
   type ReportDeliveryHandoffReview,
   type ReportDeliveryPlan,
 } from "./report-delivery.service";
@@ -201,21 +202,35 @@ export async function retryPeriodClock(
   cadence: string,
   failedRun: Pick<
     CompanyReportDeliveryRun,
-    "id" | "scheduledFor" | "createdAt" | "retriedFromRunId"
+    "id" | "scheduledFor" | "createdAt" | "retriedFromRunId" | "snapshot"
   >,
   loadRun: (
     runId: string
   ) => Promise<
-    | Pick<CompanyReportDeliveryRun, "id" | "scheduledFor" | "createdAt" | "retriedFromRunId">
+    | Pick<
+        CompanyReportDeliveryRun,
+        "id" | "scheduledFor" | "createdAt" | "retriedFromRunId" | "snapshot"
+      >
     | undefined
   >
 ): Promise<Date | undefined> {
+  // Runs queued since T-1057 store the exact clock; use it from the run itself or the first
+  // ancestor that has it. Older runs fall back to the inference below.
   let root = failedRun;
   const seen = new Set<string>([root.id]);
-  for (let hops = 0; root.retriedFromRunId; hops += 1) {
-    if (hops >= MAX_RETRY_CHAIN || seen.has(root.retriedFromRunId)) return undefined;
+  for (let hops = 0; ; hops += 1) {
+    const stored = readReportDeliveryPeriodClock(root.snapshot);
+    if (stored) return stored;
+    if (!root.retriedFromRunId) break;
+    if (hops >= MAX_RETRY_CHAIN || seen.has(root.retriedFromRunId)) {
+      log.warn({ runId: failedRun.id }, "Retry period chain could not be followed; using today");
+      return undefined;
+    }
     const parent = await loadRun(root.retriedFromRunId);
-    if (!parent) return undefined;
+    if (!parent) {
+      log.warn({ runId: failedRun.id }, "Retried run is missing; using today for the period");
+      return undefined;
+    }
     seen.add(parent.id);
     root = parent;
   }
@@ -342,6 +357,7 @@ export async function scanDueReportDeliveries(
         }
 
         let createdRunId: string | null = null;
+        const periodClock = deliveryPeriodClock(plan.cadence, decision, now);
         try {
           const queuedRun = await storage.createReportDeliveryRun(
             buildReportDeliveryRunInput({
@@ -349,6 +365,7 @@ export async function scanDueReportDeliveries(
               queuedBy: actorUserId,
               plan,
               scheduledFor: decision.scheduledFor,
+              periodClock,
             })
           );
           createdRunId = queuedRun.id;
@@ -358,7 +375,7 @@ export async function scanDueReportDeliveries(
             companyId: company.id,
             runId: queuedRun.id,
             plan,
-            now: deliveryPeriodClock(plan.cadence, decision, now),
+            now: periodClock,
           });
           companyResult.queuedRuns += 1;
           companyResult.queuedSubscriptionIds.push(plan.id);
@@ -403,6 +420,7 @@ export async function scanDueReportDeliveries(
                   status: "failed",
                   errorMessage: message,
                   scheduledFor: decision.scheduledFor,
+                  periodClock,
                 })
               );
           } catch (recordErr) {
