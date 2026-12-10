@@ -19,6 +19,22 @@ export interface DashboardOverdueDocument {
   open: number;
 }
 
+export interface DashboardExpenseCategory {
+  name: string;
+  nameAr: string | null;
+  value: number;
+  accountId: string;
+}
+
+export interface DashboardMonthlyTrend {
+  key: string;
+  month: string;
+  revenue: number;
+  otherIncome: number;
+  expenses: number;
+  netProfit: number;
+}
+
 export interface DashboardStats {
   asOf: string;
   period: {
@@ -72,6 +88,8 @@ export interface DashboardStats {
     }>;
   };
   topOverdue: { receivables: DashboardOverdueDocument[]; payables: DashboardOverdueDocument[] };
+  topExpenseCategories: DashboardExpenseCategory[];
+  monthlyTrends: DashboardMonthlyTrend[];
   vat: { source: "ledger"; outputVat: number; inputVat: number; vatAccountBalance: number };
   corporateTax: {
     source: "ledger";
