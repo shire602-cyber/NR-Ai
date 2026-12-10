@@ -11,7 +11,7 @@
  */
 import { eq } from "drizzle-orm";
 import { db } from "../../db";
-import { companyReportDeliveryRuns, users } from "../../../shared/schema";
+import { companies, companyReportDeliveryRuns, users } from "../../../shared/schema";
 import { scopedCompanyPermissionFailure } from "../../middleware/companyRolePolicy";
 import { recipientMayReceiveReports } from "../report-render/recipient-access";
 
@@ -30,6 +30,12 @@ export async function isQueuedDeliveryAuthorized(row: QueuedDeliveryRef): Promis
     return true;
   }
   if (!row.companyId || !row.relatedEntityId) return true;
+  // An archived company sends nothing.
+  const [company] = await db
+    .select({ deletedAt: companies.deletedAt })
+    .from(companies)
+    .where(eq(companies.id, row.companyId));
+  if (!company || company.deletedAt) return false;
   // The recipient may have lost access since the message was queued (retries included).
   if (row.toAddress && !(await recipientMayReceiveReports(row.companyId, row.toAddress))) {
     return false;

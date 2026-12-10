@@ -191,4 +191,106 @@ describe("tidy report subscriptions when access ends", () => {
     // The same person still serves the other client.
     expect(await recipientsOf(b, typed)).toHaveLength(3);
   });
+
+  async function typedList(companyId: string, list: string[], id = "tidy-list") {
+    await h.sql(
+      `INSERT INTO company_report_delivery_subscriptions (company_id, subscription_id, enabled, recipients_override)
+       VALUES ($1, $2, true, $3)`,
+      [companyId, id, list.join(", ")]
+    );
+  }
+  const listOf = async (companyId: string, id = "tidy-list") =>
+    (
+      await h.sql<{ recipients_override: string }>(
+        `SELECT recipients_override FROM company_report_delivery_subscriptions WHERE company_id = $1 AND subscription_id = $2`,
+        [companyId, id]
+      )
+    )[0].recipients_override;
+
+  it("a removed member with no trace is taken out of the lists; a sole address leaves an empty list that sends to nobody", async () => {
+    const owner = await h.createTenant({ name: "TidyList", emailVerified: true });
+    const { person, membershipId } = await addMember(owner, "TidyListMember");
+    const colleague = await addMember(owner, "TidyListColleague");
+    await typedList(owner.company.id, [person.email, colleague.person.email, EXTERNAL]);
+    await typedList(owner.company.id, [person.email], "tidy-sole");
+
+    // A role change keeps the lists as they are.
+    const changed = await owner.as.put(`/api/companies/${owner.company.id}/team/${membershipId}`, {
+      role: "viewer",
+    });
+    expect(changed.status, changed.text).toBe(200);
+    expect(await listOf(owner.company.id)).toContain(person.email);
+
+    const removed = await owner.as.delete(
+      `/api/companies/${owner.company.id}/team/${membershipId}`
+    );
+    expect(removed.status, removed.text).toBe(204);
+    const kept = await listOf(owner.company.id);
+    expect(kept).not.toContain(person.email);
+    expect(kept).toContain(colleague.person.email);
+    expect(kept).toContain(EXTERNAL);
+    expect(await listOf(owner.company.id, "tidy-sole")).toBe("No recipients");
+    expect(await recipientsOf(owner.company.id, ["No recipients"])).toEqual([]);
+  });
+
+  it("a roster-removed partner with no activity is taken out; a colleague and a person who keeps access another way are not", async () => {
+    const firmOwner = await h.createTenant({ name: "TidyRosterOwner", emailVerified: true });
+    const [firm] = await h.sql<{ id: string }>(
+      `INSERT INTO firms (name, slug, status, is_nr) VALUES ($1, $2, 'active', false) RETURNING id`,
+      [`Tidy ${randomBytes(3).toString("hex")}`, `tidy-${randomBytes(4).toString("hex")}`]
+    );
+    await h.sql(`INSERT INTO firm_members (firm_id, user_id, role) VALUES ($1, $2, 'firm_owner')`, [
+      firm.id,
+      firmOwner.user.id,
+    ]);
+    const [gone, colleague, direct] = [
+      await h.createTenant({ name: "TidyGone", emailVerified: true }),
+      await h.createTenant({ name: "TidyColleague", emailVerified: true }),
+      await h.createTenant({ name: "TidyDirect", emailVerified: true }),
+    ];
+    const client = await h.createTenant({ name: "TidyRosterClient", emailVerified: true });
+    for (const s of [gone, colleague, direct]) {
+      const r = await firmOwner.as.post("/api/firm/members", {
+        email: s.email,
+        role: "firm_admin",
+      });
+      expect(r.status, r.text).toBe(201);
+    }
+    const sent = await firmOwner.as.post("/api/firm/client-links", { inviteeEmail: client.email });
+    const accepted = await client.as.post(`/api/firm-invitations/${sent.body.link.id}/accept`, {
+      companyId: client.company.id,
+    });
+    expect(accepted.status, accepted.text).toBe(200);
+    await h.sql(`INSERT INTO company_users (company_id, user_id, role) VALUES ($1, $2, 'viewer')`, [
+      client.company.id,
+      direct.user.id,
+    ]);
+    await typedList(client.company.id, [gone.email, colleague.email, direct.email, EXTERNAL]);
+
+    const del = await firmOwner.as.delete(`/api/firm/members/${gone.user.id}`);
+    expect(del.status, del.text).toBe(200);
+    const left = await listOf(client.company.id);
+    expect(left).not.toContain(gone.email);
+    for (const keep of [colleague.email, direct.email, EXTERNAL]) expect(left).toContain(keep);
+    const del2 = await firmOwner.as.delete(`/api/firm/members/${direct.user.id}`);
+    expect(del2.status, del2.text).toBe(200);
+    expect(await listOf(client.company.id)).toContain(direct.email);
+  });
+
+  it("NR staff leaving the roster are taken out of every client list that names them", async () => {
+    const nrOwner = await h.createTenant({ name: "TidyNrOwner", firmRole: "firm_owner" });
+    const nrStaff = await h.createTenant({ name: "TidyNrStaff", firmRole: "firm_admin" });
+    const created = await nrOwner.as.post("/api/firm/clients", { name: "Tidy NR client" });
+    expect(created.status, created.text).toBe(201);
+    const other = await nrOwner.as.post("/api/firm/clients", { name: "Tidy NR client two" });
+    expect(other.status, other.text).toBe(201);
+    for (const c of [created.body.id, other.body.id]) await typedList(c, [nrStaff.email, EXTERNAL]);
+    const del = await nrOwner.as.delete(`/api/firm/members/${nrStaff.user.id}`);
+    expect(del.status, del.text).toBe(200);
+    for (const c of [created.body.id, other.body.id]) {
+      const left = await listOf(c);
+      expect(left).not.toContain(nrStaff.email);
+      expect(left).toContain(EXTERNAL);
+    }
+  });
 });

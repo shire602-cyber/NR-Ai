@@ -16,6 +16,7 @@
 import { googleSheetsDeliveryAvailable } from "../../integrations/googleSheetsGate";
 import { membershipInForceRaw } from "../firm/link-window";
 import { filterRecipientsWithAccess } from "./recipient-access";
+import { isNoRecipientsText } from "./recipient-cleanup";
 import crypto from "crypto";
 import { and, eq, inArray } from "drizzle-orm";
 import { db, pool } from "../../db";
@@ -100,9 +101,16 @@ export async function resolveDeliveryRecipients(
   companyId: string,
   plan: Pick<DeliveryPlanInput, "persona" | "recipients">
 ): Promise<string[]> {
+  // An emptied list means nobody, never the default audience.
+  if (isNoRecipientsText(plan.recipients)) return [];
   const explicit = parseRecipientEmails(plan.recipients);
-  // Typed addresses are re-checked now: a person who lost access stops receiving the pack.
-  if (explicit.length) return filterRecipientsWithAccess(companyId, explicit);
+  if (explicit.length) {
+    const kept = await filterRecipientsWithAccess(companyId, explicit);
+    if (kept.length < explicit.length) {
+      log.info({ companyId, dropped: explicit.length - kept.length }, "Report recipients dropped");
+    }
+    return kept;
+  }
   const roles = PERSONA_ROLES[plan.persona] ?? ["owner"];
   const { rows } = await pool.query(
     `SELECT DISTINCT lower(u.email) AS email

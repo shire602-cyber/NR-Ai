@@ -1,16 +1,9 @@
 /**
- * Send-time check of report delivery recipients.
- *
- * An address typed into a subscription is free text, so a person who later loses access to the
- * company (removed, role changed, practice link ended, staff unassigned) would otherwise keep
- * receiving the pack. Before a send, a registered user's address is kept only while that person
- * can still read the company's reports (the same check the API uses). An address that matches
- * nobody, or someone with no trace of ever being tied to this company, is an outside recipient
- * chosen on purpose (for example the company's own accountant) and is left alone.
+ * Send-time check of report delivery recipients: a registered user's address is kept only while
+ * that person can read the company's reports (the API's own check), with a few exceptions
+ * noted below.
  */
-import { eq } from "drizzle-orm";
-import { db, pool } from "../../db";
-import { users } from "../../../shared/schema";
+import { pool } from "../../db";
 import { scopedCompanyPermissionFailure } from "../../middleware/companyRolePolicy";
 
 /** Any sign that this person was tied to the company before (membership, grant, invite, activity). */
@@ -42,22 +35,35 @@ export async function recipientMayReceiveReports(
   address: string
 ): Promise<boolean> {
   const email = address.trim().toLowerCase();
-  const holders = await pool.query(`SELECT id FROM users WHERE lower(email) = $1`, [email]);
-  for (const { id } of holders.rows as Array<{ id: string }>) {
-    const [actor] = await db
-      .select({
-        id: users.id,
-        isAdmin: users.isAdmin,
-        userType: users.userType,
-        firmRole: users.firmRole,
-      })
-      .from(users)
-      .where(eq(users.id, id));
-    if (!actor) continue;
+  const holders = await pool.query(
+    `SELECT id, is_admin, user_type, firm_role FROM users WHERE lower(email) = $1`,
+    [email]
+  );
+  for (const row of holders.rows as Array<{
+    id: string;
+    is_admin: boolean;
+    user_type: string | null;
+    firm_role: string | null;
+  }>) {
+    const actor = {
+      id: row.id,
+      isAdmin: row.is_admin,
+      userType: row.user_type,
+      firmRole: row.firm_role,
+    } as Parameters<typeof scopedCompanyPermissionFailure>[0];
+    // A customer contact with live portal access may have been typed in on purpose.
+    if (row.user_type === "client_portal") {
+      const live = await pool.query(
+        `SELECT 1 FROM customer_portal_accounts
+          WHERE user_id = $1 AND company_id = $2 AND revoked_at IS NULL LIMIT 1`,
+        [row.id, companyId]
+      );
+      if (live.rows.length) return true;
+    }
     if ((await scopedCompanyPermissionFailure(actor, companyId, "reports.read")) === null) {
       return true;
     }
-    const { rows } = await pool.query(TIED_TO_COMPANY_SQL, [companyId, id, email]);
+    const { rows } = await pool.query(TIED_TO_COMPANY_SQL, [companyId, row.id, email]);
     if (rows[0]?.tied) return false;
   }
   return true;

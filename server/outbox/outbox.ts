@@ -422,7 +422,10 @@ async function attempt(row: EmailOutboxRow, breaker?: TickBreaker): Promise<Outb
       authorized = await isQueuedDeliveryAuthorized(row);
     } catch (err) {
       // The access check itself failed: hold the message and try again later, never send.
-      log.warn({ err, id: row.id }, "Report delivery access check failed; holding the message");
+      log.warn(
+        { id: row.id, error: err instanceof Error ? err.name : "unknown" },
+        "Report delivery access check failed; holding the message"
+      );
       return deferClaimedRow(row, new Date(Date.now() + ACCESS_CHECK_RETRY_MS), "access-check");
     }
     if (!authorized) return cancelPendingEmail(row.id);
