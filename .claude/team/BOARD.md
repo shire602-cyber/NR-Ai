@@ -3119,3 +3119,4 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - 2026-12-10 | PC2: 17 builders running. HOLD #1325 (wrong entry named in void/reverse history) and #1326 (client menu shows switched-off features) until fixed. #1319 vs Train 12: firmOps.json, keep both sides. T-1052 added
 - 2026-12-10 | PC2 stopped T-1051 (unsafe without a storage timeout) and payroll-assets-07 (dropped: feeds report figures). Last slot: boot-bundle-06
 - 2026-12-10 | Fable approved T-1042 #1335: result-neutral, speed gain unproven at 20k lines; test follow-up in progress
+- 2026-12-10 | HOLD (Gemini review findings, fixers confirming): #1322 #1325 #1326 #1327 #1328 #1330 #1331 #1342. OK: #1324 #1329. In review: #1317 #1319 #1320 #1321 #1332
