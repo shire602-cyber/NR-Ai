@@ -19,6 +19,7 @@ const RATE = 3.6725;
 
 let a: Tenant;
 let b: Tenant;
+let boundaryDue = "";
 
 /** The old client rule (receivableCounts, removed with T-1052), applied to the full list. */
 function oldCounts(list: any[], asOf: string) {
@@ -103,10 +104,11 @@ beforeAll(async () => {
   await issue(a, cid); // draft
   await issue(a, cid); // draft
   // Dubai day boundary: due 20:00Z on the day before today is still "today" in Dubai (not overdue).
-  const boundary = await issue(a, cid, {
-    dueDate: new Date(Date.now() - DAY).toISOString().slice(0, 10) + "T20:00:00.000Z",
-  });
+  // The API keeps only the day, so the instant is written straight to the column.
+  const boundary = await issue(a, cid);
   await send(a, boundary);
+  boundaryDue = `${daysAgo(1)}T20:00:00.000Z`;
+  await h.sql(`UPDATE invoices SET due_date = $1 WHERE id = $2`, [boundaryDue, boundary]);
   // Date ties: two invoices share a date so only the tiebreak orders them.
   const tieDate = daysAgo(1);
   await issue(a, cid, { date: tieDate });
@@ -140,6 +142,20 @@ describe("T-1052 dashboard summary equals the old full-list computation", () => 
     expect(s.overdueCount).toBeGreaterThan(0);
     expect(s.draftCount).toBe(4);
 
+    // The boundary invoice (due 20:00Z yesterday = Dubai today) is stored with its time, is not
+    // overdue by the Dubai day, but a plain UTC-day rule would count it: pin the difference.
+    const stored = list.find((i) => String(i.dueDate).startsWith(boundaryDue.slice(0, 10)));
+    expect(new Date(stored.dueDate).toISOString()).toBe(boundaryDue);
+    const utcOverdue = list.filter(
+      (i) =>
+        ["sent", "partial"].includes(i.status) &&
+        i.invoiceType !== "credit_note" &&
+        i.openBalance > 0 &&
+        i.dueDate &&
+        new Date(i.dueDate).toISOString().slice(0, 10) < today
+    ).length;
+    expect(utcOverdue).toBe(s.overdueCount + 1);
+
     expect(s.recent).toHaveLength(4);
     // The first four of the old list, in the same order (ties broken by created_at, id).
     expect(s.recent.map((r: any) => r.id)).toEqual(list.slice(0, 4).map((i) => i.id));
@@ -156,9 +172,9 @@ describe("T-1052 dashboard summary equals the old full-list computation", () => 
     expect(res.body.openCount).toBe(1);
     expect(res.body.recent).toHaveLength(1);
     const cross = await b.as.get(`/api/companies/${a.company.id}/invoices/dashboard-summary`);
-    expect([403, 404]).toContain(cross.status);
+    expect(cross.status).toBe(404);
     const crossJournal = await b.as.get(`/api/companies/${a.company.id}/journal/has-entries`);
-    expect([403, 404]).toContain(crossJournal.status);
+    expect(crossJournal.status).toBe(404);
   });
 
   it("has-entries matches the journal list", async () => {
