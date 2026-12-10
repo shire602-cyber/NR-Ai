@@ -6,7 +6,8 @@ import { createLogger } from "../../config/logger";
 const log = createLogger("einvoice-send-batch");
 
 export const MAX_SEND_CONCURRENCY = 5;
-export const MAX_PER_COMPANY_IN_FLIGHT = 2;
+// One at a time per company, oldest first: a credit note must not overtake its invoice.
+export const MAX_PER_COMPANY_IN_FLIGHT = 1;
 export const RUN_BUDGET_MS = 45_000;
 export const DOCUMENT_TIMEOUT_MS = 90_000;
 export const MAX_ABANDONED = 5;
@@ -30,13 +31,15 @@ export interface PoolResult {
 }
 
 /** A worker may ask the pool to stop starting more documents of the same key (company) this run. */
-export type WorkerOutcome = { stopKey?: boolean } | void;
+export type WorkerOutcome = { stopKey?: boolean; stopAll?: boolean } | void;
 
 // Process wide, across every run: sends whose own work has not settled (running plus overrun).
 // Each holds a pooled DB connection, so this total never exceeds the concurrency.
 let activeWork = 0;
 // Of those, the ones that overran their time limit and no longer hold a run's slot.
 let abandonedStillRunning = 0;
+// Same idea per company: an overrun send keeps its company's slot until it really ends.
+const inFlightByKey = new Map<string, number>();
 export function abandonedSendCount(): number {
   return abandonedStillRunning;
 }
@@ -73,7 +76,7 @@ export async function runBoundedPool<T>(
   const startedAt = Date.now();
   const queue = [...items];
   const stopped = new Set<string>();
-  const inFlightByKey = new Map<string, number>();
+  let stopAll = false;
   const slots = new Set<Promise<void>>();
   const result: PoolResult = {
     started: 0,
@@ -97,7 +100,6 @@ export async function runBoundedPool<T>(
         overran = true;
         result.abandoned++;
         abandonedStillRunning++;
-        release(key);
         log.warn({ key }, "E-invoice send overran its time limit; slot freed, work left to finish");
         resolve();
       }, opts.itemTimeoutMs);
@@ -105,6 +107,7 @@ export async function runBoundedPool<T>(
       work(item)
         .then((outcome) => {
           if (outcome && outcome.stopKey) stopped.add(key);
+          if (outcome && outcome.stopAll) stopAll = true;
         })
         .catch((err) => log.warn({ err, key }, "E-invoice send failed"))
         .finally(() => {
@@ -112,7 +115,7 @@ export async function runBoundedPool<T>(
           activeWork = Math.max(0, activeWork - 1);
           clearTimeout(timer);
           if (overran) abandonedStillRunning = Math.max(0, abandonedStillRunning - 1);
-          else release(key);
+          release(key);
           resolve();
         });
     });
@@ -120,7 +123,7 @@ export async function runBoundedPool<T>(
     void slot.then(() => slots.delete(slot));
   };
 
-  while (queue.length > 0) {
+  while (queue.length > 0 && !stopAll) {
     if (Date.now() - startedAt >= opts.budgetMs) {
       result.budgetExhausted = true;
       break;
@@ -143,12 +146,14 @@ export async function runBoundedPool<T>(
       break;
     }
     // Wait for a slot, but wake for the run budget too.
+    let budgetTimer: ReturnType<typeof setTimeout> | undefined;
     await Promise.race([
       ...slots,
-      new Promise<void>((r) =>
-        setTimeout(r, Math.max(1, opts.budgetMs - (Date.now() - startedAt)))
-      ),
+      new Promise<void>((r) => {
+        budgetTimer = setTimeout(r, Math.max(1, opts.budgetMs - (Date.now() - startedAt)));
+      }),
     ]);
+    clearTimeout(budgetTimer);
   }
   // Documents already started finish (or time out individually); the run always returns.
   await Promise.all([...slots]);

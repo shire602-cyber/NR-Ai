@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   abandonedSendCount,
+  MAX_PER_COMPANY_IN_FLIGHT,
   runBoundedPool,
   sendConcurrency,
   type PoolOptions,
@@ -129,6 +130,75 @@ describe("send pool", () => {
       { ...base, concurrency: 1, perKeyLimit: 1 }
     );
     expect(done).toEqual(["a1", "b1"]);
+  });
+});
+
+describe("per-company order and stand-down", () => {
+  it("sends one document per company at a time, oldest first, even while an earlier one overran", async () => {
+    expect(MAX_PER_COMPANY_IN_FLIGHT).toBe(1);
+    let release!: () => void;
+    const hung = new Promise<void>((r) => (release = r));
+    const order: string[] = [];
+    const opts = { ...base, perKeyLimit: MAX_PER_COMPANY_IN_FLIGHT, itemTimeoutMs: 20 };
+    // Run 1: the company's first document hangs past its limit.
+    await runBoundedPool(
+      ["a1", "a2"],
+      (x) => x[0],
+      async (x) => {
+        order.push(x);
+        if (x === "a1") await hung;
+      },
+      opts
+    );
+    expect(order).toEqual(["a1"]); // a2 never overtakes the overrun a1
+    // Run 2 (later): still blocked for company a, but company b goes ahead.
+    await runBoundedPool(
+      ["a2", "b1"],
+      (x) => x[0],
+      async (x) => {
+        order.push(x);
+      },
+      opts
+    );
+    expect(order).toEqual(["a1", "b1"]);
+    release();
+    await sleep(5);
+    await runBoundedPool(
+      ["a2"],
+      (x) => x[0],
+      async (x) => void order.push(x),
+      opts
+    );
+    expect(order).toEqual(["a1", "b1", "a2"]);
+    const parallel: number[] = [];
+    let running = 0;
+    await runBoundedPool(
+      ["c1", "c2", "c3"],
+      (x) => x[0],
+      async () => {
+        running++;
+        parallel.push(running);
+        await sleep(5);
+        running--;
+      },
+      opts
+    );
+    expect(Math.max(...parallel)).toBe(1);
+  });
+
+  it("stopAll ends new starts for every company in the run", async () => {
+    const done: string[] = [];
+    await runBoundedPool(
+      ["a1", "b1", "c1"],
+      (x) => x[0],
+      async (x) => {
+        await sleep(5);
+        done.push(x);
+        return { stopAll: true };
+      },
+      { ...base, concurrency: 1 }
+    );
+    expect(done).toEqual(["a1"]);
   });
 });
 

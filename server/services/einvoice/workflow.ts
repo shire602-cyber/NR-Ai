@@ -1912,29 +1912,32 @@ export async function cancelAndPersist(args: {
  * Send queued documents or recover retryable failures. A fresh process reconstructs all work
  * from Postgres, including uncertain attempts whose worker died after it acquired a claim.
  */
+const RATE_LIMIT_CODES: ReadonlySet<string> = new Set(["ACUBE_RATE_LIMITED", "PROVIDER_THROTTLED"]);
+
 export async function runEInvoiceRetries(
   now?: Date,
   providerFactory?: (doc: EInvoiceDocument) => EInvoiceProvider | Promise<EInvoiceProvider>,
   poolOverrides: Partial<PoolOptions> = {},
   limit = 50
 ): Promise<{ attempted: number; submitted: number }> {
-  const stamp = now ?? new Date();
   const poolMax = (pool as { options?: { max?: number } } | undefined)?.options?.max ?? null;
   const options = { ...defaultPoolOptions(poolMax), ...poolOverrides };
   // Overrun sends from earlier runs still hold slots: start nothing until they settle.
   if (abandonedSendCount() >= options.concurrency) return { attempted: 0, submitted: 0 };
-  const due = await fairDueEInvoiceRetries(stamp, limit);
+  const due = await fairDueEInvoiceRetries(now ?? new Date(), limit);
   let attempted = 0;
   let submitted = 0;
   await runBoundedPool(
     due,
     (doc) => doc.companyId,
     async (doc): Promise<WorkerOutcome> => {
+      // Each document takes its own time, not the run's start (tests pass a fixed time).
+      const at = now ?? new Date();
       try {
         const pin = documentSubmissionMetadata(doc);
         if (!doc.provider || !pin?.operationId) {
           // Historic queued work lacks the actor and account authorization needed for an automatic handoff.
-          await stopUnpinnedSubmission(doc, stamp);
+          await stopUnpinnedSubmission(doc, at);
           return;
         }
         const provider = providerFactory
@@ -1943,17 +1946,20 @@ export async function runEInvoiceRetries(
               provider: doc.provider,
               environment: pin?.environment,
             });
-        const result = await processQueuedSubmission(doc, provider, stamp);
+        const result = await processQueuedSubmission(doc, provider, at);
         if (result) {
           attempted++;
           if (result.handedOver) submitted++;
           // A rate-limited provider: leave this company's other documents for a later run, so
           // they do not each spend an attempt on a request that will be refused again.
-          if (result.documentRow?.lastErrorCode === "ACUBE_RATE_LIMITED") return { stopKey: true };
+          if (RATE_LIMIT_CODES.has(result.documentRow?.lastErrorCode ?? "")) {
+            // A-Cube credentials are shared by the whole deployment: stop every new start this run.
+            return doc.provider === "acube" ? { stopAll: true } : { stopKey: true };
+          }
         }
       } catch {
         log.warn({ invoiceId: doc.invoiceId }, "Could not process queued e-invoice");
-        await deferQueuedSubmission(doc, stamp);
+        await deferQueuedSubmission(doc, at);
       }
     },
     options
