@@ -249,13 +249,30 @@ describe("report delivery scheduler", () => {
     });
 
     it("scan sends one back-dated pack, with the pack period taken from its window", async () => {
-      vi.mocked(storage.getLatestReportDeliveryRunsBySubscription).mockResolvedValue([
+      mockRunStore.runs = [
         {
+          id: "old-sent-run",
+          companyId,
           subscriptionId: base.id,
           status: "sent",
+          readinessStatus: "ready",
+          notificationId: null,
+          retriedFromRunId: null,
+          errorMessage: null,
           scheduledFor: new Date("2026-06-01T08:00:00.000Z"),
+          queuedBy: userId,
+          channel: "Google Sheets plus email summary",
+          format: "Management pack workbook",
+          recipients: "Owner",
+          deliveryGuardrail: "Review guardrail",
+          reportCount: 6,
+          readyReportCount: 6,
+          triggerRuleCount: 2,
+          snapshot: {},
+          createdAt: new Date("2026-06-01T09:00:00.000Z"),
+          updatedAt: new Date("2026-06-01T09:00:00.000Z"),
         } as any,
-      ]);
+      ];
       const now = new Date("2026-06-24T09:00:00.000Z");
       await scanDueReportDeliveries(now);
       const weekly = vi
