@@ -54,7 +54,7 @@ const COPY = {
     eyebrow: "Settings",
     title: "UAE e-invoicing",
     description:
-      "Peppol PINT AE documents for the FTA e-invoicing system. Transmission runs through an Accredited Service Provider (ASP).",
+      "Peppol PINT AE documents for the FTA e-invoicing system. Once connected, transmission runs through an Accredited Service Provider (ASP).",
     scopeTitle: "Scope and go-live",
     scope: "Scope",
     scopeB2b: "B2B",
@@ -149,7 +149,7 @@ const COPY = {
     eyebrow: "الإعدادات",
     title: "الفوترة الإلكترونية في الإمارات",
     description:
-      "مستندات Peppol PINT AE لنظام الفوترة الإلكترونية لدى الهيئة الاتحادية للضرائب. يتم الإرسال عبر مزود خدمة معتمد.",
+      "مستندات Peppol PINT AE لنظام الفوترة الإلكترونية لدى الهيئة الاتحادية للضرائب. بعد الربط، يتم الإرسال عبر مزود خدمة معتمد.",
     scopeTitle: "النطاق وموعد التطبيق",
     scope: "النطاق",
     scopeB2b: "بين الشركات",
