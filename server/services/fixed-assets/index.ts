@@ -54,6 +54,7 @@ import { normaliseEmirate } from "../../tax/vat-boxes";
 import { createDraftInvoice } from "../connectors/draft-documents";
 import { resolveBuyerSnapshot } from "./counterparty";
 import { assetFloor, monthFromIndex } from "./catch-up-window";
+import { isVatRegistered } from "../../../shared/vat-registration";
 import { issueInvoice, resolveSalesAccounts, voidInvoice } from "../invoice-posting.service";
 import {
   depreciationFor,
@@ -1401,7 +1402,39 @@ async function disposeOnCredit(assetId: string, companyId: string, input: Dispos
   }
 }
 
-export async function disposeAsset(assetId: string, companyId: string, input: DisposeInput) {
+/**
+ * T-1078: only a VAT-registered company may charge VAT on a disposal sale. "Registered" is the
+ * app's existing rule: not marked Non-registered (isVatRegistered) and, as for a tax invoice
+ * (assertSupplierTrnForTaxInvoice), it has a TRN. An omitted treatment then defaults to out of
+ * scope; an explicit standard-rated sale with proceeds is refused. Registered companies keep the
+ * standard-rated default unchanged.
+ */
+async function resolveDisposalVat(companyId: string, input: DisposeInput): Promise<DisposeInput> {
+  const { rows } = await pool.query(
+    `SELECT tax_registration_type, trn_vat_number FROM companies WHERE id = $1`,
+    [companyId]
+  );
+  const row = rows[0] as
+    | { tax_registration_type: string | null; trn_vat_number: string | null }
+    | undefined;
+  const registered =
+    !row ||
+    (isVatRegistered({ taxRegistrationType: row.tax_registration_type }) &&
+      (row.trn_vat_number ?? "").trim() !== "");
+  if (registered) return input;
+  if (input.vatTreatment === "standard" && input.proceedsFils > 0) {
+    throw new DomainError(
+      "DISPOSAL_VAT_NOT_REGISTERED",
+      422,
+      { fields: { vatTreatment: ["Not VAT registered"] } },
+      "Your company is not registered for VAT, so it cannot charge VAT on this sale. Choose out of scope, or register the company for VAT in Company settings."
+    );
+  }
+  return { ...input, vatTreatment: input.vatTreatment ?? "out_of_scope" };
+}
+
+export async function disposeAsset(assetId: string, companyId: string, rawInput: DisposeInput) {
+  const input = await resolveDisposalVat(companyId, rawInput);
   if (input.onCredit && input.proceedsFils > 0) {
     // T-471b: a credit sale is reported from its invoice, so a typed buyer TRN would be dropped.
     if ((input.buyerTrn ?? "").trim() !== "") {

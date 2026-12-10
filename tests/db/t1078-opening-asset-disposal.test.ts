@@ -98,3 +98,61 @@ describe("T-1078 disposal of an opening-balance asset", () => {
     ]);
   });
 });
+
+describe("T-1078 VAT on a disposal sale", () => {
+  async function sellable(t: Tenant) {
+    const bank = await accountByCode(t, "1020");
+    const a = await t.as.post(`/api/companies/${t.company.id}/fixed-assets`, {
+      assetName: "Desk",
+      category: "furniture",
+      purchaseDate: "2026-08-01",
+      purchaseCost: 6000,
+      salvageValue: 0,
+      usefulLifeYears: 5,
+      depreciationMethod: "straight_line",
+      paymentAccountId: bank.id,
+    });
+    expect(a.status, a.text).toBe(201);
+    return { id: a.body.id as string, bank };
+  }
+
+  it("a company without a TRN gets no VAT by default, and standard-rated is refused", async () => {
+    restore = freezeTime("2026-11-20T08:00:00Z");
+    const t = await h.createTenant({ name: "T1078novat" });
+    await h.sql(`UPDATE companies SET trn_vat_number = NULL, emirate = 'dubai' WHERE id = $1`, [
+      t.company.id,
+    ]);
+    const { id, bank } = await sellable(t);
+    const refused = await t.as.post(`/api/fixed-assets/${id}/dispose`, {
+      disposalDate: "2026-11-15",
+      disposalAmount: 1000,
+      proceedsAccountId: bank.id,
+      vatTreatment: "standard",
+    });
+    expect(refused.status, refused.text).toBe(422);
+    expect(refused.body.code).toBe("DISPOSAL_VAT_NOT_REGISTERED");
+    const ok = await t.as.post(`/api/fixed-assets/${id}/dispose`, {
+      disposalDate: "2026-11-15",
+      disposalAmount: 1000,
+      proceedsAccountId: bank.id,
+    });
+    expect(ok.status, ok.text).toBeLessThan(300);
+    expect(await net(t, "2020")).toBe(0);
+  });
+
+  it("a registered company still gets 5% output VAT by default", async () => {
+    restore = freezeTime("2026-11-20T08:00:00Z");
+    const t = await h.createTenant({
+      name: "T1078vat",
+      companyColumns: { trn_vat_number: "100000000000003", emirate: "dubai" },
+    });
+    const { id, bank } = await sellable(t);
+    const ok = await t.as.post(`/api/fixed-assets/${id}/dispose`, {
+      disposalDate: "2026-11-15",
+      disposalAmount: 1000,
+      proceedsAccountId: bank.id,
+    });
+    expect(ok.status, ok.text).toBeLessThan(300);
+    expect(await net(t, "2020")).toBe(-5000);
+  });
+});
