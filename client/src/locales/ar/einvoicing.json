@@ -528,5 +528,10 @@
   "einvoicing.lifecycle.state.production_enabled": "الإرسال الفعلي مفعَّل",
   "einvoicing.lifecycle.state.suspended": "معلّقة",
   "einvoicing.switchOffConfirm": "إيقاف الفوترة الإلكترونية؟ لن تُرسل الفواتير حتى تعيد إعدادها.",
-  "einvoicing.switchOffAction": "إيقاف"
+  "einvoicing.switchOffAction": "إيقاف",
+  "einvoicing.held": "معلّق:",
+  "einvoicing.hold_EINVOICE_PRECEDING_PENDING": "بانتظار وصول هذه الفاتورة إلى الشبكة، ثم يُرسَل الإشعار الدائن تلقائيًا:",
+  "einvoicing.hold_EINVOICE_PRECEDING_NOT_SENT": "أرسل هذه الفاتورة أولًا، ثم يُرسَل الإشعار الدائن تلقائيًا:",
+  "einvoicing.hold_EINVOICE_PRECEDING_REJECTED": "رُفضت هذه الفاتورة. صحّحها وأعد إرسالها، ثم يُرسَل الإشعار الدائن تلقائيًا:",
+  "einvoicing.hold_EINVOICE_PRECEDING_VOID": "أُلغيت هذه الفاتورة قبل وصولها إلى الشبكة، لذلك بقي الإشعار الدائن معلّقًا:"
 }

@@ -161,7 +161,13 @@ export function EInvoiceListCell({
     indicatorTone = reportingTone;
   }
 
+  // T-1103: a note waiting for its invoice shows "Held" with the reason on hover.
+  if (pill?.hold) {
+    indicatorLabel = t["einvoicing.held"];
+    indicatorTone = "warning";
+  }
   const summaryTitle = [
+    pill?.hold ? `${t[`einvoicing.hold_${pill.hold.code}`]} ${pill.hold.invoiceNumber}` : null,
     `${t["einvoicing.trackDelivery"]}: ${deliveryText} · ${t["einvoicing.trackReporting"]}: ${reportingText}`,
     deadline && (deliveryConfirmationUnavailable || confirmationUnavailable)
       ? t["einvoicing.reportingUnconfirmed"]

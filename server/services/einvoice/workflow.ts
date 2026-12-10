@@ -32,6 +32,7 @@ import {
   canRetryOriginalRejectedNumber,
   needsLegacySubmissionRecovery,
 } from "./legacy-tracking";
+import { loadPrecedingHold } from "./credit-hold";
 import { createLogger } from "../../config/logger";
 import { DomainError, errorCode } from "../../errors";
 import { scopedCompanyPermissionFailure } from "../../middleware/companyRolePolicy";
@@ -679,6 +680,8 @@ async function claimQueuedSubmission(
     if (!invoice) return null;
     const doc = await getEInvoiceDocument(invoice.companyId, invoice.id, tx, "skip-locked");
     if (!eligibleSubmission(doc, now)) return null;
+    // T-1103: a note waits for its invoice. Checked in this transaction; no attempt is spent.
+    if (await loadPrecedingHold(tx, invoice.companyId, invoice.id)) return null;
     const metadata = documentSubmissionMetadata(doc);
     if (
       !metadata?.operationId ||

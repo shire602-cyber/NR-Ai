@@ -14,6 +14,8 @@ import {
 } from "../../../shared/schema";
 import { db } from "../../db";
 import { projectEInvoiceDocument } from "./status-view";
+import { loadPrecedingHolds, type PrecedingHold } from "./credit-hold";
+import { isQueuedEInvoiceDocument } from "./store";
 import { einvoiceMandateApplies } from "./scope";
 import { isReportingObservation, type DeliveryStatus, type ReportingStatus } from "./tracks";
 import { projectInvoiceTracks, reportingBuyerContact, reportingInvoiceColumns } from "./reporting";
@@ -30,6 +32,8 @@ export interface CompliancePill {
   delivery: DeliveryStatus;
   deliveryConfirmationUnavailable: boolean;
   reporting: ReportingStatus;
+  /** T-1103: a credit or debit note waiting for its invoice (derived on read). */
+  hold?: PrecedingHold | null;
 }
 
 type DocumentEvidence = Pick<
@@ -92,6 +96,12 @@ export async function listCompliancePills(
     )
     .orderBy(desc(invoices.date));
   const items: CompliancePill[] = [];
+  // One query for every queued row of the list: no per-row reads.
+  const holds = await loadPrecedingHolds(
+    db,
+    company.id,
+    rows.flatMap(({ doc }) => (doc && isQueuedEInvoiceDocument(doc) ? [doc.invoiceId] : []))
+  );
   const documents: DocumentEvidence[] = [];
   for (const { invoice, doc, linkedBuyerTrn, endpointId, endpointScheme } of rows) {
     const status = String(invoice.status ?? "").toLowerCase();
@@ -154,6 +164,7 @@ export async function listCompliancePills(
       delivery: t.delivery,
       deliveryConfirmationUnavailable: t.deliveryConfirmationUnavailable,
       reporting: t.reporting,
+      hold: holds.get(invoice.id) ?? null,
     });
   }
   return { mandateApplies, items, ...(invoiceIds ? { documents } : {}) };

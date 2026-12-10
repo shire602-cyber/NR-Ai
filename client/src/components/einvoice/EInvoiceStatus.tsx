@@ -69,6 +69,7 @@ import "./einvoice-theme.css";
 
 const EInvoiceHistory = lazy(() => import("./EInvoiceHistory"));
 const EInvoiceTrackingNotice = lazy(() => import("./EInvoiceTrackingNotice"));
+import { EInvoiceHoldNote } from "./EInvoiceHoldNote";
 const NeedsLinkActions = lazy(() => import("./NeedsLinkActions"));
 
 // ─── Checklist ─────────────────────────────────────────────────────────
@@ -558,6 +559,7 @@ export function EInvoicePanel({ invoiceId, onEdit, compact, className }: EInvoic
     <div className={cn("space-y-5", className)} data-testid="einvoice-panel">
       {buyerEditor}
       {transactionForm}
+      {view.hold && <EInvoiceHoldNote hold={view.hold} />}
       {/* Two tracks */}
       <div className="divide-hairline rounded-lg border border-border px-4">
         <TrackRow

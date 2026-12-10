@@ -27,6 +27,7 @@ import type {
 } from "../einvoice-provider";
 import { reportingEvidenceAt, type ReportingObservation } from "./tracks";
 import { PINT_AE_CREDIT_NOTE_TYPES } from "./pint-ae-codes";
+import { heldNoteSql } from "./credit-hold";
 
 export const ARCHIVE_RETENTION_YEARS = 5;
 
@@ -574,6 +575,7 @@ export async function fairDueEInvoiceRetries(now: Date, limit = 50): Promise<EIn
        WHERE status IN ('generated', 'failed')
          AND next_retry_at <= ${now}
          AND (submit_claimed_at IS NULL OR submit_claimed_at <= ${leaseCutoff})
+         AND NOT ${heldNoteSql("einvoice_documents")}
     ) due
     ORDER BY rn, next_retry_at, id
     LIMIT ${Math.min(Math.max(limit, 1), 200)}`);

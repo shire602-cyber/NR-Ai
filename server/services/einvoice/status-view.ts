@@ -53,6 +53,7 @@ import { canRecoverAcubeSubmission } from "./workflow";
 import { projectInvoiceTracks } from "./reporting";
 import { companyProviderConfiguration } from "./providers/company-provider";
 import { providerModule } from "./providers/registry";
+import { loadPrecedingHold } from "./credit-hold";
 
 export type ChecklistState =
   | "done"
@@ -337,8 +338,14 @@ export async function einvoiceStatusView(invoice: Invoice, company: Company, now
     !!doc.xmlHash &&
     doc.xmlHash === invoice.einvoiceHash &&
     doc.xmlHash === sha256Hex(invoice.einvoiceXml);
+  // T-1103: derived on read, never stored: a credit or debit note waiting for its invoice.
+  const hold =
+    doc && invoice.originalInvoiceId
+      ? await loadPrecedingHold(db, invoice.companyId, invoice.id)
+      : null;
   return {
     status: legacy,
+    hold,
     applicable,
     submissionState,
     detail: invoice.einvoiceStatusDetail ?? null,

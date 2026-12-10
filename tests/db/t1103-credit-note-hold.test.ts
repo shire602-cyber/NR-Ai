@@ -108,70 +108,189 @@ async function creditFor(c: Awaited<ReturnType<typeof newCompany>>, invoiceId: s
   };
 }
 
-async function doc(invoiceId: string) {
-  const [row] = await h.sql(
-    "SELECT status, attempts, provider_message_id, next_retry_at, submit_claimed_at, last_error_code FROM einvoice_documents WHERE invoice_id = $1",
-    [invoiceId]
-  );
-  return row;
+type OriginalState =
+  | "pending"
+  | "rejected"
+  | "never"
+  | "notQueued"
+  | "delivered"
+  | "accepted"
+  | "buyerDeclined"
+  | "voidUnsent"
+  | "voidDelivered";
+
+const OVERRIDES: Record<string, string> = {
+  pending: "next_retry_at = now() + interval '1 day'",
+  rejected: "status = 'rejected', delivery_status = 'rejected', next_retry_at = NULL",
+  notQueued: "status = 'generated', next_retry_at = NULL",
+  delivered:
+    "status = 'submitted', delivery_status = 'delivered', provider_message_id = 'p-1', next_retry_at = NULL",
+  accepted:
+    "status = 'accepted', delivery_status = 'delivered', provider_status = 'accepted', provider_message_id = 'p-1', next_retry_at = NULL",
+  buyerDeclined:
+    "status = 'rejected', delivery_status = 'rejected', provider_status = 'rejected', provider_message_id = 'p-1', next_retry_at = NULL",
+  voidUnsent: "next_retry_at = NULL, status = 'failed'",
+  voidDelivered:
+    "status = 'accepted', delivery_status = 'delivered', provider_message_id = 'p-1', next_retry_at = NULL",
+};
+
+async function setup(state: OriginalState, opts: { run?: boolean } = {}) {
+  const now = new Date();
+  const sent: Array<{ number: string; xml: string }> = [];
+  const provider = fakeProvider({
+    submit: async (s) => {
+      sent.push({ number: s.invoiceNumber, xml: s.xml });
+      return { providerMessageId: s.uuid, status: "submitted" };
+    },
+  });
+  const c = await newCompany();
+  const inv = await issueInvoice(c);
+  const wf = await import("../../server/services/einvoice/workflow");
+  if (state !== "never") {
+    expect((await wf.enqueueEInvoiceSubmission({ ...inv, provider, now })).ok).toBe(true);
+    await h.sql(`UPDATE einvoice_documents SET ${OVERRIDES[state]} WHERE invoice_id = $1`, [
+      inv.invoice.id,
+    ]);
+  }
+  // The app refuses a credit note on a voided invoice, so the void comes after the note is issued.
+  const credit = await creditFor(c, inv.invoice.id);
+  if (state.startsWith("void"))
+    await h.sql("UPDATE invoices SET status = 'void' WHERE id = $1", [inv.invoice.id]);
+  const queued = await wf.enqueueEInvoiceSubmission({
+    ...credit,
+    provider,
+    now: new Date(now.getTime() + 1),
+  });
+  expect(queued.ok, JSON.stringify(queued)).toBe(true);
+  const run = () => wf.runEInvoiceRetries(new Date(now.getTime() + 10_000), () => provider);
+  if (opts.run !== false) await run();
+  return { sent, inv, credit, c, provider, run, now, wf };
 }
 
-// T-1103 stage 1: these state the wanted behaviour and FAIL on the T-1095 base, proving that today
-// a credit note is sent whatever happened to its invoice.
+const sentNumbers = (r: { sent: Array<{ number: string }> }) => r.sent.map((s) => s.number);
+
 describe("T-1103 credit note waits for its invoice", () => {
-  async function setup(invoiceState: "pending" | "rejected" | "never") {
-    const now = new Date();
-    const sent: Array<{ number: string; xml: string }> = [];
-    const provider = fakeProvider({
-      submit: async (s) => {
-        sent.push({ number: s.invoiceNumber, xml: s.xml });
-        return { providerMessageId: s.uuid, status: "submitted" };
-      },
+  it("holds the note while its invoice is still waiting, spends no attempt and never rewrites the row", async () => {
+    const r = await setup("pending");
+    expect(sentNumbers(r)).not.toContain(r.credit.invoice.number);
+    const before = await h.sql(
+      "SELECT attempts, updated_at FROM einvoice_documents WHERE invoice_id = $1",
+      [r.credit.invoice.id]
+    );
+    await r.run();
+    await r.run();
+    const after = await h.sql(
+      "SELECT attempts, updated_at FROM einvoice_documents WHERE invoice_id = $1",
+      [r.credit.invoice.id]
+    );
+    expect(after[0].attempts).toBe(0);
+    expect(after[0].updated_at).toEqual(before[0].updated_at);
+    const { loadPrecedingHold } = await import("../../server/services/einvoice/credit-hold");
+    const { db } = await import("../../server/db");
+    expect(await loadPrecedingHold(db, r.credit.company.id, r.credit.invoice.id)).toMatchObject({
+      code: "EINVOICE_PRECEDING_PENDING",
+      invoiceNumber: r.inv.invoice.number,
     });
-    const c = await newCompany();
-    const inv = await issueInvoice(c);
-    const { enqueueEInvoiceSubmission, runEInvoiceRetries } =
-      await import("../../server/services/einvoice/workflow");
-    if (invoiceState !== "never") {
-      expect((await enqueueEInvoiceSubmission({ ...inv, provider, now })).ok).toBe(true);
-    }
-    if (invoiceState === "rejected") {
-      await h.sql(
-        "UPDATE einvoice_documents SET status = 'rejected', next_retry_at = NULL WHERE invoice_id = $1",
-        [inv.invoice.id]
-      );
-    }
-    const credit = await creditFor(c, inv.invoice.id);
-    const queuedCredit = await enqueueEInvoiceSubmission({
-      ...credit,
-      provider,
-      now: new Date(now.getTime() + 1),
-    });
-    expect(queuedCredit.ok, JSON.stringify(queuedCredit)).toBe(true);
-    // Make the invoice's own queued row (state "pending") the only thing ahead of the note.
-    if (invoiceState === "pending")
-      await h.sql(
-        "UPDATE einvoice_documents SET next_retry_at = now() + interval '1 day' WHERE invoice_id = $1",
-        [inv.invoice.id]
-      );
-    await runEInvoiceRetries(new Date(now.getTime() + 10_000), () => provider);
-    return { sent, inv, credit };
-  }
-
-  it("holds the note while its invoice is still waiting to be accepted", async () => {
-    const { sent, credit } = await setup("pending");
-    expect(sent.map((s) => s.number)).not.toContain(credit.invoice.number);
-    expect((await doc(credit.invoice.id)).attempts).toBe(0);
   });
 
-  it("keeps the note held, with a clear reason, when the invoice was rejected", async () => {
-    const { sent, credit } = await setup("rejected");
-    expect(sent.map((s) => s.number)).not.toContain(credit.invoice.number);
-    expect((await doc(credit.invoice.id)).last_error_code).toBe("EINVOICE_PRECEDING_NOT_ACCEPTED");
+  it("then sends itself, once, when the invoice is delivered", async () => {
+    const r = await setup("pending");
+    await h.sql(`UPDATE einvoice_documents SET ${OVERRIDES.delivered} WHERE invoice_id = $1`, [
+      r.inv.invoice.id,
+    ]);
+    await r.run();
+    expect(sentNumbers(r)).toEqual([r.credit.invoice.number]);
+    expect(r.sent[0].xml).toContain(r.inv.invoice.number);
+    await r.run();
+    expect(r.sent).toHaveLength(1);
   });
 
-  it("an invoice that was never e-invoiced does not block the note for ever", async () => {
-    const { sent, credit } = await setup("never");
-    expect(sent.map((s) => s.number)).toContain(credit.invoice.number);
+  it.each([
+    ["rejected", "EINVOICE_PRECEDING_REJECTED"],
+    ["notQueued", "EINVOICE_PRECEDING_NOT_SENT"],
+    ["voidUnsent", "EINVOICE_PRECEDING_VOID"],
+  ] as const)("holds with a clear reason when the invoice is %s", async (state, code) => {
+    const r = await setup(state);
+    expect(sentNumbers(r)).not.toContain(r.credit.invoice.number);
+    const { loadPrecedingHold } = await import("../../server/services/einvoice/credit-hold");
+    const { db } = await import("../../server/db");
+    expect((await loadPrecedingHold(db, r.credit.company.id, r.credit.invoice.id))?.code).toBe(
+      code
+    );
+  });
+
+  it.each(["never", "delivered", "accepted", "buyerDeclined", "voidDelivered"] as const)(
+    "sends the note when the invoice is %s",
+    async (state) => {
+      const r = await setup(state);
+      expect(sentNumbers(r)).toContain(r.credit.invoice.number);
+    }
+  );
+
+  it("a direct send (submitAndPersist) obeys the hold and queues without sending", async () => {
+    const r = await setup("pending", { run: false });
+    const res = await r.wf.submitAndPersist({
+      ...r.credit,
+      provider: r.provider,
+      now: new Date(r.now.getTime() + 10_000),
+    });
+    expect(res.ok).toBe(false);
+    expect(r.sent).toHaveLength(0);
+  });
+
+  it("a note that already tried the provider is never held", async () => {
+    const r = await setup("pending", { run: false });
+    await h.sql("UPDATE einvoice_documents SET attempts = 1 WHERE invoice_id = $1", [
+      r.credit.invoice.id,
+    ]);
+    await r.run();
+    expect(sentNumbers(r)).toContain(r.credit.invoice.number);
+  });
+
+  it("held notes do not crowd the batch or the alert", async () => {
+    const r = await setup("pending", { run: false });
+    const other = await newCompany();
+    const { enqueueEInvoiceSubmission } = await import("../../server/services/einvoice/workflow");
+    const plain = await issueInvoice(other);
+    await enqueueEInvoiceSubmission({
+      ...plain,
+      provider: r.provider,
+      now: new Date(r.now.getTime() + 2),
+    });
+    const { fairDueEInvoiceRetries } = await import("../../server/services/einvoice/store");
+    const picked = await fairDueEInvoiceRetries(new Date(r.now.getTime() + 10_000), 1);
+    expect(picked.map((d) => d.invoiceId)).not.toContain(r.credit.invoice.id);
+    await h.sql(
+      "UPDATE einvoice_document_events SET created_at = now() - interval '2 hours' WHERE invoice_id = $1",
+      [r.credit.invoice.id]
+    );
+    await h.sql(
+      "UPDATE einvoice_documents SET created_at = now() - interval '2 hours' WHERE invoice_id = $1",
+      [r.credit.invoice.id]
+    );
+    const { einvoiceBacklog } = await import("../../server/services/einvoice/backlog-alert");
+    const summary = await einvoiceBacklog(new Date());
+    const before = summary.waiting;
+    await h.sql(`UPDATE einvoice_documents SET ${OVERRIDES.delivered} WHERE invoice_id = $1`, [
+      r.inv.invoice.id,
+    ]);
+    expect((await einvoiceBacklog(new Date())).waiting).toBe(before + 1);
+  });
+
+  it("the status view and the list pills carry the hold", async () => {
+    const r = await setup("pending", { run: false });
+    const { einvoiceStatusView } = await import("../../server/services/einvoice/status-view");
+    const { listCompliancePills } = await import("../../server/services/einvoice/compliance-pills");
+    const view = await einvoiceStatusView(r.credit.invoice, r.credit.company);
+    expect(view.hold?.invoiceNumber).toBe(r.inv.invoice.number);
+    await h.sql(
+      "UPDATE companies SET einvoice_scope = 'b2b', einvoice_go_live_date = '2020-01-01' WHERE id = $1",
+      [r.credit.company.id]
+    );
+    const { storage } = await import("../../server/storage");
+    const pills = await listCompliancePills((await storage.getCompany(r.credit.company.id))!);
+    expect(pills.items.find((p) => p.invoiceId === r.credit.invoice.id)?.hold?.code).toBe(
+      "EINVOICE_PRECEDING_PENDING"
+    );
   });
 });

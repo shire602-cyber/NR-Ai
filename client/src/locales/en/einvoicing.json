@@ -528,5 +528,10 @@
   "einvoicing.lifecycle.state.production_enabled": "Live sending enabled",
   "einvoicing.lifecycle.state.suspended": "Suspended",
   "einvoicing.switchOffConfirm": "Switch off e-invoicing? Invoices will not be sent until you set it up again.",
-  "einvoicing.switchOffAction": "Switch off"
+  "einvoicing.switchOffAction": "Switch off",
+  "einvoicing.held": "Held:",
+  "einvoicing.hold_EINVOICE_PRECEDING_PENDING": "Waiting for this invoice to reach the network. This credit note then sends by itself:",
+  "einvoicing.hold_EINVOICE_PRECEDING_NOT_SENT": "Send this invoice first. This credit note then sends by itself:",
+  "einvoicing.hold_EINVOICE_PRECEDING_REJECTED": "This invoice was rejected. Fix and resend it; this credit note then sends by itself:",
+  "einvoicing.hold_EINVOICE_PRECEDING_VOID": "This invoice was voided before it reached the network, so this credit note is held:"
 }

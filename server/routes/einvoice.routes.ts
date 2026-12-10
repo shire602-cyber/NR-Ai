@@ -92,6 +92,7 @@ import {
   processInboundEInvoice,
   verifyInboundSignature,
 } from "../services/einvoice/inbound";
+import { loadPrecedingHold } from "../services/einvoice/credit-hold";
 import { runEInvoiceBacklogAlert } from "../services/einvoice/backlog-alert";
 import {
   cancelAndPersist,
@@ -714,6 +715,8 @@ export function registerEInvoiceRoutes(app: Express) {
         attempts: result.documentRow.attempts,
         nextRetryAt: result.documentRow.nextRetryAt,
         reasons: result.documentRow.rejectionReasons,
+        // T-1103: a held credit or debit note says why it is not going out yet.
+        hold: await loadPrecedingHold(db, company.id, invoice.id),
       });
     })
   );

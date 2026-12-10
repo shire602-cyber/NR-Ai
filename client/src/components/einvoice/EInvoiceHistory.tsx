@@ -20,6 +20,8 @@ import {
   type ReportingStatus,
 } from "./einvoice-meta";
 
+import { EInvoiceHoldNote } from "./EInvoiceHoldNote";
+
 function eventLabel(e: EInvoiceStatusView["events"][number], t: Record<string, string>) {
   if (e.track === "validation") {
     return e.to === "passed" ? t["einvoicing.historyValidated"] : t["einvoicing.historyInvalid"];
@@ -68,6 +70,11 @@ export default function EInvoiceHistory({
           <SheetTitle>{t["einvoicing.historyTitle"]}</SheetTitle>
           <SheetDescription>{t["einvoicing.historyDescription"]}</SheetDescription>
         </SheetHeader>
+        {view.hold && (
+          <div className="mt-4">
+            <EInvoiceHoldNote hold={view.hold} />
+          </div>
+        )}
         {view.events.length === 0 ? (
           <p className="mt-6 text-small text-muted-foreground">{t["einvoicing.historyEmpty"]}</p>
         ) : (

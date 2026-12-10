@@ -75,7 +75,19 @@ export interface EInvoiceEnvironmentVerification {
   reference: "stored" | "search" | "manual" | "refusal";
 }
 
+/** T-1103: a credit or debit note held until the invoice it refers to reaches the network. */
+export interface EInvoiceHold {
+  code:
+    | "EINVOICE_PRECEDING_PENDING"
+    | "EINVOICE_PRECEDING_NOT_SENT"
+    | "EINVOICE_PRECEDING_REJECTED"
+    | "EINVOICE_PRECEDING_VOID";
+  invoiceId: string;
+  invoiceNumber: string;
+}
+
 export interface EInvoiceStatusView {
+  hold?: EInvoiceHold | null;
   applicable?: boolean;
   status: string;
   submissionState?:
@@ -188,6 +200,7 @@ export interface EInvoiceCompliancePill {
   delivery: DeliveryStatus;
   deliveryConfirmationUnavailable?: boolean;
   reporting: ReportingStatus;
+  hold?: EInvoiceHold | null;
 }
 
 export interface EInvoiceListEvidence {
