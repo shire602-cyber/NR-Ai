@@ -180,6 +180,24 @@ export class ReportDeliveryStorage extends CompanyStorage {
       .limit(options.limit ?? 200);
   }
 
+  async getLatestReportDeliveryRunScheduledFor(
+    companyId: string,
+    subscriptionId: string
+  ): Promise<Date | null> {
+    const [row] = await db
+      .select({ scheduledFor: companyReportDeliveryRuns.scheduledFor })
+      .from(companyReportDeliveryRuns)
+      .where(
+        and(
+          eq(companyReportDeliveryRuns.companyId, companyId),
+          eq(companyReportDeliveryRuns.subscriptionId, subscriptionId)
+        )
+      )
+      .orderBy(desc(companyReportDeliveryRuns.createdAt))
+      .limit(1);
+    return row?.scheduledFor ?? null;
+  }
+
   async getReportDeliveryRun(
     companyId: string,
     runId: string

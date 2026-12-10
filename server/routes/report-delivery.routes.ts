@@ -482,13 +482,21 @@ export function registerReportDeliveryRoutes(app: Express) {
         (await retryPeriodClock(delivery.plan.cadence, failedRun, (id) =>
           storage.getReportDeliveryRun(companyId, id)
         ));
+      // The retry must not move the scheduler's place: it keeps the `scheduledFor` of the
+      // subscription's latest run (read before the retry exists), so a held window still goes
+      // out next and retrying an old run cannot make the scheduler skip or resend a window.
+      const retryScheduledFor =
+        (await storage.getLatestReportDeliveryRunScheduledFor(
+          companyId,
+          failedRun.subscriptionId
+        )) ?? failedRun.scheduledFor;
       const queuedRun = await storage.createReportDeliveryRun(
         buildReportDeliveryRunInput({
           companyId,
           queuedBy: userId,
           plan: delivery.plan,
           retriedFromRunId: failedRun.id,
-          scheduledFor: new Date(),
+          scheduledFor: retryScheduledFor,
           periodClock: periodNow,
         })
       );
