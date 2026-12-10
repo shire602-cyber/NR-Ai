@@ -488,7 +488,7 @@ export function registerInvoiceRoutes(app: Express) {
         lines,
         settlement: {
           amountPaid: fromFils(s.paidFils),
-          amountCredited: fromFils(s.creditedFils + s.appliedFils),
+          amountCredited: fromFils(s.creditNotedFils + s.appliedFils), // gross, as shown before T-1083
           amountDue:
             invoice.invoiceType === "credit_note"
               ? "0.00"

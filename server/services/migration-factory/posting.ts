@@ -827,12 +827,12 @@ async function findUnwindBlockers(batch: MigrationBatch): Promise<UnwindBlocker[
       [companyId, invoiceIds, ownPayments, ownPayments]
     );
     if (n > 0) blockers.push({ reason: "invoice_payments", count: n });
-    // Credit notes and applied credits, by the settlement rule voidInvoice itself uses.
+    // Credit notes and applied credits, by the gross rule voidInvoice itself uses (creditNoted, not the net `credited`).
     const parts = receivableSettlementPartsSql("si");
     const credits = await count(
       `SELECT COUNT(*)::text AS n FROM invoices si
         WHERE si.company_id = $1 AND si.id = ANY($2::uuid[])
-          AND (${parts.credited} > 0 OR ${parts.applied} > 0)`,
+          AND (${parts.creditNoted} > 0 OR ${parts.applied} > 0)`,
       [companyId, invoiceIds]
     );
     if (credits > 0) blockers.push({ reason: "invoice_credits", count: credits });

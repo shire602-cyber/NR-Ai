@@ -195,7 +195,8 @@ export async function createBadDebtReliefClaim(input: {
     const s = await invoiceSettlement(tx, inv.id);
     // A3 (H1): Art. 64(1)(b) needs an actual write-off in the accounts, not a self-attestation.
     // The write-off settles the invoice (method 'write_off'), so the unpaid consideration is
-    // what was neither received nor credited, and relief is limited to what was written off.
+    // what was neither received nor credited (gross credit noted: consideration already credited
+    // earns no relief even if the excess went to customer credit), and relief is limited to what was written off.
     const writtenOffDoc = await invoiceWrittenOffFils(tx, input.companyId, inv.id);
     if (writtenOffDoc <= 0) {
       throw new DomainError(
@@ -206,7 +207,7 @@ export async function createBadDebtReliefClaim(input: {
       );
     }
     const unpaidDoc =
-      totals.totalFils - (s.paidFils - writtenOffDoc) - s.creditedFils - s.appliedFils;
+      totals.totalFils - (s.paidFils - writtenOffDoc) - s.creditNotedFils - s.appliedFils;
     const outstandingDoc = Math.min(unpaidDoc, writtenOffDoc);
     if (outstandingDoc <= 0) throw new DomainError("INVOICE_NOT_OUTSTANDING", 422);
     // Split the VAT in document currency, assigning a half-fil tie to the unpaid portion.

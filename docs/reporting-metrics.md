@@ -336,7 +336,10 @@ Moved verbatim from AGENTS.md (indexed there). Lines are normative engineering n
   not open even if its status is still `sent`/`approved`. A credit note raised on an already paid
   invoice credits 2055 (customer credit), not A/R: that excess does not settle the invoice (T-1083),
   so if the payment is later reversed the invoice is open again, as in GL 1040, and the credit stays
-  the customer's until applied or refunded. An invoice/bill is "open" when its server
+  the customer's until applied or refunded. Two credit figures exist: `credited` (net, open
+  balances only) and `creditNoted` (gross, every issued credit note; `invoiceSettlement().creditNotedFils`),
+  which the write-side guards (fully credited, credit the remaining, void-with-credits, bad-debt
+  relief) and the shown `amountCredited` use. An invoice/bill is "open" when its server
   open balance is above zero (credit-note invoices are never open); status is only a fallback for
   payloads without the balance fields;
   `overdue-receivables` uses unpaid non-draft invoices due by the comparison period end,

@@ -431,11 +431,19 @@ export async function lockInvoice(tx: LedgerTx, invoiceId: string, companyId: st
 export async function invoiceSettlement(
   tx: LedgerTx,
   invoiceId: string
-): Promise<{ paidFils: number; creditedFils: number; appliedFils: number }> {
+): Promise<{
+  paidFils: number;
+  /** NET credit that settled the invoice (excludes the part that went to customer credit 2055). */
+  creditedFils: number;
+  /** GROSS credit noted against the invoice (every issued credit note); for "already credited" guards. */
+  creditNotedFils: number;
+  appliedFils: number;
+}> {
   const parts = receivableSettlementPartsSql("si");
   const res = await tx.execute(sql`
     SELECT ${sql.raw(parts.paid)}::text AS paid,
            ${sql.raw(parts.credited)}::text AS credited,
+           ${sql.raw(parts.creditNoted)}::text AS credit_noted,
            ${sql.raw(parts.applied)}::text AS applied
       FROM invoices si WHERE si.id = ${invoiceId}
   `);
@@ -443,6 +451,7 @@ export async function invoiceSettlement(
   return {
     paidFils: toFils(row?.paid ?? "0", { rounding: "halfUp" }),
     creditedFils: toFils(row?.credited ?? "0", { rounding: "halfUp" }),
+    creditNotedFils: toFils(row?.credit_noted ?? "0", { rounding: "halfUp" }),
     appliedFils: toFils(row?.applied ?? "0", { rounding: "halfUp" }),
   };
 }
@@ -1056,7 +1065,8 @@ export async function voidInvoice(
         "This invoice has recorded payments and cannot be voided directly. Issue a credit note (and a refund if cash was received) so the cash already collected is properly accounted for."
       );
     }
-    if (s.creditedFils > 0 || s.appliedFils > 0) {
+    // Gross: a credit note whose excess went to 2055 still reverses revenue and VAT.
+    if (s.creditNotedFils > 0 || s.appliedFils > 0) {
       throw new DomainError(
         "INVOICE_HAS_CREDITS",
         409,
@@ -2228,7 +2238,7 @@ export async function insertCreditNoteDocument(
     mode = "remaining";
     const s = await invoiceSettlement(tx, original.id);
     const totalFils = toFils(original.total, { rounding: "halfUp" });
-    if (s.creditedFils >= totalFils) {
+    if (s.creditNotedFils >= totalFils) {
       throw new DomainError(
         "FULLY_CREDITED",
         409,
@@ -2236,7 +2246,7 @@ export async function insertCreditNoteDocument(
         "This invoice has already been fully credited."
       );
     }
-    if (s.creditedFils === 0) {
+    if (s.creditNotedFils === 0) {
       // Mirror the invoice exactly (same lines, same document discount).
       docLines = originalLines.map((l) => ({
         description: l.description,
@@ -2255,7 +2265,7 @@ export async function insertCreditNoteDocument(
       header = { discountType: original.discountType, discountValue: original.discountValue };
       totals = totalsForStoredDocument(original, originalLines);
     } else {
-      const remainingTotal = totalFils - s.creditedFils;
+      const remainingTotal = totalFils - s.creditNotedFils;
       const remaining = await remainingCreditLines(tx, original, originalLines);
       if (remaining.subtotalFils + remaining.vatFils !== remainingTotal) {
         throw new DomainError(
@@ -2540,7 +2550,7 @@ async function assertCreditFits(
   // Cap: never credit more than the invoice total in aggregate.
   const s = await invoiceSettlement(tx, original.id);
   const origTotal = toFils(original.total, { rounding: "halfUp" });
-  const remaining = origTotal - s.creditedFils;
+  const remaining = origTotal - s.creditNotedFils;
   if (remaining <= 0)
     throw new DomainError(
       "FULLY_CREDITED",
@@ -2563,7 +2573,7 @@ async function assertCreditFits(
       .where(eq(invoiceLines.invoiceId, original.id));
     await creditTaxBalances(tx, original, originalLines, { document: creditNote, lines: cnLines });
   }
-  return { cnTotalFils, remaining, creditedFils: s.creditedFils };
+  return { cnTotalFils, remaining, creditedFils: s.creditNotedFils };
 }
 
 /** Issue a draft credit note: post its mirrored entry and move it to sent. */

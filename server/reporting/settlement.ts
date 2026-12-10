@@ -101,6 +101,34 @@ export function receivableSettlementPartsSql(i: string, opts: SettlementOptions 
                         "sp.date",
                         opts
                       )}), 0)`,
+    /**
+     * GROSS credit noted against the invoice: every issued credit note, whether it reduced A/R or
+     * went to customer credit 2055. Use for "how much of this document has been credited" guards
+     * (fully credited, credit the remaining, void-with-credits, bad-debt relief) and for the
+     * amountCredited figure shown to users. NOT a settlement amount. T-1083.
+     */
+    creditNoted: `(COALESCE((SELECT SUM(-scn.total) FROM invoices scn
+                           WHERE scn.original_invoice_id = ${i}.id
+                             AND scn.company_id = ${i}.company_id
+                             AND scn.invoice_type = 'credit_note'
+                             AND scn.status NOT IN (${list(NON_RECEIVABLE_INVOICE_STATUSES)})${upTo(
+                               "scn.date",
+                               opts
+                             )}), 0)
+              + COALESCE((SELECT SUM(ABS(slc.total)) FROM credit_notes slc
+                           WHERE slc.invoice_id = ${i}.id AND slc.status = 'issued'
+                             AND slc.company_id = ${i}.company_id
+                             AND slc.journal_entry_id IS NOT NULL
+                             AND NOT EXISTS (SELECT 1 FROM invoices sm
+                                              WHERE sm.legacy_credit_note_id = slc.id
+                                                AND sm.company_id = slc.company_id)${upTo(
+                                                  "slc.date",
+                                                  opts
+                                                )}), 0))`,
+    /**
+     * NET credit that settled the invoice: creditNoted minus the part that went to customer credit
+     * 2055 (that part settles only when applied, see `applied`). Use only for open balances.
+     */
     credited: `(COALESCE((SELECT SUM(-scn.total - COALESCE((SELECT SUM(scc.amount) FROM customer_credits scc
                                                             WHERE scc.company_id = scn.company_id
                                                               AND scc.source_type = 'credit_note'

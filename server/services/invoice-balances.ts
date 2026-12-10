@@ -22,7 +22,7 @@ export async function getInvoiceBalances(
        SELECT i.id, ${receivableSettlementPartsSql("i").paid} AS paid,
               COALESCE((SELECT SUM(wo.amount) FROM invoice_payments wo
                          WHERE wo.invoice_id = i.id AND wo.method IN ('write_off', 'write_off_reinstatement')), 0) AS written_off,
-              (${receivableSettlementPartsSql("i").credited}
+              (${receivableSettlementPartsSql("i").creditNoted}
                  + ${receivableSettlementPartsSql("i").applied}) AS credited,
               CASE WHEN ${receivableStatusSql("i")} THEN ${receivableOpenSql("i")} ELSE 0 END AS open,
               COALESCE(NULLIF(i.exchange_rate, 0), 1) AS fx
