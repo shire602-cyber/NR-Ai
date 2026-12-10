@@ -16,6 +16,15 @@ import { strictBody } from "../http/strict-body";
 import { parsedBody } from "../http/parsed-body";
 import { storage } from "../storage";
 import { pool } from "../db";
+import {
+  claimRequestKey,
+  markReplayed,
+  peekRequestKey,
+  requestScope,
+  storeRequestKey,
+  type RequestKeyResult,
+} from "../services/request-keys";
+import { billPaymentReplay, idOf } from "../services/request-key-replays";
 import { createLogger } from "../config/logger";
 import { DomainError } from "../errors";
 import { assertRetentionExpired, computeRetentionExpiry } from "../services/retention.service";
@@ -803,21 +812,49 @@ export function registerBillPayRoutes(app: Express) {
     asyncHandler(async (req: Request, res: Response) => {
       const bill = await loadBill(req);
       const body = parsedBody<BillPaymentInput>(req);
-      const result = await recordBillPayment({
-        billId: bill.id,
+      // T-1099: an optional Idempotency-Key; a repeat is looked up before the status and balance checks.
+      const keyScope = requestScope(req, {
         companyId: bill.company_id,
-        amountFils: body.amount,
-        date: body.payment_date,
-        paymentAccountId: body.payment_account_id ?? null,
-        exchangeRate: body.exchange_rate ?? null,
-        bankAmountFils: body.bank_amount ?? null,
-        bankExchangeRate: body.bank_exchange_rate ?? null,
-        method: body.payment_method ?? null,
-        reference: body.reference ?? null,
-        notes: body.notes ?? null,
-        actorId: req.user!.id,
-        req,
+        userId: req.user!.id,
+        operation: "bill.payment",
+        target: bill.id,
+        body,
       });
+      if (keyScope) {
+        const hit = await peekRequestKey(keyScope);
+        if (hit) return replayBillPayment(res, bill.id, bill.company_id, hit);
+      }
+      const outcome = await withLedgerTx(async (tx) => {
+        if (keyScope) {
+          const hit = await claimRequestKey(tx, keyScope);
+          if (hit) return { replay: hit };
+        }
+        const posted = await recordBillPayment({
+          billId: bill.id,
+          companyId: bill.company_id,
+          amountFils: body.amount,
+          date: body.payment_date,
+          paymentAccountId: body.payment_account_id ?? null,
+          exchangeRate: body.exchange_rate ?? null,
+          bankAmountFils: body.bank_amount ?? null,
+          bankExchangeRate: body.bank_exchange_rate ?? null,
+          method: body.payment_method ?? null,
+          reference: body.reference ?? null,
+          notes: body.notes ?? null,
+          actorId: req.user!.id,
+          req,
+          tx,
+        });
+        if (keyScope) {
+          await storeRequestKey(tx, keyScope, {
+            billId: bill.id,
+            paymentId: String(posted.payment.id),
+          });
+        }
+        return { replay: null, posted };
+      });
+      if (outcome.replay) return replayBillPayment(res, bill.id, bill.company_id, outcome.replay);
+      const result = outcome.posted;
       res.json({
         payment: result.payment,
         bill_status: result.billStatus,
@@ -1475,4 +1512,23 @@ export function registerBillPayRoutes(app: Express) {
       res.json({ deactivated: true });
     })
   );
+}
+
+/** T-1099: the stored result of a repeated keyed bill payment, as the original response (nothing posted). */
+async function replayBillPayment(
+  res: Response,
+  billId: string,
+  companyId: string,
+  stored: RequestKeyResult
+) {
+  const r = await billPaymentReplay(billId, companyId, idOf(stored, "paymentId"));
+  markReplayed(res);
+  res.json({
+    payment: r.payment,
+    bill_status: r.billStatus,
+    amount_paid: r.amountPaid,
+    remaining: r.remaining,
+    journal_entry_id: r.journalEntryId,
+    fx_difference: r.fxDifference,
+  });
 }

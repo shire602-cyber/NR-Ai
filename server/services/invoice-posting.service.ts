@@ -84,6 +84,13 @@ import { capApplyArBaseFils, loadInvoiceArResidual } from "./invoice-ar-residual
 import type { FxGetRate, RateResult } from "./fx";
 import { salesTaxPointSql } from "../tax/sales-tax-point";
 import { receivableSettlementPartsSql } from "../reporting/settlement";
+import {
+  claimRequestKey,
+  requestResultGone,
+  storeRequestKey,
+  type RequestKeyScope,
+} from "./request-keys";
+import { idOf } from "./request-key-replays";
 
 // W4-B inventory / COGS hooks (provided by server/services/inventory), and C2 the fixed-asset
 // disposal hooks (server/services/fixed-assets/disposal-credit.ts). Called on the document's
@@ -2681,8 +2688,29 @@ export async function createDraftCreditNote(args: {
   date?: string;
   reason?: string;
   restock?: boolean;
-}): Promise<Invoice> {
+  /** T-1099: repeat-save key. A repeat returns the credit note the key created (`replayed`). */
+  keyScope?: RequestKeyScope | null;
+}): Promise<Invoice & { replayed?: true }> {
   return withDocumentLock(args.invoiceId, LOCK_NS.INVOICE_POSTING, async (tx) => {
+    // The document lock is a non-blocking try-lock, so taking the key's advisory lock (a blocking
+    // wait) right after it cannot form a cycle; the key lock precedes every row lock.
+    if (args.keyScope) {
+      const hit = await claimRequestKey(tx, args.keyScope);
+      if (hit) {
+        const [existing] = await tx
+          .select()
+          .from(invoices)
+          .where(
+            and(
+              eq(invoices.id, idOf(hit, "creditNoteId")),
+              eq(invoices.companyId, args.companyId),
+              eq(invoices.invoiceType, "credit_note")
+            )
+          );
+        if (!existing || existing.status === "void") throw requestResultGone();
+        return { ...existing, replayed: true as const };
+      }
+    }
     const original = await lockInvoice(tx, args.invoiceId, args.companyId);
     assertCreditable(original);
     const { creditNote, mode } = await insertCreditNoteDocument(tx, original, args);
@@ -2691,6 +2719,9 @@ export async function createDraftCreditNote(args: {
       .from(invoiceLines)
       .where(eq(invoiceLines.invoiceId, creditNote.id));
     await assertCreditFits(tx, original, creditNote, cnLines, mode);
+    if (args.keyScope) {
+      await storeRequestKey(tx, args.keyScope, { creditNoteId: creditNote.id });
+    }
     return creditNote;
   });
 }

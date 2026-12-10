@@ -27,6 +27,13 @@ import {
   voidCreditNote,
 } from "../services/invoice-posting.service";
 import { toCreditLines } from "./invoices.routes";
+import {
+  markReplayed,
+  peekRequestKey,
+  requestResultGone,
+  requestScope,
+} from "../services/request-keys";
+import { idOf } from "../services/request-key-replays";
 import { emitDomainEvent } from "../platform/domain-events";
 import { fromFils, toFils } from "../../shared/money";
 
@@ -163,7 +170,29 @@ export function registerCreditNoteRoutes(app: Express) {
       const body = validated<z.output<typeof standaloneCreditNoteSchema>>(req);
       const original = await storage.getInvoice(body.invoiceId, companyId);
       if (!original) throw new DomainError("INVOICE_NOT_FOUND", 404);
+      // T-1099: an optional Idempotency-Key. A repeat returns the draft the key created, as long as
+      // it still exists (a deleted or voided one is refused, never created again).
+      const keyScope = requestScope(req, {
+        companyId,
+        userId: req.user!.id,
+        operation: "credit_note.draft",
+        target: body.invoiceId,
+        body,
+      });
+      if (keyScope) {
+        const hit = await peekRequestKey(keyScope);
+        if (hit) {
+          const id = idOf(hit, "creditNoteId");
+          const existing = await storage.getInvoice(id, companyId);
+          if (!existing || existing.invoiceType !== "credit_note" || existing.status === "void") {
+            throw requestResultGone();
+          }
+          markReplayed(res);
+          return res.status(201).json(await getCanonicalCreditNoteWithLines(id));
+        }
+      }
       const draft = await createDraftCreditNote({
+        keyScope,
         invoiceId: body.invoiceId,
         companyId,
         lines: body.lines ? toCreditLines(body.lines, original) : undefined,
@@ -171,6 +200,7 @@ export function registerCreditNoteRoutes(app: Express) {
         date: body.date,
         reason: body.reason,
       });
+      if (draft.replayed) markReplayed(res);
       res.status(201).json(await getCanonicalCreditNoteWithLines(draft.id));
     })
   );

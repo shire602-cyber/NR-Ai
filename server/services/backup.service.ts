@@ -81,6 +81,7 @@ export const BACKUP_EXCLUDED_TABLES: Readonly<Record<string, string>> = {
   analytics_events: "product telemetry",
   ai_usage_events: "metering telemetry",
   usage_counters: "billing meter",
+  request_keys: "request receipts (a restore must not replay or block a save)",
   subscriptions: "billing state is owned by the billing provider",
   billing_credits: "billing state",
   billing_documents: "billing state",

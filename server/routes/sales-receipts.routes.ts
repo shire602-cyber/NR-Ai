@@ -25,6 +25,7 @@ import {
   accounts,
   invoices as invoicesTable,
   invoiceLines,
+  journalEntries,
   journalLines,
 } from "../../shared/schema";
 import {
@@ -52,6 +53,16 @@ import { emitDomainEvent } from "../platform/domain-events";
 import { recordAudit } from "../services/audit.service";
 import { recordFirstActionSafe } from "../services/growth/activation-ledger";
 import { isB2cCashSale } from "../services/einvoice/applicability";
+import {
+  claimRequestKey,
+  markReplayed,
+  peekRequestKey,
+  requestScope,
+  requestResultGone,
+  storeRequestKey,
+  type RequestKeyResult,
+} from "../services/request-keys";
+import { idOf, idsOf, liveInvoicePayments } from "../services/request-key-replays";
 import { lineRow, prepareNewDocument } from "./invoices.routes";
 
 const userOf = (req: Request): string => (req as Request & { user: { id: string } }).user.id;
@@ -158,6 +169,19 @@ export function registerSalesReceiptRoutes(app: Express) {
       await assertCompanyAccess(req, companyId);
       const body = parsedBody<ReceivePaymentInput>(req);
       const date = toDate(body.date);
+      // T-1099: an optional Idempotency-Key; a repeat is looked up before the period, account and
+      // balance checks (a faithful retry would otherwise be refused as exceeding the balance).
+      const keyScope = requestScope(req, {
+        companyId,
+        userId,
+        operation: "receipt.receive",
+        target: "company",
+        body,
+      });
+      if (keyScope) {
+        const hit = await peekRequestKey(keyScope);
+        if (hit) return replayReceivePayment(res, companyId, body, hit);
+      }
       await assertPeriodNotLocked(companyId, date);
       assertNotFutureDate(date);
       await assertCashOrBankAccount(companyId, body.paymentAccountId);
@@ -252,7 +276,11 @@ export function registerSalesReceiptRoutes(app: Express) {
         }
       }
 
-      const result = await withLedgerTx(async (tx) => {
+      const outcome = await withLedgerTx(async (tx) => {
+        if (keyScope) {
+          const hit = await claimRequestKey(tx, keyScope);
+          if (hit) return { replay: hit };
+        }
         const payments: Array<{
           invoiceId: string;
           paymentId: string;
@@ -343,8 +371,16 @@ export function registerSalesReceiptRoutes(app: Express) {
           );
           feeEntryId = entry.id;
         }
-        return { payments, feeEntryId };
+        if (keyScope) {
+          await storeRequestKey(tx, keyScope, {
+            paymentIds: payments.map((p) => p.paymentId),
+            feeEntryId,
+          });
+        }
+        return { replay: null, payments, feeEntryId };
       });
+      if (outcome.replay) return replayReceivePayment(res, companyId, body, outcome.replay);
+      const result = outcome;
 
       await recordAudit({
         userId,
@@ -384,6 +420,18 @@ export function registerSalesReceiptRoutes(app: Express) {
       await assertCompanyAccess(req, companyId);
       const body = parsedBody<CashSaleInput>(req);
       const invoiceDate = toDate(body.date);
+      // T-1099: an optional Idempotency-Key; a repeat is looked up before the period and account checks.
+      const keyScope = requestScope(req, {
+        companyId,
+        userId,
+        operation: "invoice.cash_sale",
+        target: "company",
+        body,
+      });
+      if (keyScope) {
+        const hit = await peekRequestKey(keyScope);
+        if (hit) return replayCashSale(res, companyId, hit);
+      }
       await assertPeriodNotLocked(companyId, invoiceDate);
       assertNotFutureDate(invoiceDate);
       await assertCashOrBankAccount(companyId, body.paymentAccountId);
@@ -396,7 +444,11 @@ export function registerSalesReceiptRoutes(app: Express) {
         dueDate: body.date,
       } as CreateInvoiceInput);
 
-      const result = await withLedgerTx(async (tx) => {
+      const outcome = await withLedgerTx(async (tx) => {
+        if (keyScope) {
+          const hit = await claimRequestKey(tx, keyScope);
+          if (hit) return { replay: hit };
+        }
         // CASH-SERIES: cash sales take numbers only from their own series (Settings › Numbering),
         // allocated inside this transaction, so a failed save rolls the counter back too.
         // Same lock order as every creation path: period policy first, then the invoice allowance.
@@ -447,7 +499,14 @@ export function registerSalesReceiptRoutes(app: Express) {
           // The payment settles at the rate the invoice was booked at, so no FX line appears.
           paymentExchangeRate: issued.invoice.exchangeRate,
         });
+        if (keyScope) {
+          await storeRequestKey(tx, keyScope, {
+            invoiceId: inserted.id,
+            paymentId: paid.payment.id,
+          });
+        }
         return {
+          replay: null,
           invoice: paid.invoice,
           issued: issued.invoice,
           rateOverride: issued.rateOverride ?? null,
@@ -456,6 +515,9 @@ export function registerSalesReceiptRoutes(app: Express) {
           einvoiceApplicable: !isB2cCashSale(paid.invoice),
         };
       });
+
+      if (outcome.replay) return replayCashSale(res, companyId, outcome.replay);
+      const result = outcome;
 
       // C2 growth ledger: a committed cash sale is first-eligible-action evidence (recorded after
       // commit, never throws; the per-company key means only the first ever counts).
@@ -506,4 +568,77 @@ export function registerSalesReceiptRoutes(app: Express) {
       });
     })
   );
+}
+
+/** T-1099: the stored result of a repeated keyed receipt, as the original response (nothing posted). */
+async function replayReceivePayment(
+  res: Response,
+  companyId: string,
+  body: ReceivePaymentInput,
+  stored: RequestKeyResult
+) {
+  const paymentIds = idsOf(stored, "paymentIds");
+  const rows = await liveInvoicePayments(companyId, paymentIds);
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  const feeEntryId = typeof stored.feeEntryId === "string" ? stored.feeEntryId : null;
+  if (feeEntryId) {
+    const [fee] = await db
+      .select({ reversedBy: journalEntries.reversedByEntryId })
+      .from(journalEntries)
+      .where(and(eq(journalEntries.id, feeEntryId), eq(journalEntries.companyId, companyId)));
+    if (!fee || fee.reversedBy) throw requestResultGone();
+  }
+  const statuses = await db
+    .select({ id: invoicesTable.id, status: invoicesTable.status })
+    .from(invoicesTable)
+    .where(
+      and(
+        eq(invoicesTable.companyId, companyId),
+        inArray(
+          invoicesTable.id,
+          rows.map((r) => r.invoiceId)
+        )
+      )
+    );
+  const statusOf = new Map(statuses.map((r) => [r.id, r.status]));
+  const appliedFils = body.allocations.reduce((sum, a) => sum + a.amount, 0);
+  markReplayed(res);
+  res.status(201).json({
+    payments: paymentIds.map((id) => {
+      const p = byId.get(id)!;
+      return {
+        invoiceId: p.invoiceId,
+        paymentId: p.id,
+        journalEntryId: p.journalEntryId,
+        status: statusOf.get(p.invoiceId),
+      };
+    }),
+    applied: fromFils(appliedFils),
+    customerCredit: fromFils(body.amount - appliedFils),
+    bankFee: fromFils(body.bankFee ?? 0),
+    feeEntryId,
+  });
+}
+
+/** T-1099: the stored result of a repeated keyed cash sale, as the original response (nothing posted). */
+async function replayCashSale(res: Response, companyId: string, stored: RequestKeyResult) {
+  const [payment] = await liveInvoicePayments(companyId, [idOf(stored, "paymentId")]);
+  const [invoice] = await db
+    .select()
+    .from(invoicesTable)
+    .where(
+      and(eq(invoicesTable.id, idOf(stored, "invoiceId")), eq(invoicesTable.companyId, companyId))
+    );
+  if (!invoice || invoice.status === "void" || payment.invoiceId !== invoice.id) {
+    throw requestResultGone();
+  }
+  const lines = await storage.getInvoiceLinesByInvoiceId(invoice.id);
+  markReplayed(res);
+  res.status(201).json({
+    ...invoice,
+    einvoiceApplicable: !isB2cCashSale(invoice),
+    lines,
+    payment,
+    journalEntryId: payment.journalEntryId,
+  });
 }

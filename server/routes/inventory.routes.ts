@@ -11,6 +11,15 @@ import { createLogger } from "../config/logger";
 import { DomainError } from "../errors";
 import { assertCompanyReachable } from "../middleware/company-reachable";
 import { pool } from "../db";
+import {
+  claimRequestKey,
+  markReplayed,
+  peekRequestKey,
+  requestScope,
+  storeRequestKey,
+  type RequestKeyResult,
+} from "../services/request-keys";
+import { idOf, liveStockMovement } from "../services/request-key-replays";
 import { withLedgerTx } from "../ledger";
 import { assertChosenAccountsNotControl } from "../ledger/control-accounts";
 import { assertPeriodNotLocked } from "../services/period-lock.service";
@@ -323,10 +332,26 @@ export function registerInventoryRoutes(app: Express) {
       const product = await loadProduct(req);
       const body = parsedBody<StockMovementBody>(req);
       const date = body.date ?? today();
+      // T-1099: an optional Idempotency-Key; a repeat is looked up before the period check.
+      const keyScope = requestScope(req, {
+        companyId: product.companyId,
+        userId: req.user!.id,
+        operation: "stock.movement",
+        target: product.id,
+        body,
+      });
+      if (keyScope) {
+        const hit = await peekRequestKey(keyScope);
+        if (hit) return replayStockMovement(res, product, hit);
+      }
       // Movements change stock value (and COGS) on `date` — refuse a closed period.
       await assertPeriodNotLocked(product.companyId, date);
-      const result = await withLedgerTx((tx, { afterCommit }) =>
-        recordManualMovement(tx, {
+      const outcome = await withLedgerTx(async (tx, { afterCommit }) => {
+        if (keyScope) {
+          const hit = await claimRequestKey(tx, keyScope);
+          if (hit) return { replay: hit };
+        }
+        const posted = await recordManualMovement(tx, {
           companyId: product.companyId,
           productId: product.id,
           type: body.type,
@@ -341,8 +366,12 @@ export function registerInventoryRoutes(app: Express) {
           notes: body.notes ?? null,
           actorId: req.user!.id,
           afterCommit,
-        })
-      );
+        });
+        if (keyScope) await storeRequestKey(tx, keyScope, { movementId: posted.movementId });
+        return { replay: null, posted };
+      });
+      if (outcome.replay) return replayStockMovement(res, product, outcome.replay);
+      const result = outcome.posted;
       const movement = (
         await pool.query(`SELECT * FROM inventory_movements WHERE id = $1`, [result.movementId])
       ).rows[0];
@@ -801,4 +830,25 @@ export function registerInventoryRoutes(app: Express) {
       res.json(await reorderList(req.params.companyId));
     })
   );
+}
+
+/** T-1099: the stored result of a repeated keyed movement, as the original response (nothing posted). */
+async function replayStockMovement(
+  res: Response,
+  product: { id: string; companyId: string },
+  stored: RequestKeyResult
+) {
+  const { movement, newStock } = await liveStockMovement(
+    product.companyId,
+    product.id,
+    idOf(stored, "movementId")
+  );
+  markReplayed(res);
+  res.json({
+    movement,
+    newStock,
+    journalEntryId: movement.journalEntryId,
+    value: fromFils(Math.abs(toFils(movement.totalCost ?? 0, { rounding: "halfUp" }))),
+    warnings: newStock < 0 ? ["NEGATIVE_STOCK"] : [],
+  });
 }

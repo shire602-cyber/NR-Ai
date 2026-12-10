@@ -117,6 +117,15 @@ import {
 } from "../services/invoice-numbering.service";
 import { removeDraftInvoice } from "../services/invoice-draft-delete.service";
 import { markPaymentReversals } from "../services/payment-reversal-markers";
+import {
+  claimRequestKey,
+  markReplayed,
+  peekRequestKey,
+  requestScope,
+  storeRequestKey,
+  type RequestKeyResult,
+} from "../services/request-keys";
+import { invoicePaymentReplay } from "../services/request-key-replays";
 import { assertRetentionExpired } from "../services/retention.service";
 import { getRate } from "../services/fx";
 import { parseEInvoiceTransaction } from "../../shared/validators/sales-documents";
@@ -1043,22 +1052,48 @@ export function registerInvoiceRoutes(app: Express) {
       const paymentDate = body.date ? toDate(body.date) : toDate(todayDubai());
       const invoice = await storage.getInvoice(invoiceId, companyId);
       if (!invoice) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
+      // T-1099: an optional Idempotency-Key. A repeat is looked up before the period, date and
+      // balance checks (a faithful retry of a full payment is not an overpayment).
+      const keyScope = requestScope(req, {
+        companyId,
+        userId,
+        operation: "invoice.payment",
+        target: invoiceId,
+        body,
+      });
+      if (keyScope) {
+        const hit = await peekRequestKey(keyScope);
+        if (hit) return replayInvoicePayment(res, companyId, hit);
+      }
       await assertPeriodNotLocked(companyId, paymentDate);
       assertNotFutureDate(paymentDate);
       const amount = Number(fromFils(body.amount));
-      const result = await recordInvoicePayment({
-        invoiceId,
-        companyId,
-        amount,
-        date: paymentDate,
-        method: body.method || "bank",
-        reference: body.reference ?? null,
-        notes: body.notes ?? null,
-        paymentAccountId: body.paymentAccountId,
-        paymentExchangeRate: body.exchangeRate ?? null,
-        createdBy: userId,
-        allowCredit: body.allowCredit === true,
+      const outcome = await withLedgerTx(async (tx) => {
+        if (keyScope) {
+          const hit = await claimRequestKey(tx, keyScope);
+          if (hit) return { replay: hit };
+        }
+        const posted = await recordInvoicePayment({
+          invoiceId,
+          companyId,
+          amount,
+          date: paymentDate,
+          method: body.method || "bank",
+          reference: body.reference ?? null,
+          notes: body.notes ?? null,
+          paymentAccountId: body.paymentAccountId,
+          paymentExchangeRate: body.exchangeRate ?? null,
+          createdBy: userId,
+          allowCredit: body.allowCredit === true,
+          tx,
+        });
+        if (keyScope) {
+          await storeRequestKey(tx, keyScope, { invoiceId, paymentId: posted.payment.id });
+        }
+        return { replay: null, posted };
       });
+      if (outcome.replay) return replayInvoicePayment(res, companyId, outcome.replay);
+      const result = outcome.posted;
       await recordAudit({
         userId,
         companyId,
@@ -1632,4 +1667,11 @@ async function changedIssuedFields(invoice: Invoice, body: UpdateInvoiceInput): 
     if (!(key in compare) || !same(value, compare[key])) changed.push(key);
   }
   return changed;
+}
+
+/** T-1099: the stored result of a repeated keyed payment, as the original response (nothing posted). */
+async function replayInvoicePayment(res: Response, companyId: string, stored: RequestKeyResult) {
+  const replay = await invoicePaymentReplay(companyId, stored);
+  markReplayed(res);
+  res.status(201).json(replay);
 }
