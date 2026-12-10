@@ -93,6 +93,7 @@ import { statusLabelKey } from "@/components/ui/status-meta";
 import { formatCurrency, formatDate } from "@/lib/format";
 import { isolateLtrText } from "@/lib/format-bidi";
 import { ApiError, apiRequest, queryClient, refreshAfterWrite } from "@/lib/queryClient";
+import { markCompanyFiguresStale } from "@/lib/company-figures";
 import {
   einvoiceFieldHint,
   einvoiceIssueDetailKey,
@@ -779,8 +780,10 @@ export default function Invoices() {
   const createMutation = useMutation({
     mutationFn: (data: InvoiceFormData) =>
       apiRequest("POST", `/api/companies/${selectedCompanyId}/invoices`, data),
-    onSuccess: (created: any) => {
+    onMutate: () => ({ companyId: selectedCompanyId }),
+    onSuccess: (created: any, _vars, ctx) => {
       refreshAfterWrite(["/api/companies", selectedCompanyId, "invoices"]);
+      if (ctx?.companyId) markCompanyFiguresStale(queryClient, ctx.companyId);
       toast({
         title: t["invoices.toastCreated"],
         description: t["invoices.toastCreatedBody"],
@@ -810,8 +813,10 @@ export default function Invoices() {
   const editMutation = useMutation({
     mutationFn: ({ id, data }: { id: string; data: InvoiceFormData }) =>
       apiRequest("PUT", `/api/invoices/${id}`, data),
-    onSuccess: () => {
+    onMutate: () => ({ companyId: selectedCompanyId }),
+    onSuccess: (_data, _vars, ctx) => {
       refreshAfterWrite(["/api/companies", selectedCompanyId, "invoices"]);
+      if (ctx?.companyId) markCompanyFiguresStale(queryClient, ctx.companyId);
       toast({
         title: t["invoices.toastUpdated"],
         description: t["invoices.toastUpdatedBody"],
@@ -851,10 +856,11 @@ export default function Invoices() {
         ["/api/companies", selectedCompanyId, "invoices"],
         (old) => old?.map((inv) => (inv.id === id ? { ...inv, status: status as any } : inv)) ?? []
       );
-      return { previous };
+      return { previous, companyId: selectedCompanyId };
     },
-    onSuccess: () => {
+    onSuccess: (_data, _vars, ctx) => {
       refreshAfterWrite(["/api/companies", selectedCompanyId, "invoices"]);
+      if (ctx?.companyId) markCompanyFiguresStale(queryClient, ctx.companyId);
       toast({
         title: t["invoices.toastStatusUpdated"],
         description: t["invoices.toastStatusUpdatedBody"],
@@ -943,8 +949,10 @@ export default function Invoices() {
         `/api/companies/${selectedCompanyId}/invoices/${invoiceId}/payments`,
         data
       ),
-    onSuccess: (result) => {
+    onMutate: () => ({ companyId: selectedCompanyId }),
+    onSuccess: (result, _vars, ctx) => {
       refreshAfterWrite(["/api/companies", selectedCompanyId, "invoices"]);
+      if (ctx?.companyId) markCompanyFiguresStale(queryClient, ctx.companyId);
       toast({
         title: t["invoices.toastPaymentRecorded"],
         description: formatMessage(t["invoices.toastPaymentRecordedBody"], {

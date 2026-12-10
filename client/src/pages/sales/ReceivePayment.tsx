@@ -31,6 +31,7 @@ import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { formatMessage, useTranslation } from "@/lib/i18n";
 import { formatDate } from "@/lib/format";
 import { apiRequest, queryClient } from "@/lib/queryClient";
+import { markCompanyFiguresStale } from "@/lib/company-figures";
 import { accountDisplayName } from "@/lib/account-name";
 import {
   defaultPaymentAccountId,
@@ -220,11 +221,13 @@ export default function ReceivePayment() {
         ...(reference.trim() ? { reference: reference.trim() } : {}),
         allocations,
       }),
-    onSuccess: (r: { customerCredit: string }) => {
+    onMutate: () => ({ companyId }),
+    onSuccess: (r: { customerCredit: string }, _vars, ctx) => {
       void queryClient.invalidateQueries({ queryKey: ["/api/companies", companyId, "invoices"] });
       void queryClient.invalidateQueries({
         queryKey: ["/api/companies", companyId, "customer-credits"],
       });
+      if (ctx?.companyId) markCompanyFiguresStale(queryClient, ctx.companyId);
       toast({
         title: t["invoices.receive.recorded"],
         description:
