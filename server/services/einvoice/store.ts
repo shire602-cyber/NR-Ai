@@ -559,6 +559,31 @@ export async function dueEInvoiceRetries(now: Date, limit = 50): Promise<EInvoic
     .limit(limit);
 }
 
+/**
+ * Candidates for one send run, fair across companies: each company's oldest due document first,
+ * then each company's second, and so on. Read only (no lock): the claim in workflow.ts is the
+ * only guard against a double send, and a lock would end with this statement anyway.
+ */
+export async function fairDueEInvoiceRetries(now: Date, limit = 50): Promise<EInvoiceDocument[]> {
+  const leaseCutoff = new Date(now.getTime() - SUBMISSION_LEASE_MS);
+  const ranked = await db.execute(sql`
+    SELECT id FROM (
+      SELECT id, company_id, next_retry_at,
+             row_number() OVER (PARTITION BY company_id ORDER BY next_retry_at, id) AS rn
+        FROM einvoice_documents
+       WHERE status IN ('generated', 'failed')
+         AND next_retry_at <= ${now}
+         AND (submit_claimed_at IS NULL OR submit_claimed_at <= ${leaseCutoff})
+    ) due
+    ORDER BY rn, next_retry_at, id
+    LIMIT ${Math.min(Math.max(limit, 1), 200)}`);
+  const ids = (ranked.rows as Array<{ id: string }>).map((r) => r.id);
+  if (ids.length === 0) return [];
+  const rows = await db.select().from(einvoiceDocuments).where(inArray(einvoiceDocuments.id, ids));
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  return ids.flatMap((id) => (byId.has(id) ? [byId.get(id)!] : []));
+}
+
 // ─── Archive ────────────────────────────────────────────────────────────
 
 export interface ArchiveInput {

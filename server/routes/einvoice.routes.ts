@@ -92,6 +92,7 @@ import {
   processInboundEInvoice,
   verifyInboundSignature,
 } from "../services/einvoice/inbound";
+import { runEInvoiceBacklogAlert } from "../services/einvoice/backlog-alert";
 import {
   cancelAndPersist,
   canRecoverAcubeSubmission,
@@ -395,6 +396,17 @@ export function registerEInvoiceRoutes(app: Express) {
       description: "Send queued e-invoices and retry transport failures with backoff",
       run: async () => {
         await runEInvoiceRetries();
+      },
+    });
+  }
+
+  if (!listJobs().some((j) => j.name === "einvoice.backlogAlert")) {
+    registerJob({
+      name: "einvoice.backlogAlert",
+      cron: "*/5 * * * *",
+      description: "Alert operators when e-invoices have waited over 15 minutes (read only)",
+      run: async () => {
+        await runEInvoiceBacklogAlert();
       },
     });
   }

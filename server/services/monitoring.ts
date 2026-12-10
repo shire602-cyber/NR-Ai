@@ -27,6 +27,8 @@ export interface CaptureContext {
   jobName?: string;
   /** Outbox message kind (email category), never an address or body (T-232). */
   messageKind?: string;
+  /** Counts and ages only, shown in the alert email when plain text. */
+  note?: string;
 }
 
 function errorType(error: unknown): string {

@@ -37,6 +37,7 @@ export const JOB_FEATURES: Readonly<Record<string, string>> = {
   "anomalies.scan": "aiAssistant",
   "payroll.expiryAlerts": "payroll",
   "einvoice.retry": "einvoiceTransmission",
+  "einvoice.backlogAlert": "einvoiceTransmission",
   "einvoice.providerEvents": "einvoiceTransmission",
   "einvoice.acubePoll": "einvoiceTransmission",
   "budgets.varianceScan": "budgets",

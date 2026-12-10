@@ -32,6 +32,8 @@ export interface OpsAlertContext {
   jobName?: string;
   messageKind?: string;
   code?: string;
+  /** A short operator-safe summary (counts and ages only). Dropped unless plain text. */
+  note?: string;
 }
 
 export interface OpsAlertOptions {
@@ -288,7 +290,12 @@ export function summariseForAlert(
   return {
     severity: context.fatal || context.source ? "critical" : "error",
     errorName,
-    message: STATIC_MESSAGES.has(rawMessage) && !hasCause(error) ? rawMessage : "",
+    message:
+      STATIC_MESSAGES.has(rawMessage) && !hasCause(error)
+        ? rawMessage
+        : typeof context.note === "string" && /^[A-Za-z0-9 ,.:()-]{1,160}$/.test(context.note)
+          ? context.note
+          : "",
     code:
       typeof context.code === "string" && /^[A-Z][A-Z0-9_]{2,60}$/.test(context.code)
         ? context.code

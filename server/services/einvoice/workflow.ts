@@ -26,7 +26,7 @@ import {
   type EInvoiceLegalEntity,
   type Invoice,
 } from "../../../shared/schema";
-import { db } from "../../db";
+import { db, pool } from "../../db";
 import {
   assertCanVerifyEInvoiceTracking,
   canRetryOriginalRejectedNumber,
@@ -74,7 +74,7 @@ import {
   documentSubmissionMetadata,
   documentSubmissionSnapshot,
   documentValidation,
-  dueEInvoiceRetries,
+  fairDueEInvoiceRetries,
   getEInvoiceDocument,
   isQueuedEInvoiceDocument,
   lockEInvoiceInvoice,
@@ -89,6 +89,13 @@ import {
   withSubmissionPatch,
   type EInvoiceDb,
 } from "./store";
+import {
+  abandonedSendCount,
+  defaultPoolOptions,
+  runBoundedPool,
+  type PoolOptions,
+  type WorkerOutcome,
+} from "./send-batch";
 import { applyTracks, recordValidationEvent, type HistorySource } from "./history";
 import {
   deliveryFromLegacy,
@@ -1907,35 +1914,50 @@ export async function cancelAndPersist(args: {
  */
 export async function runEInvoiceRetries(
   now?: Date,
-  providerFactory?: (doc: EInvoiceDocument) => EInvoiceProvider | Promise<EInvoiceProvider>
+  providerFactory?: (doc: EInvoiceDocument) => EInvoiceProvider | Promise<EInvoiceProvider>,
+  poolOverrides: Partial<PoolOptions> = {},
+  limit = 50
 ): Promise<{ attempted: number; submitted: number }> {
-  const due = await dueEInvoiceRetries(now ?? new Date());
+  const stamp = now ?? new Date();
+  const poolMax = (pool as { options?: { max?: number } } | undefined)?.options?.max ?? null;
+  const options = { ...defaultPoolOptions(poolMax), ...poolOverrides };
+  // Overrun sends from earlier runs still hold slots: start nothing until they settle.
+  if (abandonedSendCount() >= options.maxAbandoned) return { attempted: 0, submitted: 0 };
+  const due = await fairDueEInvoiceRetries(stamp, limit);
   let attempted = 0;
   let submitted = 0;
-  for (const doc of due) {
-    try {
-      const pin = documentSubmissionMetadata(doc);
-      if (!doc.provider || !pin?.operationId) {
-        // Historic queued work lacks the actor and account authorization needed for an automatic handoff.
-        await stopUnpinnedSubmission(doc, now ?? new Date());
-        continue;
+  await runBoundedPool(
+    due,
+    (doc) => doc.companyId,
+    async (doc): Promise<WorkerOutcome> => {
+      try {
+        const pin = documentSubmissionMetadata(doc);
+        if (!doc.provider || !pin?.operationId) {
+          // Historic queued work lacks the actor and account authorization needed for an automatic handoff.
+          await stopUnpinnedSubmission(doc, stamp);
+          return;
+        }
+        const provider = providerFactory
+          ? await providerFactory(doc)
+          : await getCompanyEInvoiceProvider(doc.companyId, {
+              provider: doc.provider,
+              environment: pin?.environment,
+            });
+        const result = await processQueuedSubmission(doc, provider, stamp);
+        if (result) {
+          attempted++;
+          if (result.handedOver) submitted++;
+          // A rate-limited provider: leave this company's other documents for a later run, so
+          // they do not each spend an attempt on a request that will be refused again.
+          if (result.documentRow?.lastErrorCode === "ACUBE_RATE_LIMITED") return { stopKey: true };
+        }
+      } catch {
+        log.warn({ invoiceId: doc.invoiceId }, "Could not process queued e-invoice");
+        await deferQueuedSubmission(doc, stamp);
       }
-      const provider = providerFactory
-        ? await providerFactory(doc)
-        : await getCompanyEInvoiceProvider(doc.companyId, {
-            provider: doc.provider,
-            environment: pin?.environment,
-          });
-      const result = await processQueuedSubmission(doc, provider, now ?? new Date());
-      if (result) {
-        attempted++;
-        if (result.handedOver) submitted++;
-      }
-    } catch {
-      log.warn({ invoiceId: doc.invoiceId }, "Could not process queued e-invoice");
-      await deferQueuedSubmission(doc, now ?? new Date());
-    }
-  }
+    },
+    options
+  );
   return { attempted, submitted };
 }
 
