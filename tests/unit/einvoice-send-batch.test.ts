@@ -65,7 +65,7 @@ describe("send pool", () => {
         if (n === 1) await hung;
         done.push(n);
       },
-      { ...base, concurrency: 1, itemTimeoutMs: 30 }
+      { ...base, concurrency: 2, itemTimeoutMs: 30 }
     );
     expect(res.abandoned).toBe(1);
     expect(done.sort()).toEqual([2, 3]);
@@ -76,23 +76,26 @@ describe("send pool", () => {
     expect(abandonedSendCount()).toBe(0);
   });
 
-  it("stops starting documents once 5 overrun ones are still running", async () => {
+  it("running plus overrun sends never exceed the concurrency, across runs", async () => {
     const releases: Array<() => void> = [];
-    const started: number[] = [];
-    const res = await runBoundedPool(
-      Array.from({ length: 10 }, (_, i) => i),
-      (n) => `c${n}`,
-      async (n) => {
-        started.push(n);
-        await new Promise<void>((r) => releases.push(r));
-      },
-      { ...base, itemTimeoutMs: 20 }
-    );
-    // Replacements started before the fifth overrun are bounded by the concurrency.
-    expect(started.length).toBeLessThanOrEqual(5 + 4);
-    expect(started.length).toBeLessThan(10);
-    expect(res.blockedByAbandoned).toBe(true);
-    expect(abandonedSendCount()).toBeGreaterThanOrEqual(5);
+    let started = 0;
+    const hang = async () => {
+      started++;
+      await new Promise<void>((r) => releases.push(r));
+    };
+    const opts = { ...base, concurrency: 3, itemTimeoutMs: 20 };
+    const first = await runBoundedPool([1, 2, 3, 4, 5, 6], (n) => `c${n}`, hang, opts);
+    expect(started).toBe(3);
+    expect(first.blockedByAbandoned).toBe(true);
+    expect(abandonedSendCount()).toBe(3);
+    // A second run in the same process starts nothing while all three are still hanging.
+    await runBoundedPool([7, 8], (n) => `c${n}`, hang, opts);
+    expect(started).toBe(3);
+    // One ends: exactly one slot comes back.
+    releases[0]();
+    await sleep(5);
+    await runBoundedPool([9, 10, 11], (n) => `c${n}`, hang, opts);
+    expect(started).toBe(4);
     releases.forEach((r) => r());
     await sleep(5);
     expect(abandonedSendCount()).toBe(0);

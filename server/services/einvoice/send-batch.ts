@@ -18,7 +18,7 @@ export interface PoolOptions {
   budgetMs: number;
   /** A document still running after this only frees its slot; its own work carries on. */
   itemTimeoutMs: number;
-  /** At this many overrun documents still running in the process, nothing new is started. */
+  /** Kept for callers; overrun sends count against `concurrency` like running ones. */
   maxAbandoned: number;
 }
 
@@ -32,7 +32,10 @@ export interface PoolResult {
 /** A worker may ask the pool to stop starting more documents of the same key (company) this run. */
 export type WorkerOutcome = { stopKey?: boolean } | void;
 
-// Overrun documents whose own work has not settled yet (process wide, so runs cannot pile up).
+// Process wide, across every run: sends whose own work has not settled (running plus overrun).
+// Each holds a pooled DB connection, so this total never exceeds the concurrency.
+let activeWork = 0;
+// Of those, the ones that overran their time limit and no longer hold a run's slot.
 let abandonedStillRunning = 0;
 export function abandonedSendCount(): number {
   return abandonedStillRunning;
@@ -84,6 +87,7 @@ export async function runBoundedPool<T>(
   const start = (item: T) => {
     const key = keyOf(item);
     inFlightByKey.set(key, (inFlightByKey.get(key) ?? 0) + 1);
+    activeWork++;
     result.started++;
     let overran = false;
     let settled = false;
@@ -105,6 +109,7 @@ export async function runBoundedPool<T>(
         .catch((err) => log.warn({ err, key }, "E-invoice send failed"))
         .finally(() => {
           settled = true;
+          activeWork = Math.max(0, activeWork - 1);
           clearTimeout(timer);
           if (overran) abandonedStillRunning = Math.max(0, abandonedStillRunning - 1);
           else release(key);
@@ -120,22 +125,23 @@ export async function runBoundedPool<T>(
       result.budgetExhausted = true;
       break;
     }
-    if (abandonedStillRunning >= opts.maxAbandoned) {
-      result.blockedByAbandoned = true;
-      break;
-    }
     // Drop documents of a company that was told to stand down.
     for (let i = queue.length - 1; i >= 0; i--)
       if (stopped.has(keyOf(queue[i]))) queue.splice(i, 1);
     const idx =
-      slots.size < opts.concurrency
+      activeWork < opts.concurrency
         ? queue.findIndex((q) => (inFlightByKey.get(keyOf(q)) ?? 0) < opts.perKeyLimit)
         : -1;
     if (idx >= 0) {
       start(queue.splice(idx, 1)[0]);
       continue;
     }
-    if (slots.size === 0) break;
+    if (slots.size === 0) {
+      // Nothing of this run is running: either the queue is blocked by per-company limits (cannot
+      // happen with no work in flight) or earlier overrun sends hold every slot.
+      if (activeWork >= opts.concurrency) result.blockedByAbandoned = true;
+      break;
+    }
     // Wait for a slot, but wake for the run budget too.
     await Promise.race([
       ...slots,

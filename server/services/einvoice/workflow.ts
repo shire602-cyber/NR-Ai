@@ -1922,7 +1922,7 @@ export async function runEInvoiceRetries(
   const poolMax = (pool as { options?: { max?: number } } | undefined)?.options?.max ?? null;
   const options = { ...defaultPoolOptions(poolMax), ...poolOverrides };
   // Overrun sends from earlier runs still hold slots: start nothing until they settle.
-  if (abandonedSendCount() >= options.maxAbandoned) return { attempted: 0, submitted: 0 };
+  if (abandonedSendCount() >= options.concurrency) return { attempted: 0, submitted: 0 };
   const due = await fairDueEInvoiceRetries(stamp, limit);
   let attempted = 0;
   let submitted = 0;
