@@ -3729,8 +3729,12 @@ export async function buildReconciliationStatement(input: {
     `SELECT DISTINCT m.journal_entry_id AS id
        FROM bank_transaction_matches m JOIN bank_transactions bt ON bt.id = m.bank_transaction_id
       WHERE m.company_id = $1 AND m.status = 'active' AND m.journal_entry_id IS NOT NULL
-        AND bt.transaction_date::date <= $2::date AND bt.deleted_at IS NULL`,
-    [companyId, periodEnd]
+        AND bt.transaction_date::date <= $2::date AND bt.deleted_at IS NULL
+        -- T-1071: only this bank account's own lines clear its GL lines; a transfer entry matched
+        -- by the other account's line is still outstanding here.
+        AND (bt.bank_statement_account_id = $3
+             OR (bt.bank_statement_account_id IS NULL AND bt.bank_account_id = $4))`,
+    [companyId, periodEnd, bankAccountId, ba.glAccountId]
   );
   const clearedIds = new Set((cleared as Array<{ id: string }>).map((r) => r.id));
   // A reversal and its original net to zero: both count as cleared.
