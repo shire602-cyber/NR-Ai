@@ -12,6 +12,7 @@ import {
   type ReportDeliveryPlan,
 } from "./report-delivery.service";
 import type { CompanyReportDeliveryRun } from "../../shared/schema";
+import type { ReportDeliveryRunSummary } from "../storage/types";
 import { executeReportDeliveryRun, setRunNotification } from "./report-render/delivery";
 
 const log = createLogger("report-delivery-scheduler");
@@ -165,9 +166,9 @@ function countSkip(
 }
 
 function latestRunForSubscription(
-  runs: CompanyReportDeliveryRun[],
+  runs: ReportDeliveryRunSummary[],
   subscriptionId: string
-): CompanyReportDeliveryRun | null {
+): ReportDeliveryRunSummary | null {
   return runs.find((run) => run.subscriptionId === subscriptionId) ?? null;
 }
 
@@ -223,7 +224,9 @@ export async function scanDueReportDeliveries(
     try {
       const settings = await storage.getReportDeliverySubscriptionSettings(company.id);
       const plans = getReportDeliveryPlans({ now, settings });
-      const recentRuns = await storage.getReportDeliveryRuns(company.id, { limit: 200 });
+      const recentRuns = await storage.getRecentReportDeliveryRunSummaries(company.id, {
+        limit: 200,
+      });
       let actorUserId: string | null | undefined;
 
       for (const plan of plans) {

@@ -281,6 +281,19 @@ export interface MerchantExpenseAccountUsage {
   accounts: Array<{ accountId: string; count: number }>;
 }
 
+export type ReportDeliveryRunSummary = Pick<
+  CompanyReportDeliveryRun,
+  | "id"
+  | "subscriptionId"
+  | "scheduledFor"
+  | "status"
+  | "readinessStatus"
+  | "errorMessage"
+  | "readyReportCount"
+  | "reportCount"
+  | "blockedReason"
+>;
+
 export interface IStorage {
   // Users
   getUser(id: string): Promise<User | undefined>;
@@ -346,6 +359,10 @@ export interface IStorage {
     companyId: string,
     options?: { subscriptionId?: string; limit?: number }
   ): Promise<CompanyReportDeliveryRun[]>;
+  getRecentReportDeliveryRunSummaries(
+    companyId: string,
+    options?: { limit?: number }
+  ): Promise<ReportDeliveryRunSummary[]>;
   getReportDeliveryRun(
     companyId: string,
     runId: string

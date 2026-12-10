@@ -1,13 +1,48 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { ReportDeliveryRunSummary } from "../../server/storage/types";
 
 const companyId = "11111111-1111-4111-8111-111111111111";
 const userId = "22222222-2222-4222-8222-222222222222";
+
+type MockDeliveryRun = Omit<ReportDeliveryRunSummary, "errorMessage" | "blockedReason"> & {
+  companyId?: string;
+  errorMessage?: string | null;
+  blockedReason?: string | null;
+  createdAt: Date;
+  [key: string]: unknown;
+};
+
+const mockRunStore = vi.hoisted(() => ({
+  runs: [] as MockDeliveryRun[],
+}));
 
 vi.mock("../../server/storage", () => ({
   storage: {
     getAllCompanies: vi.fn(async () => []),
     getReportDeliverySubscriptionSettings: vi.fn(async () => []),
     getReportDeliveryRuns: vi.fn(async () => []),
+    getRecentReportDeliveryRunSummaries: vi.fn(
+      async (targetCompanyId: string, options?: { limit?: number }) => {
+        const limit = options?.limit ?? 200;
+        return [...mockRunStore.runs]
+          .filter((run) => run.companyId === undefined || run.companyId === targetCompanyId)
+          .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+          .slice(0, limit)
+          .map(
+            (run): ReportDeliveryRunSummary => ({
+              id: run.id,
+              subscriptionId: run.subscriptionId,
+              scheduledFor: run.scheduledFor,
+              status: run.status,
+              readinessStatus: run.readinessStatus,
+              errorMessage: run.errorMessage ?? null,
+              readyReportCount: run.readyReportCount,
+              reportCount: run.reportCount,
+              blockedReason: run.blockedReason ?? null,
+            })
+          );
+      }
+    ),
     resolveCompanyActorUserId: vi.fn(async () => userId),
     createReportDeliveryRun: vi.fn(async (run: any) => ({
       id: "run-1",
@@ -87,6 +122,9 @@ describe("report delivery scheduler", () => {
     ]);
     vi.mocked(storage.getReportDeliverySubscriptionSettings).mockResolvedValue([]);
     vi.mocked(storage.getReportDeliveryRuns).mockResolvedValue([]);
+    vi.mocked(storage.getReportDeliveryRuns).mockClear();
+    mockRunStore.runs = [];
+    vi.mocked(storage.getRecentReportDeliveryRunSummaries).mockClear();
     vi.mocked(storage.resolveCompanyActorUserId).mockResolvedValue(userId);
     vi.mocked(storage.createReportDeliveryRun).mockClear();
     vi.mocked(storage.createReportDeliverySchedulerScan).mockClear();
@@ -246,7 +284,7 @@ describe("report delivery scheduler", () => {
   });
 
   it("resumes a subscription whose last run was blocked only by unverified email (T-361)", async () => {
-    vi.mocked(storage.getReportDeliveryRuns).mockResolvedValue([
+    mockRunStore.runs = [
       {
         id: "blocked-run-1",
         companyId,
@@ -271,7 +309,7 @@ describe("report delivery scheduler", () => {
         createdAt: new Date("2026-06-15T09:00:00.000Z"),
         updatedAt: new Date("2026-06-15T09:00:00.000Z"),
       },
-    ]);
+    ];
 
     const result = await scanDueReportDeliveries(new Date("2026-06-22T09:00:00.000Z"));
 
@@ -282,7 +320,7 @@ describe("report delivery scheduler", () => {
   });
 
   it("skips due scheduled sends that need handoff acknowledgement", async () => {
-    vi.mocked(storage.getReportDeliveryRuns).mockResolvedValue([
+    mockRunStore.runs = [
       {
         id: "failed-run-1",
         companyId,
@@ -305,7 +343,7 @@ describe("report delivery scheduler", () => {
         createdAt: new Date("2026-06-15T09:00:00.000Z"),
         updatedAt: new Date("2026-06-15T09:00:00.000Z"),
       },
-    ]);
+    ];
 
     const result = await scanDueReportDeliveries(new Date("2026-06-22T09:00:00.000Z"));
 
@@ -381,5 +419,138 @@ describe("report delivery scheduler", () => {
         message: "Email provider down",
       })
     );
+  });
+
+  it("queues nothing when the latest run is not due and never calls getReportDeliveryRuns", async () => {
+    // Sunday: only the daily accountant close subscription would be due without a recent run.
+    const sunday = new Date("2026-06-21T09:00:00.000Z");
+    mockRunStore.runs = [
+      {
+        id: "daily-run-today",
+        companyId,
+        subscriptionId: "accountant-close-workpaper-delivery",
+        scheduledFor: new Date("2026-06-21T08:00:00.000Z"),
+        status: "sent",
+        readinessStatus: "ready",
+        errorMessage: null,
+        readyReportCount: 21,
+        reportCount: 21,
+        blockedReason: null,
+        createdAt: new Date("2026-06-21T08:00:00.000Z"),
+      },
+    ];
+
+    const result = await scanDueReportDeliveries(sunday);
+
+    expect(result).toMatchObject({
+      scannedCompanies: 1,
+      scannedSubscriptions: 6,
+      queuedRuns: 0,
+      skippedNotDue: 6,
+      errors: 0,
+    });
+    expect(storage.createReportDeliveryRun).not.toHaveBeenCalled();
+    expect(storage.getRecentReportDeliveryRunSummaries).toHaveBeenCalledWith(companyId, {
+      limit: 200,
+    });
+    expect(storage.getReportDeliveryRuns).not.toHaveBeenCalled();
+  });
+
+  it("treats a run older than the 200-run window as never run and queues when due", async () => {
+    const monday = new Date("2026-06-22T09:00:00.000Z");
+    const newestOtherAt = new Date("2026-06-22T08:00:00.000Z");
+    // 205 company runs: owner-weekly-executive-delivery's only run is the oldest, created before
+    // 204 newer runs of accountant-close-workpaper-delivery, so the 200-run window omits it.
+    mockRunStore.runs = [
+      {
+        id: "owner-old-run",
+        companyId,
+        subscriptionId: "owner-weekly-executive-delivery",
+        scheduledFor: new Date("2026-01-05T08:00:00.000Z"),
+        status: "sent",
+        readinessStatus: "ready",
+        errorMessage: null,
+        readyReportCount: 14,
+        reportCount: 14,
+        blockedReason: null,
+        snapshot: { heavy: true },
+        createdAt: new Date("2026-01-05T08:00:00.000Z"),
+      },
+      ...Array.from({ length: 204 }, (_, i) => {
+        const at = new Date(newestOtherAt.getTime() - (203 - i) * 60_000);
+        return {
+          id: `other-run-${i}`,
+          companyId,
+          subscriptionId: "accountant-close-workpaper-delivery",
+          scheduledFor: at,
+          status: "sent",
+          readinessStatus: "ready",
+          errorMessage: null,
+          readyReportCount: 21,
+          reportCount: 21,
+          blockedReason: null,
+          snapshot: { seq: i },
+          createdAt: at,
+        };
+      }),
+    ];
+
+    const result = await scanDueReportDeliveries(monday);
+
+    expect(result).toMatchObject({
+      scannedCompanies: 1,
+      scannedSubscriptions: 6,
+      queuedRuns: 2,
+      skippedNotDue: 4,
+      errors: 0,
+    });
+    expect(storage.createReportDeliveryRun).toHaveBeenCalledWith(
+      expect.objectContaining({
+        companyId,
+        subscriptionId: "owner-weekly-executive-delivery",
+        queuedBy: userId,
+        scheduledFor: monday,
+      })
+    );
+    expect(storage.createReportDeliveryRun).not.toHaveBeenCalledWith(
+      expect.objectContaining({
+        subscriptionId: "accountant-close-workpaper-delivery",
+      })
+    );
+    expect(storage.getRecentReportDeliveryRunSummaries).toHaveBeenCalledWith(companyId, {
+      limit: 200,
+    });
+    expect(storage.getReportDeliveryRuns).not.toHaveBeenCalled();
+  });
+
+  it("produces a handoff skip and queues nothing for a narrow failed latest run", async () => {
+    const sunday = new Date("2026-06-21T09:00:00.000Z");
+    mockRunStore.runs = [
+      {
+        id: "failed-narrow-run",
+        companyId,
+        subscriptionId: "accountant-close-workpaper-delivery",
+        scheduledFor: new Date("2026-06-20T08:00:00.000Z"),
+        status: "failed",
+        readinessStatus: "ready",
+        errorMessage: "SMTP timeout",
+        readyReportCount: 21,
+        reportCount: 21,
+        blockedReason: null,
+        createdAt: new Date("2026-06-20T08:00:00.000Z"),
+      },
+    ];
+
+    const result = await scanDueReportDeliveries(sunday);
+
+    expect(result).toMatchObject({
+      scannedCompanies: 1,
+      scannedSubscriptions: 6,
+      queuedRuns: 0,
+      skippedHandoff: 1,
+      errors: 0,
+    });
+    expect(storage.createReportDeliveryRun).not.toHaveBeenCalled();
+    expect(storage.getReportDeliveryRuns).not.toHaveBeenCalled();
   });
 });
