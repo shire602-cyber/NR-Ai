@@ -410,6 +410,30 @@ describe("report delivery scheduler", () => {
       ).toEqual({ from: "2026-05-01", to: "2026-05-31" });
     });
 
+    it("monthly window due Jun 1 first scanned Jun 30 covers May, not June", async () => {
+      expect(
+        await scanPeriod("Monthly", "2026-05-01T08:00:00.000Z", "2026-06-30T09:00:00.000Z")
+      ).toEqual({
+        from: "2026-05-01",
+        to: "2026-05-31",
+      });
+    });
+
+    it("year end: a Dec 31 month-end window scanned after UAE midnight covers December", async () => {
+      expect(
+        await scanPeriod("Month-end close", "2026-11-30T17:00:00.000Z", "2026-12-31T21:00:00.000Z")
+      ).toEqual({ from: "2026-12-01", to: "2026-12-31" });
+    });
+
+    it("year end: the Jan 1 monthly window covers December", async () => {
+      expect(
+        await scanPeriod("Monthly", "2026-12-01T08:00:00.000Z", "2027-01-01T09:00:00.000Z")
+      ).toEqual({
+        from: "2026-12-01",
+        to: "2026-12-31",
+      });
+    });
+
     it("weekly keeps the scan-time period when the window is only late", async () => {
       expect(
         await scanPeriod("Weekly on Monday", "2026-06-15T08:00:00.000Z", "2026-06-22T11:00:00.000Z")
