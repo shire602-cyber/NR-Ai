@@ -3,7 +3,7 @@ import { COUNTRIES, resolveCountryCode } from "@shared/countries";
 import { errorHeading } from "@/lib/error-heading";
 import { formatDate } from "@/lib/format-date";
 import { translateNow } from "@/lib/i18n";
-import { useContext, useMemo, useState } from "react";
+import { useCallback, useContext, useMemo, useState } from "react";
 import { TrialReadOnlyContext } from "@/lib/trial-access";
 import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -286,182 +286,35 @@ export function ExpiringDocumentsBanner({ companyId }: { companyId: string }) {
   );
 }
 
-export function EmployeesTab({ companyId }: { companyId: string }) {
+const EMPTY_SERVER_ERRORS: FieldMessages = {};
+
+interface EmployeeFormDialogProps {
+  open: boolean;
+  editing: Employee | null;
+  serverErrors: FieldMessages;
+  clearServerError: (field: string) => void;
+  onOpenChange: (open: boolean) => void;
+  onSubmit: (form: FormState) => void;
+  isSaving: boolean;
+}
+
+function EmployeeFormDialog({
+  open,
+  editing,
+  serverErrors,
+  clearServerError: onClearServerError,
+  onOpenChange,
+  onSubmit,
+  isSaving,
+}: EmployeeFormDialogProps) {
   const readOnly = useContext(TrialReadOnlyContext);
   // The server requires payroll.manage for every employee write (approvers cannot).
   const { gate, can } = useCompanyPermission();
   const { tx, locale } = useHr();
-  const { toast } = useToast();
-  const key = [`/api/companies/${companyId}/employees`];
-  const {
-    data: employees = [],
-    isPending,
-    isLoadingError,
-    isRefetchError,
-    error: loadError,
-    refetch,
-  } = useQuery<Employee[]>({ queryKey: key });
-  const [editing, setEditing] = useState<Employee | null>(null);
-  const [open, setOpen] = useState(false);
-  const [form, setForm] = useState<FormState>(toForm(null));
-  const [terminating, setTerminating] = useState<Employee | null>(null);
-  // Archive / delete confirmation: one state, one close handler for every close path.
-  const [confirming, setConfirming] = useState<{
-    kind: "archive" | "delete";
-    employee: Employee;
-  } | null>(null);
-  // X4 (J3): field messages from the server (bad IBAN, duplicate Emirates ID, ...).
-  const [serverErrors, setServerErrors] = useState<FieldMessages>({});
+  const [form, setForm] = useState<FormState>(() => toForm(editing));
   const formGate = useFormGate([
     { id: "emp-fullName", label: tx("hr.field.fullName"), invalid: !form.fullName },
   ]);
-  const [termDate, setTermDate] = useState("");
-  const [termReason, setTermReason] = useState("");
-  const [search, setSearch] = useState("");
-
-  const refresh = () => queryClient.invalidateQueries({ queryKey: key });
-  const fail = (err: unknown) =>
-    toast({ title: errorHeading(err), description: errorMessage(err), variant: "destructive" });
-
-  const save = useMutation({
-    mutationFn: async () => {
-      const body: Record<string, string> = {};
-      for (const [k, v] of Object.entries(form)) {
-        // Create: omit blanks. Update: "" clears the field.
-        if (v !== "" || editing) body[k] = v;
-      }
-      return editing
-        ? apiRequest("PATCH", `/api/employees/${editing.id}`, body)
-        : apiRequest("POST", `/api/companies/${companyId}/employees`, body);
-    },
-    onSuccess: () => {
-      refresh();
-      setOpen(false);
-      setServerErrors({});
-      toast({ title: tx(editing ? "hr.employeeUpdated" : "hr.employeeCreated") });
-    },
-    onError: (err: unknown) => {
-      const fields = apiFieldErrors(err, (code, field) =>
-        code === "EMPLOYEE_DUPLICATE" ? tx(`hr.duplicate.${field}`) : undefined
-      );
-      setServerErrors(fields);
-      const names = Object.keys(fields)
-        .map((k) => (FIELD_BY_KEY.get(k) ? tx(FIELD_BY_KEY.get(k)!.label) : k))
-        .join(", ");
-      toast({
-        title: names ? translateNow("common.errorHeading.fields") : errorHeading(err),
-        description: names ? tx("hr.fixFields", { fields: names }) : errorMessage(err),
-        variant: "destructive",
-      });
-    },
-  });
-
-  const remove = useMutation({
-    mutationFn: (id: string) => apiRequest("DELETE", `/api/employees/${id}`),
-    onSuccess: () => {
-      refresh();
-      toast({ title: tx("hr.employeeDeleted") });
-    },
-    onError: fail,
-  });
-
-  const archive = useMutation({
-    mutationFn: (id: string) => apiRequest("POST", `/api/employees/${id}/archive`, {}),
-    onSuccess: () => {
-      refresh();
-      toast({ title: tx("hr.employeeArchived") });
-    },
-    onError: fail,
-  });
-
-  const terminate = useMutation({
-    mutationFn: () =>
-      apiRequest("POST", `/api/employees/${terminating!.id}/terminate`, {
-        terminationDate: termDate,
-        reason: termReason,
-      }),
-    onSuccess: () => {
-      refresh();
-      setTerminating(null);
-      toast({ title: tx("hr.employeeTerminated") });
-    },
-    onError: fail,
-  });
-
-  /**
-   * Edit button plus a More menu (End employment, Archive, Delete): shared by the phone list
-   * and the table, `prefix` keeps the test ids apart. Archive and Delete ask first.
-   */
-  const employeeActions = (e: Employee, prefix: string) => (
-    <div className="inline-flex items-center justify-end gap-1">
-      <Button
-        size="sm"
-        variant="outline"
-        data-testid={`${prefix}-edit-${e.id}`}
-        disabled={readOnly || e.status === "terminated"}
-        {...gate("payroll.manage")}
-        onClick={() => {
-          setEditing(e);
-          setForm(toForm(e));
-          setOpen(true);
-        }}
-      >
-        <Edit className="h-4 w-4" aria-hidden />
-        {tx("hr.edit")}
-      </Button>
-      <RowActions
-        menuModal={false}
-        menuLabel={tx("hr.moreActions")}
-        menuTestId={`${prefix}-more-${e.id}`}
-        menu={
-          <>
-            <DropdownMenuItem
-              data-testid={`${prefix}-end-${e.id}`}
-              disabled={readOnly || e.status === "terminated"}
-              {...gate("payroll.manage")}
-              onSelect={() => {
-                setTerminating(e);
-                setTermDate(uaeToday());
-                setTermReason("");
-              }}
-            >
-              <UserX aria-hidden />
-              {tx("hr.endEmployment")}
-            </DropdownMenuItem>
-            <DropdownMenuItem
-              data-testid={`${prefix}-archive-${e.id}`}
-              disabled={readOnly}
-              {...gate("payroll.manage")}
-              onSelect={() => setConfirming({ kind: "archive", employee: e })}
-            >
-              <Archive aria-hidden />
-              {tx("hr.archive")}
-            </DropdownMenuItem>
-            <DropdownMenuItem
-              data-testid={`${prefix}-delete-${e.id}`}
-              className="text-destructive focus:text-destructive"
-              disabled={readOnly}
-              {...gate("payroll.manage")}
-              onSelect={() => setConfirming({ kind: "delete", employee: e })}
-            >
-              <Trash2 aria-hidden />
-              {tx("hr.delete")}
-            </DropdownMenuItem>
-          </>
-        }
-      />
-    </div>
-  );
-
-  const filtered = employees.filter((e) => {
-    const q = search.trim().toLowerCase();
-    return (
-      !q ||
-      e.full_name.toLowerCase().includes(q) ||
-      (e.employee_number ?? "").toLowerCase().includes(q) ||
-      (e.department ?? "").toLowerCase().includes(q)
-    );
-  });
 
   const sortedOtherCountries = useMemo(
     () =>
@@ -496,9 +349,15 @@ export function EmployeesTab({ companyId }: { companyId: string }) {
 
   const clearServerError = (field: string) => {
     if (serverErrors[field]) {
-      const { [field]: _cleared, ...rest } = serverErrors;
-      setServerErrors(rest);
+      onClearServerError(field);
     }
+  };
+
+  const handleOpenChange = (o: boolean) => {
+    if (!o) {
+      formGate.reset();
+    }
+    onOpenChange(o);
   };
 
   const renderField = (k: string) => {
@@ -658,6 +517,262 @@ export function EmployeesTab({ companyId }: { companyId: string }) {
   };
 
   return (
+    <Dialog open={open} onOpenChange={handleOpenChange}>
+      <DialogContent size="lg" data-testid="dialog-employee-form">
+        <DialogHeader>
+          <DialogTitle>{tx(editing ? "hr.editEmployee" : "hr.addEmployee")}</DialogTitle>
+          <DialogDescription>{tx("hr.employeeFormHint")}</DialogDescription>
+        </DialogHeader>
+        <form
+          noValidate
+          className="space-y-6"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (isSaving || !can("payroll.manage") || !formGate.attempt()) return;
+            onSubmit(form);
+          }}
+        >
+          <ErrorSummary items={formGate.summary} />
+          {OPEN_EMPLOYEE_SECTIONS.map((section) => (
+            <FormSection key={section.title} title={tx(section.title)}>
+              <FormGrid>{section.keys.map(renderField)}</FormGrid>
+            </FormSection>
+          ))}
+          <Disclosure
+            key={`more-${editing?.id ?? "new"}`}
+            title={tx("forms.employee.moreDetails")}
+            forceOpen={moreDetailsForceOpen}
+            data-testid="employee-more-details"
+            contentClassName="space-y-6 pt-4"
+          >
+            {MORE_DETAILS_SECTIONS.map((section) => (
+              <FormSection key={section.title} title={tx(section.title)}>
+                <FormGrid>{section.keys.map(renderField)}</FormGrid>
+              </FormSection>
+            ))}
+          </Disclosure>
+          {editing && (
+            <Disclosure
+              key={`opening-${editing.id}`}
+              title={tx("forms.employee.openingBalances")}
+              forceOpen={openingBalancesForceOpen}
+              data-testid="employee-opening-balances"
+              contentClassName="pt-4"
+            >
+              <FormGrid>{OPENING_BALANCE_KEYS.map(renderField)}</FormGrid>
+            </Disclosure>
+          )}
+          <FormActions sticky>
+            <Button type="button" variant="outline" onClick={() => handleOpenChange(false)}>
+              {tx("hr.cancel")}
+            </Button>
+            <Button
+              type="submit"
+              className="sm:min-w-32"
+              disabled={readOnly || isSaving}
+              {...gate("payroll.manage")}
+            >
+              {tx("hr.save")}
+            </Button>
+          </FormActions>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+export function EmployeesTab({ companyId }: { companyId: string }) {
+  const readOnly = useContext(TrialReadOnlyContext);
+  // The server requires payroll.manage for every employee write (approvers cannot).
+  const { gate } = useCompanyPermission();
+  const { tx } = useHr();
+  const { toast } = useToast();
+  const key = [`/api/companies/${companyId}/employees`];
+  const {
+    data: employees = [],
+    isPending,
+    isLoadingError,
+    isRefetchError,
+    error: loadError,
+    refetch,
+  } = useQuery<Employee[]>({ queryKey: key });
+  const [editing, setEditing] = useState<Employee | null>(null);
+  const [dialogOpenFor, setDialogOpenFor] = useState<string | null>(null);
+  const [dialogSession, setDialogSession] = useState(0);
+  const open = dialogOpenFor === companyId;
+  const [terminating, setTerminating] = useState<Employee | null>(null);
+  // Archive / delete confirmation: one state, one close handler for every close path.
+  const [confirming, setConfirming] = useState<{
+    kind: "archive" | "delete";
+    employee: Employee;
+  } | null>(null);
+  // X4 (J3): field messages from the server (bad IBAN, duplicate Emirates ID, ...).
+  const [serverErrors, setServerErrors] = useState<FieldMessages>({});
+  const [termDate, setTermDate] = useState("");
+  const [termReason, setTermReason] = useState("");
+  const [search, setSearch] = useState("");
+
+  const clearServerError = useCallback((field: string) => {
+    setServerErrors((prev) => {
+      if (!prev[field]) return prev;
+      const { [field]: _cleared, ...rest } = prev;
+      return rest;
+    });
+  }, []);
+
+  const handleDialogOpenChange = (o: boolean) => {
+    setDialogOpenFor(o ? companyId : null);
+    if (!o) {
+      setServerErrors({});
+    }
+  };
+
+  const refresh = () => queryClient.invalidateQueries({ queryKey: key });
+  const fail = (err: unknown) =>
+    toast({ title: errorHeading(err), description: errorMessage(err), variant: "destructive" });
+
+  const save = useMutation({
+    mutationFn: async (f: FormState) => {
+      const body: Record<string, string> = {};
+      for (const [k, v] of Object.entries(f)) {
+        // Create: omit blanks. Update: "" clears the field.
+        if (v !== "" || editing) body[k] = v;
+      }
+      return editing
+        ? apiRequest("PATCH", `/api/employees/${editing.id}`, body)
+        : apiRequest("POST", `/api/companies/${companyId}/employees`, body);
+    },
+    onSuccess: () => {
+      refresh();
+      setDialogOpenFor(null);
+      setServerErrors({});
+      toast({ title: tx(editing ? "hr.employeeUpdated" : "hr.employeeCreated") });
+    },
+    onError: (err: unknown) => {
+      const fields = apiFieldErrors(err, (code, field) =>
+        code === "EMPLOYEE_DUPLICATE" ? tx(`hr.duplicate.${field}`) : undefined
+      );
+      setServerErrors(fields);
+      const names = Object.keys(fields)
+        .map((k) => (FIELD_BY_KEY.get(k) ? tx(FIELD_BY_KEY.get(k)!.label) : k))
+        .join(", ");
+      toast({
+        title: names ? translateNow("common.errorHeading.fields") : errorHeading(err),
+        description: names ? tx("hr.fixFields", { fields: names }) : errorMessage(err),
+        variant: "destructive",
+      });
+    },
+  });
+
+  const remove = useMutation({
+    mutationFn: (id: string) => apiRequest("DELETE", `/api/employees/${id}`),
+    onSuccess: () => {
+      refresh();
+      toast({ title: tx("hr.employeeDeleted") });
+    },
+    onError: fail,
+  });
+
+  const archive = useMutation({
+    mutationFn: (id: string) => apiRequest("POST", `/api/employees/${id}/archive`, {}),
+    onSuccess: () => {
+      refresh();
+      toast({ title: tx("hr.employeeArchived") });
+    },
+    onError: fail,
+  });
+
+  const terminate = useMutation({
+    mutationFn: () =>
+      apiRequest("POST", `/api/employees/${terminating!.id}/terminate`, {
+        terminationDate: termDate,
+        reason: termReason,
+      }),
+    onSuccess: () => {
+      refresh();
+      setTerminating(null);
+      toast({ title: tx("hr.employeeTerminated") });
+    },
+    onError: fail,
+  });
+
+  /**
+   * Edit button plus a More menu (End employment, Archive, Delete): shared by the phone list
+   * and the table, `prefix` keeps the test ids apart. Archive and Delete ask first.
+   */
+  const employeeActions = (e: Employee, prefix: string) => (
+    <div className="inline-flex items-center justify-end gap-1">
+      <Button
+        size="sm"
+        variant="outline"
+        data-testid={`${prefix}-edit-${e.id}`}
+        disabled={readOnly || e.status === "terminated"}
+        {...gate("payroll.manage")}
+        onClick={() => {
+          setEditing(e);
+          setServerErrors({});
+          setDialogSession((s) => s + 1);
+          setDialogOpenFor(companyId);
+        }}
+      >
+        <Edit className="h-4 w-4" aria-hidden />
+        {tx("hr.edit")}
+      </Button>
+      <RowActions
+        menuModal={false}
+        menuLabel={tx("hr.moreActions")}
+        menuTestId={`${prefix}-more-${e.id}`}
+        menu={
+          <>
+            <DropdownMenuItem
+              data-testid={`${prefix}-end-${e.id}`}
+              disabled={readOnly || e.status === "terminated"}
+              {...gate("payroll.manage")}
+              onSelect={() => {
+                setTerminating(e);
+                setTermDate(uaeToday());
+                setTermReason("");
+              }}
+            >
+              <UserX aria-hidden />
+              {tx("hr.endEmployment")}
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              data-testid={`${prefix}-archive-${e.id}`}
+              disabled={readOnly}
+              {...gate("payroll.manage")}
+              onSelect={() => setConfirming({ kind: "archive", employee: e })}
+            >
+              <Archive aria-hidden />
+              {tx("hr.archive")}
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              data-testid={`${prefix}-delete-${e.id}`}
+              className="text-destructive focus:text-destructive"
+              disabled={readOnly}
+              {...gate("payroll.manage")}
+              onSelect={() => setConfirming({ kind: "delete", employee: e })}
+            >
+              <Trash2 aria-hidden />
+              {tx("hr.delete")}
+            </DropdownMenuItem>
+          </>
+        }
+      />
+    </div>
+  );
+
+  const filtered = employees.filter((e) => {
+    const q = search.trim().toLowerCase();
+    return (
+      !q ||
+      e.full_name.toLowerCase().includes(q) ||
+      (e.employee_number ?? "").toLowerCase().includes(q) ||
+      (e.department ?? "").toLowerCase().includes(q)
+    );
+  });
+
+  return (
     <Card>
       <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
         <div>
@@ -667,8 +782,9 @@ export function EmployeesTab({ companyId }: { companyId: string }) {
         <Button
           onClick={() => {
             setEditing(null);
-            setForm(toForm(null));
-            setOpen(true);
+            setServerErrors({});
+            setDialogSession((s) => s + 1);
+            setDialogOpenFor(companyId);
           }}
           disabled={readOnly}
           {...gate("payroll.manage")}
@@ -777,76 +893,16 @@ export function EmployeesTab({ companyId }: { companyId: string }) {
         <p className="text-xs text-muted-foreground">{tx("hr.deleteGuardHint")}</p>
       </CardContent>
 
-      <Dialog
+      <EmployeeFormDialog
+        key={`${companyId}-${dialogSession}`}
         open={open}
-        onOpenChange={(o) => {
-          setOpen(o);
-          if (!o) {
-            formGate.reset();
-            setServerErrors({});
-          }
-        }}
-      >
-        <DialogContent size="lg" data-testid="dialog-employee-form">
-          <DialogHeader>
-            <DialogTitle>{tx(editing ? "hr.editEmployee" : "hr.addEmployee")}</DialogTitle>
-            <DialogDescription>{tx("hr.employeeFormHint")}</DialogDescription>
-          </DialogHeader>
-          <form
-            noValidate
-            className="space-y-6"
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (save.isPending || !can("payroll.manage") || !formGate.attempt()) return;
-              save.mutate();
-            }}
-          >
-            <ErrorSummary items={formGate.summary} />
-            {OPEN_EMPLOYEE_SECTIONS.map((section) => (
-              <FormSection key={section.title} title={tx(section.title)}>
-                <FormGrid>{section.keys.map(renderField)}</FormGrid>
-              </FormSection>
-            ))}
-            <Disclosure
-              key={`more-${editing?.id ?? "new"}`}
-              title={tx("forms.employee.moreDetails")}
-              forceOpen={moreDetailsForceOpen}
-              data-testid="employee-more-details"
-              contentClassName="space-y-6 pt-4"
-            >
-              {MORE_DETAILS_SECTIONS.map((section) => (
-                <FormSection key={section.title} title={tx(section.title)}>
-                  <FormGrid>{section.keys.map(renderField)}</FormGrid>
-                </FormSection>
-              ))}
-            </Disclosure>
-            {editing && (
-              <Disclosure
-                key={`opening-${editing.id}`}
-                title={tx("forms.employee.openingBalances")}
-                forceOpen={openingBalancesForceOpen}
-                data-testid="employee-opening-balances"
-                contentClassName="pt-4"
-              >
-                <FormGrid>{OPENING_BALANCE_KEYS.map(renderField)}</FormGrid>
-              </Disclosure>
-            )}
-            <FormActions sticky>
-              <Button type="button" variant="outline" onClick={() => setOpen(false)}>
-                {tx("hr.cancel")}
-              </Button>
-              <Button
-                type="submit"
-                className="sm:min-w-32"
-                disabled={readOnly || save.isPending}
-                {...gate("payroll.manage")}
-              >
-                {tx("hr.save")}
-              </Button>
-            </FormActions>
-          </form>
-        </DialogContent>
-      </Dialog>
+        editing={editing}
+        serverErrors={open ? serverErrors : EMPTY_SERVER_ERRORS}
+        clearServerError={clearServerError}
+        onOpenChange={handleDialogOpenChange}
+        onSubmit={(f) => save.mutate(f)}
+        isSaving={save.isPending}
+      />
 
       <AlertDialog open={!!confirming} onOpenChange={(o) => !o && setConfirming(null)}>
         <AlertDialogContent data-testid="dialog-employee-confirm">
