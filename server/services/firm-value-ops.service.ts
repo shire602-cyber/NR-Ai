@@ -1,6 +1,7 @@
 import { and, count, desc, eq, gte, inArray, lt, lte, max, sql } from "drizzle-orm";
 
 import { isVatFilingRecorded } from "../../shared/vat-filing-status";
+import { isVatRegistered } from "../../shared/vat-registration";
 import {
   activeVatReturnFilter,
   vatFilingOutstandingFilter,
@@ -263,6 +264,7 @@ type CompanyRow = {
   id: string;
   name: string;
   trnVatNumber: string | null;
+  taxRegistrationType: string | null;
   contactEmail: string | null;
   contactPhone: string | null;
   onboardingCompleted: boolean;
@@ -512,6 +514,7 @@ export async function buildFirmValueOps(
       id: companies.id,
       name: companies.name,
       trnVatNumber: companies.trnVatNumber,
+      taxRegistrationType: companies.taxRegistrationType,
       contactEmail: companies.contactEmail,
       contactPhone: companies.contactPhone,
       onboardingCompleted: companies.onboardingCompleted,
@@ -812,6 +815,7 @@ export async function buildFirmValueOps(
     const anomalyCount = asNumber(anomaly?.open);
     const criticalAnomalies = asNumber(anomaly?.critical);
     const overdueTasks = asNumber(comp?.overdueTasks) + asNumber(cal?.overdue);
+    const vatRegistered = isVatRegistered(company);
     const daysToVatDue = daysUntil(vat?.dueDate, now);
     const vatOpen = !isVatFilingRecorded(vat?.status ?? "", vat?.ftaReferenceNumber);
     const vatOverdue = vatOpen && daysToVatDue !== null && daysToVatDue < 0;
@@ -828,11 +832,12 @@ export async function buildFirmValueOps(
     const hasArchivedReturn = asNumber(archive?.filedReturns) > 0;
     const hasBankFeedData = (bank?.total ?? 0) > 0;
 
+    const skipMissingVatPenalty = !vatRegistered && !vat;
     const auditDefense = clampScore(
       100 -
         (!company.trnVatNumber ? 18 : 0) -
-        (!vat ? 18 : 0) -
-        (vatOpen ? 10 : 0) -
+        (!vat && !skipMissingVatPenalty ? 18 : 0) -
+        (vatOpen && !skipMissingVatPenalty ? 10 : 0) -
         (!hasArchivedReturn ? 10 : 0) -
         (asNumber(doc?.bankStatements) === 0 ? 10 : 0) -
         Math.min(missingDocuments * 4, 20) -

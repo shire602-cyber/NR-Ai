@@ -2,6 +2,7 @@
 // Handlers moved from firm.routes.ts (R20-09); the route registrations (paths and
 // middleware order) stay in firm.routes.ts.
 import { isVatFilingRecorded } from "../../../shared/vat-filing-status";
+import { isVatRegistered } from "../../../shared/vat-registration";
 import { activeVatReturnFilter } from "../../tax/vat-filing-filter";
 import { CLIENT_SERVICE_OPTIONS } from "@shared/client-services";
 import type { Request, Response } from "express";
@@ -74,6 +75,7 @@ export async function buildBookkeeperDashboard(
     id: string;
     name: string;
     trnVatNumber: string | null;
+    taxRegistrationType: string | null;
     vatFilingFrequency: string | null;
     vatPeriodStartMonth: number;
     fiscalYearStartMonth: number;
@@ -88,6 +90,7 @@ export async function buildBookkeeperDashboard(
         id: companies.id,
         name: companies.name,
         trnVatNumber: companies.trnVatNumber,
+        taxRegistrationType: companies.taxRegistrationType,
         vatFilingFrequency: companies.vatFilingFrequency,
         vatPeriodStartMonth: companies.vatPeriodStartMonth,
         fiscalYearStartMonth: companies.fiscalYearStartMonth,
@@ -104,6 +107,7 @@ export async function buildBookkeeperDashboard(
         id: companies.id,
         name: companies.name,
         trnVatNumber: companies.trnVatNumber,
+        taxRegistrationType: companies.taxRegistrationType,
         vatFilingFrequency: companies.vatFilingFrequency,
         vatPeriodStartMonth: companies.vatPeriodStartMonth,
         fiscalYearStartMonth: companies.fiscalYearStartMonth,
@@ -278,6 +282,7 @@ export async function buildBookkeeperDashboard(
     const hasCorporateTaxService = services.includes("corporate_tax");
     const hasBookkeepingService = services.includes("bookkeeping");
     const hasAccountingService = services.includes("accounting");
+    const vatRegistered = isVatRegistered(company);
     const vatPeriodStartMonth = resolveNrClientVatPeriodStartMonth(
       company.name,
       company.vatPeriodStartMonth,
@@ -291,13 +296,16 @@ export async function buildBookkeeperDashboard(
       company.vatFilingFrequency
     );
     const latestVat = vatMap.get(company.id) ?? null;
-    const latestVatIsOpen =
+    const openVat =
       latestVat &&
       !isVatFilingRecorded(latestVat.status, latestVat.ftaReferenceNumber) &&
-      new Date(latestVat.dueDate) <= plannedVat.dueDate;
-    const vatWindow = latestVatIsOpen ? latestVat : plannedVat;
-    const vatDueDate = latestVatIsOpen ? latestVat.dueDate : plannedVat.dueDate;
-    const vatDaysTilDue = daysUntil(vatDueDate, now);
+      (!vatRegistered || new Date(latestVat.dueDate) <= plannedVat.dueDate)
+        ? latestVat
+        : null;
+    const expectVatReturn = vatRegistered || openVat !== null;
+    const vatWindow = openVat ?? (expectVatReturn ? plannedVat : null);
+    const vatDueDate = openVat ? openVat.dueDate : expectVatReturn ? plannedVat.dueDate : null;
+    const vatDaysTilDue = vatDueDate ? daysUntil(vatDueDate, now) : null;
 
     const invoiceOps = invoiceMap.get(company.id);
     const receiptOps = receiptMap.get(company.id);
@@ -329,27 +337,28 @@ export async function buildBookkeeperDashboard(
     const noOperatingDocs = totalInvoices === 0 && totalReceipts === 0 && totalBankLines === 0;
 
     const vatBlockers: string[] = [];
-    if (!company.trnVatNumber) vatBlockers.push("Missing VAT TRN");
+    if (expectVatReturn && !company.trnVatNumber) vatBlockers.push("Missing VAT TRN");
     if (missingCustomerTrnCount > 0)
       vatBlockers.push(`${missingCustomerTrnCount} taxable invoices missing customer TRN`);
     if (unpostedReceiptCount > 0) vatBlockers.push(`${unpostedReceiptCount} receipts not posted`);
     if (unreconciledBankCount > 0)
       vatBlockers.push(`${unreconciledBankCount} bank lines unreconciled`);
-    if (latestVatIsOpen && latestVat.status === "pending_review")
+    if (openVat && openVat.status === "pending_review")
       vatBlockers.push("VAT return pending review");
 
     const vatFiled =
       latestVat &&
       isVatFilingRecorded(latestVat.status, latestVat.ftaReferenceNumber) &&
       new Date(latestVat.periodEnd) >= plannedVat.periodEnd;
-    const vatPriority = !hasVatService
-      ? "on_track"
-      : vatFiled
+    const vatPriority =
+      !hasVatService || !expectVatReturn
         ? "on_track"
-        : maxPriority(
-            priorityFromDueDays(vatDaysTilDue, 28, 0),
-            vatBlockers.length > 0 ? "attention" : "on_track"
-          );
+        : vatFiled
+          ? "on_track"
+          : maxPriority(
+              priorityFromDueDays(vatDaysTilDue, 28, 0),
+              vatBlockers.length > 0 ? "attention" : "on_track"
+            );
 
     const ctWindow = nextCorporateTaxFilingWindow(now, company.fiscalYearStartMonth);
     const latestCorporateTax = corporateTaxMap.get(company.id) ?? null;
@@ -476,10 +485,8 @@ export async function buildBookkeeperDashboard(
         cohortKey: vatCohort.key,
         cohortLabel: vatCohort.label,
         closeMonths: vatCohort.closeMonths,
-        periodStart: shortIso(
-          "periodStart" in vatWindow ? vatWindow.periodStart : plannedVat.periodStart
-        ),
-        periodEnd: shortIso("periodEnd" in vatWindow ? vatWindow.periodEnd : plannedVat.periodEnd),
+        periodStart: shortIso(vatWindow ? vatWindow.periodStart : null),
+        periodEnd: shortIso(vatWindow ? vatWindow.periodEnd : null),
         dueDate: shortIso(vatDueDate),
         daysTilDue: vatDaysTilDue,
         status: vatFiled ? "filed" : vatPriority,
