@@ -116,7 +116,7 @@ jobs:
 
     services:
       postgres:
-        image: postgres:16
+        image: postgres:17
         env:
           POSTGRES_USER: muhasib
           POSTGRES_DB: muhasib
@@ -162,7 +162,7 @@ jobs:
 
     services:
       postgres:
-        image: postgres:16
+        image: postgres:17
         env:
           POSTGRES_USER: muhasib
           POSTGRES_DB: muhasib
@@ -193,7 +193,7 @@ jobs:
       - name: Install dependencies
         run: npm ci --prefer-offline --no-audit
 
-      - name: Migration rehearsal (disposable Postgres 16)
+      - name: Migration rehearsal (disposable Postgres 17)
         run: npm run test:migration-rehearsal
 
       - name: UAE calendar date regressions
@@ -225,7 +225,7 @@ jobs:
 
     services:
       postgres:
-        image: postgres:16
+        image: postgres:17
         env:
           POSTGRES_USER: muhasib
           POSTGRES_DB: muhasib
@@ -417,7 +417,7 @@ jobs:
 
     services:
       postgres:
-        image: postgres:16
+        image: postgres:17
         env:
           POSTGRES_USER: muhasib
           POSTGRES_DB: muhasib
@@ -518,7 +518,7 @@ jobs:
 
     services:
       postgres:
-        image: postgres:16
+        image: postgres:17
         env:
           POSTGRES_USER: muhasib
           POSTGRES_DB: muhasib
@@ -690,7 +690,7 @@ jobs:
 
     services:
       postgres:
-        image: postgres:16
+        image: postgres:17
         env:
           POSTGRES_USER: muhasib
           POSTGRES_DB: muhasib
@@ -776,7 +776,7 @@ jobs:
 
     services:
       postgres:
-        image: postgres:16
+        image: postgres:17
         env:
           POSTGRES_USER: muhasib
           POSTGRES_DB: muhasib
