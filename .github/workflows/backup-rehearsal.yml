@@ -42,7 +42,8 @@ jobs:
 
     services:
       postgres:
-        image: postgres:16
+        # Same major as the client: a newer pg_dump writes settings an older server rejects.
+        image: postgres:${{ vars.PG_CLIENT_MAJOR || '16' }}
         env:
           POSTGRES_USER: muhasib
           POSTGRES_DB: muhasib
