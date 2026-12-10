@@ -522,6 +522,21 @@ async function dispatchWebhookEvent(event: Stripe.Event): Promise<void> {
       await handleCheckoutCompleted(session);
       break;
     }
+    case "checkout.session.async_payment_succeeded": {
+      // Delayed payment methods: access starts here, once Stripe reports the payment as paid.
+      await handleCheckoutCompleted(event.data.object as Stripe.Checkout.Session);
+      break;
+    }
+    case "checkout.session.async_payment_failed": {
+      // Nothing was granted while the payment was pending, so there is nothing to take back.
+      // Never touch a subscription that is already linked: a late failure must not downgrade it.
+      const session = event.data.object as Stripe.Checkout.Session;
+      log.warn(
+        { sessionId: session.id, companyId: session.metadata?.companyId },
+        "Delayed checkout payment failed; no access granted"
+      );
+      break;
+    }
     case "customer.subscription.updated": {
       const sub = event.data.object as Stripe.Subscription;
       await handleSubscriptionUpdated(sub);
@@ -573,6 +588,9 @@ async function reconcileCheckout(
 ): Promise<CheckoutReconciliation> {
   const stripeSubscriptionId = stripeObjectId(session.subscription);
   if (
+    // A delayed payment (bank debit) completes the session before the money arrives; access waits
+    // for checkout.session.async_payment_succeeded.
+    session.payment_status === "unpaid" ||
     !stripeSubscriptionId ||
     !subscription.stripeCustomerId ||
     stripeObjectId(session.customer) !== subscription.stripeCustomerId ||
