@@ -232,3 +232,4 @@ practical, non-obvious things that rules don't say.
 - 2026-12-10: Void is always dated on the original entry and fails on a locked period; only an undated Reverse falls back to today. Copy about the two must not share date wording. Both originals stay posted.
 - 2026-12-10: A restart wipes background gate runs, and a shell started with & inside one Bash call dies when it returns. Use run_in_background, and check for the EXIT line before trusting a gate.
 - 2026-12-10: CI time is mostly queue wait from GitHub's concurrent-job cap when runs overlap; do not split jobs. Real fix: fewer runs, or self-hosted runners (docs/release/BUILD-SERVER.md).
+- 2026-12-10: A lock held across an outbound POST can be deliberate (e-invoice submit orders permission revocation before sending). Read the comment and claim/lease logic before ticketing 'move the call out'.
