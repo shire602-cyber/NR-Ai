@@ -8,6 +8,7 @@ import { act } from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   apiCalls,
+  buttonByText,
   byTestId,
   click,
   COMPANY_ID,
@@ -21,6 +22,11 @@ import {
 } from "./helpers/form-harness";
 import { loadLocale } from "../../client/src/lib/i18n";
 
+const mode = vi.hoisted(() => ({
+  failSuffix: null as string | null,
+  hangSuffix: null as string | null,
+}));
+
 vi.mock("../../client/src/lib/queryClient", () => {
   const m = formHarnessQueryClientMock();
   m.queryClient.setDefaultOptions({
@@ -33,6 +39,14 @@ vi.mock("../../client/src/lib/queryClient", () => {
           .map(String)
           .join("/")
           .replace(/\/+/g, "/");
+        if (mode.hangSuffix && path.endsWith(mode.hangSuffix)) {
+          return new Promise(() => {});
+        }
+        if (mode.failSuffix && path.endsWith(mode.failSuffix)) {
+          const err = new m.ApiError("SQL error internal-boom");
+          err.status = 500;
+          throw err;
+        }
         return m.apiRequest("GET", path);
       },
     },
@@ -59,6 +73,8 @@ beforeAll(async () => {
 
 beforeEach(() => {
   resetHarness();
+  mode.failSuffix = null;
+  mode.hangSuffix = null;
   window.localStorage.clear();
 });
 
@@ -121,6 +137,24 @@ async function openVisibleTab(pattern: RegExp) {
   await act(async () => {
     tab!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }));
   });
+  await flush(30);
+}
+
+async function openOverflowTab(testId: string) {
+  let item = byTestId(testId);
+  if (!item) {
+    const more = byTestId("scroll-tabs-more");
+    expect(more).not.toBeNull();
+    await act(async () => {
+      more!.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })
+      );
+    });
+    await flush(30);
+    item = byTestId(testId);
+  }
+  expect(item).not.toBeNull();
+  await click(item);
   await flush(30);
 }
 
@@ -194,5 +228,137 @@ describe("inventory active-tab loading", { timeout: 90_000 }, () => {
     expect(byTestId("toggle-reorder")?.getAttribute("aria-expanded")).toBe("false");
     expect(byTestId("reorder-count")?.textContent).toContain("1");
     expect(document.getElementById("inventory-reorder-panel")).toBeNull();
+  });
+
+  it("shows reorder loading skeleton with no (0) or empty copy while reorder hangs", async () => {
+    mode.hangSuffix = "/inventory/reorder";
+    seedFixtures();
+    await renderPage(InventoryPage);
+    await flush(30);
+
+    await openVisibleTab(/valuation/i);
+
+    expect(byTestId("reorder-loading")).not.toBeNull();
+    expect(byTestId("reorder-loading")?.getAttribute("aria-busy")).toBe("true");
+    expect(byTestId("reorder-count")).toBeNull();
+    expect(document.body.textContent).not.toContain("(0)");
+    expect(document.body.textContent).not.toMatch(/nothing/i);
+
+    await click(byTestId("toggle-reorder"));
+    await flush(30);
+    expect(document.body.textContent).not.toMatch(/nothing/i);
+    expect(byTestId("reorder-count")).toBeNull();
+  });
+
+  it("shows reorder error with Retry and no empty text when reorder fails", async () => {
+    mode.failSuffix = "/inventory/reorder";
+    seedFixtures();
+    await renderPage(InventoryPage);
+    await flush(30);
+
+    await openVisibleTab(/valuation/i);
+
+    const err = byTestId("reorder-error");
+    expect(err).not.toBeNull();
+    expect(err?.getAttribute("role")).toBe("alert");
+    const retryBtn = err?.querySelector("button") ?? null;
+    expect(retryBtn).not.toBeNull();
+    expect(byTestId("reorder-count")).toBeNull();
+    expect(document.body.textContent).not.toContain("(0)");
+    expect(document.body.textContent).not.toMatch(/nothing/i);
+    expect(document.body.textContent).not.toContain("internal-boom");
+
+    mode.failSuffix = null;
+    await click(retryBtn);
+    await flush(30);
+
+    expect(byTestId("reorder-error")).toBeNull();
+    expect(byTestId("reorder-count")?.textContent).toBe("(1)");
+    expect(apiCalls("GET").map((c) => c.url)).toContain(`${BASE}/inventory/reorder`);
+  });
+
+  it("shows warehouses error with Retry and keeps Add warehouse button visible", async () => {
+    mode.failSuffix = "/warehouses";
+    seedFixtures();
+    await renderPage(InventoryPage);
+    await flush(30);
+
+    await openOverflowTab("tab-warehouses");
+
+    const err = byTestId("warehouses-error");
+    expect(err).not.toBeNull();
+    expect(err?.getAttribute("role")).toBe("alert");
+    const retryBtn = err?.querySelector("button") ?? null;
+    expect(retryBtn).not.toBeNull();
+    expect(buttonByText(/add warehouse/i)).not.toBeNull();
+    expect(document.querySelector("table")).toBeNull();
+    expect(document.body.textContent).not.toContain("internal-boom");
+
+    mode.failSuffix = null;
+    await click(retryBtn);
+    await flush(30);
+
+    expect(byTestId("warehouses-error")).toBeNull();
+    expect(apiCalls("GET").map((c) => c.url)).toContain(`${BASE}/warehouses`);
+  });
+
+  it("shows warehouses loading skeleton and no empty table while warehouses hangs", async () => {
+    mode.hangSuffix = "/warehouses";
+    seedFixtures();
+    await renderPage(InventoryPage);
+    await flush(30);
+
+    await openOverflowTab("tab-warehouses");
+
+    expect(byTestId("warehouses-loading")).not.toBeNull();
+    expect(byTestId("warehouses-loading")?.getAttribute("aria-busy")).toBe("true");
+    expect(buttonByText(/add warehouse/i)).not.toBeNull();
+    expect(document.querySelector("table")).toBeNull();
+    expect(document.body.textContent).not.toMatch(/nothing/i);
+  });
+
+  it("shows loading skeletons for valuation, ageing, and stocktake", async () => {
+    mode.hangSuffix = "/inventory/valuation";
+    seedFixtures();
+    await renderPage(InventoryPage);
+    await flush(30);
+
+    await openVisibleTab(/valuation/i);
+    expect(byTestId("valuation-loading")).not.toBeNull();
+    expect(byTestId("valuation-list-mobile")).toBeNull();
+
+    mode.hangSuffix = "/inventory/ageing";
+    await click(byTestId("toggle-stock-ageing"));
+    await flush(30);
+    expect(byTestId("ageing-loading")).not.toBeNull();
+
+    mode.hangSuffix = "/stocktakes";
+    await openOverflowTab("tab-stocktake");
+    expect(byTestId("stocktake-loading")).not.toBeNull();
+    expect(buttonByText(/new count/i)).not.toBeNull();
+    expect(document.querySelector("table")).toBeNull();
+  });
+
+  it("shows error with Retry for valuation, ageing, and stocktake", async () => {
+    mode.failSuffix = "/inventory/valuation";
+    seedFixtures();
+    await renderPage(InventoryPage);
+    await flush(30);
+
+    await openVisibleTab(/valuation/i);
+    expect(byTestId("valuation-error")).not.toBeNull();
+    expect(byTestId("valuation-error")?.querySelector("button")).not.toBeNull();
+
+    mode.failSuffix = "/inventory/ageing";
+    await click(byTestId("toggle-stock-ageing"));
+    await flush(30);
+    expect(byTestId("ageing-error")).not.toBeNull();
+    expect(byTestId("ageing-error")?.querySelector("button")).not.toBeNull();
+
+    mode.failSuffix = "/stocktakes";
+    await openOverflowTab("tab-stocktake");
+    expect(byTestId("stocktake-error")).not.toBeNull();
+    expect(byTestId("stocktake-error")?.querySelector("button")).not.toBeNull();
+    expect(buttonByText(/new count/i)).not.toBeNull();
   });
 });
