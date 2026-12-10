@@ -669,52 +669,28 @@ export const VAT_OFFICIAL_RATE_MAX_AGE_DAYS = 7;
  */
 export const VAT_OFFICIAL_RATE_QUIET_DAYS = 3;
 
-/**
- * W5-C (R14-19): VAT returns are filed in AED whatever the functional currency. Converts a
- * base-currency amount into AED at the document date (identity for an AED company). Exposed as
- * the `fx.toVatFilingCurrency` service for the VAT engine.
- *
- * T-634 (UAE VAT Law Art 69; the way Xero / Zoho Books UAE behave): filing is never blocked by a
- * missing official rate, and the return always says which rate it used.
- *  1. the latest official (CBUAE/FTA/peg) rate on or before the supply date, within 7 days: no
- *     warning up to 3 days back (weekend, holiday), VAT_FX_RATE_STALE for 4-7 days back;
- *  2. else a company row within 7 days: VAT_FX_RATE_UNOFFICIAL;
- *  3. else the latest official row of any age: VAT_FX_RATE_STALE, the message states its age;
- *  4. else any other stored rate: VAT_FX_RATE_UNOFFICIAL;
- *  5. only with no rate at all does it refuse with NO_EXCHANGE_RATE (nothing to convert with).
- * A row dated after the supply date is never used.
- */
-export async function toVatFilingCurrency(
+interface VatFilingRate {
+  c: RateResult;
+  warn: VatFxWarningCode | undefined;
+}
+
+/** The AED filing rate for one date and its warning (the amount never changes which row is used). */
+async function resolveVatFilingRate(
   companyId: string,
-  baseFils: number,
-  documentDate: Date | string,
+  baseCurrency: string,
+  asOfIso: string,
   tx?: LedgerTx
-): Promise<VatFilingConversion> {
-  const baseCurrency = await getCompanyBaseCurrency(companyId, tx);
-  const asOfIso = toIsoDate(documentDate, "date");
-  if (baseCurrency === VAT_FILING_CURRENCY) {
-    return {
-      filingCurrency: VAT_FILING_CURRENCY,
-      fils: baseFils,
-      rate: "1.000000",
-      baseCurrency,
-      basis: "identity",
-      rateDate: asOfIso,
-      rateSource: "identity",
-      rateAgeDays: 0,
-      rateScope: "identity",
-    };
-  }
+): Promise<VatFilingRate> {
   const maxAgeDays = VAT_OFFICIAL_RATE_MAX_AGE_DAYS;
-  const isOfficial = (r: ConvertResult) =>
+  const isOfficial = (r: RateResult) =>
     r.scope === "system" && (r.source === "cbuae" || r.source === "fta" || r.source === PEG_SOURCE);
   const pegged = isPeggedPair(baseCurrency, VAT_FILING_CURRENCY);
 
-  let oldOfficial: ConvertResult | null = null;
-  let c: ConvertResult | null = null;
+  let oldOfficial: RateResult | null = null;
+  let c: RateResult | null = null;
   let warn: VatFxWarningCode | undefined;
   try {
-    const r = await convert(companyId, baseFils, baseCurrency, VAT_FILING_CURRENCY, asOfIso, {
+    const r = await getRate(companyId, baseCurrency, VAT_FILING_CURRENCY, asOfIso, {
       tx,
       officialOnly: true,
       maxAgeDays,
@@ -730,9 +706,9 @@ export async function toVatFilingCurrency(
     if (!(err instanceof DomainError) || err.code !== "NO_EXCHANGE_RATE") throw err;
   }
   if (!c) {
-    let other: ConvertResult | null = null;
+    let other: RateResult | null = null;
     try {
-      other = await convert(companyId, baseFils, baseCurrency, VAT_FILING_CURRENCY, asOfIso, {
+      other = await getRate(companyId, baseCurrency, VAT_FILING_CURRENCY, asOfIso, {
         tx,
         maxAgeDays,
       });
@@ -757,16 +733,112 @@ export async function toVatFilingCurrency(
       );
     }
   }
+  return { c, warn };
+}
+
+function assertVatFilingAmount(baseFils: number): void {
+  if (!Number.isSafeInteger(baseFils)) {
+    throw new DomainError("INVALID_AMOUNT", 400, { amountFils: baseFils });
+  }
+}
+
+function vatFilingConversion(
+  baseCurrency: string,
+  baseFils: number,
+  { c, warn }: VatFilingRate
+): VatFilingConversion {
   return {
     filingCurrency: VAT_FILING_CURRENCY,
-    fils: c.convertedFils,
+    fils: convertFilsAtRate(baseFils, c),
     rate: c.rateText,
     baseCurrency,
-    basis: isOfficial(c) ? "official" : "company",
+    basis: isOfficialRate(c) ? "official" : "company",
     rateDate: c.date,
     rateSource: c.source,
     rateAgeDays: c.ageDays,
     rateScope: c.scope,
     ...(warn ? { warningCode: warn } : {}),
+  };
+}
+
+const isOfficialRate = (r: RateResult) =>
+  r.scope === "system" && (r.source === "cbuae" || r.source === "fta" || r.source === PEG_SOURCE);
+
+function identityVatFiling(
+  baseCurrency: string,
+  baseFils: number,
+  asOfIso: string
+): VatFilingConversion {
+  return {
+    filingCurrency: VAT_FILING_CURRENCY,
+    fils: baseFils,
+    rate: "1.000000",
+    baseCurrency,
+    basis: "identity",
+    rateDate: asOfIso,
+    rateSource: "identity",
+    rateAgeDays: 0,
+    rateScope: "identity",
+  };
+}
+
+/**
+ * W5-C (R14-19): VAT returns are filed in AED whatever the functional currency. Converts a
+ * base-currency amount into AED at the document date (identity for an AED company). Exposed as
+ * the `fx.toVatFilingCurrency` service for the VAT engine.
+ *
+ * T-634 (UAE VAT Law Art 69; the way Xero / Zoho Books UAE behave): filing is never blocked by a
+ * missing official rate, and the return always says which rate it used.
+ *  1. the latest official (CBUAE/FTA/peg) rate on or before the supply date, within 7 days: no
+ *     warning up to 3 days back (weekend, holiday), VAT_FX_RATE_STALE for 4-7 days back;
+ *  2. else a company row within 7 days: VAT_FX_RATE_UNOFFICIAL;
+ *  3. else the latest official row of any age: VAT_FX_RATE_STALE, the message states its age;
+ *  4. else any other stored rate: VAT_FX_RATE_UNOFFICIAL;
+ *  5. only with no rate at all does it refuse with NO_EXCHANGE_RATE (nothing to convert with).
+ * A row dated after the supply date is never used.
+ */
+export async function toVatFilingCurrency(
+  companyId: string,
+  baseFils: number,
+  documentDate: Date | string,
+  tx?: LedgerTx
+): Promise<VatFilingConversion> {
+  const baseCurrency = await getCompanyBaseCurrency(companyId, tx);
+  const asOfIso = toIsoDate(documentDate, "date");
+  if (baseCurrency === VAT_FILING_CURRENCY)
+    return identityVatFiling(baseCurrency, baseFils, asOfIso);
+  assertVatFilingAmount(baseFils);
+  return vatFilingConversion(
+    baseCurrency,
+    baseFils,
+    await resolveVatFilingRate(companyId, baseCurrency, asOfIso, tx)
+  );
+}
+
+/**
+ * T-1045: the same conversion as `toVatFilingCurrency` for one VAT 201 computation. The company's
+ * base currency and each distinct date's rate are resolved once and reused (the rate never depends
+ * on the amount); every amount still goes through `convertFilsAtRate`. The memo lives in this
+ * closure only: build one per call, never share it across companies or requests. A date with no
+ * rate rethrows its NO_EXCHANGE_RATE error without asking the database again.
+ */
+export function createVatFilingConverter(
+  companyId: string,
+  tx?: LedgerTx
+): (baseFils: number, documentDate: Date | string) => Promise<VatFilingConversion> {
+  let baseCurrency: string | undefined;
+  const byDate = new Map<string, Promise<VatFilingRate>>();
+  return async (baseFils, documentDate) => {
+    baseCurrency ??= await getCompanyBaseCurrency(companyId, tx);
+    const asOfIso = toIsoDate(documentDate, "date");
+    if (baseCurrency === VAT_FILING_CURRENCY)
+      return identityVatFiling(baseCurrency, baseFils, asOfIso);
+    assertVatFilingAmount(baseFils);
+    let pending = byDate.get(asOfIso);
+    if (!pending) {
+      pending = resolveVatFilingRate(companyId, baseCurrency, asOfIso, tx);
+      byDate.set(asOfIso, pending);
+    }
+    return vatFilingConversion(baseCurrency, baseFils, await pending);
   };
 }

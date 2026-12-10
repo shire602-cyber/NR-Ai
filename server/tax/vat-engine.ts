@@ -45,7 +45,7 @@ import { isForeignCurrency, loadBaseCurrency, type LedgerTx } from "../ledger";
 import { ledgerQueryable } from "../ledger/tx";
 import { loadVatGroupForRepresentative, type VatGroupInfo } from "../ledger/vat-group-scope";
 import { has, resolve } from "../platform/service-registry";
-import type { FxToVatFilingCurrency } from "../services/fx";
+import type { FxCreateVatFilingConverter, FxToVatFilingCurrency } from "../services/fx";
 import {
   addDelta,
   boxesToAed,
@@ -671,12 +671,18 @@ export function vatMemberComputations(computation: VatComputation): VatComputati
 
 const VAT_FILING_CURRENCY = "AED";
 
-async function resolveToAed(): Promise<FxToVatFilingCurrency> {
-  if (!has("fx.toVatFilingCurrency")) {
+/**
+ * T-1045: one AED converter per computation (and company). It resolves the rate once per distinct
+ * date, so a return with thousands of documents asks the database a handful of times; every amount
+ * is still converted on its own with the FX service's rounding. Never share it across calls.
+ */
+async function resolveToAed(companyId: string, tx?: LedgerTx): Promise<FxToVatFilingCurrency> {
+  if (!has("fx.createVatFilingConverter")) {
     const fx = await import("../services/fx");
     fx.registerFxServices();
   }
-  return resolve<FxToVatFilingCurrency>("fx.toVatFilingCurrency");
+  const convert = resolve<FxCreateVatFilingConverter>("fx.createVatFilingConverter")(companyId, tx);
+  return (_companyId, baseFils, documentDate) => convert(baseFils, documentDate);
 }
 
 /**
@@ -699,7 +705,7 @@ async function convertToFilingCurrency(
     rates: [],
   };
   if (company.baseCurrency === VAT_FILING_CURRENCY || contributions.length === 0) return out;
-  const toAed = await resolveToAed();
+  const toAed = await resolveToAed(companyId, tx);
   const rates = new Map<
     string,
     { rate: string; rateDate: string; basis: "official" | "company" }
@@ -2556,7 +2562,7 @@ async function groupMemberLedgerInAed(
     }
     return m;
   }
-  const toAed = await resolveToAed();
+  const toAed = await resolveToAed(part.companyId, tx);
   const missing = new Set<string>();
   for (const row of ledgerByDate.get(part) ?? []) {
     if (missing.has(row.date)) continue;
