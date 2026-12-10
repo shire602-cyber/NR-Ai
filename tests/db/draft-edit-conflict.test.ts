@@ -218,3 +218,33 @@ describe("draft edit conflict", () => {
     expect((await other.as.get(`/api/invoices/${id}`)).status).toBe(404);
   });
 });
+
+describe("draft fingerprint line order", () => {
+  it("the same lines in another stored order give the same fingerprint (duplicates kept)", async () => {
+    const t = await h.createTenant();
+    const id = await createDraft(t, {
+      lines: [line(), line({ description: "Other", unitPrice: 7 }), line()],
+    });
+    const before = (await t.as.get(`/api/invoices/${id}`)).body.draftFingerprint;
+    const rows = await h.sql<{ id: string }>(`SELECT id FROM invoice_lines WHERE invoice_id = $1`, [
+      id,
+    ]);
+    // Re-insert every line in reverse physical order.
+    await h.sql(
+      `WITH old AS (DELETE FROM invoice_lines WHERE invoice_id = $1 RETURNING *)
+       INSERT INTO invoice_lines (invoice_id, description, quantity, unit_price, vat_rate, vat_supply_type, discount_amount, margin_scheme)
+       SELECT invoice_id, description, quantity, unit_price, vat_rate, vat_supply_type, discount_amount, margin_scheme
+         FROM old ORDER BY description DESC, id`,
+      [id]
+    );
+    expect(rows).toHaveLength(3);
+    const after = (await t.as.get(`/api/invoices/${id}`)).body.draftFingerprint;
+    expect(after).toBe(before);
+    // A removed duplicate is still a change.
+    await h.sql(
+      `DELETE FROM invoice_lines WHERE id = (SELECT id FROM invoice_lines WHERE invoice_id = $1 AND description = 'Service' LIMIT 1)`,
+      [id]
+    );
+    expect((await t.as.get(`/api/invoices/${id}`)).body.draftFingerprint).not.toBe(before);
+  });
+});

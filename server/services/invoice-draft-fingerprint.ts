@@ -27,7 +27,9 @@ const num = (v: number | string | null | undefined): string | null =>
 const fils = (v: number | string | null | undefined): number | null =>
   v === null || v === undefined ? null : toFils(v, { rounding: "halfUp" });
 
-/** Pure: the fingerprint of a draft from its stored header row and its lines in stored order. */
+const sha = (v: unknown) => createHash("sha256").update(JSON.stringify(v)).digest("hex");
+
+/** Pure: the fingerprint of a draft from its stored header row and its lines. */
 export function draftFingerprint(header: Invoice, lines: readonly InvoiceLine[]): string {
   const canonical = {
     v: 1,
@@ -50,22 +52,28 @@ export function draftFingerprint(header: Invoice, lines: readonly InvoiceLine[])
       header.templateId ?? null,
       text(header.documentLanguage),
     ],
-    l: lines.map((l) => [
-      text(l.description),
-      num(l.quantity),
-      fils(l.unitPrice),
-      num(l.vatRate),
-      text(l.vatSupplyType),
-      text(l.discountType),
-      num(l.discountValue),
-      l.productId ?? null,
-      l.costCenterId ?? null,
-      l.revenueAccountId ?? null,
-      !!l.marginScheme,
-      l.marginScheme ? fils(l.marginPurchaseCost) : null,
-    ]),
+    // Lines have no order column: hash each, then sort the hashes (duplicates kept), so a read
+    // that returns the same lines in another order gives the same fingerprint.
+    l: lines
+      .map((l) =>
+        sha([
+          text(l.description),
+          num(l.quantity),
+          fils(l.unitPrice),
+          num(l.vatRate),
+          text(l.vatSupplyType),
+          text(l.discountType),
+          num(l.discountValue),
+          l.productId ?? null,
+          l.costCenterId ?? null,
+          l.revenueAccountId ?? null,
+          !!l.marginScheme,
+          l.marginScheme ? fils(l.marginPurchaseCost) : null,
+        ])
+      )
+      .sort(),
   };
-  return createHash("sha256").update(JSON.stringify(canonical)).digest("hex");
+  return sha(canonical);
 }
 
 /** The fingerprint of the stored draft, read through `tx` (call it under the invoice row lock). */
