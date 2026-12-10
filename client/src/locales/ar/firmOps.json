@@ -321,5 +321,7 @@
   "firmOps.intakeAdvanced": "خيارات متقدمة",
   "firmOps.leadScore": "التقييم {score}",
   "firmOps.leadScoreTooltip": "تقييم العميل المحتمل.",
-  "firmOps.leadEditAria": "تعديل العميل المحتمل {name}"
+  "firmOps.leadEditAria": "تعديل العميل المحتمل {name}",
+  "firmOps.switchingBooks": "جارٍ التبديل...",
+  "firmOps.creatingClient": "جارٍ الإنشاء..."
 }

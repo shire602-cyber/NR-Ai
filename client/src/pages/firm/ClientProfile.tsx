@@ -384,7 +384,7 @@ export default function ClientProfile() {
                 </Button>
                 <Button onClick={handleSave} disabled={updateMutation.isPending}>
                   <Save className="w-4 h-4 me-1" />
-                  {updateMutation.isPending ? "Saving..." : t["pages.saveChanges"]}
+                  {updateMutation.isPending ? t["pageLabels.saving"] : t["pages.saveChanges"]}
                 </Button>
               </>
             ) : (
@@ -399,7 +399,7 @@ export default function ClientProfile() {
                   data-testid="button-open-books-profile"
                 >
                   <BookOpen className="w-4 h-4 me-2" />
-                  {switchMutation.isPending ? "Switching..." : t["pages.openBooks"]}
+                  {switchMutation.isPending ? t["firmOps.switchingBooks"] : t["pages.openBooks"]}
                   <ExternalLink className="w-3.5 h-3.5 ms-1.5" />
                 </Button>
               </>
