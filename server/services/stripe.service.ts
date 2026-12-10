@@ -159,14 +159,39 @@ function checkoutInProgress() {
   );
 }
 
-/** Returns null when a previous checkout has already activated the subscription. */
+type ExpectedCheckout = {
+  planId: string;
+  billingCycle: string;
+  priceId: string;
+  quantity: number;
+};
+
+/** True when an open session is for exactly what is being asked for now (plan, cycle, price, seats). */
+function isSameCheckout(session: Stripe.Checkout.Session, expected: ExpectedCheckout): boolean {
+  if (!session.url) return false;
+  if (session.metadata?.planId !== expected.planId) return false;
+  if (session.metadata?.billingCycle !== expected.billingCycle) return false;
+  const items = session.line_items?.data ?? [];
+  return (
+    items.length === 1 &&
+    items[0].price?.id === expected.priceId &&
+    (items[0].quantity ?? 1) === expected.quantity
+  );
+}
+
+/**
+ * Returns null when a previous checkout has already activated the subscription, `{ reuseUrl }` when
+ * an identical checkout is still open (the customer backed out of it), or the new reservation. A
+ * still-open checkout for a different plan is expired first, so two payable sessions never coexist.
+ */
 async function reserveCheckout(
   stripeClient: Stripe,
   company: Company,
   subscription: Subscription,
   customerId: string,
-  legacySessionCutoff: number
-): Promise<{ expiresAt: number; previous: Date | null } | null> {
+  legacySessionCutoff: number,
+  expected: ExpectedCheckout
+): Promise<{ expiresAt: number; previous: Date | null } | { reuseUrl: string } | null> {
   const previous = company.stripeFirstCheckoutExpiresAt ?? null;
 
   // Check Stripe even if creation lost its response or the completion webhook is delayed.
@@ -180,10 +205,21 @@ async function reserveCheckout(
   for await (const session of stripeClient.checkout.sessions.list({
     customer: customerId,
     created: { gte: createdAfter },
+    expand: ["data.line_items"],
   })) {
     if (session.mode !== "subscription" || session.metadata?.companyId !== company.id) continue;
     // Open sessions also include checkouts created before returning customers were reserved.
-    if (session.status === "open") throw checkoutInProgress();
+    if (session.status === "open") {
+      if (isSameCheckout(session, expected)) return { reuseUrl: session.url as string };
+      // Expire before anything new is created. If Stripe says it already completed, let the
+      // reconcile path below decide instead of creating a second payable session.
+      try {
+        await stripeClient.checkout.sessions.expire(session.id);
+      } catch {
+        throw checkoutInProgress();
+      }
+      session.status = "expired";
+    }
     // A legacy session can complete after the subscription list was read.
     if (session.status === "complete") {
       const result = await reconcileCheckout(stripeClient, session, subscription);
@@ -295,18 +331,21 @@ export async function createCheckoutSession(
 
   // A first paid invoice can earn a referral discount even after the product trial ends.
   const firstSubscription = !subscription.stripeCheckoutCompleted && subscription.planId === "free";
+  const expectedQuantity = perSeat() ? await billableSeats(companyId) : 1;
   const reserved = await reserveCheckout(
     stripeClient,
     company,
     subscription,
     customerId,
-    legacySessionCutoff
+    legacySessionCutoff,
+    { planId, billingCycle, priceId, quantity: expectedQuantity }
   );
   if (reserved === null) return successUrl;
+  if ("reuseUrl" in reserved) return reserved.reuseUrl;
   const { expiresAt: checkoutExpiry, previous: previousReservation } = reserved;
   let createAttempted = false;
   try {
-    const quantity = perSeat() ? await billableSeats(companyId) : 1;
+    const quantity = expectedQuantity;
     // Referee reward: a percent-off coupon applied to the first paid invoice.
     const coupon = firstSubscription ? await refereeCouponFor(companyId) : null;
     const vatTaxRate = process.env.STRIPE_TAX_RATE_VAT;
