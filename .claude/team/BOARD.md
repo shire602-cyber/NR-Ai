@@ -3121,3 +3121,4 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - 2026-12-10 | Fable approved T-1042 #1335: result-neutral, speed gain unproven at 20k lines; test follow-up in progress
 - 2026-12-10 | HOLD (Gemini review findings, fixers confirming): #1322 #1325 #1326 #1327 #1328 #1330 #1331 #1342. OK: #1324 #1329. In review: #1317 #1319 #1320 #1321 #1332
 - 2026-12-10 | Holds released: #1325 (a509b0333), #1326 (071a2ff7e). Reviewed, nothing blocking: #1317 #1319 #1320 #1321 #1332 (minor: #1317 double error, #1321 dead calculation). New: #1355 T-1048. Still held: #1322 #1327 #1328 #1330 #1331 #1342
+- 2026-12-10 | PC2 ready: #1347 #1348 #1349; with Fable: #1344 #1345. #1327 moves to /reports/cash-flow: Fable to check access for managed clients and plans before merge. banking-07 dropped (server part only)
