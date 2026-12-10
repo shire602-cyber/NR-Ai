@@ -189,6 +189,145 @@ describe("report delivery scheduler", () => {
     });
   });
 
+  describe("T-1053 catch-up after a long pause", () => {
+    const [base] = getReportDeliveryPlans({
+      persona: "owner",
+      now: new Date("2026-06-22T09:00:00.000Z"),
+    });
+    const decide = (cadence: string, last: string, now: string) =>
+      getReportDeliveryScheduleDecision(
+        { ...base, cadence },
+        { scheduledFor: new Date(last) },
+        new Date(now)
+      );
+
+    it("schedules only the latest due weekly window after weeks of silence", () => {
+      const d = decide("Weekly on Monday", "2026-06-01T08:00:00.000Z", "2026-06-24T09:00:00.000Z");
+      expect(d).toMatchObject({
+        shouldQueue: true,
+        scheduledFor: new Date("2026-06-22T08:00:00.000Z"),
+      });
+    });
+
+    it("keeps the window right after the last run when only one was missed", () => {
+      const d = decide("Weekly on Monday", "2026-06-15T08:00:00.000Z", "2026-06-22T11:30:00.000Z");
+      expect(d).toMatchObject({
+        shouldQueue: true,
+        scheduledFor: new Date("2026-06-22T08:00:00.000Z"),
+      });
+      expect(d.skippedWindows).toBeFalsy();
+    });
+
+    it("never skips the current window and is not due before it opens", () => {
+      expect(
+        decide("Weekly on Monday", "2026-06-15T08:00:00.000Z", "2026-06-22T07:59:00.000Z")
+      ).toMatchObject({ shouldQueue: false, reason: "not_due" });
+    });
+
+    it("handles month ends (28-31) after a pause", () => {
+      expect(
+        decide("Month-end close", "2026-01-31T17:00:00.000Z", "2026-03-02T09:00:00.000Z")
+      ).toMatchObject({
+        shouldQueue: true,
+        scheduledFor: new Date("2026-02-28T17:00:00.000Z"),
+      });
+      expect(
+        decide("Month-end close", "2026-01-31T17:00:00.000Z", "2026-04-05T09:00:00.000Z")
+      ).toMatchObject({
+        shouldQueue: true,
+        scheduledFor: new Date("2026-03-31T17:00:00.000Z"),
+      });
+    });
+
+    it("handles monthly and tax-deadline cadences", () => {
+      expect(
+        decide("Monthly", "2026-01-01T08:00:00.000Z", "2026-06-20T09:00:00.000Z")
+      ).toMatchObject({ scheduledFor: new Date("2026-06-01T08:00:00.000Z") });
+      expect(
+        decide("Tax deadline", "2026-01-15T08:00:00.000Z", "2026-06-20T09:00:00.000Z")
+      ).toMatchObject({ scheduledFor: new Date("2026-06-15T08:00:00.000Z") });
+    });
+
+    it("scan sends one back-dated pack, with the pack period taken from its window", async () => {
+      mockRunStore.runs = [
+        {
+          id: "old-sent-run",
+          companyId,
+          subscriptionId: base.id,
+          status: "sent",
+          readinessStatus: "ready",
+          notificationId: null,
+          retriedFromRunId: null,
+          errorMessage: null,
+          scheduledFor: new Date("2026-06-01T08:00:00.000Z"),
+          queuedBy: userId,
+          channel: "Google Sheets plus email summary",
+          format: "Management pack workbook",
+          recipients: "Owner",
+          deliveryGuardrail: "Review guardrail",
+          reportCount: 6,
+          readyReportCount: 6,
+          triggerRuleCount: 2,
+          snapshot: {},
+          createdAt: new Date("2026-06-01T09:00:00.000Z"),
+          updatedAt: new Date("2026-06-01T09:00:00.000Z"),
+        } as any,
+      ];
+      const now = new Date("2026-06-24T09:00:00.000Z");
+      await scanDueReportDeliveries(now);
+      const weekly = vi
+        .mocked(storage.createReportDeliveryRun)
+        .mock.calls.map(([r]: any[]) => r)
+        .filter((r: any) => r.subscriptionId === base.id);
+      expect(weekly).toHaveLength(1);
+      expect(weekly[0].scheduledFor).toEqual(new Date("2026-06-22T08:00:00.000Z"));
+      const call = vi
+        .mocked(executeReportDeliveryRun)
+        .mock.calls.map(([a]: any[]) => a)
+        .find((a: any) => a.plan.id === base.id);
+      expect(call.now).toEqual(new Date("2026-06-22T08:00:00.000Z"));
+
+      // The created run becomes the latest visible run for the next scans.
+      mockRunStore.runs = [
+        {
+          ...(mockRunStore.runs[0] as any),
+          id: "caught-up-run",
+          scheduledFor: weekly[0].scheduledFor,
+          createdAt: now,
+          updatedAt: now,
+        },
+        ...mockRunStore.runs,
+      ];
+      const created = () =>
+        vi
+          .mocked(storage.createReportDeliveryRun)
+          .mock.calls.map(([r]: any[]) => r)
+          .filter((r: any) => r.subscriptionId === base.id).length;
+
+      await scanDueReportDeliveries(new Date("2026-06-24T10:00:00.000Z"));
+      expect(created()).toBe(1);
+
+      await scanDueReportDeliveries(new Date("2026-06-29T09:00:00.000Z"));
+      expect(created()).toBe(2);
+    });
+
+    it("catches up daily and weekday cadences to the latest window", () => {
+      expect(decide("Daily", "2026-06-01T08:00:00.000Z", "2026-06-24T09:00:00.000Z")).toMatchObject(
+        {
+          shouldQueue: true,
+          scheduledFor: new Date("2026-06-24T08:00:00.000Z"),
+        }
+      );
+      // Sunday 21 June: the latest weekday window was Friday 19 June.
+      expect(
+        decide("Weekdays", "2026-06-12T08:00:00.000Z", "2026-06-21T12:00:00.000Z")
+      ).toMatchObject({
+        shouldQueue: true,
+        scheduledFor: new Date("2026-06-19T08:00:00.000Z"),
+      });
+    });
+  });
+
   it("skips paused subscriptions before notification delivery", () => {
     const [pausedPlan] = getReportDeliveryPlans({
       persona: "owner",
