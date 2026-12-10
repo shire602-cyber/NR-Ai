@@ -14,12 +14,7 @@ import { parsedBody } from "../http/parsed-body";
 import { DomainError } from "../errors";
 import { resolve } from "../platform/service-registry";
 import type { tagBillLines } from "../services/bill-payment.service";
-import {
-  ENTRY_LOCAL_DATE_SQL,
-  NOT_CLOSING_SQL,
-  parseReportDate,
-  profitAndLoss,
-} from "../reporting";
+import { NOT_CLOSING_SQL, parseReportDate, profitAndLoss } from "../reporting";
 import { budgetLineFilsInRange } from "../services/budget-variance.service";
 import { fromFils } from "../../shared/money";
 import {
@@ -30,6 +25,7 @@ import {
   type TagDocumentLinesBody,
   type UpdateCostCenterBody,
 } from "../../shared/validators/cost-centers";
+import { localDateOnOrAfterSql, localDateOnOrBeforeSql } from "../reporting/settlement";
 
 const logger = createLogger("cost-centers-routes");
 
@@ -125,8 +121,8 @@ async function costCenterProfitability(
          JOIN accounts a ON a.id = jl.account_id
         WHERE je.company_id = $1 AND je.status = 'posted'
           AND a.type IN ('income', 'expense')
-          AND ($2::date IS NULL OR ${ENTRY_LOCAL_DATE_SQL} >= $2::date)
-          AND ($3::date IS NULL OR ${ENTRY_LOCAL_DATE_SQL} <= $3::date)
+          AND ($2::date IS NULL OR ${localDateOnOrAfterSql("je.date", "$2::date")})
+          AND ($3::date IS NULL OR ${localDateOnOrBeforeSql("je.date", "$3::date")})
           AND ${NOT_CLOSING_SQL}
         GROUP BY jl.cost_center_id, a.type`,
       [companyId, from, to]

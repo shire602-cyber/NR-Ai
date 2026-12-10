@@ -9,7 +9,8 @@
  * account and share) to `disallowedFils`.
  */
 import { pool } from "../db";
-import { ENTRY_LOCAL_DATE_SQL, NOT_CLOSING_SQL, type Fils, type Queryable } from "./ledger-query";
+import { NOT_CLOSING_SQL, type Fils, type Queryable } from "./ledger-query";
+import { localDateOnOrAfterSql, localDateOnOrBeforeSql } from "./settlement";
 
 export interface CtLineTreatmentTotal {
   accountId: string;
@@ -41,8 +42,8 @@ export async function ctLineTreatmentTotals(
       WHERE je.company_id = $1
         AND je.status = 'posted'
         AND jl.ct_treatment IS NOT NULL
-        AND ${ENTRY_LOCAL_DATE_SQL} >= $2::date
-        AND ${ENTRY_LOCAL_DATE_SQL} <= $3::date
+        AND ${localDateOnOrAfterSql("je.date", "$2::date")}
+        AND ${localDateOnOrBeforeSql("je.date", "$3::date")}
         AND ${NOT_CLOSING_SQL}
       GROUP BY jl.account_id, a.code, a.name_en, a.type, jl.ct_treatment, jl.ct_disallowed_pct
       ORDER BY a.code, jl.ct_treatment`,

@@ -25,7 +25,6 @@ import {
   type IsoDate,
 } from "./dates";
 import {
-  ENTRY_LOCAL_DATE_SQL,
   NOT_CLOSING_SQL,
   accountTotals,
   accountTotalsByBucket,
@@ -58,6 +57,7 @@ import {
   classifyCashFlowsByBucket,
   type ClassifiedCashFlows,
 } from "./cash-flow-classify";
+import { localDateOnOrAfterSql, localDateOnOrBeforeSql } from "./settlement";
 
 /**
  * @deprecated W5-C (R14-19): statements are labelled in the company's base (functional)
@@ -568,7 +568,7 @@ async function retainedEarningsMovementsFils(
        FROM journal_lines jl JOIN journal_entries je ON je.id = jl.entry_id
       WHERE je.company_id = $1 AND je.status = 'posted'
         AND jl.account_id = ANY($2::uuid[])
-        AND ${ENTRY_LOCAL_DATE_SQL} >= $3::date AND ${ENTRY_LOCAL_DATE_SQL} <= $4::date
+        AND ${localDateOnOrAfterSql("je.date", "$3::date")} AND ${localDateOnOrBeforeSql("je.date", "$4::date")}
         AND ${NOT_CLOSING_SQL}
         AND COALESCE(je.entry_kind, 'standard') <> 'opening'`,
     [companyId, reIds, fyStart, asOf]
