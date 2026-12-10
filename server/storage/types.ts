@@ -3,6 +3,7 @@
 
 import type { AccountLedgerOptions, AccountLedgerResult } from "../reporting/account-ledger";
 import type { LedgerTx } from "../ledger/types";
+import type { UnverifiedScrubResult } from "../services/unverified-account-scrub";
 import type {
   MigrationBatch,
   MigrationBatchFile,
@@ -262,6 +263,72 @@ export type NewUserInput = Omit<InsertUser, "password"> & {
 export type AnomalyScanInvoice = Pick<Invoice, "id" | "number" | "customerName" | "total" | "date">;
 export type AnomalyScanReceipt = Pick<Receipt, "id" | "merchant" | "amount" | "date" | "category">;
 
+/** Narrow row shapes of the AI reconcile scan: never image data, OCR text or e-invoice XML. */
+export type ReconcileScanInvoice = Pick<
+  Invoice,
+  "id" | "customerName" | "total" | "date" | "number"
+>;
+export type ReconcileScanReceipt = Pick<Receipt, "id" | "merchant" | "amount" | "date">;
+
+/** Narrow row shape of accepted AI classification learning examples. */
+export type AcceptedClassificationExample = Pick<
+  TransactionClassification,
+  "description" | "suggestedCategory"
+>;
+
+/** Aggregated expense-account line usage for a merchant's linked receipts. */
+export interface MerchantExpenseAccountUsage {
+  receiptCount: number;
+  accounts: Array<{ accountId: string; count: number }>;
+}
+
+export type ReportDeliveryRunSummary = Pick<
+  CompanyReportDeliveryRun,
+  | "id"
+  | "subscriptionId"
+  | "scheduledFor"
+  | "status"
+  | "readinessStatus"
+  | "errorMessage"
+  | "readyReportCount"
+  | "reportCount"
+  | "blockedReason"
+  | "createdAt"
+>;
+
+/** How a claim on a report delivery run ended (T-1055). */
+export type ReportDeliveryRunClaim =
+  | {
+      outcome: "claimed";
+      run: CompanyReportDeliveryRun;
+      /** retry: recipients (lower case) that already have this pack from an earlier attempt of the family. */
+      alreadySentRecipients?: string[];
+    }
+  /** The claim key is already used: this window or retry attempt has its run. */
+  | { outcome: "duplicate" }
+  /** The subscription's latest run changed after the scan read it; the next scan decides again. */
+  | { outcome: "stale" }
+  /** Another run of this subscription (or of this retry family) is still being sent. */
+  | { outcome: "in_progress"; runId: string }
+  /** The retry family already sent the pack. */
+  | { outcome: "already_sent"; runId: string };
+
+export interface ReportDeliveryRunClaimInput {
+  kind: "scheduled" | "manual" | "retry";
+  run: InsertCompanyReportDeliveryRun;
+  /** scheduled: the newest run the scan decided from; a different newest run makes the claim stale. */
+  expectedLatestRunId?: string | null;
+  /**
+   * scheduled, when the scan saw no run of the subscription: the newest `createdAt` among the
+   * company runs it read (null: it read none). A run of the subscription created at or after it
+   * appeared since the scan read, which makes the claim stale. Runs older than that (beyond the
+   * scan's window) do not.
+   */
+  newestRunSeenAt?: Date | null;
+  /** scheduled: the window start; a run (not a retry) already stored for it blocks the claim. */
+  windowStart?: Date;
+}
+
 export interface IStorage {
   // Users
   getUser(id: string): Promise<User | undefined>;
@@ -279,7 +346,11 @@ export interface IStorage {
   findValidPasswordResetToken(
     tokenHash: string
   ): Promise<{ id: string; userId: string } | undefined>;
-  resetPasswordWithToken(userId: string, tokenHash: string, passwordHash: string): Promise<boolean>;
+  resetPasswordWithToken(
+    userId: string,
+    tokenHash: string,
+    passwordHash: string
+  ): Promise<false | { scrub: UnverifiedScrubResult | null }>;
 
   // Companies
   getCompany(id: string): Promise<Company | undefined>;
@@ -327,11 +398,25 @@ export interface IStorage {
     companyId: string,
     options?: { subscriptionId?: string; limit?: number }
   ): Promise<CompanyReportDeliveryRun[]>;
+  getRecentReportDeliveryRunSummaries(
+    companyId: string,
+    options?: { limit?: number }
+  ): Promise<ReportDeliveryRunSummary[]>;
+  /** `scheduledFor` of the subscription's most recently created run (the scheduler's latest run). */
+  getLatestReportDeliveryRunScheduledFor(
+    companyId: string,
+    subscriptionId: string
+  ): Promise<Date | null>;
   getReportDeliveryRun(
     companyId: string,
     runId: string
   ): Promise<CompanyReportDeliveryRun | undefined>;
   createReportDeliveryRun(run: InsertCompanyReportDeliveryRun): Promise<CompanyReportDeliveryRun>;
+  /**
+   * Create the run for one send before anything is rendered or emailed; only a `claimed`
+   * result may send. Serialised per subscription, so scans, retries and sends cannot interleave.
+   */
+  claimReportDeliveryRun(input: ReportDeliveryRunClaimInput): Promise<ReportDeliveryRunClaim>;
   getReportDeliverySchedulerScans(
     companyId: string,
     options?: { limit?: number }
@@ -409,6 +494,7 @@ export interface IStorage {
   // Invoices
   getInvoice(id: string, companyId: string): Promise<Invoice | undefined>;
   getInvoicesByCompanyId(companyId: string): Promise<Invoice[]>;
+  getInvoicesForReconcileScan(companyId: string): Promise<ReconcileScanInvoice[]>;
   getInvoicesSummaryByCompanyId(
     companyId: string,
     opts?: { limit?: number; offset?: number }
@@ -452,6 +538,12 @@ export interface IStorage {
   getReceiptsByCompanyId(companyId: string): Promise<Receipt[]>;
   listReceiptSummariesByCompanyId(companyId: string): Promise<ReceiptSummary[]>;
   getReceiptDetailForCompany(companyId: string, id: string): Promise<ReceiptDetail | undefined>;
+  getUnpostedReceiptsForReconcileScan(companyId: string): Promise<ReconcileScanReceipt[]>;
+  getMerchantExpenseAccountUsage(
+    companyId: string,
+    merchant: string,
+    limit?: number
+  ): Promise<MerchantExpenseAccountUsage>;
   updateReceipt(id: string, companyId: string, data: Partial<InsertReceipt>): Promise<Receipt>;
   updateReceiptIfUnposted(
     id: string,
@@ -565,8 +657,15 @@ export interface IStorage {
   createTransactionClassification(
     classification: InsertTransactionClassification
   ): Promise<TransactionClassification>;
+  createTransactionClassifications(
+    classifications: InsertTransactionClassification[]
+  ): Promise<TransactionClassification[]>;
   getTransactionClassification(id: string): Promise<TransactionClassification | undefined>;
   getTransactionClassificationsByCompanyId(companyId: string): Promise<TransactionClassification[]>;
+  getRecentAcceptedClassificationExamples(
+    companyId: string,
+    limit?: number
+  ): Promise<AcceptedClassificationExample[]>;
   updateTransactionClassification(
     id: string,
     companyId: string,

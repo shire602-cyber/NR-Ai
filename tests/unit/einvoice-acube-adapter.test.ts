@@ -397,3 +397,34 @@ describe("E1 A-Cube status, reporting and inbound", () => {
     expect((await p.cancel("x")).status).toBe("failed");
   });
 });
+
+describe("T-1082 A-Cube sandbox endpoint proof", () => {
+  it("is true only for sandbox on the sandbox host (default env, and ACUBE_ENV=sandbox)", () => {
+    expect(new AcubeEInvoiceProvider(ENV).sandboxEndpoint).toBe(true);
+    expect(new AcubeEInvoiceProvider({ ...ENV, ACUBE_ENV: "sandbox" }).sandboxEndpoint).toBe(true);
+  });
+
+  it("is false for production, even with the production host unset in ACUBE_ENV", () => {
+    expect(new AcubeEInvoiceProvider({ ...ENV, ACUBE_ENV: "production" }).sandboxEndpoint).toBe(
+      false
+    );
+  });
+
+  it("is false when ACUBE_ENV says sandbox but ACUBE_BASE_URL points at production", () => {
+    expect(
+      new AcubeEInvoiceProvider({
+        ...ENV,
+        ACUBE_ENV: "sandbox",
+        ACUBE_BASE_URL: "https://ae.api.acubeapi.com",
+      }).sandboxEndpoint
+    ).toBe(false);
+  });
+
+  it("is false for look-alike hosts, plain http, and malformed base URLs", () => {
+    const withBase = (ACUBE_BASE_URL: string) =>
+      new AcubeEInvoiceProvider({ ...ENV, ACUBE_BASE_URL }).sandboxEndpoint;
+    expect(withBase("https://ae-sandbox.api.acubeapi.com.evil.test")).toBe(false);
+    expect(withBase("http://ae-sandbox.api.acubeapi.com")).toBe(false);
+    expect(withBase("not a url")).toBe(false);
+  });
+});

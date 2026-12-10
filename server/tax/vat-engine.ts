@@ -155,6 +155,7 @@ export interface VatIssue {
     | "NO_TRN"
     | "INPUT_VAT_NO_SUPPLIER_TRN"
     | "VAT_PRE_REGISTRATION_EXCLUDED"
+    | "VAT_GROUP_PARTIAL_EXEMPTION_UNSUPPORTED"
     | "EXPENSE_CLAIM_VAT_UNRECONCILED"
     | "VAT_FX_RATE_STALE"
     | "VAT_FX_RATE_UNOFFICIAL";
@@ -510,7 +511,17 @@ async function computeSingle(
   };
 
   await collectInvoices(companyId, from, to, eliminateTrns, push, issues, excluded, counts, tx);
-  await collectBills(companyId, from, to, eliminateTrns, push, excluded, counts, tx);
+  await collectBills(
+    companyId,
+    from,
+    to,
+    eliminateTrns,
+    push,
+    excluded,
+    counts,
+    tx,
+    skipReturnAdjustments
+  );
   await collectVendorDebitNotes(companyId, from, to, eliminateTrns, push, excluded, counts, tx);
   await collectReceipts(companyId, from, to, eliminateTrns, push, counts, tx);
   await collectExpenseClaims(companyId, from, to, push, issues, counts, tx);
@@ -1187,7 +1198,15 @@ async function collectBills(
   push: (c: VatContribution) => void,
   excluded: VatComputation["excluded"],
   counts: Record<string, number>,
-  tx?: LedgerTx
+  tx?: LedgerTx,
+  /**
+   * T-555 information pass only (never a return): a pre-registration bill stores recoverable
+   * base 0 because the company was unregistered on its date (T-1069), so the warning reads its
+   * VAT from the bill percentage instead. A bill-level percentage of 0 still reports nothing.
+   * Category rules were not evaluated at posting for such a bill, so a category-blocked one is
+   * reported too (the warning says "may be claimable").
+   */
+  informationOnly = false
 ) {
   const baseCurrency = await loadBaseCurrency(companyId, tx);
   if (!(await tableExists("vendor_bills", tx))) return;
@@ -1241,7 +1260,9 @@ async function collectBills(
       // recoverable_vat_base is stored in the functional currency: for the AED pass of an AED
       // document (T-634) the same recoverable share is applied to the AED VAT.
       const ruleRecoverable =
-        b.recoverable_vat_base === null || b.recoverable_vat_base === undefined
+        b.recoverable_vat_base === null ||
+        b.recoverable_vat_base === undefined ||
+        (informationOnly && fils(b.recoverable_vat_base) === 0 && pct > 0)
           ? null
           : rate === bookRate
             ? Math.min(vatBase, Math.max(0, fils(b.recoverable_vat_base)))
@@ -2509,6 +2530,17 @@ async function computeGroup(
   // AED the same way (fx.toVatFilingCurrency at the entry date) before the group reconciliation.
   const ledgers: Array<Map<ReconCategory, { output: number; input: number }>> = [];
   for (const p of parts) ledgers.push(await groupMemberLedgerInAed(p, issues, tx));
+  // T-1069: partial exemption is computed per member (same gate as computeSingle), not for the
+  // group as one taxable person, so a group with a partially exempt member cannot be filed here.
+  // A preview (allowIncomplete) still shows the figures.
+  if (parts.some((p) => p.company.partialExemptionEnabled || p.company.exemptSupplyRatio > 0)) {
+    issues.push({
+      code: "VAT_GROUP_PARTIAL_EXEMPTION_UNSUPPORTED",
+      severity: "error",
+      message:
+        "A member of this VAT group is partially exempt. Partial exemption is computed per member, not for the group, so this group return cannot be filed here.",
+    });
+  }
   if (!input.allowIncomplete && blockingIssues(issues).length > 0)
     throwBlocking(blockingIssues(issues));
   const boxesFils = deriveTotals(boxes);

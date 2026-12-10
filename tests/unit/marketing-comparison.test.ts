@@ -199,7 +199,7 @@ describe("comparison render", () => {
       'tr[data-row="bilingual"] td[data-column="zoho"]'
     )!;
     expect(zohoBilingual.textContent).toContain(
-      "English and Arabic PDF for invoices sent via Peppol."
+      "English and Arabic PDF for invoices prepared for Peppol."
     );
     expect(
       zohoBilingual.querySelector('a[href="https://www.zoho.com/ae/books/help/e-invoicing/"]')
@@ -276,7 +276,7 @@ describe("comparison render", () => {
     expect(arEinv.querySelector("a")?.textContent).not.toMatch(/Zoho/i);
     expect(
       container.querySelector('tr[data-row="bilingual"] td[data-column="zoho"]')?.textContent
-    ).toContain("ملف PDF بالإنجليزية والعربية للفواتير المرسلة عبر");
+    ).toContain("ملف PDF بالإنجليزية والعربية للفواتير المُعدّة لشبكة");
     const arBilingualWafeq = container.querySelector(
       'tr[data-row="bilingual"] td[data-column="wafeq"]'
     )!;

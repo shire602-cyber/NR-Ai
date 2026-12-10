@@ -765,7 +765,15 @@ export default function Subscription() {
                 {t["pages.subscriptionChooseAPlan"]}
               </h2>
               <p className="text-small text-muted-foreground">
-                <WhenPriced fallback={null}>
+                <WhenPriced
+                  failedFallback={null}
+                  fallback={
+                    <span
+                      aria-busy="true"
+                      className="inline-block min-h-[1.5rem] w-48 align-middle rounded bg-muted/40 animate-pulse motion-reduce:animate-none md:min-h-[1.25rem]"
+                    />
+                  }
+                >
                   {() =>
                     yearlySavePercent() > 0
                       ? formatMessage(t["marketing.prYearlyNote"], { percent: yearlySavePercent() })
@@ -978,18 +986,20 @@ export default function Subscription() {
 const DOC_COPY = {
   en: {
     title: "Billing documents",
-    help: "Tax invoices and receipts for your subscription. Plan prices exclude 5% UAE VAT, which is added to each tax invoice.",
+    help: "Invoices and receipts for your subscription. Where UAE VAT is charged, it is shown on the invoice.",
     none: "No paid invoices yet.",
     invoice: "Tax invoice",
+    invoiceNoTax: "Invoice",
     receipt: "Receipt",
     vat: "VAT",
     total: "Total",
   },
   ar: {
     title: "مستندات الفوترة",
-    help: "الفواتير الضريبية والإيصالات لاشتراكك. أسعار الخطط غير شاملة ضريبة القيمة المضافة 5%، وتُضاف إلى كل فاتورة ضريبية.",
+    help: "الفواتير والإيصالات لاشتراكك. تظهر ضريبة القيمة المضافة في الفاتورة عند احتسابها.",
     none: "لا توجد فواتير مدفوعة بعد.",
     invoice: "فاتورة ضريبية",
+    invoiceNoTax: "فاتورة",
     receipt: "إيصال",
     vat: "الضريبة",
     total: "الإجمالي",
@@ -1041,10 +1051,12 @@ function BillingDocuments({ companyId }: { companyId: string }) {
           data.map((d) => (
             <div key={d.id} className="flex flex-wrap justify-between gap-2 border-b pb-2">
               <span className="min-w-0 [overflow-wrap:anywhere]">
-                {d.kind === "invoice" ? c.invoice : c.receipt} · <bdi>{d.number}</bdi>
+                {d.kind === "invoice" ? (d.vatFils > 0 ? c.invoice : c.invoiceNoTax) : c.receipt} ·{" "}
+                <bdi>{d.number}</bdi>
               </span>
               <span className="text-muted-foreground">
-                {c.vat} {money(d.vatFils, d.currency)} · {c.total} {money(d.totalFils, d.currency)}
+                {d.vatFils > 0 ? `${c.vat} ${money(d.vatFils, d.currency)} · ` : ""}
+                {c.total} {money(d.totalFils, d.currency)}
               </span>
             </div>
           ))

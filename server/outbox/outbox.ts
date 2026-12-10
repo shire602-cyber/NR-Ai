@@ -165,6 +165,7 @@ interface TickBreaker {
   tripped?: { nextAttemptAt: Date; provider: string };
 }
 
+const ACCESS_CHECK_RETRY_MS = 5 * 60 * 1000;
 const DEFERRED_DEAD_REASON = "Mailbox throttled past the message lifetime";
 
 /** Move a claimed-but-unsent row to retrying (or dead past its bound) at the tripped time. */
@@ -416,7 +417,18 @@ async function attempt(row: EmailOutboxRow, breaker?: TickBreaker): Promise<Outb
   // B1: a delivery a person queued is re-authorised when it is sent, not when it was queued.
   if (row.category === "report_delivery") {
     const { isQueuedDeliveryAuthorized } = await import("../services/firm/delivery-authority");
-    if (!(await isQueuedDeliveryAuthorized(row))) return cancelPendingEmail(row.id);
+    let authorized: boolean;
+    try {
+      authorized = await isQueuedDeliveryAuthorized(row);
+    } catch (err) {
+      // The access check itself failed: hold the message and try again later, never send.
+      log.warn(
+        { id: row.id, error: err instanceof Error ? err.name : "unknown" },
+        "Report delivery access check failed; holding the message"
+      );
+      return deferClaimedRow(row, new Date(Date.now() + ACCESS_CHECK_RETRY_MS), "access-check");
+    }
+    if (!authorized) return cancelPendingEmail(row.id);
   }
   const transport = resolveTransport();
   if (!transport) {

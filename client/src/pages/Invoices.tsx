@@ -83,6 +83,7 @@ import { formatMessage, useTranslation, translateNow } from "@/lib/i18n";
 import { missingBuyerFields } from "@shared/tax-invoice-buyer-fields";
 import { useOpenInvoiceParam } from "@/hooks/use-open-invoice-param";
 import { useDefaultCompany } from "@/hooks/useDefaultCompany";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { invoiceStatusTargets } from "@/lib/invoice-status";
 import { isAspHeld } from "@/lib/einvoiceVoid";
@@ -92,6 +93,7 @@ import { statusLabelKey } from "@/components/ui/status-meta";
 import { formatCurrency, formatDate } from "@/lib/format";
 import { isolateLtrText } from "@/lib/format-bidi";
 import { ApiError, apiRequest, queryClient, refreshAfterWrite } from "@/lib/queryClient";
+import { markCompanyFiguresStale } from "@/lib/company-figures";
 import {
   einvoiceFieldHint,
   einvoiceIssueDetailKey,
@@ -402,6 +404,7 @@ export default function Invoices() {
   /** "new", or the id of the invoice being edited, when on an editor route. */
   const editor = isNewRoute ? "new" : isEditRoute ? editParams?.id : undefined;
   const { t, locale } = useTranslation();
+  const isMobile = useIsMobile();
   const { toast } = useToast();
   const {
     company,
@@ -562,25 +565,42 @@ export default function Invoices() {
       ? invoicePages.fetchNextPage()
       : invoicePages.refetch());
   const loadMoreRef = useRef<HTMLDivElement>(null);
+  const {
+    hasNextPage: hasNextInvoicePage,
+    fetchStatus: invoiceFetchStatus,
+    isError: isInvoicePagesError,
+    fetchNextPage: fetchNextInvoicePage,
+  } = invoicePages;
   useEffect(() => {
+    if (editorOpen) return;
     const el = loadMoreRef.current;
     if (!el || typeof IntersectionObserver === "undefined") return;
     const observer = new IntersectionObserver((entries) => {
       if (
         entries[0]?.isIntersecting &&
-        invoicePages.hasNextPage &&
-        invoicePages.fetchStatus === "idle" &&
+        hasNextInvoicePage &&
+        invoiceFetchStatus === "idle" &&
         // After a failure the reader retries; scrolling must not loop on it.
-        !invoicePages.isError
+        !isInvoicePagesError
       ) {
-        invoicePages.fetchNextPage();
+        fetchNextInvoicePage();
       }
     });
     observer.observe(el);
     return () => observer.disconnect();
-  }, [invoicePages]);
+  }, [
+    editorOpen,
+    hasNextInvoicePage,
+    invoiceFetchStatus,
+    isInvoicePagesError,
+    fetchNextInvoicePage,
+  ]);
 
-  const { data: contacts = [] } = useQuery<
+  const {
+    data: contacts = [],
+    isPending: contactsPending,
+    isSuccess: contactsLoaded,
+  } = useQuery<
     Array<{
       id: string;
       name: string;
@@ -593,15 +613,19 @@ export default function Invoices() {
     }>
   >({
     queryKey: ["/api/companies", selectedCompanyId, "customer-contacts"],
-    enabled: !!selectedCompanyId,
+    enabled: !!selectedCompanyId && editorOpen,
   });
+  const contactsLoading = !!selectedCompanyId && editorOpen && contactsPending;
 
   // R1: tell the user up front when the e-invoice buyer-address rule (ibr-144-ae) will bite.
-  const { data: einvoiceSettings } = useQuery<{ scope?: { scope?: string | null } }>({
+  const { data: einvoiceSettings, isPending: einvoiceSettingsPending } = useQuery<{
+    scope?: { scope?: string | null };
+  }>({
     queryKey: ["/api/companies", selectedCompanyId, "einvoicing", "settings"],
-    enabled: !!selectedCompanyId,
+    enabled: !!selectedCompanyId && editorOpen,
     retry: false,
   });
+  const einvoiceSettingsLoading = !!selectedCompanyId && editorOpen && einvoiceSettingsPending;
   const einvoiceEnabled = ["b2b", "b2g", "b2b_b2g"].includes(einvoiceSettings?.scope?.scope ?? "");
 
   const { data: accounts = [] } = useQuery<any[]>({
@@ -756,8 +780,10 @@ export default function Invoices() {
   const createMutation = useMutation({
     mutationFn: (data: InvoiceFormData) =>
       apiRequest("POST", `/api/companies/${selectedCompanyId}/invoices`, data),
-    onSuccess: (created: any) => {
+    onMutate: () => ({ companyId: selectedCompanyId }),
+    onSuccess: (created: any, _vars, ctx) => {
       refreshAfterWrite(["/api/companies", selectedCompanyId, "invoices"]);
+      if (ctx?.companyId) markCompanyFiguresStale(queryClient, ctx.companyId);
       toast({
         title: t["invoices.toastCreated"],
         description: t["invoices.toastCreatedBody"],
@@ -787,8 +813,10 @@ export default function Invoices() {
   const editMutation = useMutation({
     mutationFn: ({ id, data }: { id: string; data: InvoiceFormData }) =>
       apiRequest("PUT", `/api/invoices/${id}`, data),
-    onSuccess: () => {
+    onMutate: () => ({ companyId: selectedCompanyId }),
+    onSuccess: (_data, _vars, ctx) => {
       refreshAfterWrite(["/api/companies", selectedCompanyId, "invoices"]);
+      if (ctx?.companyId) markCompanyFiguresStale(queryClient, ctx.companyId);
       toast({
         title: t["invoices.toastUpdated"],
         description: t["invoices.toastUpdatedBody"],
@@ -828,10 +856,11 @@ export default function Invoices() {
         ["/api/companies", selectedCompanyId, "invoices"],
         (old) => old?.map((inv) => (inv.id === id ? { ...inv, status: status as any } : inv)) ?? []
       );
-      return { previous };
+      return { previous, companyId: selectedCompanyId };
     },
-    onSuccess: () => {
+    onSuccess: (_data, _vars, ctx) => {
       refreshAfterWrite(["/api/companies", selectedCompanyId, "invoices"]);
+      if (ctx?.companyId) markCompanyFiguresStale(queryClient, ctx.companyId);
       toast({
         title: t["invoices.toastStatusUpdated"],
         description: t["invoices.toastStatusUpdatedBody"],
@@ -920,8 +949,10 @@ export default function Invoices() {
         `/api/companies/${selectedCompanyId}/invoices/${invoiceId}/payments`,
         data
       ),
-    onSuccess: (result) => {
+    onMutate: () => ({ companyId: selectedCompanyId }),
+    onSuccess: (result, _vars, ctx) => {
       refreshAfterWrite(["/api/companies", selectedCompanyId, "invoices"]);
+      if (ctx?.companyId) markCompanyFiguresStale(queryClient, ctx.companyId);
       toast({
         title: t["invoices.toastPaymentRecorded"],
         description: formatMessage(t["invoices.toastPaymentRecordedBody"], {
@@ -1066,6 +1097,9 @@ export default function Invoices() {
   };
   // WQ1 (7.13): "Make recurring" opens the recurring-invoice editor seeded from this invoice
   // (the old set-recurring endpoint answered 410 and is gone).
+  /** T-1080: only normal, non-void invoices can seed a recurring template (not credit notes). */
+  const canMakeRecurring = (inv: { invoiceType?: string | null; status?: string | null }) =>
+    (inv.invoiceType ?? "invoice") === "invoice" && inv.status !== "void";
   const openRecurring = (invoice: Invoice) =>
     navigate(`/recurring-invoices/new?fromInvoice=${encodeURIComponent(invoice.id)}`);
   // WQ1 (7.15): a credit note opens the credit-note editor with the invoice's lines prefilled,
@@ -1422,14 +1456,10 @@ export default function Invoices() {
     );
   }, [invoices, dateRange, search]);
 
-  const evidenceBatches = useMemo(() => {
-    const displayed = new Set(filteredInvoices.map(({ id }) => id));
-    return (
-      invoicePages.data?.pages.map(({ items }) =>
-        items.map(({ id }) => id).filter((id) => displayed.has(id))
-      ) ?? []
-    );
-  }, [filteredInvoices, invoicePages.data]);
+  const evidenceBatches = useMemo(
+    () => invoicePages.data?.pages.map(({ items }) => items.map(({ id }) => id)) ?? [],
+    [invoicePages.data]
+  );
   const einvoiceEvidence = useEInvoiceListEvidence(selectedCompanyId, evidenceBatches);
 
   const handleExportExcel = async () => {
@@ -1624,17 +1654,19 @@ export default function Invoices() {
             {t["invoices.actionCreateCreditNote"]}
           </Button>
         )}
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={() => openRecurring(editingInvoice)}
-          data-testid="button-issued-make-recurring"
-          {...gate("documents.write")}
-        >
-          <RefreshCw aria-hidden />
-          {t["invoices.makeRecurring"]}
-        </Button>
+        {canMakeRecurring(editingInvoice) && (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => openRecurring(editingInvoice)}
+            data-testid="button-issued-make-recurring"
+            {...gate("documents.write")}
+          >
+            <RefreshCw aria-hidden />
+            {t["invoices.makeRecurring"]}
+          </Button>
+        )}
       </div>
     ) : null;
 
@@ -1685,7 +1717,7 @@ export default function Invoices() {
                 <InvoiceChecksPanel
                   checks={checks}
                   onFocusField={focusField}
-                  checking={einvoiceValidation.isFetching}
+                  checking={einvoiceValidation.isFetching || einvoiceSettingsLoading}
                 />
               </Suspense>
             </TabsContent>
@@ -1875,8 +1907,10 @@ export default function Invoices() {
                         <FormItem>
                           <FormLabel>{t["invoices.contact"]}</FormLabel>
                           <Select
-                            value={field.value || "none"}
+                            disabled={contactsLoading}
+                            value={contactsLoading ? "" : field.value || "none"}
                             onValueChange={(val) => {
+                              if (!val) return;
                               const id = val === "none" ? undefined : val;
                               field.onChange(id);
                               const c = contacts.find((x) => x.id === id);
@@ -1895,7 +1929,9 @@ export default function Invoices() {
                           >
                             <FormControl>
                               <SelectTrigger data-testid="select-invoice-contact">
-                                <SelectValue />
+                                <SelectValue
+                                  placeholder={contactsLoading ? t["invoices.loading"] : undefined}
+                                />
                               </SelectTrigger>
                             </FormControl>
                             <SelectContent>
@@ -1975,7 +2011,7 @@ export default function Invoices() {
                       customerAddress: contacts.find((x) => x.id === form.watch("contactId"))
                         ?.address,
                       customerTrn: watchCustomerTrn,
-                    });
+                    }).filter((f) => contactsLoaded || f !== "address");
                     if (missing.length === 0) return null;
                     return (
                       <div
@@ -1997,7 +2033,18 @@ export default function Invoices() {
                       </div>
                     );
                   })()}
-                  {einvoiceEnabled &&
+                  {einvoiceSettingsLoading ? (
+                    <p
+                      className="mt-3 text-small text-muted-foreground"
+                      role="status"
+                      data-testid="einvoice-settings-loading"
+                    >
+                      {t["invoices.checks.running"]}
+                    </p>
+                  ) : (
+                    einvoiceEnabled &&
+                    !contactsLoading &&
+                    contactsLoaded &&
                     (() => {
                       const buyer = contacts.find((x) => x.id === form.watch("contactId"));
                       const vatRegistered = /^\d{15}$/.test(
@@ -2026,7 +2073,8 @@ export default function Invoices() {
                           </p>
                         </div>
                       );
-                    })()}
+                    })()
+                  )}
                 </FormSection>
               </>
             )}
@@ -2877,486 +2925,488 @@ export default function Invoices() {
               {!invoicePagesPaused && invoiceReadState === "stale" && (
                 <StaleDataNotice onRetry={retryInvoicePages} testId="invoices-stale" />
               )}
-              {/* Mobile row-cards (CTO 3/8): line 1 name + amount, line 2 number · date + status. */}
-              <Card
-                className="divide-hairline overflow-hidden md:hidden"
-                data-testid="mobile-invoice-list"
-              >
-                {(filteredInvoices || []).map((invoice) => (
-                  <div key={invoice.id} className="flex items-start gap-3 px-card py-4">
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-baseline justify-between gap-3">
-                        <p
-                          dir="auto"
-                          translate="no"
-                          className="truncate text-sm font-medium text-foreground"
-                        >
-                          {invoice.customerName}
-                        </p>
-                        <Money
-                          amount={Number(invoice.total)}
-                          currency={invoice.currency}
-                          className="shrink-0 text-sm font-semibold text-foreground"
-                        />
-                      </div>
-                      <div className="mt-1.5 flex items-center justify-between gap-3">
-                        <p className="min-w-0 truncate text-caption text-muted-foreground">
-                          <span dir="ltr" className="[unicode-bidi:isolate]">
-                            {invoice.number}
-                          </span>
-                          {" · "}
-                          {formatDate(invoice.date, locale)}
-                        </p>
-                        <Select
-                          value={invoice.status}
-                          onValueChange={(newStatus) => handleStatusChange(invoice, newStatus)}
-                          disabled={
-                            updateStatusMutation.isPending ||
-                            !canChangeStatus ||
-                            invoiceStatusTargets(invoice).length === 0
-                          }
-                        >
-                          <SelectTrigger
-                            className={cn(
-                              badgeVariants({
-                                variant: statusBadgeVariant(invoiceDisplayStatus(invoice)),
-                              }),
-                              "h-6 min-h-6 w-auto shrink-0 gap-1.5 py-0 ps-2 pe-1.5 shadow-none [&>svg]:size-3 [&>svg]:opacity-60"
-                            )}
-                            aria-label={formatMessage(t["components.statusChange"], {
-                              status: invoiceStatusText(t, invoice),
-                            })}
-                            data-testid={`mobile-select-status-${invoice.id}`}
+              {isMobile ? (
+                /* Mobile row-cards (CTO 3/8): line 1 name + amount, line 2 number · date + status. */
+                <Card className="divide-hairline overflow-hidden" data-testid="mobile-invoice-list">
+                  {(filteredInvoices || []).map((invoice) => (
+                    <div key={invoice.id} className="flex items-start gap-3 px-card py-4">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-baseline justify-between gap-3">
+                          <p
+                            dir="auto"
+                            translate="no"
+                            className="truncate text-sm font-medium text-foreground"
                           >
-                            <span
-                              aria-hidden
-                              className={statusDotClass(
-                                statusBadgeVariant(invoiceDisplayStatus(invoice))
-                              )}
-                            />
-                            <SelectValue>{invoiceStatusText(t, invoice)}</SelectValue>
-                          </SelectTrigger>
-                          <SelectContent>
-                            {invoiceStatusTargets(invoice).map((target) => (
-                              <SelectItem
-                                key={target}
-                                value={target}
-                                {...voidTargetProps(invoice, target)}
-                              >
-                                {t[target]}
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                      </div>
-                      {/* E1: combined secondary pill and single e-invoice indicator on the mobile row-card. */}
-                      <div className="mt-1 flex flex-wrap items-center gap-1.5 [&>button]:ms-0">
-                        <InvoiceSecondaryBadge invoice={invoice} />
-                        <EInvoiceListCell
-                          invoice={invoice}
-                          evidence={einvoiceEvidence[invoice.id]}
-                          onEdit={() => openInvoiceEditor(invoice)}
-                        />
-                      </div>
-                    </div>
-                    <RowActions
-                      className="-me-2 -mt-1"
-                      menu={
-                        <>
-                          <DropdownMenuItem
-                            onSelect={() => openInvoiceEditor(invoice)}
-                            data-testid={`mobile-button-edit-invoice-${invoice.id}`}
-                          >
-                            <Edit aria-hidden />
-                            {t.edit}
-                          </DropdownMenuItem>
-                          {(isShareable(invoice) ||
-                            invoiceRowActions(invoice).canRecordPayment) && (
-                            <>
-                              <DropdownMenuSeparator />
-                              <DropdownMenuGroup>
-                                {isShareable(invoice) && (
-                                  <DropdownMenuItem
-                                    onSelect={() => setInvoiceToShare(invoice)}
-                                    data-testid={`mobile-button-share-invoice-${invoice.id}`}
-                                    {...gate("documents.write")}
-                                  >
-                                    <Share2 aria-hidden />
-                                    {t["invoices.actionShare"]}
-                                  </DropdownMenuItem>
-                                )}
-                                {invoiceRowActions(invoice).canRecordPayment && (
-                                  <DropdownMenuItem
-                                    onSelect={() => openAddPayment(invoice)}
-                                    {...gate("ledger.post")}
-                                  >
-                                    <DollarSign aria-hidden />
-                                    <T k="invoices.actionAddPayment" />
-                                  </DropdownMenuItem>
-                                )}
-                              </DropdownMenuGroup>
-                            </>
-                          )}
-                          <DropdownMenuSeparator />
-                          <DropdownMenuGroup>
-                            <DropdownMenuItem onSelect={() => void downloadInvoicePdf(invoice)}>
-                              <Download aria-hidden />
-                              {t["invoices.actionDownloadPdf"]}
-                            </DropdownMenuItem>
-                            <DropdownMenuItem asChild>
-                              <Link
-                                href={evidenceSourceHref("invoice", invoice.id)}
-                                data-testid={`mobile-button-proof-invoice-${invoice.id}`}
-                              >
-                                <FileText aria-hidden />
-                                <T k="reportCenter.proof" />
-                              </Link>
-                            </DropdownMenuItem>
-                            {/* The phone card offers the same e-invoice action as the table row. */}
-                            {invoiceRowActions(invoice).canGenerateEinvoice && (
-                              <DropdownMenuItem
-                                onSelect={() => void generateEinvoice(invoice)}
-                                data-testid={`mobile-button-einvoice-${invoice.id}`}
-                                {...gate("documents.write")}
-                              >
-                                <FileCode aria-hidden />
-                                <T k="invoices.actionGenerateEinvoice" />
-                              </DropdownMenuItem>
-                            )}
-                          </DropdownMenuGroup>
-                        </>
-                      }
-                      menuTestId={`mobile-button-invoice-actions-${invoice.id}`}
-                    />
-                  </div>
-                ))}
-              </Card>
-              <Card className="hidden md:block">
-                <div
-                  ref={tableScrollRef}
-                  className={cn(
-                    "overflow-auto",
-                    filteredInvoices && filteredInvoices.length > 100 && "max-h-[720px]"
-                  )}
-                  style={
-                    filteredInvoices && filteredInvoices.length > 100
-                      ? { contain: "strict" }
-                      : undefined
-                  }
-                >
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead>{t.invoiceNumber}</TableHead>
-                        <TableHead className="w-full">{t.customerName}</TableHead>
-                        <TableHead>{t.date}</TableHead>
-                        <TableHead>{t["invoices.colDue"]}</TableHead>
-                        <TableHead data-numeric="">{t.total}</TableHead>
-                        <TableHead>{t.status}</TableHead>
-                        <TableHead data-numeric="">
-                          <span className="sr-only">{t.actions}</span>
-                        </TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <VirtualizedInvoiceRows
-                      invoices={filteredInvoices || []}
-                      scrollRef={tableScrollRef}
-                      renderRow={(invoice) => (
-                        <TableRow key={invoice.id} data-testid={`invoice-row-${invoice.id}`}>
-                          <TableCell data-nowrap="" className="font-medium">
+                            {invoice.customerName}
+                          </p>
+                          <Money
+                            amount={Number(invoice.total)}
+                            currency={invoice.currency}
+                            className="shrink-0 text-sm font-semibold text-foreground"
+                          />
+                        </div>
+                        <div className="mt-1.5 flex items-center justify-between gap-3">
+                          <p className="min-w-0 truncate text-caption text-muted-foreground">
                             <span dir="ltr" className="[unicode-bidi:isolate]">
                               {invoice.number}
                             </span>
-                          </TableCell>
-                          <TableCell data-truncate="" title={invoice.customerName}>
-                            <span dir="auto" translate="no">
-                              {invoice.customerName}
-                            </span>
-                          </TableCell>
-                          <TableCell data-nowrap="" className="text-muted-foreground">
+                            {" · "}
                             {formatDate(invoice.date, locale)}
-                          </TableCell>
-                          <TableCell data-nowrap="" className="text-muted-foreground">
-                            {invoice.dueDate ? formatDate(invoice.dueDate, locale) : "—"}
-                          </TableCell>
-                          <TableCell data-numeric="" className="font-medium">
-                            <Money amount={Number(invoice.total)} currency={invoice.currency} />
-                            <BalanceLine invoice={invoice} />
-                          </TableCell>
-                          <TableCell data-nowrap="">
-                            <div className="inline-flex items-center gap-1.5 [&>button]:ms-0">
-                              <Select
-                                value={invoice.status}
-                                onValueChange={(newStatus) =>
-                                  handleStatusChange(invoice, newStatus)
-                                }
-                                disabled={
-                                  updateStatusMutation.isPending ||
-                                  !canChangeStatus ||
-                                  invoiceStatusTargets(invoice).length === 0
-                                }
-                              >
-                                {/* Editable status: the StatusBadge is the dropdown trigger (CTO 3). */}
-                                <SelectTrigger
-                                  className={cn(
-                                    badgeVariants({
-                                      variant: statusBadgeVariant(invoiceDisplayStatus(invoice)),
-                                    }),
-                                    "h-6 min-h-6 w-auto gap-1.5 py-0 ps-2 pe-1.5 shadow-none [&>svg]:size-3 [&>svg]:opacity-60"
-                                  )}
-                                  aria-label={formatMessage(t["components.statusChange"], {
-                                    status: invoiceStatusText(t, invoice),
-                                  })}
-                                  data-testid={`select-status-${invoice.id}`}
-                                >
-                                  <span
-                                    aria-hidden
-                                    className={statusDotClass(
-                                      statusBadgeVariant(invoiceDisplayStatus(invoice))
-                                    )}
-                                  />
-                                  <SelectValue>{invoiceStatusText(t, invoice)}</SelectValue>
-                                </SelectTrigger>
-                                <SelectContent>
-                                  {invoiceStatusTargets(invoice).map((target) => (
-                                    <SelectItem
-                                      key={target}
-                                      value={target}
-                                      data-testid={`status-option-${target}-${invoice.id}`}
-                                      {...voidTargetProps(invoice, target)}
-                                    >
-                                      {t[target]}
-                                    </SelectItem>
-                                  ))}
-                                </SelectContent>
-                              </Select>
-                              <InvoiceSecondaryBadge invoice={invoice} />
-                              {/* E1: single e-invoice indicator; opens the status sheet. */}
-                              <EInvoiceListCell
-                                invoice={invoice}
-                                evidence={einvoiceEvidence[invoice.id]}
-                                onEdit={() => openInvoiceEditor(invoice)}
+                          </p>
+                          <Select
+                            value={invoice.status}
+                            onValueChange={(newStatus) => handleStatusChange(invoice, newStatus)}
+                            disabled={
+                              updateStatusMutation.isPending ||
+                              !canChangeStatus ||
+                              invoiceStatusTargets(invoice).length === 0
+                            }
+                          >
+                            <SelectTrigger
+                              className={cn(
+                                badgeVariants({
+                                  variant: statusBadgeVariant(invoiceDisplayStatus(invoice)),
+                                }),
+                                "h-6 min-h-6 w-auto shrink-0 gap-1.5 py-0 ps-2 pe-1.5 shadow-none [&>svg]:size-3 [&>svg]:opacity-60"
+                              )}
+                              aria-label={formatMessage(t["components.statusChange"], {
+                                status: invoiceStatusText(t, invoice),
+                              })}
+                              data-testid={`mobile-select-status-${invoice.id}`}
+                            >
+                              <span
+                                aria-hidden
+                                className={statusDotClass(
+                                  statusBadgeVariant(invoiceDisplayStatus(invoice))
+                                )}
                               />
-                            </div>
-                          </TableCell>
-                          <TableCell data-nowrap="" className="w-px">
-                            <RowActions
-                              maxInline={1}
-                              menuTestId={`button-invoice-actions-${invoice.id}`}
-                              menu={
-                                <>
-                                  <DropdownMenuGroup>
-                                    {isShareable(invoice) && (
-                                      <DropdownMenuItem
-                                        onSelect={() => setInvoiceToShare(invoice)}
-                                        data-testid={`button-share-invoice-${invoice.id}`}
-                                        {...gate("documents.write")}
-                                      >
-                                        <Share2 aria-hidden />
-                                        {t["invoices.actionShare"]}
-                                      </DropdownMenuItem>
-                                    )}
-                                    {/* X6b: a draft is not issued yet, so it has no payments, credit
-                                        notes or e-invoice. */}
-                                    {invoiceRowActions(invoice).canRecordPayment &&
-                                      !OPEN_FOR_PAYMENT.has(String(invoice.status)) && (
-                                        <DropdownMenuItem
-                                          onSelect={() => openAddPayment(invoice)}
-                                          data-testid={`button-add-payment-${invoice.id}`}
-                                          {...gate("ledger.post")}
-                                        >
-                                          <DollarSign aria-hidden />
-                                          <T k="invoices.actionAddPayment" />
-                                        </DropdownMenuItem>
-                                      )}
+                              <SelectValue>{invoiceStatusText(t, invoice)}</SelectValue>
+                            </SelectTrigger>
+                            <SelectContent>
+                              {invoiceStatusTargets(invoice).map((target) => (
+                                <SelectItem
+                                  key={target}
+                                  value={target}
+                                  {...voidTargetProps(invoice, target)}
+                                >
+                                  {t[target]}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        </div>
+                        {/* E1: combined secondary pill and single e-invoice indicator on the mobile row-card. */}
+                        <div className="mt-1 flex flex-wrap items-center gap-1.5 [&>button]:ms-0">
+                          <InvoiceSecondaryBadge invoice={invoice} />
+                          <EInvoiceListCell
+                            invoice={invoice}
+                            evidence={einvoiceEvidence[invoice.id]}
+                            onEdit={() => openInvoiceEditor(invoice)}
+                          />
+                        </div>
+                      </div>
+                      <RowActions
+                        className="-me-2 -mt-1"
+                        menu={
+                          <>
+                            <DropdownMenuItem
+                              onSelect={() => openInvoiceEditor(invoice)}
+                              data-testid={`mobile-button-edit-invoice-${invoice.id}`}
+                            >
+                              <Edit aria-hidden />
+                              {t.edit}
+                            </DropdownMenuItem>
+                            {(isShareable(invoice) ||
+                              invoiceRowActions(invoice).canRecordPayment) && (
+                              <>
+                                <DropdownMenuSeparator />
+                                <DropdownMenuGroup>
+                                  {isShareable(invoice) && (
                                     <DropdownMenuItem
-                                      onSelect={() => void openViewPayments(invoice)}
-                                      data-testid={`button-view-payments-${invoice.id}`}
-                                    >
-                                      <FileText aria-hidden />
-                                      <T k="invoices.actionViewPayments" />
-                                    </DropdownMenuItem>
-                                  </DropdownMenuGroup>
-                                  <DropdownMenuSeparator />
-                                  <DropdownMenuGroup>
-                                    <DropdownMenuItem asChild>
-                                      <Link
-                                        href={evidenceSourceHref("invoice", invoice.id)}
-                                        data-testid={`button-proof-invoice-${invoice.id}`}
-                                      >
-                                        <FileText aria-hidden />
-                                        <T k="reportCenter.proof" />
-                                      </Link>
-                                    </DropdownMenuItem>
-                                    {invoiceRowActions(invoice).canGenerateEinvoice && (
-                                      <DropdownMenuItem
-                                        onSelect={() => void generateEinvoice(invoice)}
-                                        data-testid={`button-einvoice-${invoice.id}`}
-                                        {...gate("documents.write")}
-                                      >
-                                        <FileCode aria-hidden />
-                                        <T k="invoices.actionGenerateEinvoice" />
-                                      </DropdownMenuItem>
-                                    )}
-                                  </DropdownMenuGroup>
-                                  <DropdownMenuSeparator />
-                                  <DropdownMenuGroup>
-                                    <DropdownMenuItem
-                                      onSelect={() => openRecurring(invoice)}
-                                      data-testid={`button-set-recurring-${invoice.id}`}
+                                      onSelect={() => setInvoiceToShare(invoice)}
+                                      data-testid={`mobile-button-share-invoice-${invoice.id}`}
                                       {...gate("documents.write")}
                                     >
-                                      <RefreshCw aria-hidden />
-                                      {t["invoices.makeRecurring"]}
+                                      <Share2 aria-hidden />
+                                      {t["invoices.actionShare"]}
                                     </DropdownMenuItem>
-                                    {invoiceRowActions(invoice as any).canCreateCreditNote && (
-                                      <DropdownMenuItem
-                                        onSelect={() => requestCreditNote(invoice)}
-                                        data-testid={`button-credit-note-${invoice.id}`}
-                                        {...gate("ledger.post")}
-                                      >
-                                        <RotateCcw aria-hidden />
-                                        <T k="invoices.actionCreateCreditNote" />
-                                      </DropdownMenuItem>
+                                  )}
+                                  {invoiceRowActions(invoice).canRecordPayment && (
+                                    <DropdownMenuItem
+                                      onSelect={() => openAddPayment(invoice)}
+                                      {...gate("ledger.post")}
+                                    >
+                                      <DollarSign aria-hidden />
+                                      <T k="invoices.actionAddPayment" />
+                                    </DropdownMenuItem>
+                                  )}
+                                </DropdownMenuGroup>
+                              </>
+                            )}
+                            <DropdownMenuSeparator />
+                            <DropdownMenuGroup>
+                              <DropdownMenuItem onSelect={() => void downloadInvoicePdf(invoice)}>
+                                <Download aria-hidden />
+                                {t["invoices.actionDownloadPdf"]}
+                              </DropdownMenuItem>
+                              <DropdownMenuItem asChild>
+                                <Link
+                                  href={evidenceSourceHref("invoice", invoice.id)}
+                                  data-testid={`mobile-button-proof-invoice-${invoice.id}`}
+                                >
+                                  <FileText aria-hidden />
+                                  <T k="reportCenter.proof" />
+                                </Link>
+                              </DropdownMenuItem>
+                              {/* The phone card offers the same e-invoice action as the table row. */}
+                              {invoiceRowActions(invoice).canGenerateEinvoice && (
+                                <DropdownMenuItem
+                                  onSelect={() => void generateEinvoice(invoice)}
+                                  data-testid={`mobile-button-einvoice-${invoice.id}`}
+                                  {...gate("documents.write")}
+                                >
+                                  <FileCode aria-hidden />
+                                  <T k="invoices.actionGenerateEinvoice" />
+                                </DropdownMenuItem>
+                              )}
+                            </DropdownMenuGroup>
+                          </>
+                        }
+                        menuTestId={`mobile-button-invoice-actions-${invoice.id}`}
+                      />
+                    </div>
+                  ))}
+                </Card>
+              ) : (
+                <Card>
+                  <div
+                    ref={tableScrollRef}
+                    className={cn(
+                      "overflow-auto",
+                      filteredInvoices && filteredInvoices.length > 100 && "max-h-[720px]"
+                    )}
+                    style={
+                      filteredInvoices && filteredInvoices.length > 100
+                        ? { contain: "strict" }
+                        : undefined
+                    }
+                  >
+                    <Table>
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead>{t.invoiceNumber}</TableHead>
+                          <TableHead className="w-full">{t.customerName}</TableHead>
+                          <TableHead>{t.date}</TableHead>
+                          <TableHead>{t["invoices.colDue"]}</TableHead>
+                          <TableHead data-numeric="">{t.total}</TableHead>
+                          <TableHead>{t.status}</TableHead>
+                          <TableHead data-numeric="">
+                            <span className="sr-only">{t.actions}</span>
+                          </TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <VirtualizedInvoiceRows
+                        invoices={filteredInvoices || []}
+                        scrollRef={tableScrollRef}
+                        renderRow={(invoice) => (
+                          <TableRow key={invoice.id} data-testid={`invoice-row-${invoice.id}`}>
+                            <TableCell data-nowrap="" className="font-medium">
+                              <span dir="ltr" className="[unicode-bidi:isolate]">
+                                {invoice.number}
+                              </span>
+                            </TableCell>
+                            <TableCell data-truncate="" title={invoice.customerName}>
+                              <span dir="auto" translate="no">
+                                {invoice.customerName}
+                              </span>
+                            </TableCell>
+                            <TableCell data-nowrap="" className="text-muted-foreground">
+                              {formatDate(invoice.date, locale)}
+                            </TableCell>
+                            <TableCell data-nowrap="" className="text-muted-foreground">
+                              {invoice.dueDate ? formatDate(invoice.dueDate, locale) : "—"}
+                            </TableCell>
+                            <TableCell data-numeric="" className="font-medium">
+                              <Money amount={Number(invoice.total)} currency={invoice.currency} />
+                              <BalanceLine invoice={invoice} />
+                            </TableCell>
+                            <TableCell data-nowrap="">
+                              <div className="inline-flex items-center gap-1.5 [&>button]:ms-0">
+                                <Select
+                                  value={invoice.status}
+                                  onValueChange={(newStatus) =>
+                                    handleStatusChange(invoice, newStatus)
+                                  }
+                                  disabled={
+                                    updateStatusMutation.isPending ||
+                                    !canChangeStatus ||
+                                    invoiceStatusTargets(invoice).length === 0
+                                  }
+                                >
+                                  {/* Editable status: the StatusBadge is the dropdown trigger (CTO 3). */}
+                                  <SelectTrigger
+                                    className={cn(
+                                      badgeVariants({
+                                        variant: statusBadgeVariant(invoiceDisplayStatus(invoice)),
+                                      }),
+                                      "h-6 min-h-6 w-auto gap-1.5 py-0 ps-2 pe-1.5 shadow-none [&>svg]:size-3 [&>svg]:opacity-60"
                                     )}
-                                    {(invoice as any).invoiceType !== "credit_note" &&
-                                      ["sent", "posted", "partial"].includes(invoice.status) && (
-                                        <DropdownMenuItem
-                                          onSelect={() => setInvoiceToWriteOff(invoice)}
-                                          data-testid={`button-write-off-${invoice.id}`}
-                                          {...gate("ledger.post")}
-                                        >
-                                          <XCircle aria-hidden />
-                                          <T k="invoices.actionWriteOff" />
-                                        </DropdownMenuItem>
+                                    aria-label={formatMessage(t["components.statusChange"], {
+                                      status: invoiceStatusText(t, invoice),
+                                    })}
+                                    data-testid={`select-status-${invoice.id}`}
+                                  >
+                                    <span
+                                      aria-hidden
+                                      className={statusDotClass(
+                                        statusBadgeVariant(invoiceDisplayStatus(invoice))
                                       )}
-                                    {/* X5 (J1 L4): only a never-issued draft can be removed;
-                                        issued invoices are voided or credited. */}
-                                    {invoice.status === "draft" && (
-                                      <>
-                                        <DropdownMenuSeparator />
+                                    />
+                                    <SelectValue>{invoiceStatusText(t, invoice)}</SelectValue>
+                                  </SelectTrigger>
+                                  <SelectContent>
+                                    {invoiceStatusTargets(invoice).map((target) => (
+                                      <SelectItem
+                                        key={target}
+                                        value={target}
+                                        data-testid={`status-option-${target}-${invoice.id}`}
+                                        {...voidTargetProps(invoice, target)}
+                                      >
+                                        {t[target]}
+                                      </SelectItem>
+                                    ))}
+                                  </SelectContent>
+                                </Select>
+                                <InvoiceSecondaryBadge invoice={invoice} />
+                                {/* E1: single e-invoice indicator; opens the status sheet. */}
+                                <EInvoiceListCell
+                                  invoice={invoice}
+                                  evidence={einvoiceEvidence[invoice.id]}
+                                  onEdit={() => openInvoiceEditor(invoice)}
+                                />
+                              </div>
+                            </TableCell>
+                            <TableCell data-nowrap="" className="w-px">
+                              <RowActions
+                                maxInline={1}
+                                menuTestId={`button-invoice-actions-${invoice.id}`}
+                                menu={
+                                  <>
+                                    <DropdownMenuGroup>
+                                      {isShareable(invoice) && (
                                         <DropdownMenuItem
-                                          onSelect={() => setInvoicePendingDelete(invoice)}
-                                          disabled={deleteMutation.isPending}
-                                          className="text-destructive focus:text-destructive"
-                                          data-testid={`button-delete-invoice-${invoice.id}`}
+                                          onSelect={() => setInvoiceToShare(invoice)}
+                                          data-testid={`button-share-invoice-${invoice.id}`}
                                           {...gate("documents.write")}
                                         >
-                                          <Trash2 aria-hidden />
-                                          <T k="invoices.actionDelete" />
+                                          <Share2 aria-hidden />
+                                          {t["invoices.actionShare"]}
                                         </DropdownMenuItem>
-                                      </>
-                                    )}
-                                  </DropdownMenuGroup>
-                                </>
-                              }
-                            >
-                              {/* Spec 2.4: one status-appropriate inline action, the rest in ⋯. */}
-                              {invoiceRowActions(invoice).canRecordPayment &&
-                                OPEN_FOR_PAYMENT.has(String(invoice.status)) && (
-                                  <RowActionButton
-                                    icon={DollarSign}
-                                    label={t["invoices.actionAddPayment"]}
-                                    onClick={() => openAddPayment(invoice)}
-                                    data-testid={`button-add-payment-${invoice.id}`}
-                                    {...gate("ledger.post")}
-                                  />
+                                      )}
+                                      {/* X6b: a draft is not issued yet, so it has no payments, credit
+                                        notes or e-invoice. */}
+                                      {invoiceRowActions(invoice).canRecordPayment &&
+                                        !OPEN_FOR_PAYMENT.has(String(invoice.status)) && (
+                                          <DropdownMenuItem
+                                            onSelect={() => openAddPayment(invoice)}
+                                            data-testid={`button-add-payment-${invoice.id}`}
+                                            {...gate("ledger.post")}
+                                          >
+                                            <DollarSign aria-hidden />
+                                            <T k="invoices.actionAddPayment" />
+                                          </DropdownMenuItem>
+                                        )}
+                                      <DropdownMenuItem
+                                        onSelect={() => void openViewPayments(invoice)}
+                                        data-testid={`button-view-payments-${invoice.id}`}
+                                      >
+                                        <FileText aria-hidden />
+                                        <T k="invoices.actionViewPayments" />
+                                      </DropdownMenuItem>
+                                    </DropdownMenuGroup>
+                                    <DropdownMenuSeparator />
+                                    <DropdownMenuGroup>
+                                      <DropdownMenuItem asChild>
+                                        <Link
+                                          href={evidenceSourceHref("invoice", invoice.id)}
+                                          data-testid={`button-proof-invoice-${invoice.id}`}
+                                        >
+                                          <FileText aria-hidden />
+                                          <T k="reportCenter.proof" />
+                                        </Link>
+                                      </DropdownMenuItem>
+                                      {invoiceRowActions(invoice).canGenerateEinvoice && (
+                                        <DropdownMenuItem
+                                          onSelect={() => void generateEinvoice(invoice)}
+                                          data-testid={`button-einvoice-${invoice.id}`}
+                                          {...gate("documents.write")}
+                                        >
+                                          <FileCode aria-hidden />
+                                          <T k="invoices.actionGenerateEinvoice" />
+                                        </DropdownMenuItem>
+                                      )}
+                                    </DropdownMenuGroup>
+                                    <DropdownMenuSeparator />
+                                    <DropdownMenuGroup>
+                                      {canMakeRecurring(invoice) && (
+                                        <DropdownMenuItem
+                                          onSelect={() => openRecurring(invoice)}
+                                          data-testid={`button-set-recurring-${invoice.id}`}
+                                          {...gate("documents.write")}
+                                        >
+                                          <RefreshCw aria-hidden />
+                                          {t["invoices.makeRecurring"]}
+                                        </DropdownMenuItem>
+                                      )}
+                                      {invoiceRowActions(invoice as any).canCreateCreditNote && (
+                                        <DropdownMenuItem
+                                          onSelect={() => requestCreditNote(invoice)}
+                                          data-testid={`button-credit-note-${invoice.id}`}
+                                          {...gate("ledger.post")}
+                                        >
+                                          <RotateCcw aria-hidden />
+                                          <T k="invoices.actionCreateCreditNote" />
+                                        </DropdownMenuItem>
+                                      )}
+                                      {(invoice as any).invoiceType !== "credit_note" &&
+                                        ["sent", "posted", "partial"].includes(invoice.status) && (
+                                          <DropdownMenuItem
+                                            onSelect={() => setInvoiceToWriteOff(invoice)}
+                                            data-testid={`button-write-off-${invoice.id}`}
+                                            {...gate("ledger.post")}
+                                          >
+                                            <XCircle aria-hidden />
+                                            <T k="invoices.actionWriteOff" />
+                                          </DropdownMenuItem>
+                                        )}
+                                      {/* X5 (J1 L4): only a never-issued draft can be removed;
+                                        issued invoices are voided or credited. */}
+                                      {invoice.status === "draft" && (
+                                        <>
+                                          <DropdownMenuSeparator />
+                                          <DropdownMenuItem
+                                            onSelect={() => setInvoicePendingDelete(invoice)}
+                                            disabled={deleteMutation.isPending}
+                                            className="text-destructive focus:text-destructive"
+                                            data-testid={`button-delete-invoice-${invoice.id}`}
+                                            {...gate("documents.write")}
+                                          >
+                                            <Trash2 aria-hidden />
+                                            <T k="invoices.actionDelete" />
+                                          </DropdownMenuItem>
+                                        </>
+                                      )}
+                                    </DropdownMenuGroup>
+                                  </>
+                                }
+                              >
+                                {/* Spec 2.4: one status-appropriate inline action, the rest in ⋯. */}
+                                {invoiceRowActions(invoice).canRecordPayment &&
+                                  OPEN_FOR_PAYMENT.has(String(invoice.status)) && (
+                                    <RowActionButton
+                                      icon={DollarSign}
+                                      label={t["invoices.actionAddPayment"]}
+                                      onClick={() => openAddPayment(invoice)}
+                                      data-testid={`button-add-payment-${invoice.id}`}
+                                      {...gate("ledger.post")}
+                                    />
+                                  )}
+                                {invoice.status === "paid" ? (
+                                  <>
+                                    <RowActionButton
+                                      icon={Download}
+                                      label={t["invoices.actionDownloadPdf"]}
+                                      onClick={() => void downloadInvoicePdf(invoice)}
+                                      data-testid={`button-download-pdf-${invoice.id}`}
+                                    />
+                                    <RowActionButton
+                                      icon={Edit}
+                                      label={t.edit}
+                                      onClick={() => openInvoiceEditor(invoice)}
+                                      data-testid={`button-edit-invoice-${invoice.id}`}
+                                    />
+                                  </>
+                                ) : (
+                                  <>
+                                    <RowActionButton
+                                      icon={Edit}
+                                      label={t.edit}
+                                      onClick={() => openInvoiceEditor(invoice)}
+                                      data-testid={`button-edit-invoice-${invoice.id}`}
+                                    />
+                                    <RowActionButton
+                                      icon={Download}
+                                      label={t["invoices.actionDownloadPdf"]}
+                                      onClick={() => void downloadInvoicePdf(invoice)}
+                                      data-testid={`button-download-pdf-${invoice.id}`}
+                                    />
+                                  </>
                                 )}
-                              {invoice.status === "paid" ? (
-                                <>
-                                  <RowActionButton
-                                    icon={Download}
-                                    label={t["invoices.actionDownloadPdf"]}
-                                    onClick={() => void downloadInvoicePdf(invoice)}
-                                    data-testid={`button-download-pdf-${invoice.id}`}
-                                  />
-                                  <RowActionButton
-                                    icon={Edit}
-                                    label={t.edit}
-                                    onClick={() => openInvoiceEditor(invoice)}
-                                    data-testid={`button-edit-invoice-${invoice.id}`}
-                                  />
-                                </>
-                              ) : (
-                                <>
-                                  <RowActionButton
-                                    icon={Edit}
-                                    label={t.edit}
-                                    onClick={() => openInvoiceEditor(invoice)}
-                                    data-testid={`button-edit-invoice-${invoice.id}`}
-                                  />
-                                  <RowActionButton
-                                    icon={Download}
-                                    label={t["invoices.actionDownloadPdf"]}
-                                    onClick={() => void downloadInvoicePdf(invoice)}
-                                    data-testid={`button-download-pdf-${invoice.id}`}
-                                  />
-                                </>
-                              )}
-                            </RowActions>
-                          </TableCell>
-                        </TableRow>
-                      )}
-                      emptyState={
-                        <TableBody>
-                          <TableRow>
-                            <TableCell colSpan={7} className="p-0">
-                              <EmptyState
-                                icon={FileText}
-                                title={
-                                  searchStillLoading
-                                    ? t["invoices.loading"]
-                                    : hasSearch
-                                      ? t["invoices.reminders.noMatchTitle"]
-                                      : hasDateFilter
-                                        ? t["invoices.noInvoicesInThisDate"]
-                                        : ((t as any).noInvoicesYet ?? "No invoices yet")
-                                }
-                                description={
-                                  searchStillLoading
-                                    ? undefined
-                                    : hasSearch
-                                      ? t["invoices.reminders.noMatchBody"]
-                                      : hasDateFilter
-                                        ? t["invoices.emptyWidenDateFilter"]
-                                        : ((t as any).createFirstInvoice ??
-                                          "Create your first invoice — VAT, sequential numbering, and PDFs are handled automatically.")
-                                }
-                                action={
-                                  !hasSearch && !hasDateFilter
-                                    ? {
-                                        label: (t as any).newInvoiceCta ?? "New invoice",
-                                        icon: Plus,
-                                        onClick: openNewInvoice,
-                                        testId: "button-create-first-invoice",
-                                      }
-                                    : undefined
-                                }
-                                secondaryAction={
-                                  hasSearch || hasDateFilter
-                                    ? {
-                                        label: hasDateFilter
-                                          ? t["invoices.emptyClearFilter"]
-                                          : t["invoices.reminders.clearSearch"],
-                                        onClick: () => {
-                                          if (hasSearch) setSearch("");
-                                          if (hasDateFilter) {
-                                            setDateRange({ from: undefined, to: undefined });
-                                          }
-                                        },
-                                      }
-                                    : undefined
-                                }
-                                testId="empty-state-invoices"
-                              />
+                              </RowActions>
                             </TableCell>
                           </TableRow>
-                        </TableBody>
-                      }
-                    />
-                  </Table>
-                </div>
-              </Card>
+                        )}
+                        emptyState={
+                          <TableBody>
+                            <TableRow>
+                              <TableCell colSpan={7} className="p-0">
+                                <EmptyState
+                                  icon={FileText}
+                                  title={
+                                    searchStillLoading
+                                      ? t["invoices.loading"]
+                                      : hasSearch
+                                        ? t["invoices.reminders.noMatchTitle"]
+                                        : hasDateFilter
+                                          ? t["invoices.noInvoicesInThisDate"]
+                                          : ((t as any).noInvoicesYet ?? "No invoices yet")
+                                  }
+                                  description={
+                                    searchStillLoading
+                                      ? undefined
+                                      : hasSearch
+                                        ? t["invoices.reminders.noMatchBody"]
+                                        : hasDateFilter
+                                          ? t["invoices.emptyWidenDateFilter"]
+                                          : ((t as any).createFirstInvoice ??
+                                            "Create your first invoice — VAT, sequential numbering, and PDFs are handled automatically.")
+                                  }
+                                  action={
+                                    !hasSearch && !hasDateFilter
+                                      ? {
+                                          label: (t as any).newInvoiceCta ?? "New invoice",
+                                          icon: Plus,
+                                          onClick: openNewInvoice,
+                                          testId: "button-create-first-invoice",
+                                        }
+                                      : undefined
+                                  }
+                                  secondaryAction={
+                                    hasSearch || hasDateFilter
+                                      ? {
+                                          label: hasDateFilter
+                                            ? t["invoices.emptyClearFilter"]
+                                            : t["invoices.reminders.clearSearch"],
+                                          onClick: () => {
+                                            if (hasSearch) setSearch("");
+                                            if (hasDateFilter) {
+                                              setDateRange({ from: undefined, to: undefined });
+                                            }
+                                          },
+                                        }
+                                      : undefined
+                                  }
+                                  testId="empty-state-invoices"
+                                />
+                              </TableCell>
+                            </TableRow>
+                          </TableBody>
+                        }
+                      />
+                    </Table>
+                  </div>
+                </Card>
+              )}
               <div
                 ref={loadMoreRef}
                 className="flex justify-center py-3"

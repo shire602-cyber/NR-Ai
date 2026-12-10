@@ -32,6 +32,8 @@ export interface InvoiceFormLine {
   vatSupplyType?: InvoiceFormSupplyType | string | null;
   /** Line discount in percent, 0..100. */
   discountPercent?: number | string | null;
+  /** Fixed line discount in major units (T-1080: carried by recurring templates; percent wins). */
+  discountAmount?: number | string | null;
   /** Profit-margin scheme line (second-hand goods): price includes VAT on the margin only. */
   marginScheme?: boolean | null;
   /** Purchase cost of the whole line, major units (margin-scheme lines). */
@@ -94,7 +96,8 @@ export function computeInvoiceFormLine(
   const unitFils = halfUp(Math.max(0, num(line.unitPrice)) * 100);
   const grossFils = halfUp(qty * unitFils);
   const pct = Math.min(100, Math.max(0, num(line.discountPercent)));
-  const discountFils = Math.min(grossFils, halfUp((grossFils * pct) / 100));
+  const fixedFils = pct > 0 ? 0 : halfUp(Math.max(0, num(line.discountAmount)) * 100);
+  const discountFils = Math.min(grossFils, pct > 0 ? halfUp((grossFils * pct) / 100) : fixedFils);
   const netFils = grossFils - discountFils;
   const vatRate = lineVatRate(line.vatSupplyType, standardRate);
   if (line.marginScheme && vatRate > 0) {

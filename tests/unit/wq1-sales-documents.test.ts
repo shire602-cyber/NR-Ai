@@ -899,7 +899,8 @@ describe("WQ1 receive payment (7.6)", () => {
     await openReceivePage();
     await pickOption(byTestId("select-receive-customer"), CONTACT.name);
     await flushUntil(() => !!byTestId("receive-row-inv-a"));
-    await type(byTestId("input-receive-amount"), "50");
+    // Amount equals what is applied below, so no left-over credit blocks the submit button.
+    await type(byTestId("input-receive-amount"), "25");
     // Nothing applied yet: the first open invoice makes it an AED receipt.
     await type(byTestId("input-receive-fee"), "175");
     expect(byTestId("receive-fee-error")).not.toBeNull();
@@ -908,8 +909,20 @@ describe("WQ1 receive payment (7.6)", () => {
     expect(byTestId("receive-fee-error")).toBeNull();
     expect(submitDisabled()).toBe(false);
     // The AED invoice is now the first applied one: AED again.
+    await type(byTestId("input-receive-amount"), "50");
     await type(byTestId("input-apply-inv-aed"), "25");
     expect(byTestId("receive-fee-error")).not.toBeNull();
+    expect(submitDisabled()).toBe(true);
+  });
+
+  it("explains before saving that an amount left over needs an invoice paid in full", async () => {
+    setFixtures(fixtures({ [OPEN_URL]: [invoiceRow({ id: "inv-aed", number: "INV-AED" })] }));
+    await openReceivePage();
+    await pickOption(byTestId("select-receive-customer"), CONTACT.name);
+    await flushUntil(() => !!byTestId("receive-row-inv-aed"));
+    await type(byTestId("input-receive-amount"), "500");
+    await type(byTestId("input-apply-inv-aed"), "40");
+    expect(byTestId("receive-needs-settled")).not.toBeNull();
     expect(submitDisabled()).toBe(true);
   });
 });

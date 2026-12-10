@@ -22,6 +22,8 @@ test("rehearses the journal and rollback entirely on disposable PostgreSQL", () 
     timeout: 240_000,
     env: {
       ...process.env,
+      // ci.yml runs this on PostgreSQL 16; run.mjs defaults to 17 for production.
+      PG_CLIENT_MAJOR: process.env.PG_CLIENT_MAJOR || "16",
       DATABASE_URL: "postgres://unused:unused@production.invalid:5432/unused",
       TEST_DATABASE_ADMIN_URL: "postgres://unused:unused@staging.invalid:5432/unused",
       PGHOST: "production.invalid",

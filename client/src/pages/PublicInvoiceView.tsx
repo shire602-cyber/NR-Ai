@@ -4,7 +4,11 @@ import { T } from "@/components/layout/T";
 // mobile row-card tables and the RTL rules.
 import "@/styles/rtl.css";
 import "@/styles/mobile.css";
-import { customerEInvoiceLabel, type CustomerEInvoiceOutcome } from "@/lib/einvoice-outcome";
+import {
+  customerEInvoiceLabel,
+  qualifyEInvoiceOutcome,
+  type CustomerEInvoiceOutcome,
+} from "@/lib/einvoice-outcome";
 import { formatMessage, useTranslation } from "@/lib/i18n";
 import { DateText } from "@/components/documents/DateText";
 import { useParams } from "wouter";
@@ -99,6 +103,24 @@ class InvoiceHttpError extends Error {
 
 /** Catalogs this page reads (declared so an in-page language switch loads them). */
 const INVOICE_NAMESPACES = ["portal", "customerLink"];
+
+function publicEInvoiceLabel(outcome: CustomerEInvoiceOutcome, t: Record<string, string>) {
+  const label = customerEInvoiceLabel(outcome, t);
+  if (
+    outcome.environment === "sandbox" &&
+    outcome.status !== "delivered" &&
+    outcome.status !== "accepted" &&
+    outcome.status !== "cleared"
+  ) {
+    return qualifyEInvoiceOutcome(
+      label,
+      outcome.environment,
+      t["portal.doc.einvoiceSandbox"],
+      t["portal.doc.einvoiceEnvironmentUnknown"]
+    );
+  }
+  return label;
+}
 
 function InvoiceMessage({
   icon: Icon,
@@ -422,7 +444,7 @@ export default function PublicInvoiceView() {
         )}
         {data.einvoice && (
           <p className="text-small text-muted-foreground" data-testid="public-invoice-einvoice">
-            {customerEInvoiceLabel(data.einvoice, t)}
+            {publicEInvoiceLabel(data.einvoice, t)}
           </p>
         )}
 

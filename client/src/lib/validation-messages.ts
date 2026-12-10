@@ -321,6 +321,21 @@ export function localizeApiErrorByStatus(status: number, message: string): strin
   return tr(`forms.serverErrors.status.${bucket}`);
 }
 
+/** A stalled catalog request must not hold an error message forever: the message falls back after this. */
+const SERVER_ERROR_COPY_WAIT_MS = 3000;
+
+/** Load the `forms` and `serverErrors` catalogs for the active language on demand, waiting at most a few seconds. */
+export function ensureServerErrorCopy(): Promise<void> {
+  const load = loadNamespaces(useI18n.getState().locale, SERVER_ERROR_NAMESPACES).catch(
+    () => undefined
+  );
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, SERVER_ERROR_COPY_WAIT_MS);
+  });
+  return Promise.race([load, timeout]).finally(() => clearTimeout(timer));
+}
+
 /**
  * The text of a failed `fetch` (file downloads, plain fetch calls): catalog copy for the code in
  * the active language, else a sentence for the status in Arabic, else the server's message.
@@ -330,7 +345,7 @@ export async function failedResponseMessage(
   body: unknown,
   fallback: string
 ): Promise<string> {
-  await loadNamespaces(useI18n.getState().locale, SERVER_ERROR_NAMESPACES).catch(() => undefined);
+  await ensureServerErrorCopy();
   const record = body && typeof body === "object" ? (body as Record<string, unknown>) : undefined;
   return localizeApiError(record) ?? localizeApiErrorByStatus(status, fallback) ?? fallback;
 }
@@ -349,13 +364,20 @@ export async function failedDownloadMessage(response: Response): Promise<string>
  * active language (B14): the catalog entry the server named in `messageKey` (rate limits and
  * lockouts), else a localised code, else the server's message, else `fallback`.
  */
-export function serverErrorMessage(body: unknown, fallback: string): string {
+export async function serverErrorMessage(body: unknown, fallback: string): Promise<string> {
+  await ensureServerErrorCopy();
   const record = body && typeof body === "object" ? (body as Record<string, unknown>) : undefined;
+  const { locale } = useI18n.getState();
   const key = typeof record?.messageKey === "string" ? record.messageKey : undefined;
-  if (key && KEY_PATTERN.test(key) && dict("en")[key]) return tr(key);
+  if (key && KEY_PATTERN.test(key) && (dict(locale)[key] ?? dict("en")[key])) return tr(key);
   const localized = localizeApiError(record);
   if (localized) return localized;
-  return typeof record?.message === "string" && record.message ? record.message : fallback;
+  const message =
+    typeof record?.message === "string" && record.message ? record.message : undefined;
+  if (locale === "ar") {
+    return message && HAS_ARABIC.test(message) ? message : fallback;
+  }
+  return message ?? fallback;
 }
 
 const CONTROL_LEDGERS = new Set(["receivables", "payables", "inventory", "vat", "grni", "payroll"]);

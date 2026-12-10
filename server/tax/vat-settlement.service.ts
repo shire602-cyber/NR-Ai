@@ -227,6 +227,15 @@ function settlementReconciliationRequired(): DomainError {
   );
 }
 
+function adjustmentNotInLedger(): DomainError {
+  return new DomainError(
+    "VAT_SETTLEMENT_ADJUSTMENT_NOT_IN_LEDGER",
+    409,
+    undefined,
+    "This return includes amounts that are not posted to the VAT accounts, so this payment cannot be recorded yet."
+  );
+}
+
 function filingMembers(ret: ReturnRow): VatFilingMemberEvidence[] | undefined {
   const evidence = ret.reconciliation_snapshot?.filingReconciliation;
   if (!evidence) return undefined;
@@ -240,24 +249,59 @@ function filingMembers(ret: ReturnRow): VatFilingMemberEvidence[] | undefined {
       evidence.outputAedFils ||
     evidence.members.reduce((sum, member) => sum + member.inputAedFils, 0) !==
       evidence.inputAedFils ||
+    evidence.members.some((m) =>
+      [
+        m.outputAedFils,
+        m.inputAedFils,
+        m.outputBaseFils,
+        m.inputBaseFils,
+        m.ledgerOutputBaseFils,
+        m.ledgerInputBaseFils,
+        ...(m.explainedOutputBaseFils === undefined ? [] : [m.explainedOutputBaseFils]),
+        ...(m.explainedInputBaseFils === undefined ? [] : [m.explainedInputBaseFils]),
+      ].some((value) => !Number.isSafeInteger(value))
+    )
+  ) {
+    throw settlementReconciliationRequired();
+  }
+  // T-1069: settlement clears 2020 / 1050 by the return's figures, so a return that carries
+  // amounts the ledger never held (return adjustments) would leave the controls wrong. Per
+  // member and side: R = return base, L = ledger base, E = explained (non-ledger) amount.
+  const single = evidence.members.length === 1;
+  const sides = (m: VatFilingMemberEvidence) => [
+    {
+      r: m.outputBaseFils,
+      l: m.ledgerOutputBaseFils,
+      e: m.explainedOutputBaseFils ?? (single ? evidence.explainedOutputFils : undefined),
+    },
+    {
+      r: m.inputBaseFils,
+      l: m.ledgerInputBaseFils,
+      e: m.explainedInputBaseFils ?? (single ? evidence.explainedInputFils : undefined),
+    },
+  ];
+  if (!ret.engine_version && evidence.members.some((m) => sides(m).some((s) => s.r !== s.l))) {
+    throw settlementReconciliationRequired();
+  }
+  for (const m of evidence.members) {
+    for (const { r, l, e } of sides(m)) {
+      if (
+        (e === undefined && r !== l) ||
+        (e !== undefined && e !== 0) ||
+        (r !== 0 && (Math.sign(r) !== Math.sign(l) || Math.abs(r) > Math.abs(l)))
+      ) {
+        throw adjustmentNotInLedger();
+      }
+    }
+  }
+  if (
     evidence.members.some(
       (m) =>
-        [
-          m.outputAedFils,
-          m.inputAedFils,
-          m.outputBaseFils,
-          m.inputBaseFils,
-          m.ledgerOutputBaseFils,
-          m.ledgerInputBaseFils,
-        ].some((value) => !Number.isSafeInteger(value)) ||
         (m.outputAedFils !== 0 &&
           (!m.outputBaseFils ||
             Math.sign(m.ledgerOutputBaseFils) !== Math.sign(m.outputBaseFils))) ||
         (m.inputAedFils !== 0 &&
-          (!m.inputBaseFils || Math.sign(m.ledgerInputBaseFils) !== Math.sign(m.inputBaseFils))) ||
-        (!ret.engine_version &&
-          (m.ledgerOutputBaseFils !== m.outputBaseFils ||
-            m.ledgerInputBaseFils !== m.inputBaseFils))
+          (!m.inputBaseFils || Math.sign(m.ledgerInputBaseFils) !== Math.sign(m.inputBaseFils)))
     )
   ) {
     throw settlementReconciliationRequired();

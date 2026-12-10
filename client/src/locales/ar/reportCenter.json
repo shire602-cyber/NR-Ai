@@ -249,7 +249,7 @@
   "reportCenter.value": "القيمة",
   "reportCenter.noInvoicesFoundForThisPeriod": "لا توجد فواتير في هذه الفترة.",
   "reportCenter.revenueByCustomer": "الإيرادات حسب العميل",
-  "reportCenter.issuedInvoiceValueByCustomerShownIn": "قيمة الفواتير الصادرة حسب العميل بالدرهم.",
+  "reportCenter.issuedInvoiceValueByCustomerShownIn": "الإيرادات الصافية حسب العميل بالدرهم، بدون ضريبة القيمة المضافة، بعد خصم إشعارات الدائن. تُستبعد المسودات والفواتير الملغاة.",
   "reportCenter.noIssuedCustomerRevenueFoundForThis": "لا توجد إيرادات عملاء صادرة في هذه الفترة.",
   "reportCenter.reminderRouting": "توجيه التذكيرات",
   "reportCenter.overdueCustomerBalancesGroupedByRecommendedChase": "أرصدة العملاء المتأخرة مجمّعة حسب مستوى المتابعة الموصى به.",
@@ -1007,5 +1007,6 @@
   "reportCenter.deliveryActionPause": "إيقاف مؤقت",
   "reportCenter.deliveryActionResume": "استئناف",
   "reportCenter.deliveryRunHistoryToggle": "{count, plural, zero {لا تشغيلات} one {تشغيل واحد} two {تشغيلان} few {# تشغيلات} many {# تشغيلًا} other {# تشغيل}}",
-  "reportCenter.deliveryNoSubscriptions": "لا توجد اشتراكات تسليم تطابق عوامل التصفية الحالية."
+  "reportCenter.deliveryNoSubscriptions": "لا توجد اشتراكات تسليم تطابق عوامل التصفية الحالية.",
+  "reportCenter.noCashFlowActivityForPeriod": "لا توجد أنشطة تدفق نقدي في هذه الفترة."
 }

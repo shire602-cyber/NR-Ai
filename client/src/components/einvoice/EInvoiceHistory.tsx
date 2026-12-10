@@ -8,6 +8,7 @@ import {
 import { formatDate } from "@/lib/format-date";
 import { useTranslation } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
+import { appointmentCopyKey } from "./appointment-environment";
 import {
   deliveryOutcomeLabel,
   errorKey,
@@ -103,7 +104,15 @@ export default function EInvoiceHistory({
                   </p>
                   {(err || e.message) && failed && (
                     <p className="mt-1 text-caption text-danger-subtle-foreground">
-                      {err ? t[err] : e.message}
+                      {err
+                        ? t[
+                            appointmentCopyKey(
+                              err,
+                              e.environment,
+                              view.transmission.providerEnvironment
+                            )
+                          ]
+                        : e.message}
                     </p>
                   )}
                 </li>

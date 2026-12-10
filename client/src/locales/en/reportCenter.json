@@ -249,7 +249,7 @@
   "reportCenter.value": "Value",
   "reportCenter.noInvoicesFoundForThisPeriod": "No invoices found for this period.",
   "reportCenter.revenueByCustomer": "Revenue by customer",
-  "reportCenter.issuedInvoiceValueByCustomerShownIn": "Issued invoice value by customer, shown in AED.",
+  "reportCenter.issuedInvoiceValueByCustomerShownIn": "Net revenue by customer in AED: excludes VAT, deducts credit notes. Draft, void and cancelled invoices are excluded.",
   "reportCenter.noIssuedCustomerRevenueFoundForThis": "No issued customer revenue found for this period.",
   "reportCenter.reminderRouting": "Reminder routing",
   "reportCenter.overdueCustomerBalancesGroupedByRecommendedChase": "Overdue customer balances grouped by recommended chase level.",
@@ -1007,5 +1007,6 @@
   "reportCenter.deliveryActionPause": "Pause",
   "reportCenter.deliveryActionResume": "Resume",
   "reportCenter.deliveryRunHistoryToggle": "{count, plural, one {# run} other {# runs}}",
-  "reportCenter.deliveryNoSubscriptions": "No delivery subscriptions match the current filters."
+  "reportCenter.deliveryNoSubscriptions": "No delivery subscriptions match the current filters.",
+  "reportCenter.noCashFlowActivityForPeriod": "No cash flow activity found for this period."
 }

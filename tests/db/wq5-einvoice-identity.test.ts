@@ -35,6 +35,7 @@ const partnerIds = async (t: Tenant) =>
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 });
 
 describe("WQ5 company e-invoicing identity", () => {
@@ -238,6 +239,8 @@ describe("WQ5 no-login approver link", () => {
   });
 
   it("works without login, shows no TRN, notifies the owner, expires and can be revoked", async () => {
+    // T-1088: the approver e-mail (counted below) is queued only for a production connection.
+    vi.stubEnv("ACUBE_ENV", "production");
     const t = await h.createTenant({ companyColumns: SELLER });
     const noPartner = await t.as.post(`${base(t)}/approver-links`, { approverName: "Huda" });
     expect(noPartner.status).toBe(409);

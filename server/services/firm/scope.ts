@@ -16,6 +16,7 @@
  * created by other code paths keep working). A revoked link, or a link to
  * another firm, always removes the company from NR's set.
  */
+import { tidyRecipientsOfUsers } from "../report-render/recipient-cleanup";
 import {
   and,
   asc,
@@ -1365,6 +1366,7 @@ export async function revokeCompanyAccess(
         )
       );
   }
+  await tidyRecipientsOfUsers(exec, [...affected], [input.companyId]);
   return { removedMemberships: removed };
 }
 

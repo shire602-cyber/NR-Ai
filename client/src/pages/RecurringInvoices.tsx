@@ -77,6 +77,15 @@ import type { RecurringInvoice } from "@shared/schema";
 import { cn } from "@/lib/utils";
 import { parseCalendarDate } from "@/lib/format-date";
 import { matchesRecurringSearch } from "@/lib/recurring-search";
+import { RecurringRunWarning } from "@/components/RecurringRunWarning";
+import { RecurringLineCaptions } from "@/components/RecurringLineCaptions";
+import { computeInvoiceFormTotals } from "@/lib/invoice-totals";
+import {
+  recurringBlockReason,
+  recurringLinePayload,
+  toFormLine,
+  totalsLine,
+} from "@/lib/recurring-lines";
 
 const lineItemSchema = z.object({
   description: z.string().min(1, "forms.errors.descriptionRequired"),
@@ -85,6 +94,14 @@ const lineItemSchema = z.object({
   vatRate: z.coerce.number().default(0.05),
   // WQ1: a line seeded from an invoice keeps its VAT treatment (exempt, out of scope, ...).
   vatSupplyType: z.string().optional(),
+  // T-1080: fields the editor does not show but a template made from an invoice must keep.
+  discountType: z.enum(["percent", "amount"]).optional(),
+  discountValue: z.number().optional(),
+  productId: z.string().optional(),
+  costCenterId: z.string().optional(),
+  revenueAccountId: z.string().optional(),
+  marginScheme: z.boolean().optional(),
+  marginPurchaseCost: z.number().optional(),
 });
 
 const recurringInvoiceSchema = z.object({
@@ -108,24 +125,6 @@ const recurringInvoiceSchema = z.object({
 type RecurringInvoiceFormData = z.infer<typeof recurringInvoiceSchema>;
 
 const FREQUENCIES = ["weekly", "monthly", "quarterly", "yearly"] as const;
-
-/** The line payload: an explicit supply type wins; otherwise 5% is standard, 0% zero-rated. */
-function linePayload(l: RecurringInvoiceFormData["lines"][number]) {
-  const vat = Number(l.vatRate) > 0 ? 0.05 : 0;
-  const supply =
-    l.vatSupplyType && vat > 0 === (l.vatSupplyType === "standard_rated")
-      ? l.vatSupplyType
-      : vat > 0
-        ? "standard_rated"
-        : "zero_rated";
-  return {
-    description: l.description,
-    quantity: Number(l.quantity),
-    unitPrice: Math.round(Number(l.unitPrice) * 100) / 100,
-    vatRate: vat,
-    vatSupplyType: supply,
-  };
-}
 
 /** Fields a schedule made from an invoice carries over (sent only when set). */
 function seededHeader(data: RecurringInvoiceFormData) {
@@ -171,6 +170,27 @@ export default function RecurringInvoices() {
     enabled: !!selectedCompanyId,
   });
 
+  // T-1080: names for the references a line carries, so a deleted one can be shown and cleared.
+  const refsEnabled = !!selectedCompanyId && (editorOpen || !!editor);
+  type RefRow = {
+    id: string;
+    name?: string | null;
+    nameEn?: string | null;
+    nameAr?: string | null;
+  };
+  const { data: refProducts } = useQuery<RefRow[]>({
+    queryKey: ["/api/companies", selectedCompanyId, "products"],
+    enabled: refsEnabled,
+  });
+  const { data: refCostCentres } = useQuery<RefRow[]>({
+    queryKey: ["/api/companies", selectedCompanyId, "cost-centers"],
+    enabled: refsEnabled,
+  });
+  const { data: refAccounts } = useQuery<RefRow[]>({
+    queryKey: ["/api/companies", selectedCompanyId, "accounts"],
+    enabled: refsEnabled,
+  });
+
   const form = useForm<RecurringInvoiceFormData>({
     resolver: zodResolver(recurringInvoiceSchema),
     defaultValues: {
@@ -210,7 +230,7 @@ export default function RecurringInvoices() {
         frequency: data.frequency,
         startDate: format(data.startDate, "yyyy-MM-dd"),
         endDate: data.endDate ? format(data.endDate, "yyyy-MM-dd") : null,
-        lines: data.lines.map(linePayload),
+        lines: data.lines.map(recurringLinePayload),
         autoIssue: data.autoIssue,
         autoSend: data.autoSend,
         sendToEmail: data.autoSend && data.sendToEmail ? data.sendToEmail : null,
@@ -252,7 +272,7 @@ export default function RecurringInvoices() {
           newStartDate: startDate,
         }),
         endDate: data.endDate ? format(data.endDate, "yyyy-MM-dd") : null,
-        lines: data.lines.map(linePayload),
+        lines: data.lines.map(recurringLinePayload),
         autoIssue: data.autoIssue,
         autoSend: data.autoSend,
         sendToEmail: data.autoSend && data.sendToEmail ? data.sendToEmail : null,
@@ -353,13 +373,7 @@ export default function RecurringInvoices() {
       frequency: item.frequency as "weekly" | "monthly" | "quarterly" | "yearly",
       startDate: parseCalendarDate(item.startDate),
       endDate: item.endDate ? parseCalendarDate(item.endDate) : null,
-      lines: parsedLines.map((l: { vatSupplyType?: string } & (typeof parsedLines)[number]) => ({
-        description: l.description,
-        quantity: Number(l.quantity),
-        unitPrice: Number(l.unitPrice),
-        vatRate: Number(l.vatRate),
-        vatSupplyType: l.vatSupplyType ?? undefined,
-      })),
+      lines: parsedLines.map(toFormLine),
       autoIssue: (item as RecurringInvoice & { autoIssue?: boolean }).autoIssue ?? true,
       autoSend: (item as RecurringInvoice & { autoSend?: boolean }).autoSend ?? false,
       sendToEmail: (item as RecurringInvoice & { sendToEmail?: string | null }).sendToEmail ?? "",
@@ -395,6 +409,22 @@ export default function RecurringInvoices() {
   const seedFromInvoice = async (invoiceId: string) => {
     try {
       const inv = await apiRequest("GET", `/api/invoices/${encodeURIComponent(invoiceId)}`);
+      // T-1080: a template cannot keep a document discount or reverse charge; refuse rather than
+      // bill every cycle at the wrong amount.
+      const blocked = recurringBlockReason(inv);
+      if (blocked) {
+        toast({
+          title: translateNow("toasts.error"),
+          description: translateNow(
+            blocked === "documentDiscount"
+              ? "toasts.recurringBlockedDocumentDiscount"
+              : "toasts.recurringBlockedReverseCharge"
+          ),
+          variant: "destructive",
+        });
+        if (routed) toList();
+        return;
+      }
       let email = "";
       if (inv.contactId) {
         const contacts: Array<{ id: string; email?: string | null }> = await apiRequest(
@@ -414,21 +444,7 @@ export default function RecurringInvoices() {
         frequency: "monthly",
         startDate: uaeTodayAsLocalDate(),
         endDate: null,
-        lines: (inv.lines ?? []).map(
-          (l: {
-            description: string;
-            quantity: number | string;
-            unitPrice: number | string;
-            vatRate: number | string;
-            vatSupplyType?: string | null;
-          }) => ({
-            description: l.description,
-            quantity: Number(l.quantity),
-            unitPrice: Number(l.unitPrice),
-            vatRate: Number(l.vatRate),
-            vatSupplyType: l.vatSupplyType ?? undefined,
-          })
-        ),
+        lines: (inv.lines ?? []).map(toFormLine),
         autoIssue: true,
         autoSend: !!email,
         sendToEmail: email,
@@ -472,19 +488,11 @@ export default function RecurringInvoices() {
     }
   };
 
-  /** Per-run amount (subtotal + VAT) from the template lines, for the list's amount column. */
+  /** Per-run amount (subtotal + VAT) from the template lines, as the server will bill it. */
   const cycleTotal = (item: RecurringInvoice): number | null => {
     try {
-      const lines = JSON.parse(item.linesJson) as Array<{
-        quantity: number | string;
-        unitPrice: number | string;
-        vatRate?: number | string;
-      }>;
-      return lines.reduce((sum, l) => {
-        const net = Number(l.quantity) * Number(l.unitPrice);
-        const rate = Number(l.vatRate ?? 0);
-        return sum + net + net * (rate > 1 ? rate / 100 : rate);
-      }, 0);
+      const lines = JSON.parse(item.linesJson) as unknown[];
+      return computeInvoiceFormTotals(lines.map((l) => totalsLine(toFormLine(l)))).total;
     } catch {
       return null;
     }
@@ -514,20 +522,10 @@ export default function RecurringInvoices() {
   }
 
   // Spec 3.7: a recurring invoice is written on a full page (EditorShell), not in a modal.
-  const cycleSubtotal = watchedLines.reduce(
-    (sum, l) => sum + Number(l?.quantity || 0) * Number(l?.unitPrice || 0),
-    0
-  );
-  const cycleVat = watchedLines.reduce(
-    (sum, l) =>
-      sum + Number(l?.quantity || 0) * Number(l?.unitPrice || 0) * Number(l?.vatRate || 0),
-    0
-  );
-  const cycleAmount = watchedLines.reduce(
-    (sum, l) =>
-      sum + Number(l?.quantity || 0) * Number(l?.unitPrice || 0) * (1 + Number(l?.vatRate || 0)),
-    0
-  );
+  const cycleTotals = computeInvoiceFormTotals(watchedLines.map((l) => totalsLine(l)));
+  const cycleSubtotal = cycleTotals.subtotal;
+  const cycleVat = cycleTotals.vatAmount;
+  const cycleAmount = cycleTotals.total;
   const recurringEditor = (
     <EditorShell
       testId="dialog-recurring-form"
@@ -862,25 +860,38 @@ export default function RecurringInvoices() {
                   canRemove={fields.length > 1}
                   gridClassName="sm:grid-cols-[6rem_8rem_7rem_minmax(0,1fr)]"
                   main={
-                    <FormField
-                      control={form.control}
-                      name={`lines.${index}.description`}
-                      render={({ field }) => (
-                        <FormItem>
-                          <FormControl>
-                            <Input
-                              {...field}
-                              dir="auto"
-                              placeholder={t.description}
-                              aria-label={formatMessage(t["forms.lineDescription"], {
-                                n: index + 1,
-                              })}
-                            />
-                          </FormControl>
-                          <FormMessage />
-                        </FormItem>
-                      )}
-                    />
+                    <>
+                      <FormField
+                        control={form.control}
+                        name={`lines.${index}.description`}
+                        render={({ field }) => (
+                          <FormItem>
+                            <FormControl>
+                              <Input
+                                {...field}
+                                dir="auto"
+                                placeholder={t.description}
+                                aria-label={formatMessage(t["forms.lineDescription"], {
+                                  n: index + 1,
+                                })}
+                              />
+                            </FormControl>
+                            <FormMessage />
+                          </FormItem>
+                        )}
+                      />
+                      <RecurringLineCaptions
+                        line={watchedLines[index]}
+                        lists={{
+                          products: refProducts,
+                          costCentres: refCostCentres,
+                          accounts: refAccounts,
+                        }}
+                        onClear={(key) =>
+                          form.setValue(`lines.${index}.${key}`, undefined, { shouldDirty: true })
+                        }
+                      />
+                    </>
                   }
                 >
                   <FormField
@@ -890,7 +901,12 @@ export default function RecurringInvoices() {
                       <FormItem>
                         <FormLabel className={lineLabelClass}>{t["forms.col.qty"]}</FormLabel>
                         <FormControl>
-                          <Input {...field} type="number" step="0.01" />
+                          <Input
+                            {...field}
+                            type="number"
+                            step="0.01"
+                            disabled={!!watchedLines[index]?.marginScheme}
+                          />
                         </FormControl>
                         <FormMessage />
                       </FormItem>
@@ -903,7 +919,12 @@ export default function RecurringInvoices() {
                       <FormItem>
                         <FormLabel className={lineLabelClass}>{t["forms.col.unitPrice"]}</FormLabel>
                         <FormControl>
-                          <Input {...field} type="number" step="0.01" />
+                          <Input
+                            {...field}
+                            type="number"
+                            step="0.01"
+                            disabled={!!watchedLines[index]?.marginScheme}
+                          />
                         </FormControl>
                         <FormMessage />
                       </FormItem>
@@ -918,6 +939,7 @@ export default function RecurringInvoices() {
                         <Select
                           onValueChange={(val) => field.onChange(parseFloat(val))}
                           defaultValue={String(field.value)}
+                          disabled={!!watchedLines[index]?.marginScheme}
                         >
                           <FormControl>
                             <SelectTrigger>
@@ -935,11 +957,7 @@ export default function RecurringInvoices() {
                   />
                   <LineAmount label={t["forms.col.amount"]}>
                     <Money
-                      amount={
-                        Number(watchedLines[index]?.quantity || 0) *
-                        Number(watchedLines[index]?.unitPrice || 0) *
-                        (1 + Number(watchedLines[index]?.vatRate || 0))
-                      }
+                      amount={cycleTotals.lines[index]?.lineTotal ?? 0}
                       currency={watchedCurrency || "AED"}
                     />
                   </LineAmount>
@@ -1060,6 +1078,7 @@ export default function RecurringInvoices() {
               <TableRow key={item.id}>
                 <TableCell data-truncate="" data-cell="title" dir="auto" className="font-medium">
                   {item.customerName}
+                  <RecurringRunWarning status={item.lastRunStatus} message={item.lastRunMessage} />
                 </TableCell>
                 <TableCell data-nowrap="" data-cell="meta" className="text-muted-foreground">
                   {getFreqLabel(item.frequency)}

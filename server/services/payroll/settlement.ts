@@ -28,6 +28,7 @@ import {
   type PostJournalLineInput,
 } from "../../ledger";
 import { fromFils, toFils } from "../../../shared/money";
+import { convert } from "../fx/rates";
 import { addDays, calculateSettlement, isoDay, utcDate, type SettlementResult } from "./calc";
 import {
   assertPaymentAccount,
@@ -49,12 +50,24 @@ export interface SettlementRequest {
   paymentAccountId?: string;
 }
 
+export interface SettlementFx {
+  currency: string;
+  baseCurrency: string;
+  rate: string;
+  rateDate: string;
+  stale: boolean;
+  ageDays: number;
+  warning: string | null;
+}
+
 interface Prepared {
   employee: Row & { id: string; full_name: string; nationality: string | null };
   result: SettlementResult;
   unpaidLeaveDays: number;
   leaveEncashmentDays: number;
   provisionFils: number;
+  /** The salary conversion used (null for a base-currency salary), with its stale warning. */
+  fx: SettlementFx | null;
 }
 
 /** Every read uses `tx` when given (the PGlite pool is 1: a pool read inside a tx deadlocks). */
@@ -108,12 +121,51 @@ async function prepare(
   );
   // Runs' accruals plus any provision booked before go-live (X4: opening balance in 2036).
   const provisionFils = fils(provision?.total) + fils(employee.opening_gratuity_provision ?? 0);
+  // T-1067: the provision and every journal amount are base currency (AED), so a foreign-currency
+  // salary is converted at the termination date, as the monthly run does (fx.convert, tenant rates).
+  const company = await q1<{ base_currency: string | null }>(
+    `SELECT base_currency FROM companies WHERE id = $1`,
+    [companyId],
+    tx
+  );
+  const baseCurrency = (company?.base_currency || "AED").toUpperCase();
+  const salaryCurrency = String(employee.salary_currency || baseCurrency).toUpperCase();
+  const wageFils = [
+    fils(employee.basic_salary),
+    fils(employee.housing_allowance),
+    fils(employee.transport_allowance),
+    fils(employee.other_allowance),
+  ];
+  let fx: SettlementFx | null = null;
+  if (salaryCurrency !== baseCurrency) {
+    for (let i = 0; i < wageFils.length; i++) {
+      if (wageFils[i] === 0) continue;
+      const r = await convert(
+        companyId,
+        wageFils[i],
+        salaryCurrency,
+        baseCurrency,
+        body.terminationDate,
+        { tx }
+      );
+      wageFils[i] = r.convertedFils;
+      fx = {
+        currency: salaryCurrency,
+        baseCurrency,
+        rate: r.rateText,
+        rateDate: r.date,
+        stale: r.stale,
+        ageDays: r.ageDays,
+        warning: r.warning ?? null,
+      };
+    }
+  }
   const result = calculateSettlement(
     {
-      basicFils: fils(employee.basic_salary),
-      housingFils: fils(employee.housing_allowance),
-      transportFils: fils(employee.transport_allowance),
-      otherFils: fils(employee.other_allowance),
+      basicFils: wageFils[0],
+      housingFils: wageFils[1],
+      transportFils: wageFils[2],
+      otherFils: wageFils[3],
       joinDate: utcDate(join),
       terminationDate: utcDate(body.terminationDate),
       nationality: employee.nationality,
@@ -126,7 +178,7 @@ async function prepare(
     },
     settings.params
   );
-  return { employee, result, unpaidLeaveDays, leaveEncashmentDays, provisionFils };
+  return { employee, result, unpaidLeaveDays, leaveEncashmentDays, provisionFils, fx };
 }
 
 export function describeSettlement(p: Prepared) {
@@ -151,6 +203,8 @@ export function describeSettlement(p: Prepared) {
     otherAdditions: fromFils(r.otherAdditionsFils),
     deductions: fromFils(r.deductionsFils),
     net: fromFils(r.netFils),
+    // T-1067: the rate used to convert a foreign-currency salary, shown and kept in the breakdown.
+    fx: p.fx,
   };
 }
 

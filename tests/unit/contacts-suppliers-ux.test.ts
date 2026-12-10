@@ -651,7 +651,7 @@ describe("delete-all-contacts dialog counts", () => {
   };
   const deleteRow = async () => {
     await act(async () => {
-      $('[data-testid="mobile-contact-list"] button[aria-haspopup="menu"]')!.dispatchEvent(
+      $('[data-testid="row-contact-k-1"] button[aria-haspopup="menu"]')!.dispatchEvent(
         new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })
       );
     });

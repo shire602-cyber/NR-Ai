@@ -68,6 +68,15 @@ interface Preview {
   otherAdditions: string;
   deductions: string;
   net: string;
+  /** The rate used to convert a foreign-currency salary (null for a base-currency salary). */
+  fx: {
+    currency: string;
+    baseCurrency: string;
+    rate: string;
+    rateDate: string;
+    stale: boolean;
+    ageDays: number;
+  } | null;
 }
 
 interface SettlementRow {
@@ -523,6 +532,28 @@ export function SettlementTab({ companyId }: { companyId: string }) {
                   <div className="font-semibold sm:col-span-2">
                     {tx("hr.net")}: <Money amount={Number(preview.net)} currency="AED" />
                   </div>
+                  {preview.fx && (
+                    <div
+                      className="text-xs text-muted-foreground sm:col-span-2"
+                      data-testid="settlement-preview-fx"
+                    >
+                      {tx("hr.settlementFx", {
+                        currency: preview.fx.currency,
+                        base: preview.fx.baseCurrency,
+                        rate: preview.fx.rate,
+                        date: preview.fx.rateDate,
+                      })}
+                      {preview.fx.stale && (
+                        <span
+                          role="alert"
+                          className="ms-1 font-medium text-warning-subtle-foreground"
+                          data-testid="settlement-preview-fx-stale"
+                        >
+                          {tx("hr.settlementFxStale", { days: preview.fx.ageDays })}
+                        </span>
+                      )}
+                    </div>
+                  )}
                 </div>
                 <Disclosure
                   title={tx("hr.settlementDetails")}

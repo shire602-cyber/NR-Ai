@@ -18,7 +18,7 @@
  *   legal_entity.synchronized                                    -> update the legal entity
  */
 import { createHash } from "node:crypto";
-import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, sql, type SQL } from "drizzle-orm";
 import { recordAudit } from "../audit.service";
 import { recordInboundExchange } from "./exchange/exchange-tracks";
 import { db } from "../../db";
@@ -73,6 +73,21 @@ const log = createLogger("einvoice-provider-events");
 
 export const PROVIDER_EVENTS_JOB = "einvoice.providerEvents";
 export const ACUBE_POLL_JOB = "einvoice.acubePoll";
+const HOUR_MS = 60 * 60 * 1000;
+const DAY_MS = 24 * HOUR_MS;
+export const INFLIGHT_FRESH_BATCH = 200;
+export const INFLIGHT_AGED_BATCH = 50;
+export const INFLIGHT_POLL_TICK_MS = 10 * 60 * 1000;
+const INFLIGHT_FRESH_MAX_AGE_MS = DAY_MS;
+/**
+ * Minimum poll interval by document age for aged in-flight documents (age >= 1 day).
+ * Every waiting document remains eligible at least once every 24 hours.
+ */
+const INFLIGHT_AGED_POLL_TIERS: ReadonlyArray<{ maxAgeMs: number | null; gapMs: number }> = [
+  { maxAgeMs: 7 * DAY_MS, gapMs: HOUR_MS },
+  { maxAgeMs: 30 * DAY_MS, gapMs: 6 * HOUR_MS },
+  { maxAgeMs: null, gapMs: DAY_MS },
+];
 const MAX_ATTEMPTS = 10;
 /**
  * A verified, company-scoped callback is retried with capped exponential backoff (30 s doubling to
@@ -860,6 +875,73 @@ export async function runProviderEvents(
   return { claimed: rows.length, processed, failed };
 }
 
+function msIntervalSql(ms: number): SQL {
+  return sql`(${ms}::double precision * interval '1 millisecond')`;
+}
+
+function agedPollGapSql(ageReference: SQL, nowParam: SQL): SQL {
+  const branches = INFLIGHT_AGED_POLL_TIERS.map((tier) => {
+    const gap = msIntervalSql(tier.gapMs);
+    if (tier.maxAgeMs === null) return sql`ELSE ${gap}`;
+    const cutoff = sql`${nowParam} - ${msIntervalSql(tier.maxAgeMs)}`;
+    return sql`WHEN ${ageReference} > ${cutoff} THEN ${gap}`;
+  });
+  return sql`(CASE ${sql.join(branches, sql` `)} END)`;
+}
+
+/**
+ * Selects a bounded, company-interleaved rotating ring window over the due set so permanently
+ * failing documents (whose updated_at never advances) cannot starve later due rows.
+ */
+async function selectRotatingBatch(
+  dueFilter: SQL,
+  cap: number,
+  tickIndex: bigint
+): Promise<Array<{ invoiceId: string; companyId: string }>> {
+  const tickParam = tickIndex.toString();
+  const res = await db.execute(sql`
+    WITH due AS (
+      SELECT ${einvoiceDocuments.invoiceId} AS invoice_id,
+             ${einvoiceDocuments.companyId} AS company_id,
+             ${einvoiceDocuments.id} AS id,
+             ROW_NUMBER() OVER (
+               PARTITION BY ${einvoiceDocuments.companyId}
+               ORDER BY ${einvoiceDocuments.id} ASC
+             ) AS company_rank
+        FROM ${einvoiceDocuments}
+       WHERE ${dueFilter}
+    ),
+    ordered AS (
+      SELECT due.invoice_id,
+             due.company_id,
+             (ROW_NUMBER() OVER (
+               ORDER BY due.company_rank ASC, due.company_id ASC, due.id ASC
+             ) - 1)::bigint AS pos,
+             (COUNT(*) OVER ())::bigint AS total
+        FROM due
+    ),
+    windowed AS (
+      SELECT ordered.invoice_id,
+             ordered.company_id,
+             ordered.pos,
+             ordered.total,
+             (
+               (((${tickParam}::bigint * ${cap}::bigint) % ordered.total) + ordered.total)
+               % ordered.total
+             ) AS start_pos
+        FROM ordered
+    )
+    SELECT windowed.invoice_id AS "invoiceId",
+           windowed.company_id AS "companyId"
+      FROM windowed
+     WHERE (((windowed.pos - windowed.start_pos) % windowed.total) + windowed.total)
+           % windowed.total < ${cap}::bigint
+     ORDER BY windowed.pos ASC
+     LIMIT ${cap}
+  `);
+  return rowsOf<{ invoiceId: string; companyId: string }>(res);
+}
+
 /**
  * Polling fallback (E1; provider-neutral since E2): refresh the provider's documents still in
  * flight (delivery, recipient decision or reporting) and enqueue incoming documents not seen before.
@@ -904,22 +986,39 @@ export async function runProviderPoll(
     OR (${einvoiceDocuments.deliveryStatus} IS NULL
         AND (${einvoiceDocuments.status} IN ('submitted', 'accepted') OR ${awaitingFollowUp}))
     OR (${einvoiceDocuments.deliveryStatus} = 'delivered' AND ${awaitingFollowUp}))`;
-  const inFlight = await db
-    .select({
-      invoiceId: einvoiceDocuments.invoiceId,
-      companyId: einvoiceDocuments.companyId,
-    })
-    .from(einvoiceDocuments)
-    .where(
-      and(
-        eq(einvoiceDocuments.provider, providerName),
-        opts.companyId ? eq(einvoiceDocuments.companyId, opts.companyId) : undefined,
-        sql`${einvoiceDocuments.validation}->'submission'->>'environment' = ${environment}`,
-        sql`${einvoiceDocuments.providerMessageId} IS NOT NULL`,
-        awaitingDelivery
-      )
-    )
-    .orderBy(asc(einvoiceDocuments.updatedAt), asc(einvoiceDocuments.id));
+  const now = opts.now ?? new Date();
+  const nowParam = sql`(${now.toISOString()}::timestamptz AT TIME ZONE 'UTC')`;
+  const ageRef = sql`COALESCE(${einvoiceDocuments.submittedAt}, ${einvoiceDocuments.createdAt})`;
+  const freshCutoff = sql`${nowParam} - ${msIntervalSql(INFLIGHT_FRESH_MAX_AGE_MS)}`;
+  const baseFilter = sql`(${einvoiceDocuments.provider} = ${providerName}
+    ${opts.companyId ? sql`AND ${einvoiceDocuments.companyId} = ${opts.companyId}` : sql``}
+    AND ${einvoiceDocuments.validation}->'submission'->>'environment' = ${environment}
+    AND ${einvoiceDocuments.providerMessageId} IS NOT NULL
+    AND ${awaitingDelivery})`;
+
+  const tickIndex = BigInt(Math.floor(now.getTime() / INFLIGHT_POLL_TICK_MS));
+  const freshInFlight = await selectRotatingBatch(
+    sql`${baseFilter} AND ${ageRef} > ${freshCutoff}`,
+    INFLIGHT_FRESH_BATCH,
+    tickIndex
+  );
+
+  const agedGap = agedPollGapSql(ageRef, nowParam);
+  const agedInFlight = await selectRotatingBatch(
+    sql`${baseFilter}
+      AND ${ageRef} <= ${freshCutoff}
+      AND ${einvoiceDocuments.updatedAt} <= ${nowParam} - ${agedGap}`,
+    INFLIGHT_AGED_BATCH,
+    tickIndex
+  );
+
+  const seenInvoices = new Set<string>();
+  const inFlight: Array<{ invoiceId: string; companyId: string }> = [];
+  for (const doc of [...freshInFlight, ...agedInFlight]) {
+    if (seenInvoices.has(doc.invoiceId)) continue;
+    seenInvoices.add(doc.invoiceId);
+    inFlight.push(doc);
+  }
   let refreshed = 0;
   for (const doc of inFlight) {
     const provider = await resolve(doc.companyId);

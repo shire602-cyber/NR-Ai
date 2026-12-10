@@ -331,5 +331,9 @@ function SavingsCalculatorView({ locale }: SectionProps) {
 
 /** Prices come from the live price book: until it loads the unavailable state shows instead. */
 export function SavingsCalculator(props: SectionProps) {
-  return <WhenPriced>{() => <SavingsCalculatorView {...props} />}</WhenPriced>;
+  return (
+    <WhenPriced placeholderClassName="min-h-[104rem] md:min-h-[96rem] lg:min-h-[66rem]">
+      {() => <SavingsCalculatorView {...props} />}
+    </WhenPriced>
+  );
 }

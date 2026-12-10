@@ -11,7 +11,7 @@ import {
   type ComparisonCell,
   type ComparisonColumn,
 } from "../home/comparison";
-import { usePricesLoaded } from "@/lib/usePriceBook";
+import { usePriceBookStatus } from "@/lib/usePriceBook";
 import "./comparison.css";
 
 export interface ComparisonTableProps extends SectionProps {
@@ -27,7 +27,7 @@ const DASH = "-";
  * the trademark disclaimer. It renders only on the /compare pages; rows come from home/comparison.ts.
  */
 export function ComparisonTable({ base, locale, focus }: ComparisonTableProps) {
-  usePricesLoaded(); // the Ticked price cells read the live price book
+  const priceStatus = usePriceBookStatus(); // the Ticked price cells read the live price book
   const text = useMarketingText(locale);
   const rich = useMarketingRich(locale);
   const columns = visibleColumns(focus);
@@ -36,7 +36,14 @@ export function ComparisonTable({ base, locale, focus }: ComparisonTableProps) {
   const otherPages = (["wafeq", "zoho"] as const).filter((id) => id !== focus);
 
   const renderCell = (cell: ComparisonCell) =>
-    cell.key ? (
+    // While the price book loads, the price cell is a neutral placeholder, not "unavailable".
+    cell.key === "hxCmpPriceUnavailable" && priceStatus === "loading" ? (
+      <span
+        aria-busy="true"
+        data-testid="prices-loading"
+        className="inline-block min-h-[1.25rem] w-24 align-middle rounded bg-muted/40 animate-pulse motion-reduce:animate-none"
+      />
+    ) : cell.key ? (
       <>
         {rich(cell.key, cell.vars)}
         {cell.source && cell.sourceLabelKey && (

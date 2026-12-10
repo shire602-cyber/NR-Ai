@@ -6,6 +6,7 @@ import { asyncHandler } from "../middleware/errorHandler";
 import { storage } from "../storage";
 import { DomainError } from "../errors";
 import { createAndEmitNotification } from "../services/socket.service";
+import { retryPeriodClock } from "../services/report-delivery-scheduler.service";
 import { strictBody } from "../http/strict-body";
 import { requirePermission } from "../middleware/companyRolePolicy";
 import { requireReportCompanyScope } from "../reporting/http";
@@ -16,6 +17,7 @@ import {
   buildReportDeliveryNotificationForPlan,
   buildReportDeliveryNotificationInput,
   buildReportDeliveryRunInput,
+  readReportDeliveryPeriodClock,
   getReportDeliveryPlan,
   getReportDeliveryPlans,
   isReportDeliveryPersona,
@@ -23,8 +25,8 @@ import {
   type ReportDeliveryPlan,
 } from "../services/report-delivery.service";
 import {
-  cancelPendingRunEmails,
   executeReportDeliveryRun,
+  recoverInterruptedReportDeliveryRuns,
   getRunArtifact,
   listRunArtifacts,
   parseRecipientEmails,
@@ -89,11 +91,16 @@ async function executeAndNotify(input: {
   plan: ReportDeliveryPlan;
   run: CompanyReportDeliveryRun;
   scheduledFor?: Date;
+  /** Clock the pack period is taken from; omitted means the real clock. */
+  periodNow?: Date;
+  skipRecipients?: string[];
 }): Promise<{ run: CompanyReportDeliveryRun; notification: unknown }> {
   const executed = await executeReportDeliveryRun({
     companyId: input.companyId,
     runId: input.run.id,
     plan: input.plan,
+    now: input.periodNow,
+    skipRecipients: input.skipRecipients,
   });
   let notification: { id?: string } | null = null;
   try {
@@ -372,6 +379,9 @@ export function registerReportDeliveryRoutes(app: Express) {
         });
       }
 
+      // A run cut off by a crash is failed before the latest run is read, so it is shown to the
+      // handoff review (acknowledgement) and never blocks a new send for ever.
+      await recoverInterruptedReportDeliveryRuns(companyId);
       const latestRuns = await storage.getReportDeliveryRuns(companyId, {
         subscriptionId,
         limit: 1,
@@ -389,20 +399,33 @@ export function registerReportDeliveryRoutes(app: Express) {
         });
       }
 
-      const queuedRun = await storage.createReportDeliveryRun(
-        buildReportDeliveryRunInput({
+      const sendClock = new Date();
+      // T-1055: a double click (or a send while the scheduler is sending) is refused while
+      // another run of this subscription is still being sent. Sequential sends are unchanged.
+      const claim = await storage.claimReportDeliveryRun({
+        kind: "manual",
+        run: buildReportDeliveryRunInput({
           companyId,
           queuedBy: userId,
           plan: delivery.plan,
           scheduledFor: new Date(),
-        })
-      );
+          periodClock: sendClock,
+        }),
+      });
+      if (claim.outcome !== "claimed") {
+        return res.status(409).json({
+          message: "A delivery for this subscription is already being sent",
+          code: "REPORT_RUN_IN_PROGRESS",
+        });
+      }
+      const queuedRun = claim.run;
       const { run, notification } = await executeAndNotify({
         userId,
         companyId,
         plan: delivery.plan,
         run: queuedRun,
         scheduledFor: new Date(),
+        periodNow: sendClock,
       });
 
       res.status(201).json({
@@ -424,6 +447,8 @@ export function registerReportDeliveryRoutes(app: Express) {
       const hasAccess = await storage.hasCompanyAccess(userId, companyId);
       if (!hasAccess) throw new DomainError("NOT_FOUND", 404, undefined, "Company not found");
 
+      // A run cut off by a crash becomes failed (so retryable) before its status is read.
+      await recoverInterruptedReportDeliveryRuns(companyId);
       const failedRun = await storage.getReportDeliveryRun(companyId, runId);
       if (!failedRun)
         return res
@@ -466,23 +491,50 @@ export function registerReportDeliveryRoutes(app: Express) {
         });
       }
 
-      // A manual retry supersedes the outbox's own retries of the old run (no double send).
-      await cancelPendingRunEmails(failedRun);
-      const queuedRun = await storage.createReportDeliveryRun(
-        buildReportDeliveryRunInput({
+      // T-1057: a retry covers the period of the run it retries, however late.
+      const periodNow =
+        readReportDeliveryPeriodClock(failedRun.snapshot) ??
+        (await retryPeriodClock(delivery.plan.cadence, failedRun, (id) =>
+          storage.getReportDeliveryRun(companyId, id)
+        ));
+      // T-1055: the retry is claimed before anything is rendered or emailed. The claim (under the
+      // subscription's lock) gives it the scheduler's place (the `scheduledFor` of the newest run,
+      // read at that moment, so a held window still goes out next and a scan that just claimed a
+      // window is not undone) and a key naming this attempt, so two clicks send once while a later
+      // retry after another failure still works. A family that already sent is refused.
+      const claim = await storage.claimReportDeliveryRun({
+        kind: "retry",
+        run: buildReportDeliveryRunInput({
           companyId,
           queuedBy: userId,
           plan: delivery.plan,
           retriedFromRunId: failedRun.id,
-          scheduledFor: new Date(),
-        })
-      );
+          scheduledFor: failedRun.scheduledFor,
+          periodClock: periodNow,
+        }),
+      });
+      if (claim.outcome === "already_sent") {
+        return res.status(409).json({
+          message: "This report was already sent by a retry",
+          code: "REPORT_RUN_ALREADY_SENT",
+        });
+      }
+      if (claim.outcome !== "claimed") {
+        return res.status(409).json({
+          message: "A retry of this report delivery is already in progress",
+          code: "REPORT_RUN_RETRY_IN_PROGRESS",
+        });
+      }
+      const queuedRun = claim.run;
       const { run, notification } = await executeAndNotify({
         userId,
         companyId,
         plan: delivery.plan,
         run: queuedRun,
         scheduledFor: new Date(),
+        periodNow,
+        // Recipients who already got the pack from an earlier attempt are not emailed again.
+        skipRecipients: claim.alreadySentRecipients,
       });
 
       res.status(201).json({

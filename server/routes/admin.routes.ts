@@ -1,3 +1,7 @@
+import {
+  companiesListingWithAccess,
+  removeAddressFromSubscriptions,
+} from "../services/report-render/recipient-cleanup";
 import { assertUploadSize } from "../http/upload-errors";
 import type { Request, Response } from "express";
 import { Router } from "express";
@@ -589,7 +593,13 @@ export function registerAdminRoutes(app: Express): void {
       if (body.email) updates.email = body.email;
       if (typeof body.isAdmin === "boolean") updates.isAdmin = body.isAdmin;
 
+      const before = updates.email ? await storage.getUser(targetUserId) : undefined;
+      const listed = updates.email ? await companiesListingWithAccess(db, targetUserId) : [];
       const user = await storage.updateUser(targetUserId, updates);
+      // The corrected address replaces the old one where this person still reads reports.
+      if (before?.email && before.email.toLowerCase() !== user.email.toLowerCase()) {
+        await removeAddressFromSubscriptions(db, before.email, listed, user.email);
+      }
 
       // Log activity
       await storage.createActivityLog({
@@ -623,7 +633,9 @@ export function registerAdminRoutes(app: Express): void {
         return res.status(404).json({ message: "User not found" });
       }
 
+      const memberOf = await companiesListingWithAccess(db, targetUserId);
       await storage.deleteUser(targetUserId);
+      await removeAddressFromSubscriptions(db, user.email, memberOf);
 
       // Log activity
       await storage.createActivityLog({
@@ -729,6 +741,13 @@ export function registerAdminRoutes(app: Express): void {
     asyncHandler(async (req: Request, res: Response) => {
       const { invitationId } = req.params;
       const adminUserId = req.user!.id;
+
+      // Only a pending or expired invitation can be sent again: a revoked or accepted one stays so.
+      const current = (await storage.getInvitations()).find((i) => i.id === invitationId);
+      if (!current) throw new DomainError("INVITATION_NOT_FOUND", 404);
+      if (current.status !== "pending" && current.status !== "expired") {
+        throw new DomainError("INVITATION_NOT_RESENDABLE", 409);
+      }
 
       // Generate new token and extend expiry
       const token = crypto.randomBytes(32).toString("hex");

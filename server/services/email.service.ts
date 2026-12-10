@@ -45,6 +45,7 @@ export {
   buildApproverDoneEmail,
   buildApproverRequestEmail,
   buildInvoiceEmail,
+  buildAccountRecoveryNoticeEmail,
   buildEmailVerificationEmail,
   buildPasswordResetEmail,
   buildPortalCodeEmail,

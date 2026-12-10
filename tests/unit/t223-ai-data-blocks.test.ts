@@ -10,8 +10,8 @@ const storage = vi.hoisted(() => ({
   getAccountsByCompanyId: vi.fn(async () => [
     { id: "a1", code: "5100", type: "expense", nameEn: "Utilities", nameAr: null },
   ]),
-  getTransactionClassificationsByCompanyId: vi.fn(async () => [] as any[]),
-  createTransactionClassification: vi.fn(async () => ({})),
+  getRecentAcceptedClassificationExamples: vi.fn(async () => [] as any[]),
+  createTransactionClassifications: vi.fn(async () => []),
 }));
 vi.mock("../../server/storage", () => ({ storage }));
 const classifyOcrReceipt = vi.hoisted(() => vi.fn());
@@ -48,7 +48,7 @@ const aiWith = (create: unknown) =>
 beforeEach(() => {
   vi.clearAllMocks();
   classifyOcrReceipt.mockResolvedValue(lowConfidence);
-  storage.getTransactionClassificationsByCompanyId.mockResolvedValue([]);
+  storage.getRecentAcceptedClassificationExamples.mockResolvedValue([]);
 });
 
 function countOf(text: string, needle: RegExp) {
@@ -64,8 +64,8 @@ describe("T-223 data blocks", () => {
   });
 
   it("batch prompt wraps descriptions and learned examples: one closing tag per block", async () => {
-    storage.getTransactionClassificationsByCompanyId.mockResolvedValue([
-      { description: INJECTION, suggestedCategory: "Utilities", wasAccepted: true },
+    storage.getRecentAcceptedClassificationExamples.mockResolvedValue([
+      { description: INJECTION, suggestedCategory: "Utilities" },
     ]);
     const create = vi.fn(async (_args: any) => ({
       choices: [{ message: { content: JSON.stringify({ classifications: [] }) } }],

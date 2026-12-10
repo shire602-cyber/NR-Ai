@@ -10,6 +10,8 @@ import { isNraFirmRole } from "../../shared/access";
 import { strictBody } from "../http/strict-body";
 import { parsedBody } from "../http/parsed-body";
 import { DomainError } from "../errors";
+import { pool } from "../db";
+import { getFilingVatGroup } from "../ledger/vat-group-scope";
 import { assertReportAccess, deprecate } from "../reporting/http";
 import { readRange } from "../reporting";
 import { recordAudit } from "../services/audit.service";
@@ -208,6 +210,35 @@ function exportShape(r: Record<string, unknown>): Vat201ExportReturn {
     periodEnd: iso(r.periodEnd as string),
     dueDate: iso(r.dueDate as string),
   };
+}
+
+/**
+ * T-1069: a VAT group return is filed under the group's TRN and name (FDL 8/2017 Art. 14), not
+ * the representative company's. The return row carries `vatGroupId` from its computation.
+ */
+async function filerIdentity(
+  ret: {
+    companyId: string;
+    vatGroupId?: string | null;
+    status: string;
+    reconciliationSnapshot?: unknown;
+  },
+  company: { name?: string | null; trnVatNumber?: string | null }
+): Promise<{ name?: string | null; trnVatNumber?: string | null }> {
+  const own = { name: company.name, trnVatNumber: company.trnVatNumber };
+  if (!ret.vatGroupId) return own;
+  // A closed return keeps the identity frozen when it was filed, whatever the group is now.
+  if (["submitted", "filed", "amended"].includes(ret.status)) {
+    const frozen = getFilingVatGroup(ret.reconciliationSnapshot);
+    if (frozen) return { name: frozen.name, trnVatNumber: frozen.groupTrn };
+    // No readable frozen group: fall through to the representative-scoped live lookup.
+  }
+  const { rows } = await pool.query(
+    `SELECT name, group_trn FROM vat_groups WHERE id = $1 AND representative_company_id = $2`,
+    [ret.vatGroupId, ret.companyId]
+  );
+  const group = rows[0] as { name: string; group_trn: string } | undefined;
+  return group ? { name: group.name, trnVatNumber: group.group_trn } : own;
 }
 
 export function registerVATRoutes(app: Express) {
@@ -743,7 +774,7 @@ export function registerVATRoutes(app: Express) {
       if (!access) return;
       const company = await storage.getCompany(access.existing.companyId);
       const shaped = exportShape(access.existing as unknown as Record<string, unknown>);
-      const info = { name: company?.name, trnVatNumber: company?.trnVatNumber };
+      const info = await filerIdentity(access.existing, company ?? {});
       const format = req.query.format === "csv" ? "csv" : "xlsx";
       const name = vat201ExportFilename(shaped, info);
       if (format === "csv") {
@@ -767,13 +798,14 @@ export function registerVATRoutes(app: Express) {
       if (!access) return;
       const company = await storage.getCompany(access.existing.companyId);
       if (!company) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
+      const filer = await filerIdentity(access.existing, company);
       const pdf = await renderVat201Pdf(
         access.existing as unknown as Vat201PdfReturn,
-        company as Vat201PdfCompany
+        { ...company, ...filer } as Vat201PdfCompany
       );
       const name = vat201ExportFilename(
         exportShape(access.existing as unknown as Record<string, unknown>),
-        { name: company.name, trnVatNumber: company.trnVatNumber }
+        filer
       );
       res.set({
         "Content-Type": "application/pdf",

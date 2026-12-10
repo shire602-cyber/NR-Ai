@@ -66,8 +66,8 @@ it("requires enrollment for portfolio stats, without blocking names or an unrela
   const names = await staff.as.get(`${path}?view=names`);
   expect(names.status, names.text).toBe(200);
   expect(names.body).toEqual([
-    { id: openId, name: openName },
-    { id: protectedId, name: protectedName },
+    { id: openId, name: openName, createdAt: expect.any(String) },
+    { id: protectedId, name: protectedName, createdAt: expect.any(String) },
   ]);
   const openPage = await staff.as.get(`${path}?sort=name&limit=1`);
   expect(openPage.status, openPage.text).toBe(200);

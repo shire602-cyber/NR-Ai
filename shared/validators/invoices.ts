@@ -134,21 +134,6 @@ export const salesLinesSchema = z
   .min(1, "At least one invoice line is required")
   .max(500, "An invoice can carry at most 500 lines");
 
-/**
- * CN-ACCT: a credit-note line may name the income account of the invoice line it credits, so a
- * credit on a mixed invoice draws on that account's leg (null/absent = the default order).
- */
-export const creditLineInputSchema = z
-  .object({ ...lineShape, revenueAccountId: zUuid.optional().nullable() })
-  .strict()
-  .superRefine(discountRefine);
-export type CreditLineInput = z.output<typeof creditLineInputSchema>;
-
-export const creditLinesSchema = z
-  .array(creditLineInputSchema)
-  .min(1, "At least one invoice line is required")
-  .max(500, "An invoice can carry at most 500 lines");
-
 /** Money in major units with at most 2 decimals, zero or more → integer fils. */
 export const zNonNegativeFils = z.union([z.number(), z.string()]).transform((value, ctx) => {
   try {
@@ -167,6 +152,48 @@ export const zNonNegativeFils = z.union([z.number(), z.string()]).transform((val
   }
 });
 
+const marginLineRefine = (
+  v: { marginScheme?: boolean; marginPurchaseCost?: unknown; vatSupplyType?: string | null },
+  ctx: z.RefinementCtx
+) => {
+  if (v.marginScheme && (v.marginPurchaseCost === undefined || v.marginPurchaseCost === null)) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["marginPurchaseCost"],
+      message: "A profit-margin scheme line needs its purchase cost",
+    });
+  }
+  if (v.marginScheme && v.vatSupplyType && v.vatSupplyType !== "standard_rated") {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["vatSupplyType"],
+      message: "The profit-margin scheme applies to standard-rated supplies only",
+    });
+  }
+};
+
+/**
+ * CN-ACCT: a credit-note line may name the income account of the invoice line it credits, so a
+ * credit on a mixed invoice draws on that account's leg (null/absent = the default order).
+ */
+export const creditLineInputSchema = z
+  .object({
+    ...lineShape,
+    revenueAccountId: zUuid.optional().nullable(),
+    /** The invoice line's profit-margin treatment (VAT on the margin, S1 R07-15). */
+    marginScheme: z.boolean().optional(),
+    marginPurchaseCost: zNonNegativeFils.optional().nullable(),
+  })
+  .strict()
+  .superRefine(discountRefine)
+  .superRefine(marginLineRefine);
+export type CreditLineInput = z.output<typeof creditLineInputSchema>;
+
+export const creditLinesSchema = z
+  .array(creditLineInputSchema)
+  .min(1, "At least one invoice line is required")
+  .max(500, "An invoice can carry at most 500 lines");
+
 /**
  * Invoice lines add the profit-margin scheme (S1, R07-15; VAT Decree-Law Art. 29, second-hand
  * goods): `marginScheme: true` makes the line price VAT-inclusive with VAT on the margin over
@@ -182,22 +209,7 @@ export const invoiceLineInputSchema = z
   })
   .strict()
   .superRefine(discountRefine)
-  .superRefine((v, ctx) => {
-    if (v.marginScheme && (v.marginPurchaseCost === undefined || v.marginPurchaseCost === null)) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ["marginPurchaseCost"],
-        message: "A profit-margin scheme line needs its purchase cost",
-      });
-    }
-    if (v.marginScheme && v.vatSupplyType && v.vatSupplyType !== "standard_rated") {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ["vatSupplyType"],
-        message: "The profit-margin scheme applies to standard-rated supplies only",
-      });
-    }
-  });
+  .superRefine(marginLineRefine);
 export type InvoiceLineInput = z.output<typeof invoiceLineInputSchema>;
 
 export const invoiceLinesSchema = z

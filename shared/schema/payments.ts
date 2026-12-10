@@ -55,6 +55,10 @@ export const invoicePayments = pgTable(
   (table) => ({
     invoiceIdIdx: index("idx_invoice_payments_invoice_id").on(table.invoiceId),
     companyIdIdx: index("idx_invoice_payments_company_id").on(table.companyId),
+    // 0183: unmatch and reverse look payments up by journal entry.
+    journalEntryIdx: index("idx_invoice_payments_journal_entry")
+      .on(table.journalEntryId)
+      .where(sql`journal_entry_id IS NOT NULL`),
   })
 );
 

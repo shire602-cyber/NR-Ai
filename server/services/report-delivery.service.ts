@@ -198,6 +198,23 @@ export function estimateReportDeliveryNextRun(
   return atUtcHour(addUtcDays(now, 7), 8);
 }
 
+/**
+ * The latest delivery window start at or before `now` (same grid as
+ * `estimateReportDeliveryNextRun`), or null when none opened within the last 62 days.
+ * Looks back day by day, so the work is bounded however long a subscription was paused.
+ */
+export function latestReportDeliveryWindowStart(cadence: string, now: Date): Date | null {
+  const kind = cadenceKind(cadence);
+  const hour = cadenceStartHour(kind);
+  for (let offset = 0; offset <= 62; offset += 1) {
+    const day = addUtcDays(now, -offset);
+    if (!isCadenceDay(kind, day)) continue;
+    const start = atUtcHour(day, hour);
+    if (start <= now) return start;
+  }
+  return null;
+}
+
 function formatNextRunLabel(nextRunAt: Date): string {
   return nextRunAt.toISOString().replace("T", " ").slice(0, 16) + " UTC";
 }
@@ -536,6 +553,18 @@ export function buildReportDeliveryNotificationForPlan(input: {
   };
 }
 
+/** Snapshot key holding the exact clock (ISO) the run's pack period is taken from. */
+export const REPORT_DELIVERY_PERIOD_CLOCK_KEY = "periodClock";
+
+/** The stored period clock of a run snapshot, or null when absent or malformed. */
+export function readReportDeliveryPeriodClock(snapshot: unknown): Date | null {
+  if (!snapshot || typeof snapshot !== "object") return null;
+  const raw = (snapshot as Record<string, unknown>)[REPORT_DELIVERY_PERIOD_CLOCK_KEY];
+  if (typeof raw !== "string") return null;
+  const date = new Date(raw);
+  return Number.isNaN(date.getTime()) || date.toISOString() !== raw ? null : date;
+}
+
 export function buildReportDeliveryRunInput(input: {
   companyId: string;
   queuedBy: string;
@@ -545,6 +574,8 @@ export function buildReportDeliveryRunInput(input: {
   notificationId?: string | null;
   retriedFromRunId?: string | null;
   scheduledFor?: Date;
+  /** The clock the executor takes the pack period from, kept so a retry covers the same period. */
+  periodClock?: Date | null;
 }): InsertCompanyReportDeliveryRun {
   const { plan } = input;
   const scheduledFor = input.scheduledFor ?? new Date(plan.nextRunAt);
@@ -576,6 +607,9 @@ export function buildReportDeliveryRunInput(input: {
       nextRunLabel: scheduledForLabel,
       errorMessage: input.errorMessage ?? null,
       retriedFromRunId: input.retriedFromRunId ?? null,
+      ...(input.periodClock
+        ? { [REPORT_DELIVERY_PERIOD_CLOCK_KEY]: input.periodClock.toISOString() }
+        : {}),
       settingsSource: plan.settingsSource,
       reports: plan.reports,
       triggerRules: plan.triggerRules,

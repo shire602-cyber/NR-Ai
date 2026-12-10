@@ -42,6 +42,7 @@ import { SectionCard } from "@/components/ui/section-card";
 import { Alert } from "@/components/ui/alert";
 import { Money, MoneyCell } from "@/components/ui/money";
 import { apiRequest, queryClient } from "@/lib/queryClient";
+import { markCompanyFiguresStale } from "@/lib/company-figures";
 import { evidenceSourceHref } from "@/lib/evidenceLinks";
 import { ArrowLeft, CheckCircle2, XCircle, Clock, FileText, RotateCcw, Ban } from "lucide-react";
 import { accountDisplayName } from "@/lib/account-name";
@@ -130,6 +131,7 @@ export default function JournalEntryDetail() {
   const invalidate = () => {
     queryClient.invalidateQueries({ queryKey: [`/api/journal/${id}`] });
     queryClient.invalidateQueries({ queryKey: ["/api/companies"] });
+    if (entry?.companyId) markCompanyFiguresStale(queryClient, entry.companyId);
   };
   const onError = (error: { message?: string }) =>
     toast({

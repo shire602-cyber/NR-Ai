@@ -115,6 +115,8 @@ import {
 } from "../services/payroll/wps";
 import { parseSif } from "../services/wps-sif.service";
 import { dayOf, q, q1, type Row } from "../services/payroll/sql";
+import { fromFils, toFils } from "../../shared/money";
+import { convert as convertFx } from "../services/fx/rates";
 import { createLogger } from "../config/logger";
 
 // Back-compat exports for the R09-01 regression tests.
@@ -267,7 +269,7 @@ export function registerPayrollRoutes(app: Express) {
     requireCustomer,
     asyncHandler(async (req: Request, res: Response) => {
       const emp = await employeeRow(req);
-      await deleteEmployee(emp.company_id, emp.id);
+      await deleteEmployee(emp.company_id, emp.id, actorOf(req).id);
       log.info({ employeeId: emp.id }, "Employee deleted");
       res.json({ message: "Employee deleted successfully" });
     })
@@ -1237,7 +1239,8 @@ export function registerPayrollRoutes(app: Express) {
           .json({ message: "Employee join date is not set", code: "JOIN_DATE_REQUIRED" });
 
       const joinDate = new Date(employee.join_date as string);
-      const endDate = terminationDate ? new Date(terminationDate) : new Date();
+      // No date given: today in Dubai (the UTC day is wrong in the early morning).
+      const endDate = new Date(`${terminationDate ?? todayDubai()}T00:00:00.000Z`);
       if (!isValidDate(joinDate)) {
         return res
           .status(400)
@@ -1249,13 +1252,51 @@ export function registerPayrollRoutes(app: Express) {
           code: "TERMINATION_BEFORE_JOIN",
         });
       }
-      const num = (v: unknown) => Number(v) || 0;
-      const basicSalary = num(employee.basic_salary);
-      const totalWage =
-        basicSalary +
-        num(employee.housing_allowance) +
-        num(employee.transport_allowance) +
-        num(employee.other_allowance);
+      // T-1067: a foreign-currency salary is converted to the company base currency at the
+      // termination date (fx.convert, tenant rates), as the final settlement does.
+      const company = await q1<{ base_currency: string | null }>(
+        `SELECT base_currency FROM companies WHERE id = $1`,
+        [companyId]
+      );
+      const baseCurrency = (company?.base_currency || "AED").toUpperCase();
+      const salaryCurrency = String(employee.salary_currency || baseCurrency).toUpperCase();
+      const wages = [
+        employee.basic_salary,
+        employee.housing_allowance,
+        employee.transport_allowance,
+        employee.other_allowance,
+      ].map((v) => toFils(String(v ?? 0), { rounding: "halfUp" }));
+      let fx: {
+        currency: string;
+        baseCurrency: string;
+        rate: string;
+        rateDate: string;
+        stale: boolean;
+        warning: string | null;
+      } | null = null;
+      if (salaryCurrency !== baseCurrency) {
+        for (let i = 0; i < wages.length; i++) {
+          if (wages[i] === 0) continue;
+          const r = await convertFx(
+            companyId,
+            wages[i],
+            salaryCurrency,
+            baseCurrency,
+            endDate.toISOString().slice(0, 10)
+          );
+          wages[i] = r.convertedFils;
+          fx = {
+            currency: salaryCurrency,
+            baseCurrency,
+            rate: r.rateText,
+            rateDate: r.date,
+            stale: r.stale,
+            warning: r.warning ?? null,
+          };
+        }
+      }
+      const basicSalary = Number(fromFils(wages[0]));
+      const totalWage = Number(fromFils(wages[0] + wages[1] + wages[2] + wages[3]));
       const isGcc = isUaeOrGccNational(employee.nationality as string | null);
       const settings = await loadPayrollSettings(companyId);
       const joinIso = dayOf(employee.join_date);
@@ -1293,6 +1334,7 @@ export function registerPayrollRoutes(app: Express) {
         dailyWage: result.dailyWage,
         maxGratuity: result.maxGratuity,
         adviserConfirmed: settings.adviserConfirmed,
+        fx,
       };
       if (!result.eligible) {
         return res.json({

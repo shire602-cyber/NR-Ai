@@ -16,6 +16,8 @@ beforeEach(async () => {
   // Enforcement needs a provider and no grace period, so a fresh unverified user is restricted.
   process.env.RESEND_API_KEY = "re_test_t355";
   process.env.EMAIL_VERIFICATION_GRACE_DAYS = "0";
+  // T-1088: the approver e-mail is queued only for a production e-invoicing connection.
+  process.env.ACUBE_ENV = "production";
   const { setEmailTransportOverride } = await import("../../server/outbox");
   setEmailTransportOverride({
     name: "test",
@@ -26,6 +28,7 @@ beforeEach(async () => {
 afterEach(async () => {
   delete process.env.RESEND_API_KEY;
   delete process.env.EMAIL_VERIFICATION_GRACE_DAYS;
+  delete process.env.ACUBE_ENV;
   const { setEmailTransportOverride } = await import("../../server/outbox");
   setEmailTransportOverride(null);
 });

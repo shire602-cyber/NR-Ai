@@ -26,6 +26,8 @@ import { useToast } from "@/hooks/use-toast";
 import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { cn } from "@/lib/utils";
 import { EmaraTaxSteps } from "./EmaraTaxSteps";
+import { AppointmentNotice } from "./AppointmentNotice";
+import { appointmentMode } from "./appointment-environment";
 import { useTaxIdentity } from "./tax-identity";
 
 export interface PartnerOptionView {
@@ -41,6 +43,8 @@ export interface PartnerOptionView {
 export interface PartnerViewData {
   partners: PartnerOptionView[];
   chosen: string | null;
+  /** T-1088: the chosen partner's environment. EmaraTax steps show only for production. */
+  environment: "sandbox" | "production" | null;
   liveProvider: string | null;
   verifyAvailable: boolean;
   appointment: {
@@ -186,12 +190,19 @@ export function EInvoicePartnerCard({
   const chosen = data?.partners.find((p) => p.id === data.chosen) ?? null;
   const missing = identity.data?.missing.length ?? 0;
   const state = data?.appointment.state ?? "not_started";
+  // T-1088: no EmaraTax appointment steps, and no "I appointed" confirmation, unless production.
+  // The environment comes from the partner response itself, so no caller can forget it.
+  const mode = appointmentMode(data?.environment);
 
   return (
     <SectionCard
       testId="einvoice-partner-card"
       title={t["einvoicing.partnerChoice.title"]}
-      description={t["einvoicing.partnerChoice.description"]}
+      description={
+        mode === "production"
+          ? t["einvoicing.partnerChoice.description"]
+          : t["einvoicing.partnerChoice.descriptionNoAppoint"]
+      }
       actions={
         data && (
           <StatusBadge tone={APPOINTMENT_TONE[state]} data-testid="einvoice-appointment-state">
@@ -286,153 +297,164 @@ export function EInvoicePartnerCard({
                 </p>
               </li>
 
-              <li className="space-y-3" data-testid="partner-step-appoint">
-                <p className="text-small font-semibold text-foreground">
-                  {formatMessage(t["einvoicing.partnerChoice.stepAppoint"], {
-                    partner: chosen.displayName,
-                  })}
-                </p>
-                <div className="flex flex-wrap gap-2" role="group">
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant={who === "me" ? "default" : "outline"}
-                    aria-pressed={who === "me"}
-                    onClick={() => setWho("me")}
-                    data-testid="appoint-me"
-                  >
-                    {t["einvoicing.partnerChoice.whoMe"]}
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant={who === "someone" ? "default" : "outline"}
-                    aria-pressed={who === "someone"}
-                    onClick={() => setWho("someone")}
-                    data-testid="appoint-someone"
-                  >
-                    {t["einvoicing.partnerChoice.whoSomeone"]}
-                  </Button>
-                </div>
-                {who === "me" ? (
-                  <EmaraTaxSteps partner={chosen} companyName={companyName} />
-                ) : (
-                  <div className="space-y-3 rounded-lg border border-border p-4">
-                    <p className="text-small text-muted-foreground">
-                      {t["einvoicing.partnerChoice.linkIntro"]}
-                    </p>
-                    <FormGrid>
-                      <Field id="approver-name" label={t["einvoicing.partnerChoice.linkName"]}>
-                        <Input
-                          dir="auto"
-                          value={approverName}
-                          onChange={(e) => setApproverName(e.target.value)}
-                          data-testid="approver-link-name"
-                        />
-                      </Field>
-                      <Field
-                        id="approver-email"
-                        label={t["einvoicing.partnerChoice.linkEmail"]}
-                        help={t["einvoicing.partnerChoice.linkEmailHelp"]}
-                      >
-                        <Input
-                          type="email"
-                          ltr
-                          value={approverEmail}
-                          onChange={(e) => setApproverEmail(e.target.value)}
-                          data-testid="approver-link-email"
-                        />
-                      </Field>
-                    </FormGrid>
+              {mode !== "production" && (
+                <li className="space-y-3" data-testid="partner-step-appoint-notice">
+                  <AppointmentNotice
+                    mode={mode}
+                    partner={chosen.displayName}
+                    testId="partner-appoint-notice"
+                  />
+                </li>
+              )}
+              {mode === "production" && (
+                <li className="space-y-3" data-testid="partner-step-appoint">
+                  <p className="text-small font-semibold text-foreground">
+                    {formatMessage(t["einvoicing.partnerChoice.stepAppoint"], {
+                      partner: chosen.displayName,
+                    })}
+                  </p>
+                  <div className="flex flex-wrap gap-2" role="group">
                     <Button
                       type="button"
-                      onClick={() => createLink.mutate()}
-                      disabled={createLink.isPending}
-                      data-testid="approver-link-create"
-                      {...gate("settings.company")}
+                      size="sm"
+                      variant={who === "me" ? "default" : "outline"}
+                      aria-pressed={who === "me"}
+                      onClick={() => setWho("me")}
+                      data-testid="appoint-me"
                     >
-                      <Link2 className="h-4 w-4" aria-hidden />
-                      {t["einvoicing.partnerChoice.linkCreate"]}
+                      {t["einvoicing.partnerChoice.whoMe"]}
                     </Button>
-                    {created?.url && (
-                      <div
-                        className="space-y-2 rounded-lg bg-surface-sunken p-3"
-                        data-testid="approver-link-created"
-                      >
-                        <p className="text-small font-medium text-foreground">
-                          {created.emailQueued
-                            ? t["einvoicing.partnerChoice.linkCreatedEmailed"]
-                            : t["einvoicing.partnerChoice.linkCreated"]}
-                        </p>
-                        <div className="flex gap-2">
-                          <Input
-                            ltr
-                            readOnly
-                            value={created.url}
-                            aria-label={t["einvoicing.partnerChoice.linkUrl"]}
-                          />
-                          <Button
-                            type="button"
-                            variant="outline"
-                            onClick={() => {
-                              void navigator.clipboard?.writeText(created.url!);
-                              setCopied(true);
-                            }}
-                          >
-                            <Copy className="h-4 w-4" aria-hidden />
-                            {copied
-                              ? t["einvoicing.partnerChoice.copied"]
-                              : t["einvoicing.partnerChoice.copy"]}
-                          </Button>
-                        </div>
-                        <p className="text-caption text-muted-foreground">
-                          {t["einvoicing.partnerChoice.linkShownOnce"]}
-                        </p>
-                      </div>
-                    )}
-                    {!!links.data?.length && (
-                      <ul className="divide-y divide-border" data-testid="approver-link-list">
-                        {links.data.map((l) => (
-                          <li
-                            key={l.id}
-                            className="flex flex-wrap items-center justify-between gap-2 py-2"
-                          >
-                            <div className="min-w-0">
-                              <p className="truncate text-small text-foreground">
-                                {l.approverName ||
-                                  l.approverEmail ||
-                                  t["einvoicing.partnerChoice.linkUnnamed"]}
-                              </p>
-                              <p className="text-caption text-muted-foreground">
-                                {formatMessage(t["einvoicing.partnerChoice.linkExpires"], {
-                                  date: formatDate(l.expiresAt, locale),
-                                })}
-                              </p>
-                            </div>
-                            <div className="flex items-center gap-2">
-                              <StatusBadge tone={LINK_TONE[l.state]}>
-                                {t[`einvoicing.partnerChoice.link_${l.state}`]}
-                              </StatusBadge>
-                              {l.state === "active" && (
-                                <Button
-                                  type="button"
-                                  size="sm"
-                                  variant="ghost"
-                                  onClick={() => revoke.mutate(l.id)}
-                                  data-testid={`approver-link-revoke-${l.id}`}
-                                  {...gate("settings.company")}
-                                >
-                                  {t["einvoicing.partnerChoice.linkRevoke"]}
-                                </Button>
-                              )}
-                            </div>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant={who === "someone" ? "default" : "outline"}
+                      aria-pressed={who === "someone"}
+                      onClick={() => setWho("someone")}
+                      data-testid="appoint-someone"
+                    >
+                      {t["einvoicing.partnerChoice.whoSomeone"]}
+                    </Button>
                   </div>
-                )}
-              </li>
+                  {who === "me" ? (
+                    <EmaraTaxSteps partner={chosen} companyName={companyName} />
+                  ) : (
+                    <div className="space-y-3 rounded-lg border border-border p-4">
+                      <p className="text-small text-muted-foreground">
+                        {t["einvoicing.partnerChoice.linkIntro"]}
+                      </p>
+                      <FormGrid>
+                        <Field id="approver-name" label={t["einvoicing.partnerChoice.linkName"]}>
+                          <Input
+                            dir="auto"
+                            value={approverName}
+                            onChange={(e) => setApproverName(e.target.value)}
+                            data-testid="approver-link-name"
+                          />
+                        </Field>
+                        <Field
+                          id="approver-email"
+                          label={t["einvoicing.partnerChoice.linkEmail"]}
+                          help={t["einvoicing.partnerChoice.linkEmailHelp"]}
+                        >
+                          <Input
+                            type="email"
+                            ltr
+                            value={approverEmail}
+                            onChange={(e) => setApproverEmail(e.target.value)}
+                            data-testid="approver-link-email"
+                          />
+                        </Field>
+                      </FormGrid>
+                      <Button
+                        type="button"
+                        onClick={() => createLink.mutate()}
+                        disabled={createLink.isPending}
+                        data-testid="approver-link-create"
+                        {...gate("settings.company")}
+                      >
+                        <Link2 className="h-4 w-4" aria-hidden />
+                        {t["einvoicing.partnerChoice.linkCreate"]}
+                      </Button>
+                      {created?.url && (
+                        <div
+                          className="space-y-2 rounded-lg bg-surface-sunken p-3"
+                          data-testid="approver-link-created"
+                        >
+                          <p className="text-small font-medium text-foreground">
+                            {created.emailQueued
+                              ? t["einvoicing.partnerChoice.linkCreatedEmailed"]
+                              : t["einvoicing.partnerChoice.linkCreated"]}
+                          </p>
+                          <div className="flex gap-2">
+                            <Input
+                              ltr
+                              readOnly
+                              value={created.url}
+                              aria-label={t["einvoicing.partnerChoice.linkUrl"]}
+                            />
+                            <Button
+                              type="button"
+                              variant="outline"
+                              onClick={() => {
+                                void navigator.clipboard?.writeText(created.url!);
+                                setCopied(true);
+                              }}
+                            >
+                              <Copy className="h-4 w-4" aria-hidden />
+                              {copied
+                                ? t["einvoicing.partnerChoice.copied"]
+                                : t["einvoicing.partnerChoice.copy"]}
+                            </Button>
+                          </div>
+                          <p className="text-caption text-muted-foreground">
+                            {t["einvoicing.partnerChoice.linkShownOnce"]}
+                          </p>
+                        </div>
+                      )}
+                      {!!links.data?.length && (
+                        <ul className="divide-y divide-border" data-testid="approver-link-list">
+                          {links.data.map((l) => (
+                            <li
+                              key={l.id}
+                              className="flex flex-wrap items-center justify-between gap-2 py-2"
+                            >
+                              <div className="min-w-0">
+                                <p className="truncate text-small text-foreground">
+                                  {l.approverName ||
+                                    l.approverEmail ||
+                                    t["einvoicing.partnerChoice.linkUnnamed"]}
+                                </p>
+                                <p className="text-caption text-muted-foreground">
+                                  {formatMessage(t["einvoicing.partnerChoice.linkExpires"], {
+                                    date: formatDate(l.expiresAt, locale),
+                                  })}
+                                </p>
+                              </div>
+                              <div className="flex items-center gap-2">
+                                <StatusBadge tone={LINK_TONE[l.state]}>
+                                  {t[`einvoicing.partnerChoice.link_${l.state}`]}
+                                </StatusBadge>
+                                {l.state === "active" && (
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="ghost"
+                                    onClick={() => revoke.mutate(l.id)}
+                                    data-testid={`approver-link-revoke-${l.id}`}
+                                    {...gate("settings.company")}
+                                  >
+                                    {t["einvoicing.partnerChoice.linkRevoke"]}
+                                  </Button>
+                                )}
+                              </div>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  )}
+                </li>
+              )}
 
               <li className="space-y-3" data-testid="partner-step-verify">
                 <p className="text-small font-semibold text-foreground">
@@ -464,7 +486,7 @@ export function EInvoicePartnerCard({
                     })}
                   </p>
                 )}
-                {state !== "verified" && (
+                {state !== "verified" && mode === "production" && (
                   <label className="flex min-h-11 items-start gap-2 py-1 text-small text-foreground">
                     <Checkbox
                       checked={!!data.appointment.confirmedAt}

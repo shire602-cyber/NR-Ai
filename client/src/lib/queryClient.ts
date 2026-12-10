@@ -5,11 +5,11 @@ import { takeBootFetch } from "./bootFetch";
 import { withCsrfHeader, clearCsrfToken } from "./csrf";
 import { isOnline } from "./pwa";
 import {
+  ensureServerErrorCopy,
   localizeApiError,
   localizeApiErrorByStatus,
-  SERVER_ERROR_NAMESPACES,
 } from "./validation-messages";
-import { loadNamespaces, useI18n } from "./i18n";
+import { useI18n } from "./i18n";
 import offlineAr from "../locales/offline/ar.json";
 import offlineEn from "../locales/offline/en.json";
 import { announcePlanLimit } from "./plan-limit";
@@ -84,7 +84,7 @@ async function throwIfResNotOk(res: Response, portalSelection?: string | null) {
       );
     }
     // E3 (J2-r3): the localised error copy lives in `forms`, which public routes do not load.
-    await loadNamespaces(useI18n.getState().locale, SERVER_ERROR_NAMESPACES).catch(() => undefined);
+    await ensureServerErrorCopy();
     // WQ7: a plan refusal (402/403 with a plan code) also opens the upgrade prompt.
     announcePlanLimit(body);
     // Arabic never shows the server's English: a known code has catalog copy, anything else a

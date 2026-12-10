@@ -5,6 +5,8 @@ import { Money } from "@/components/ui/money";
 import { formatDate } from "@/lib/format-date";
 import { formatMessage, useTranslation } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
+import { apiRequest } from "@/lib/queryClient";
+import { trialBalanceQueryKey, trialBalanceQueryPath } from "@/lib/trialBalanceQuery";
 import { readyReportCatalog, reportHref } from "@/lib/reportCatalog";
 
 const trialBalanceReport = readyReportCatalog.find((report) => report.id === "trial-balance");
@@ -42,7 +44,8 @@ export function BooksStatusStrip({
     retry: 1,
   });
   const tb = useQuery<TrialBalanceSummary>({
-    queryKey: [`/api/companies/${companyId}/reports/trial-balance`],
+    queryKey: trialBalanceQueryKey(companyId, ""),
+    queryFn: () => apiRequest("GET", trialBalanceQueryPath(companyId, "")),
     enabled: !!companyId,
     staleTime: 60_000,
     retry: 1,

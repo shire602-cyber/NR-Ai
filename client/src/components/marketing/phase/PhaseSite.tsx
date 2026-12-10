@@ -4,6 +4,7 @@ import {
   useEffect,
   useLayoutEffect,
   useRef,
+  useState,
   type ComponentProps,
   type ComponentType,
 } from "react";
@@ -14,11 +15,15 @@ import { useI18n } from "@/lib/i18n";
 import { loadWithChunkRetry } from "@/lib/lazyWithReload";
 import { Link, useLocation } from "wouter";
 import { featureBySlug, features, tools, type Bilingual } from "./content";
-import { DemoRequest, FreeTool } from "./Forms";
 import { MARKETING_BRAND } from "@shared/marketing-brand";
 import { isLocaleSwitch, siteLocale, type SiteLocale } from "./routes";
-import { editorialPages, editorialPath, launchPagePath, launchPages } from "./editorial/pages";
-import { LaunchPages } from "./LaunchPages";
+import {
+  editorialPages,
+  editorialPath,
+  launchPagePath,
+  launchPages,
+  type LaunchPagePath,
+} from "./editorial/pages";
 import { SiteHeader } from "./SiteHeader";
 import { audiences } from "./audiences";
 import { Home } from "./home/Home";
@@ -26,7 +31,6 @@ import { FinalCta } from "./home/FinalCta";
 import { SiteFooter } from "./home/SiteFooter";
 import { useMarketingText } from "./home/text";
 import type { SectionProps } from "./home/types";
-import { PricingLead, PricingPage } from "./pages/PricingPage";
 import { Picture, type Translate } from "./shared";
 import { metaText, type MetaKey } from "./meta-text";
 import { fragmentId } from "./fragment";
@@ -58,16 +62,22 @@ const EditorialContent = lazy(() =>
 /** The inner pages load on demand so the homepage chunk does not grow. */
 function lazyPage<P extends object>(
   key: string,
-  load: { (): Promise<{ default: ComponentType<P> }> }
+  load: { (): Promise<{ default: ComponentType<P> }> },
+  Unavailable: ComponentType<never> = EditorialUnavailable
 ) {
   return lazy(() =>
     loadWithChunkRetry(load, { key, reload: false }).catch(() => ({
-      default: EditorialUnavailable as unknown as ComponentType<P>,
+      default: Unavailable as unknown as ComponentType<P>,
     }))
   );
 }
 
 type CompareProps = ComponentProps<typeof import("./pages/ComparePage").CompareTop>;
+type DemoRequestProps = ComponentProps<typeof import("./Forms").DemoRequest>;
+type FreeToolProps = ComponentProps<typeof import("./Forms").FreeTool>;
+type LaunchPagesProps = ComponentProps<typeof import("./LaunchPages").LaunchPages>;
+type PricingLeadProps = ComponentProps<typeof import("./pages/PricingPage").PricingLead>;
+type PricingPageProps = ComponentProps<typeof import("./pages/PricingPage").PricingPage>;
 const EinvoicingHub = lazyPage("marketing-einvoicing-hub", () => import("./pages/EinvoicingHub"));
 const ToolsIndex = lazyPage("marketing-tools-index", () => import("./pages/ToolsIndex"));
 const SavingsCalculator = lazyPage<SectionProps>("marketing-savings-calculator", () =>
@@ -82,6 +92,50 @@ const CompareAll = lazyPage<Omit<CompareProps, "vendor">>("marketing-compare-all
 );
 const CompareMigration = lazyPage<CompareProps>("marketing-compare-migration", () =>
   import("./pages/ComparePage").then((m) => ({ default: m.CompareMigration }))
+);
+const loadForms = () => import("./Forms");
+const loadLaunchPages = () => import("./LaunchPages");
+const loadPricing = () => import("./pages/PricingPage");
+
+// /tools is drawn by the lazy ToolsIndex; LaunchPages renders nothing for it, so it must not
+// preload the chunk or show its placeholder.
+function rendersLaunchPages(page: LaunchPagePath | undefined): page is LaunchPagePath {
+  return page !== undefined && page !== "/tools";
+}
+
+function preloadForPath(path: string) {
+  const localPath = canonicalMarketingPath(
+    path.replace(/^\/(?:en|ar)(?=\/|$)/, "").replace(/\/+$/, "")
+  );
+  if (localPath === "/pricing") {
+    void loadPricing().catch(() => undefined);
+  } else if (rendersLaunchPages(launchPagePath(localPath))) {
+    void loadLaunchPages().catch(() => undefined);
+  } else if (localPath === "/book-demo" || tools.some((t) => localPath === `/tools/${t.slug}`)) {
+    void loadForms().catch(() => undefined);
+  }
+}
+
+const DemoRequest = lazyPage<DemoRequestProps>(
+  "marketing-demo-request",
+  () => loadForms().then((m) => ({ default: m.DemoRequest })),
+  FormUnavailable
+);
+const FreeTool = lazyPage<FreeToolProps>(
+  "marketing-free-tool",
+  () => loadForms().then((m) => ({ default: m.FreeTool })),
+  FormUnavailable
+);
+const LaunchPages = lazyPage<LaunchPagesProps>("marketing-launch-pages", () =>
+  loadLaunchPages().then((m) => ({ default: m.LaunchPages }))
+);
+const PricingLead = lazyPage<PricingLeadProps>(
+  "marketing-pricing-lead",
+  () => loadPricing().then((m) => ({ default: m.PricingLead })),
+  LeadUnavailable
+);
+const PricingPage = lazyPage<PricingPageProps>("marketing-pricing", () =>
+  loadPricing().then((m) => ({ default: m.PricingPage }))
 );
 
 function EditorialUnavailable({ locale }: { locale: SiteLocale }) {
@@ -100,12 +154,40 @@ function EditorialUnavailable({ locale }: { locale: SiteLocale }) {
   );
 }
 
+function FormUnavailable({ tr }: { tr: Translate }) {
+  return (
+    <div className="phase-editorial">
+      <p role="alert">{tr(["This form couldn’t load.", "تعذّر تحميل النموذج."])}</p>
+      <button
+        className="phase-button phase-primary"
+        type="button"
+        onClick={() => window.location.reload()}
+      >
+        {tr(["Retry", "أعِد المحاولة"])}
+      </button>
+    </div>
+  );
+}
+
+function LeadUnavailable({ fallback }: { fallback: string }) {
+  return <p className="phase-lead">{fallback}</p>;
+}
+
+// Placeholders hold height while a lazy section loads so the footer does not move.
+function SectionPlaceholder({ className }: { className: string }) {
+  return <div aria-busy="true" className={className} />;
+}
+
 const demo = demoTitle;
 const pricing: Bilingual = [metaText("en", "hxNavPricing"), metaText("ar", "hxNavPricing")];
 
 export default function PhaseSite() {
   const [location] = useLocation();
   const path = location.split(/[?#]/, 1)[0] || "/";
+  useState(() => {
+    preloadForPath(path);
+    return true;
+  });
   const previousPath = useRef(path);
   const main = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
@@ -120,7 +202,32 @@ export default function PhaseSite() {
   useEffect(() => {
     // "#product" is the old id of the homepage tour section.
     const id = fragmentId(window.location.hash);
-    if (id) document.getElementById(id === "product" ? "tour" : id)?.scrollIntoView();
+    if (!id) return;
+    const target = id === "product" ? "tour" : id;
+    const scrollToTarget = () => {
+      const el = document.getElementById(target);
+      if (!el) return false;
+      el.scrollIntoView();
+      return true;
+    };
+    if (scrollToTarget() || typeof MutationObserver === "undefined") return;
+    const inputEvents = ["wheel", "touchstart", "keydown", "pointerdown"] as const;
+    const stop = () => {
+      observer.disconnect();
+      window.clearTimeout(timer);
+      for (const event of inputEvents) {
+        window.removeEventListener(event, stop);
+      }
+    };
+    const observer = new MutationObserver(() => {
+      if (scrollToTarget()) stop();
+    });
+    const timer = window.setTimeout(stop, 3000);
+    for (const event of inputEvents) {
+      window.addEventListener(event, stop, { once: true, passive: true });
+    }
+    observer.observe(document.body, { childList: true, subtree: true });
+    return stop;
   }, [path]);
   useLightPublicTheme();
   const preference = useI18n((state) => state.locale);
@@ -263,7 +370,9 @@ export default function PhaseSite() {
                 </nav>
                 <h1>{title}</h1>
                 {plans ? (
-                  <PricingLead locale={locale} fallback={lead} />
+                  <Suspense fallback={<p className="phase-lead">{lead}</p>}>
+                    <PricingLead locale={locale} fallback={lead} />
+                  </Suspense>
                 ) : (
                   lead && <p className="phase-lead">{lead}</p>
                 )}
@@ -313,16 +422,32 @@ export default function PhaseSite() {
                     })}
                   </div>
                 )}
-                {launchPage && (
-                  <LaunchPages path={launchPage} base={base} tr={tr} locale={locale} />
+                {rendersLaunchPages(launchPage) && (
+                  <Suspense
+                    fallback={<SectionPlaceholder className="min-h-[40rem] md:min-h-[48rem]" />}
+                  >
+                    <LaunchPages path={launchPage} base={base} tr={tr} locale={locale} />
+                  </Suspense>
                 )}
                 {editorial && !vendor && (
                   <Suspense fallback={null}>
                     <EditorialContent path={editorial} locale={locale} />
                   </Suspense>
                 )}
-                {tool && <FreeTool key={tool.slug} slug={tool.slug} tr={tr} locale={locale} />}
-                {booking && <DemoRequest tr={tr} />}
+                {tool && (
+                  <Suspense
+                    fallback={<SectionPlaceholder className="min-h-[32rem] md:min-h-[40rem]" />}
+                  >
+                    <FreeTool key={tool.slug} slug={tool.slug} tr={tr} locale={locale} />
+                  </Suspense>
+                )}
+                {booking && (
+                  <Suspense
+                    fallback={<SectionPlaceholder className="min-h-[32rem] md:min-h-[40rem]" />}
+                  >
+                    <DemoRequest tr={tr} />
+                  </Suspense>
+                )}
               </div>
             </section>
             <Suspense fallback={null}>
@@ -349,7 +474,13 @@ export default function PhaseSite() {
                 </>
               )}
             </Suspense>
-            {plans && <PricingPage base={base} locale={locale} tr={tr} />}
+            {plans && (
+              <Suspense
+                fallback={<SectionPlaceholder className="min-h-[80rem] md:min-h-[90rem]" />}
+              >
+                <PricingPage base={base} locale={locale} tr={tr} />
+              </Suspense>
+            )}
           </>
         )}
         {(feature || audience || plans || toolsIndex || vendor) && (

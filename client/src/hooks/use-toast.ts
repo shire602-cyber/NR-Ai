@@ -168,24 +168,35 @@ function toast({ ...props }: Toast) {
   };
 }
 
+function subscribeToToasts(onChange: () => void): () => void {
+  const listener: (state: State) => void = () => {
+    onChange();
+  };
+  listeners.push(listener);
+  return () => {
+    const index = listeners.indexOf(listener);
+    if (index > -1) {
+      listeners.splice(index, 1);
+    }
+  };
+}
+
+function getToastSnapshot(): State {
+  return memoryState;
+}
+
+function useToastState(): State {
+  return React.useSyncExternalStore(subscribeToToasts, getToastSnapshot, getToastSnapshot);
+}
+
 function useToast() {
-  const [state, setState] = React.useState<State>(memoryState);
-
-  React.useEffect(() => {
-    listeners.push(setState);
-    return () => {
-      const index = listeners.indexOf(setState);
-      if (index > -1) {
-        listeners.splice(index, 1);
-      }
-    };
-  }, [state]);
-
   return {
-    ...state,
+    get toasts() {
+      return memoryState.toasts;
+    },
     toast,
     dismiss: (toastId?: string) => dispatch({ type: "DISMISS_TOAST", toastId }),
   };
 }
 
-export { useToast, toast };
+export { useToast, useToastState, toast };

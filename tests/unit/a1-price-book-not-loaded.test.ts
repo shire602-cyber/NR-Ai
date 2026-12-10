@@ -76,12 +76,28 @@ describe("price book not loaded", () => {
     }
   });
 
-  it("renders the explicit unavailable state (en and ar), then the price once it loads", async () => {
+  it("renders pending, then unavailable after failure (en/ar), then the price", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => Promise.reject(new Error("offline")))
+    );
     const { PlanCard } = await import("../../client/src/components/marketing/PlanCard");
     const { PLANS } = await import("../../client/src/components/marketing/plans");
     const { useI18n } = await import("../../client/src/lib/i18n");
     const { applyCatalogPrices } = await import("../../client/src/lib/priceBook");
     const starter = PLANS.find((p) => p.id === "starter")!;
+
+    await act(async () => {
+      root.render(createElement(PlanCard, { plan: starter, cycle: "monthly" }));
+    });
+    expect(container.querySelector("[data-testid=prices-loading]")).not.toBeNull();
+    expect(container.querySelector("[data-testid=prices-unavailable]")).toBeNull();
+    expect(container.textContent).not.toMatch(/\d/);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000);
+    });
 
     for (const [locale, copy] of [
       ["en", "Prices are temporarily unavailable"],
@@ -91,6 +107,7 @@ describe("price book not loaded", () => {
       await act(async () => {
         root.render(createElement(PlanCard, { plan: starter, cycle: "monthly" }));
       });
+      expect(container.querySelector("[data-testid=prices-loading]")).toBeNull();
       const note = container.querySelector("[data-testid=prices-unavailable]");
       expect(note?.textContent).toContain(copy);
       expect(container.textContent).not.toMatch(/\d/); // no zero, no default price
@@ -109,6 +126,7 @@ describe("price book not loaded", () => {
         ],
       });
     });
+    expect(container.querySelector("[data-testid=prices-loading]")).toBeNull();
     expect(container.querySelector("[data-testid=prices-unavailable]")).toBeNull();
     expect(container.textContent).toMatch(/55|٥٥/);
   });

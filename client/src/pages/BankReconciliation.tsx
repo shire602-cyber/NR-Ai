@@ -1,7 +1,7 @@
 import { MAX_UPLOAD_BYTES } from "@shared/upload-limits";
 import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { accountDisplayName } from "@/lib/account-name";
-import { localizeServerWarning } from "@/lib/validation-messages";
+import { localizeServerWarning, SERVER_ERROR_NAMESPACES } from "@/lib/validation-messages";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   keepPreviousData,
@@ -23,6 +23,7 @@ import { PageHeader } from "@/components/ui/page-header";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { MatchSuggestions } from "./AutoReconcile";
+import { StatementDialog } from "./bank-accounts/StatementDialog";
 import { translateMatchReasons } from "./auto-reconcile-match-reasons";
 import { bankRowWriteKey, hasBankRowWriteInFlight } from "./bank-row-writes";
 import { ReconciliationRulesPanel } from "./ReconciliationRules";
@@ -76,7 +77,6 @@ import {
 } from "@/components/ui/table";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Progress } from "@/components/ui/progress";
-import { Separator } from "@/components/ui/separator";
 import { formatMessage, useI18n, useTranslation, translateNow } from "@/lib/i18n";
 import { formatDate as formatDisplayDate } from "@/lib/format-date";
 import { StatCard } from "@/components/ui/stat-card";
@@ -100,7 +100,6 @@ import {
   Search,
   Building2,
   ArrowRightLeft,
-  Sparkles,
   FileSpreadsheet,
   BookOpen,
   Receipt,
@@ -114,6 +113,8 @@ import {
 } from "lucide-react";
 import { T } from "@/components/layout/T";
 import { cn } from "@/lib/utils";
+
+const STATEMENT_TRIGGER_TESTID = "bank-recon-overflow";
 
 // ─── Types ─────────────────────────────────────────────────────────────────
 
@@ -265,6 +266,13 @@ const MAPPER_FIELDS = [
 ] as const;
 type MapperField = (typeof MAPPER_FIELDS)[number];
 
+/** Parser skip reasons (server/services/bank-statement-parser.service.ts) to catalog keys. */
+const IGNORED_REASON_KEYS: Record<string, string> = {
+  "repeated header row": "banking.import.ignored.header",
+  "no date or amount": "banking.import.ignored.noDateAmount",
+  "zero amount": "banking.import.ignored.zero",
+};
+
 interface StatementPreview {
   kind: "csv";
   detectedFormat: string;
@@ -279,6 +287,8 @@ interface StatementPreview {
   validRows: number;
   errorRows: number;
   firstInvalidDateRow: number | null;
+  ignoredRows?: number;
+  ignoredList?: Array<{ rowIndex: number; reason: string; raw: string }>;
   sampleRows: Array<{
     rowIndex: number;
     date: string | null;
@@ -364,7 +374,7 @@ export default function BankReconciliation() {
 }
 
 function CompanyBankReconciliation({ company }: { company: ReturnType<typeof useDefaultCompany> }) {
-  const { t, locale } = useTranslation();
+  const { t, locale } = useTranslation(SERVER_ERROR_NAMESPACES);
   const { gate } = useCompanyPermission();
   const { toast } = useToast();
   const knownOffline = useSyncExternalStore(subscribeConnectivity, isKnownOffline);
@@ -390,7 +400,8 @@ function CompanyBankReconciliation({ company }: { company: ReturnType<typeof use
   const [matchDialogOpen, setMatchDialogOpen] = useState(false);
   // T-458: a flagged foreign-currency suggestion being matched with a rate.
   const [rateSuggestion, setRateSuggestion] = useState<MatchSuggestion | null>(null);
-  const [reportDialogOpen, setReportDialogOpen] = useState(false);
+  // T-875: the account whose reconciliation statement is open (null = closed).
+  const [statementAccountId, setStatementAccountId] = useState<string | null>(null);
   const [selectedTransaction, setSelectedTransaction] = useState<BankTransaction | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
@@ -533,7 +544,34 @@ function CompanyBankReconciliation({ company }: { company: ReturnType<typeof use
       return apiRequest("GET", url, undefined, undefined, { signal });
     },
   });
-  const reportPaused = reportFetchStatus === "paused";
+
+  // T-875: the statement needs exactly one account: the selected one, or the only one there is.
+  const statementAccount = selectedBankAccount
+    ? bankAccounts?.find((a) => a.id === selectedBankAccount)
+    : bankAccounts?.length === 1
+      ? bankAccounts[0]
+      : undefined;
+  const statementHint = statementAccount
+    ? null
+    : bankAccounts?.length === 0
+      ? t["banking.accounts.none"]
+      : bankAccounts && bankAccounts.length > 1
+        ? t["banking.recon.statementPickAccount"]
+        : null;
+  // The open dialog follows its own account id, not the page selection; a vanished account closes it.
+  const openStatementAccount = statementAccountId
+    ? bankAccounts?.find((a) => a.id === statementAccountId)
+    : undefined;
+  // Once closed it stays closed; a failed refetch keeps cached data, so the account is still found
+  // and nothing closes.
+  if (statementAccountId && !openStatementAccount) setStatementAccountId(null);
+  const closeStatement = () => {
+    setStatementAccountId(null);
+    // The dialog opened from a menu that has already closed: hand focus back to its trigger.
+    requestAnimationFrame(() =>
+      document.querySelector<HTMLElement>(`[data-testid="${STATEMENT_TRIGGER_TESTID}"]`)?.focus()
+    );
+  };
 
   // ─── Derived state ────────────────────────────────────────────────────────
 
@@ -1054,17 +1092,46 @@ function CompanyBankReconciliation({ company }: { company: ReturnType<typeof use
           </Button>
         }
         overflow={
-          <DropdownMenuItem onSelect={() => setReportDialogOpen(true)}>
+          <DropdownMenuItem
+            disabled={!statementAccount}
+            onSelect={() => statementAccount && setStatementAccountId(statementAccount.id)}
+            data-testid="menu-reconciliation-statement"
+          >
             <BarChart3 aria-hidden />
-            {t["banking.recon.report"]}
+            <span className="flex flex-col">
+              {t["banking.statement.title"]}
+              {statementHint && (
+                <span className="text-xs text-muted-foreground">{statementHint}</span>
+              )}
+            </span>
           </DropdownMenuItem>
         }
         overflowLabel={t["banking.recon.moreActions"]}
+        overflowTestId={STATEMENT_TRIGGER_TESTID}
       />
 
       {/* ── Summary: exceptions first. Spec 2.6: no KPI row while there are no bank lines. ── */}
       {/* The figures are a server aggregate: never show 0s while it loads or after it failed. */}
-      {reportData === undefined && reportError ? (
+      {reportData === undefined && reportFetchStatus === "paused" ? (
+        <div className="space-y-1">
+          <p
+            role="status"
+            className="text-center text-small text-muted-foreground"
+            data-testid="bank-summary-paused"
+          >
+            {t["banking.query.paused"]}
+          </p>
+          {knownOffline && (
+            <p
+              role="status"
+              className="text-center text-small text-muted-foreground"
+              data-testid="bank-summary-offline"
+            >
+              {t["common.errorHeading.offline"]}
+            </p>
+          )}
+        </div>
+      ) : reportData === undefined && reportError ? (
         <ErrorState compact testId="error-bank-summary" onRetry={() => void refetchReport()} />
       ) : reportData === undefined && reportFetchStatus === "fetching" ? (
         <div
@@ -1076,6 +1143,23 @@ function CompanyBankReconciliation({ company }: { company: ReturnType<typeof use
             <Skeleton key={i} className="h-24 w-full" />
           ))}
         </div>
+      ) : null}
+      {/* A paused or failed refresh keeps the last loaded figures, with a notice. */}
+      {reportData !== undefined && reportFetchStatus === "paused" ? (
+        <p
+          role="status"
+          className="text-center text-small text-muted-foreground"
+          data-testid="report-refresh-paused"
+        >
+          {t["banking.query.pausedCached"]}
+        </p>
+      ) : reportData !== undefined && reportError ? (
+        <ErrorState
+          compact
+          testId="report-refresh-error"
+          description={t["banking.common.refreshFailed"]}
+          onRetry={() => void refetchReport()}
+        />
       ) : null}
       {stats.total > 0 && (
         <div className="mobile-keep-cols grid grid-cols-2 gap-4 lg:grid-cols-4">
@@ -1938,6 +2022,30 @@ function CompanyBankReconciliation({ company }: { company: ReturnType<typeof use
                   </p>
                 )}
 
+                {(statementPreview.ignoredList?.length ?? 0) > 0 && (
+                  <div className="space-y-1" data-testid="panel-statement-ignored">
+                    <p className="text-xs text-warning">
+                      {formatMessage(t["banking.import.ignoredRows"], {
+                        count: statementPreview.ignoredRows ?? statementPreview.ignoredList!.length,
+                      })}
+                    </p>
+                    <ul className="space-y-1" data-testid="list-statement-ignored">
+                      {statementPreview.ignoredList!.map((r) => (
+                        <li key={`${r.rowIndex}-${r.reason}`} className="text-xs">
+                          {formatMessage(t["banking.import.ignoredRow"], {
+                            rowIndex: r.rowIndex,
+                            reason:
+                              t[IGNORED_REASON_KEYS[r.reason] ?? "banking.import.ignored.other"],
+                          })}{" "}
+                          <span translate="no" dir="ltr" className="text-muted-foreground">
+                            {r.raw}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
                 {statementPreview.warnings.length > 0 && (
                   <ul className="space-y-1" data-testid="list-statement-warnings">
                     {statementPreview.warnings.map((w) => (
@@ -2216,189 +2324,15 @@ function CompanyBankReconciliation({ company }: { company: ReturnType<typeof use
         </DialogContent>
       </Dialog>
 
-      {/* ── Report Dialog ─────────────────────────────────────────────────────── */}
-      <Dialog open={reportDialogOpen} onOpenChange={setReportDialogOpen}>
-        <DialogContent className="sm:max-w-lg">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <BarChart3 className="w-5 h-5" />
-              <T k="pageLabels.reconciliationReport" />
-            </DialogTitle>
-            <DialogDescription>
-              {selectedBankAccount && bankAccounts?.find((a) => a.id === selectedBankAccount)
-                ? formatMessage(t["banking.report.descriptionAccount"], {
-                    account: bankAccounts.find((a) => a.id === selectedBankAccount)!.nameEn,
-                  })
-                : t["banking.report.descriptionAll"]}
-            </DialogDescription>
-          </DialogHeader>
-          {reportData?.summary && reportData.amounts ? (
-            <div className="space-y-4">
-              {/* A paused or failed refresh keeps the last loaded totals, with a notice. */}
-              {reportPaused ? (
-                <p
-                  role="status"
-                  className="text-center text-small text-muted-foreground"
-                  data-testid="report-refresh-paused"
-                >
-                  {t["banking.query.pausedCached"]}
-                </p>
-              ) : reportError ? (
-                <ErrorState
-                  compact
-                  testId="report-refresh-error"
-                  description={t["banking.common.refreshFailed"]}
-                  onRetry={() => void refetchReport()}
-                />
-              ) : null}
-              {/* Status breakdown */}
-              <div>
-                <p className="text-xs font-semibold text-muted-foreground mb-2">
-                  <T k="banking.common.status" />
-                </p>
-                <div className="grid grid-cols-3 gap-3">
-                  <div className="rounded-lg border p-3 text-center">
-                    <div className="text-2xl font-bold">{reportData.summary.totalTransactions}</div>
-                    <div className="text-xs text-muted-foreground mt-1">
-                      <T k="pages.total2" />
-                    </div>
-                  </div>
-                  <div className="rounded-lg border border-success/30 bg-success-subtle p-3 text-center">
-                    <div className="text-2xl font-bold text-success">
-                      {reportData.summary.reconciledCount}
-                    </div>
-                    <div className="text-xs text-muted-foreground mt-1">
-                      <T k="pages.reconciled" />
-                    </div>
-                  </div>
-                  <div className="rounded-lg border border-warning/30 bg-warning-subtle p-3 text-center">
-                    <div className="text-2xl font-bold text-warning">
-                      {reportData.summary.unreconciledCount}
-                    </div>
-                    <div className="text-xs text-muted-foreground mt-1">
-                      <T k="pageLabels.unreconciled" />
-                    </div>
-                  </div>
-                </div>
-                {reportData.summary.totalTransactions > 0 && (
-                  <div className="mt-3">
-                    <div className="flex justify-between text-xs mb-1">
-                      <span className="text-muted-foreground">
-                        <T k="pageLabels.completion" />
-                      </span>
-                      <span className="font-medium">{reportData.summary.reconciledPct}%</span>
-                    </div>
-                    <Progress
-                      value={reportData.summary.reconciledPct}
-                      aria-label={t["pageLabels.completion"]}
-                      className="h-2"
-                    />
-                  </div>
-                )}
-              </div>
-
-              <Separator />
-
-              {/* Amount breakdown */}
-              <div>
-                <p className="text-xs font-semibold text-muted-foreground mb-2">
-                  <T k="pageLabels.amounts" />
-                </p>
-                <div className="space-y-2">
-                  <div className="flex justify-between items-center text-sm">
-                    <span className="text-muted-foreground">
-                      <T k="pageLabels.totalCredits" />
-                    </span>
-                    <span className="font-medium text-success">
-                      {formatCurrency(reportData.amounts.totalCredits)}
-                    </span>
-                  </div>
-                  <div className="flex justify-between items-center text-sm">
-                    <span className="text-muted-foreground">
-                      <T k="pageLabels.totalDebits" />
-                    </span>
-                    <span className="font-medium text-destructive">
-                      {formatCurrency(reportData.amounts.totalDebits)}
-                    </span>
-                  </div>
-                  <Separator />
-                  <div className="flex justify-between items-center text-sm">
-                    <span className="text-muted-foreground">
-                      <T k="pageLabels.reconciledCredits" />
-                    </span>
-                    <span className="text-success">
-                      {formatCurrency(reportData.amounts.reconciledCredits)}
-                    </span>
-                  </div>
-                  <div className="flex justify-between items-center text-sm">
-                    <span className="text-muted-foreground">
-                      <T k="pageLabels.reconciledDebits" />
-                    </span>
-                    <span className="text-destructive">
-                      {formatCurrency(reportData.amounts.reconciledDebits)}
-                    </span>
-                  </div>
-                  <Separator />
-                  <div className="flex justify-between items-center text-sm font-semibold">
-                    <span>
-                      <T k="pageLabels.unreconciledCredits" />
-                    </span>
-                    <span className="text-warning">
-                      {formatCurrency(reportData.amounts.unreconciledCredits)}
-                    </span>
-                  </div>
-                  <div className="flex justify-between items-center text-sm font-semibold">
-                    <span>
-                      <T k="pageLabels.unreconciledDebits" />
-                    </span>
-                    <span className="text-warning">
-                      {formatCurrency(reportData.amounts.unreconciledDebits)}
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              {reportData.summary.suggestedCount > 0 && (
-                <>
-                  <Separator />
-                  <div className="flex items-center gap-2 rounded-lg bg-warning-subtle border border-warning/30 p-3">
-                    <Sparkles className="w-4 h-4 text-warning shrink-0" />
-                    <p className="text-sm text-foreground">
-                      {formatMessage(t["banking.report.suggestedNotice"], {
-                        count: reportData.summary.suggestedCount,
-                      })}
-                    </p>
-                  </div>
-                </>
-              )}
-            </div>
-          ) : reportPaused ? (
-            <div className="space-y-2 text-center text-small text-muted-foreground">
-              <p role="status" data-testid="report-paused">
-                {t["banking.query.paused"]}
-              </p>
-              {knownOffline && (
-                <p role="status" data-testid="report-offline">
-                  {t["common.errorHeading.offline"]}
-                </p>
-              )}
-            </div>
-          ) : reportError ? (
-            <ErrorState compact testId="report-load-error" onRetry={() => void refetchReport()} />
-          ) : (
-            <div className="space-y-3" aria-busy="true" data-testid="report-loading">
-              <Skeleton className="h-20 w-full" />
-              <Skeleton className="h-2 w-full" />
-              <Skeleton className="h-32 w-full" />
-            </div>
-          )}
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setReportDialogOpen(false)}>
-              <T k="banking.common.close" />
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {/* ── Reconciliation statement (T-875): the shared Bank accounts dialog, one account ── */}
+      {openStatementAccount && companyId && (
+        <StatementDialog
+          key={openStatementAccount.id}
+          companyId={companyId}
+          account={openStatementAccount}
+          onClose={closeStatement}
+        />
+      )}
     </div>
   );
 }

@@ -762,3 +762,40 @@ describe("bank reconciliation query states", () => {
     expect(dialog()!.querySelector("#statement-column-settings")).not.toBeNull();
   });
 });
+
+describe.each(["en", "ar"] as const)(
+  "T-1071 skipped statement lines are listed in %s",
+  (locale) => {
+    it("shows the skipped rows (escaped) with a reason before the user confirms", async () => {
+      const { previews } = recordStatementRequests();
+      await mountPage(locale);
+      await selectImportAccount();
+      await chooseStatement("Date,Description,Amount\n2026-03-10,Deposit,100.00");
+      await vi.waitFor(() => expect(previews).toHaveLength(1));
+      await act(async () =>
+        previews[0].respond(
+          previewResponse("Deposit", false, {
+            ignoredRows: 2,
+            ignoredList: [
+              { rowIndex: 3, reason: "repeated header row", raw: "<b>Date</b>,Description" },
+              { rowIndex: 7, reason: "zero amount", raw: "2026-03-11,Zero line,0.00" },
+            ],
+          })
+        )
+      );
+      const list = dialog()!.querySelector('[data-testid="list-statement-ignored"]');
+      expect(list).not.toBeNull();
+      expect(list!.querySelectorAll("li")).toHaveLength(2);
+      expect(list!.textContent).toContain("<b>Date</b>,Description");
+      expect(list!.querySelector("b")).toBeNull();
+      expect(list!.textContent).toContain("3");
+      if (locale === "ar") {
+        const lines = (list!.textContent ?? "").replace(
+          /<b>Date<\/b>,Description|2026-03-11,Zero line,0.00/g,
+          ""
+        );
+        expect(isEnglishLine(lines.trim())).toBe(false);
+      }
+    });
+  }
+);

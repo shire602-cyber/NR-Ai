@@ -7,7 +7,7 @@
  * off (see config.ts), so nobody is locked out of a deployment that cannot send mail.
  */
 import { createHash, randomBytes } from "node:crypto";
-import { and, eq, gt } from "drizzle-orm";
+import { and, eq, gt, sql } from "drizzle-orm";
 import { emailVerificationTokens, users } from "@shared/schema";
 import { db } from "../../db";
 import { getEnv } from "../../config/env";
@@ -73,6 +73,23 @@ export async function sendVerificationEmail(user: {
 export type VerifyEmailResult =
   | { ok: true; userId: string; alreadyVerified: boolean }
   | { ok: false; code: "VERIFICATION_TOKEN_INVALID" };
+
+/** Whose live token this is, without using it (the link is only redeemed in that user's session). */
+export async function peekVerificationToken(raw: string): Promise<{ userId: string } | null> {
+  if (!/^[0-9a-f]{64}$/i.test(raw)) return null;
+  const [token] = await db
+    .select({ userId: emailVerificationTokens.userId })
+    .from(emailVerificationTokens)
+    .innerJoin(users, eq(users.id, emailVerificationTokens.userId))
+    .where(
+      and(
+        eq(emailVerificationTokens.tokenHash, hashVerificationToken(raw.toLowerCase())),
+        eq(emailVerificationTokens.email, sql`lower(btrim(${users.email}))`),
+        gt(emailVerificationTokens.expiresAt, new Date())
+      )
+    );
+  return token ?? null;
+}
 
 export async function consumeVerificationToken(raw: string): Promise<VerifyEmailResult> {
   const invalid = { ok: false, code: "VERIFICATION_TOKEN_INVALID" } as const;

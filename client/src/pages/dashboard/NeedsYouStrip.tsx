@@ -17,7 +17,6 @@ import { useTranslation } from "@/lib/i18n";
 import {
   buildNeedsYouChips,
   type BankReportLike,
-  type InvoiceLike,
   type NeedsYouChip,
   type PayrollRunLike,
   type VatStatusLike,
@@ -43,18 +42,19 @@ function useRetainedError(error: unknown): unknown {
 
 /**
  * Linked action chips under the period tabs (replaces the one-line insight sentence).
- * Reads data the dashboard already caches (invoices, compliance overview) plus the bank lines
+ * Reads data the dashboard already caches (invoice summary, compliance overview) plus the bank lines
  * and payroll runs lists; a list the user cannot read simply contributes no chip.
  */
 export function NeedsYouStrip({
   companyId,
-  invoices,
+  overdueInvoices,
   compliance,
   complianceQuery,
   hideEinvoiceChip = false,
 }: {
   companyId: string | null | undefined;
-  invoices: InvoiceLike[] | undefined;
+  /** Sent / part-paid invoices due before today (server count); undefined while loading or failed. */
+  overdueInvoices: number | undefined;
   compliance: { vatStatus?: VatStatusLike | null } | null | undefined;
   /** State of the compliance (VAT) query; a failure there must not read as "nothing needs you". */
   complianceQuery?: LoadState;
@@ -104,7 +104,7 @@ export function NeedsYouStrip({
   const attentionShown = readiness.attention !== null && !readiness.failed && !hideEinvoiceChip;
   const attentionHidden = readiness.attention !== null && !readiness.failed && hideEinvoiceChip;
   if (!companyId) return null;
-  if (invoices === undefined) {
+  if (overdueInvoices === undefined) {
     if (!attentionShown && !readiness.failed) return null;
     return (
       <nav
@@ -153,7 +153,7 @@ export function NeedsYouStrip({
     readiness.loading;
   const chips = buildNeedsYouChips(
     {
-      invoices,
+      overdueInvoices,
       bankReport: bank.data,
       payrollRuns: payroll.data,
       vatStatus: compliance?.vatStatus ?? null,
