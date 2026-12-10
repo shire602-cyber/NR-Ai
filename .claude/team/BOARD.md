@@ -3106,3 +3106,4 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - 2026-12-10: Release 21 #1323 MERGED to main (2c2b29dd) per owner; deployed to ticked.ae, /api/version matches, health and public pages 200.
 - 2026-12-10 | Core lane handed over from the Video analysis session; this session is the only board writer. Verified: prod on 2c2b29dd and ready 200, T-2006 done, #1322 keeps WorkpaperWarnings. Main CI 48493681135 still queued
 - 2026-12-10 | Owner: huge Gemini speed swarm. 18 audit areas (9 PC1 + ci-pipeline done, 80 findings; 8 handed to PC2). Tickets T-1031 to T-1049
+- 2026-12-10 | Speed swarm finished: 18 areas, 144 findings, in .claude/team/speed-findings.jsonl (leads, unverified). PC2 fixes from it; PRs #1335 #1336 #1337 open here
