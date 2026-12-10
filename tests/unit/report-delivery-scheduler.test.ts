@@ -209,7 +209,7 @@ describe("report delivery scheduler", () => {
       });
     });
 
-    it("still sends the one window missed by a short outage, anchored to now", () => {
+    it("keeps the window right after the last run when only one was missed", () => {
       const d = decide("Weekly on Monday", "2026-06-15T08:00:00.000Z", "2026-06-22T11:30:00.000Z");
       expect(d).toMatchObject({
         shouldQueue: true,
@@ -286,6 +286,45 @@ describe("report delivery scheduler", () => {
         .mock.calls.map(([a]: any[]) => a)
         .find((a: any) => a.plan.id === base.id);
       expect(call.now).toEqual(new Date("2026-06-22T08:00:00.000Z"));
+
+      // The created run becomes the latest visible run for the next scans.
+      mockRunStore.runs = [
+        {
+          ...(mockRunStore.runs[0] as any),
+          id: "caught-up-run",
+          scheduledFor: weekly[0].scheduledFor,
+          createdAt: now,
+          updatedAt: now,
+        },
+        ...mockRunStore.runs,
+      ];
+      const created = () =>
+        vi
+          .mocked(storage.createReportDeliveryRun)
+          .mock.calls.map(([r]: any[]) => r)
+          .filter((r: any) => r.subscriptionId === base.id).length;
+
+      await scanDueReportDeliveries(new Date("2026-06-24T10:00:00.000Z"));
+      expect(created()).toBe(1);
+
+      await scanDueReportDeliveries(new Date("2026-06-29T09:00:00.000Z"));
+      expect(created()).toBe(2);
+    });
+
+    it("catches up daily and weekday cadences to the latest window", () => {
+      expect(decide("Daily", "2026-06-01T08:00:00.000Z", "2026-06-24T09:00:00.000Z")).toMatchObject(
+        {
+          shouldQueue: true,
+          scheduledFor: new Date("2026-06-24T08:00:00.000Z"),
+        }
+      );
+      // Sunday 21 June: the latest weekday window was Friday 19 June.
+      expect(
+        decide("Weekdays", "2026-06-12T08:00:00.000Z", "2026-06-21T12:00:00.000Z")
+      ).toMatchObject({
+        shouldQueue: true,
+        scheduledFor: new Date("2026-06-19T08:00:00.000Z"),
+      });
     });
   });
 
