@@ -8,7 +8,9 @@ import {
   PRACTICE_LIMITS,
   isBillingCycle,
   isCheckoutPlanId,
+  planRank,
   type BillingCycle,
+  type PlanId,
   type PlanLimits as SharedPlanLimits,
 } from "../../shared/plans";
 import Stripe from "stripe";
@@ -398,6 +400,32 @@ export async function createCheckoutSession(
   }
 }
 
+const OVERDUE_STATUSES = new Set(["past_due", "unpaid"]);
+
+/** True when the change raises the plan, the seats or moves monthly to yearly (a downgrade never does). */
+function isUpgradeChange(
+  current: { planId: string; billingCycle: string; seats: number },
+  next: { planId: string; billingCycle: string; seats: number }
+): boolean {
+  if (next.planId !== current.planId) {
+    const from = planRank(current.planId as PlanId);
+    const to = planRank(next.planId as PlanId);
+    // A plan outside the tier ladder (the E-invoicing package) cannot be ranked: treat as a raise.
+    if (from < 0 || to < 0 || to > from) return true;
+  }
+  if (next.seats > current.seats) return true;
+  return current.billingCycle === "monthly" && next.billingCycle === "yearly";
+}
+
+function paymentOverdue() {
+  return new DomainError(
+    "PAYMENT_OVERDUE",
+    402,
+    { action: "pay_invoice", portal: "/api/companies/:companyId/billing/portal" },
+    "Your last payment is overdue. Pay the open invoice or update your card in Billing before upgrading, adding seats or switching to yearly billing."
+  );
+}
+
 /**
  * Plan / cycle / seat change on a live subscription with proration (Stripe
  * creates the prorated invoice items on the next invoice).
@@ -426,6 +454,28 @@ export async function changeSubscriptionPlan(
   const sub = await stripeClient.subscriptions.retrieve(stripeSubscriptionId);
   const item = sub.items.data[0];
   const itemId = item?.id;
+  // Overdue accounts may pay, change the card, downgrade or cancel, but not buy more.
+  const overdue =
+    OVERDUE_STATUSES.has(subscription.status ?? "") || OVERDUE_STATUSES.has(sub.status);
+  if (overdue) {
+    // Compare only what the request names, against what Stripe bills now (local row as fallback).
+    const billed = await planForStripePrice(item?.price?.id);
+    const currentSeats = item?.quantity ?? subscription.seatCount ?? 1;
+    const current = {
+      planId: billed?.planId ?? subscription.planId,
+      billingCycle: billed?.billingCycle ?? subscription.billingCycle ?? "monthly",
+      seats: currentSeats,
+    };
+    if (
+      isUpgradeChange(current, {
+        planId: change.planId ?? current.planId,
+        billingCycle: change.billingCycle ?? current.billingCycle,
+        seats: change.seats ?? currentSeats,
+      })
+    ) {
+      throw paymentOverdue();
+    }
+  }
   // Existing subscribers keep their Stripe price (owner rule): a seats-only change, or one that
   // names the plan and cycle they are already on, reuses the price on their subscription item,
   // never today's price from the admin panel (which would move them with proration).
