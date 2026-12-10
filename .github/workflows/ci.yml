@@ -19,8 +19,8 @@ concurrency:
 jobs:
   # Cheap gate: every other job waits for it, so a push that is replaced within minutes, or that
   # fails the typecheck, lint or audit, costs one runner instead of twelve. A failed gate skips the
-  # jobs below, and GitHub counts a skipped required check as passing; `db` and `e2e-flows` run on
-  # always() and fail on a skipped dependency, so branch protection still blocks the merge.
+  # jobs below, and GitHub counts a skipped required check as passing; `db` and `e2e-flows` still
+  # run and fail on a skipped dependency, so branch protection on main still blocks the merge.
   gate:
     name: Gate · typecheck · lint · audit
     runs-on: ${{ vars.CI_RUNNER && fromJSON(vars.CI_RUNNER) || 'ubuntu-24.04' }}
@@ -229,7 +229,9 @@ jobs:
   db:
     name: DB harness · route matrix · concurrency · soak (real Postgres 16)
     needs: [db-shard, db-rehearsal]
-    if: ${{ always() }}
+    # Not plain always(): a superseded PR run would keep waiting for a runner just to run this job,
+    # and its replacement cannot start until it has. Runs that guard main still report a failure.
+    if: ${{ !cancelled() || github.base_ref == 'main' || github.ref == 'refs/heads/main' }}
     runs-on: ${{ vars.CI_RUNNER && fromJSON(vars.CI_RUNNER) || 'ubuntu-24.04' }}
     timeout-minutes: 5
     steps:
@@ -698,7 +700,9 @@ jobs:
   e2e-flows:
     name: Browser E2E · customer links, books pages, e-invoice client, dialog retry
     needs: [e2e-flows-books, e2e-flows-links]
-    if: ${{ always() }}
+    # Not plain always(): a superseded PR run would keep waiting for a runner just to run this job,
+    # and its replacement cannot start until it has. Runs that guard main still report a failure.
+    if: ${{ !cancelled() || github.base_ref == 'main' || github.ref == 'refs/heads/main' }}
     runs-on: ${{ vars.CI_RUNNER && fromJSON(vars.CI_RUNNER) || 'ubuntu-24.04' }}
     timeout-minutes: 5
     steps:
