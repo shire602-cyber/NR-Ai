@@ -3250,3 +3250,4 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - 2026-12-10 | Train 17 pushed at 7d590599e (T-1097, 1098, 1100, 1101, 1102), all approved; CI running, Mac pre-testing
 - 2026-12-10 | Train 17 now f3d19bdf6 (two stale tests fixed), last CI run going. First patch ready: pc2/fp-notifications-by-company 7d49f2b4e (Fable approved), pc2/fp-forms ebb8fd29e (after Train 17; digits, cancelled copy, contact double click). T-1099 started on the Mac
 - 2026-12-10 | Migration 0185 assigned to T-1099 (request_keys, Mac, first patch)
+- 2026-12-10 | MERGED Train 17 (#1389) into integration, a758969f8, 15 checks green. Integration frozen for launch; release PR #1388 retesting on it. Waiting on the owner's 'release'
