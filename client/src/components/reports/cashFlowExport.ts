@@ -35,10 +35,16 @@ export interface CashFlowData {
   cashProof?: { isBalanced: boolean; difference: number };
 }
 
+const NET_INCOME_ACCOUNT_ID = "net-income";
+
+function isZeroNetIncomeLine(line: CashFlowAccountBreakdown): boolean {
+  return line.accountId === NET_INCOME_ACCOUNT_ID && line.amount === 0;
+}
+
 /** True when a loaded Cash Flow statement has no activity, balances, non-cash rows or proof warning. */
 export function isCashFlowEmpty(data: CashFlowData): boolean {
   return (
-    data.operating.breakdown.length === 0 &&
+    data.operating.breakdown.every(isZeroNetIncomeLine) &&
     data.investing.breakdown.length === 0 &&
     data.financing.breakdown.length === 0 &&
     (data.fxEffect?.breakdown.length ?? 0) === 0 &&

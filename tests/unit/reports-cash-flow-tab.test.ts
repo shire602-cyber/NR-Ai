@@ -332,4 +332,48 @@ describe("Reports Cash Flow tab (T-850)", () => {
       useI18n.setState({ locale: priorLocale });
     }
   });
+
+  it("treats a zero net-income line as empty unless cash balances or net income are non-zero", () => {
+    const serverZeroNetIncomeCashFlow: CashFlowData = {
+      ...emptyCashFlow,
+      operating: {
+        total: 0,
+        breakdown: [
+          {
+            accountId: "net-income",
+            accountCode: "",
+            accountName: "Net income",
+            amount: 0,
+          },
+        ],
+      },
+      openingCash: 0,
+      closingCash: 0,
+    };
+
+    expect(isCashFlowEmpty(serverZeroNetIncomeCashFlow)).toBe(true);
+    expect(
+      isCashFlowEmpty({
+        ...serverZeroNetIncomeCashFlow,
+        openingCash: 500,
+        closingCash: 500,
+      })
+    ).toBe(false);
+    expect(
+      isCashFlowEmpty({
+        ...serverZeroNetIncomeCashFlow,
+        operating: {
+          total: 0,
+          breakdown: [
+            {
+              accountId: "net-income",
+              accountCode: "",
+              accountName: "Net income",
+              amount: 125,
+            },
+          ],
+        },
+      })
+    ).toBe(false);
+  });
 });

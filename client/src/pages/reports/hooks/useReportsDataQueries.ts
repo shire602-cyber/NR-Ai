@@ -235,7 +235,6 @@ export function useReportsDataQueries({
   });
   const {
     data: cashFlowReport,
-    isLoading: cfLoading,
     fetchStatus: cfFetchStatus,
     error: cfError,
     refetch: cfRefetch,
@@ -247,11 +246,21 @@ export function useReportsDataQueries({
       "cash-flow",
       cashFlowParams,
     ],
-    queryFn: () =>
-      apiRequest(
+    queryFn: async () => {
+      const raw = (await apiRequest(
         "GET",
-        `/api/companies/${selectedCompanyId}/financial-statements/cash-flow${cashFlowParams}`
-      ),
+        `/api/companies/${selectedCompanyId}/reports/cash-flow${cashFlowParams}`
+      )) as Omit<CashFlowData, "startDate" | "endDate"> & {
+        from?: string | null;
+        to?: string | null;
+      };
+      const { from, to, ...rest } = raw;
+      return {
+        ...rest,
+        startDate: from ?? cashFlowStartDate,
+        endDate: to ?? cashFlowEndDate,
+      };
+    },
     ...reportQueryOptions,
     enabled: shouldLoadCashFlowTab,
   });
@@ -946,7 +955,6 @@ export function useReportsDataQueries({
     cashFlowReport,
     cashFlowStartDate,
     cashFlowEndDate,
-    cfLoading,
     cfFetchStatus,
     vatFetchStatus,
     /** A failed statement fetch is shown as an error, never as an all-zero statement. */
