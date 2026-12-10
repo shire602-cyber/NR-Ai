@@ -30,7 +30,7 @@ import {
 } from "lucide-react";
 import { useNavGroups } from "@/components/layout/useNavGroups";
 import { isCustomerOnlyRoute } from "@/lib/route-config";
-import { SETTINGS_NAV } from "@/components/layout/settings-nav";
+import { filterSettingsNavByPlan, SETTINGS_NAV } from "@/components/layout/settings-nav";
 import { Badge } from "@/components/ui/badge";
 import {
   interpretPaletteQuery,
@@ -42,6 +42,7 @@ import {
   type PaletteRecord,
 } from "@/lib/commandPaletteRecords";
 import { useDefaultCompany } from "@/hooks/useDefaultCompany";
+import { useSubscription } from "@/hooks/useSubscription";
 import { formatMessage, useTranslation } from "@/lib/i18n";
 import { useCatalogText } from "@/lib/reportCatalogText";
 import { apiRequest } from "@/lib/queryClient";
@@ -131,6 +132,7 @@ function reportWorkflowSearchScore(item: PaletteItem, normalizedSearch: string):
 export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
   const [, navigate] = useLocation();
   const { companyId: selectedCompanyId } = useDefaultCompany();
+  const { canWrite } = useSubscription();
   const { t } = useTranslation();
   const tt = t as Record<string, string>;
   const { allGroups, userType } = useNavGroups();
@@ -239,7 +241,7 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
   }
 
   const settingsItems: PaletteItem[] = [];
-  for (const item of SETTINGS_NAV) {
+  for (const item of filterSettingsNavByPlan(SETTINGS_NAV, canWrite)) {
     // Settings has its own list: a page that is also a Go-to entry (e-invoicing) stays here too.
     if (routeIsDisabled(item.href, disabledFeatures) || hiddenForUser(item.href)) continue;
     settingsItems.push({
