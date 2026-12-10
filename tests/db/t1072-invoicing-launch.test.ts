@@ -249,3 +249,49 @@ describe("T-1072 item 4: credit note numbers", () => {
     expect(cn.body.number).not.toBe(inv.number);
   });
 });
+
+describe("T-1072 item 5: a reversed overpayment no longer reduces A/R", () => {
+  it("A/R, customer credit (2055) and the aging all return to the invoice's open balance", async () => {
+    const t = await h.createTenant();
+    const c = await contact(t);
+    const bank = await accountByCode(t, "1020");
+    const inv = await issued(t, { contactId: c.id });
+    const pay = await t.as.post(`${base(t)}/invoices/${inv.id}/payments`, {
+      date: "2026-11-12",
+      amount: 1250,
+      paymentAccountId: bank.id,
+      allowCredit: true,
+    });
+    expect(pay.status, pay.text).toBe(201);
+    const { reverseInvoicePayment } = await import("../../server/services/invoice-payment.service");
+    const r = await reverseInvoicePayment({
+      paymentId: pay.body.payment?.id ?? pay.body.id,
+      companyId: t.company.id,
+      actorId: t.user.id,
+      reason: "Bounced",
+    } as never);
+    expect(r.reversed).toBe(true);
+    const bal = async (code: string) =>
+      Number(
+        (
+          await h.sql<{ b: string }>(
+            `SELECT COALESCE(SUM(jl.debit - jl.credit), 0)::text AS b FROM journal_lines jl
+               JOIN journal_entries je ON je.id = jl.entry_id AND je.status = 'posted'
+               JOIN accounts a ON a.id = jl.account_id
+              WHERE a.code = $2 AND je.company_id = $1`,
+            [t.company.id, code]
+          )
+        )[0].b
+      );
+    expect(await bal("1040")).toBe(1050);
+    expect(await bal("2055")).toBe(0);
+    const { agedReceivables } = await import("../../server/reporting/aging");
+    const aging = await agedReceivables({ companyId: t.company.id, asOf: "2026-11-30" });
+    expect(aging.netTotal).toBe(1050);
+    const credits = await h.sql<{ status: string }>(
+      `SELECT status FROM customer_credits WHERE company_id = $1`,
+      [t.company.id]
+    );
+    expect(credits.map((x) => x.status)).toEqual(["void"]);
+  });
+});
