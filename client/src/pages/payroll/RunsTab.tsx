@@ -154,8 +154,12 @@ export function RunsTab({ companyId }: { companyId: string }) {
   const run = runs.find((r) => r.id === viewing) ?? null;
   const refresh = () => {
     queryClient.invalidateQueries({ queryKey: runsKey });
-    if (viewing)
+    if (viewing) {
       queryClient.invalidateQueries({ queryKey: [`/api/payroll-runs/${viewing}/items`] });
+      queryClient.invalidateQueries({
+        queryKey: [`/api/payroll-runs/${viewing}/sif-prevalidation`],
+      });
+    }
   };
   const fail = (err: unknown) =>
     toast({ title: errorHeading(err), description: errorMessage(err), variant: "destructive" });
