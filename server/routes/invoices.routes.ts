@@ -1551,6 +1551,8 @@ export function toCreditLines(
     productId: r.productId,
     costCenterId: r.costCenterId,
     revenueAccountId: r.revenueAccountId,
+    marginScheme: r.marginScheme,
+    marginPurchaseCost: r.marginPurchaseCost,
   }));
 }
 

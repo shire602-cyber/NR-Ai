@@ -14,7 +14,7 @@ import {
 import { PageHeader } from "@/components/ui/page-header";
 import { EditorShell } from "@/components/ui/editor-shell";
 import { useEditorRoute } from "@/hooks/useEditorRoute";
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { Switch } from "@/components/ui/switch";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useForm, useFieldArray } from "react-hook-form";
@@ -68,6 +68,15 @@ import { formatDate } from "@/lib/format";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { Plus, CalendarIcon, Trash2, Download, FileText, Loader2, Ban } from "lucide-react";
 import { cn } from "@/lib/utils";
+import {
+  creditLineBaseFils,
+  creditLineFromInvoiceLine,
+  creditLinePayload,
+  previewCreditTotals,
+  type CreditFormLine,
+  type InvoiceDiscount,
+  type InvoiceLineForCredit,
+} from "@/lib/credit-note-lines";
 import { isAspHeld } from "@/lib/einvoiceVoid";
 import { useEInvoiceListEvidence } from "@/components/einvoice/use-einvoice";
 
@@ -78,6 +87,15 @@ const creditNoteLineSchema = z.object({
   vatRate: z.coerce.number().default(0.05),
   // WQ1 (7.15): a line prefilled from the invoice keeps its VAT treatment (VAT per line).
   vatSupplyType: z.string().optional(),
+  // Carried from the invoice line (see lib/credit-note-lines.ts); not edited on this form.
+  discountType: z.enum(["amount", "percent"]).optional(),
+  discountValue: z.number().optional(),
+  productId: z.string().optional(),
+  costCenterId: z.string().optional(),
+  revenueAccountId: z.string().optional(),
+  marginScheme: z.boolean().optional(),
+  marginPurchaseCost: z.number().optional(),
+  sourceQuantity: z.number().optional(),
 });
 
 /** VAT rate and supply type sent for a credit-note line (the invoice line's own treatment). */
@@ -214,12 +232,7 @@ export default function CreditNotes() {
         reason: data.reason,
         restock: data.restock !== false,
         date: format(data.date, "yyyy-MM-dd"),
-        lines: data.lines.map((l) => ({
-          description: l.description,
-          quantity: Number(l.quantity),
-          unitPrice: Math.round(Number(l.unitPrice) * 100) / 100,
-          ...creditLineVat(l),
-        })),
+        lines: data.lines.map((l) => creditLinePayload(l, creditLineVat(l))),
       }),
     onSuccess: () => {
       queryClient.invalidateQueries({
@@ -296,6 +309,12 @@ export default function CreditNotes() {
   const [prefilledFrom, setPrefilledFrom] = useState<string | null>(null);
   const [prefilledInvoice, setPrefilledInvoice] = useState<Invoice | null>(null);
   const [documentCurrency, setDocumentCurrency] = useState("AED");
+  // The invoice's whole-invoice discount: the server shares it over the credited lines; the form
+  // shows it and the resulting total before saving.
+  const [invoiceDiscount, setInvoiceDiscount] = useState<InvoiceDiscount | null>(null);
+  // Set once the user touches the stock switch (or it was switched off for a price-only credit).
+  const restockTouched = useRef(false);
+  const [restockAutoOff, setRestockAutoOff] = useState(false);
   const prefillFromInvoice = async (invoiceId: string) => {
     try {
       const inv = await apiRequest("GET", `/api/invoices/${encodeURIComponent(invoiceId)}`);
@@ -312,22 +331,23 @@ export default function CreditNotes() {
         date: uaeTodayAsLocalDate(),
         reason: "",
         restock: true,
-        lines: (inv.lines ?? []).map(
-          (l: {
-            description: string;
-            quantity: number | string;
-            unitPrice: number | string;
-            vatRate: number | string;
-            vatSupplyType?: string | null;
-          }) => ({
-            description: l.description,
-            quantity: Number(l.quantity),
-            unitPrice: Number(l.unitPrice),
-            vatRate: Number(l.vatRate),
-            vatSupplyType: l.vatSupplyType ?? undefined,
-          })
-        ),
+        lines: (inv.lines ?? []).map((l: InvoiceLineForCredit) => creditLineFromInvoiceLine(l)),
       });
+      restockTouched.current = false;
+      setRestockAutoOff(false);
+      setInvoiceDiscount(
+        inv.discountType === "amount" || inv.discountType === "percent"
+          ? {
+              type: inv.discountType,
+              value: Number(inv.discountValue ?? 0),
+              baseFils: (inv.lines ?? []).reduce(
+                (sum: number, l: InvoiceLineForCredit) =>
+                  sum + creditLineBaseFils(creditLineFromInvoiceLine(l)),
+                0
+              ),
+            }
+          : null
+      );
       setPrefilledFrom(inv.number ?? null);
       setDocumentCurrency(inv.currency || "AED");
     } catch (error) {
@@ -355,25 +375,21 @@ export default function CreditNotes() {
     const noteData = {
       ...data,
       companyId: selectedCompanyId!,
-      lines: fields.map((_, index) => ({
-        description: data.lines[index].description,
-        quantity: Number(data.lines[index].quantity),
-        unitPrice: Number(data.lines[index].unitPrice),
-        vatRate: Number(data.lines[index].vatRate),
-        vatSupplyType: data.lines[index].vatSupplyType,
-      })),
+      // Every field of the line goes through, including the product, discount and margin carried
+      // from the invoice (the server returns stock and credits the discounted price from them).
+      lines: fields.map((_, index) => data.lines[index]),
     };
 
     createMutation.mutate(noteData);
   };
 
   const watchLines = form.watch("lines");
-  const subtotal = watchLines.reduce((sum, line) => sum + line.quantity * line.unitPrice, 0);
-  const vatAmount = watchLines.reduce(
-    (sum, line) => sum + line.quantity * line.unitPrice * line.vatRate,
-    0
-  );
-  const total = subtotal + vatAmount;
+  const preview = previewCreditTotals(watchLines as CreditFormLine[], invoiceDiscount);
+  const subtotal = preview.subtotal;
+  const vatAmount = preview.vat;
+  const total = preview.total;
+  const discountTotal = preview.lineDiscount + preview.invoiceDiscount;
+  const stockLines = watchLines.filter((l) => l.productId);
 
   if (subLoading) {
     return (
@@ -582,11 +598,27 @@ export default function CreditNotes() {
                       <p className="text-xs text-muted-foreground">
                         <T k="pages.creditNoteRestockHint" />
                       </p>
+                      {stockLines.length > 0 && (
+                        <p className="text-xs" data-testid="credit-restock-effect">
+                          {field.value !== false
+                            ? formatMessage(t["invoices.credit.restockLines"], {
+                                items: stockLines
+                                  .map((l) => `${l.description} × ${l.quantity}`)
+                                  .join(", "),
+                              })
+                            : t["invoices.credit.restockOff"]}
+                          {restockAutoOff ? ` ${t["invoices.credit.restockAuto"]}` : ""}
+                        </p>
+                      )}
                     </div>
                     <FormControl>
                       <Switch
                         checked={field.value !== false}
-                        onCheckedChange={field.onChange}
+                        onCheckedChange={(v) => {
+                          restockTouched.current = true;
+                          setRestockAutoOff(false);
+                          field.onChange(v);
+                        }}
                         data-testid="switch-credit-note-restock"
                       />
                     </FormControl>
@@ -711,9 +743,20 @@ export default function CreditNotes() {
                             onBlur={field.onBlur}
                             placeholder={t["screens.price"]}
                             value={field.value ?? ""}
-                            onChange={(e) =>
-                              field.onChange(e.target.value ? parseFloat(e.target.value) : "")
-                            }
+                            onChange={(e) => {
+                              field.onChange(e.target.value ? parseFloat(e.target.value) : "");
+                              // A lower price on a stocked line whose quantity is not being
+                              // returned is a price credit: do not put stock back by accident.
+                              const l = watchLines[index];
+                              if (
+                                l?.productId &&
+                                !restockTouched.current &&
+                                Number(l.quantity) >= Number(l.sourceQuantity ?? l.quantity)
+                              ) {
+                                form.setValue("restock", false, { shouldDirty: true });
+                                setRestockAutoOff(true);
+                              }
+                            }}
                           />
                         </FormControl>
                         <FormMessage />
@@ -767,22 +810,54 @@ export default function CreditNotes() {
                   <LineAmount label={t["forms.col.amount"]}>
                     <Money
                       amount={
-                        (watchLines[index]?.quantity || 0) *
-                        (watchLines[index]?.unitPrice || 0) *
-                        (1 + (watchLines[index]?.vatRate || 0))
+                        previewCreditTotals([watchLines[index] as CreditFormLine], null).total
                       }
                       currency={documentCurrency}
                     />
+                    {watchLines[index]?.discountType &&
+                      watchLines[index]?.discountValue != null && (
+                        <span
+                          className="block text-xs text-muted-foreground"
+                          data-testid={`credit-line-discount-${index}`}
+                        >
+                          {formatMessage(
+                            t[
+                              watchLines[index].discountType === "percent"
+                                ? "invoices.credit.lineDiscountPercent"
+                                : "invoices.credit.lineDiscountAmount"
+                            ],
+                            { value: watchLines[index].discountValue }
+                          )}
+                        </span>
+                      )}
                   </LineAmount>
                 </LineItem>
               ))}
             </LineItemList>
+            {invoiceDiscount && (
+              <p className="text-sm text-muted-foreground" data-testid="credit-invoice-discount">
+                {formatMessage(t["invoices.credit.invoiceDiscountNote"], {
+                  value:
+                    invoiceDiscount.type === "percent"
+                      ? `${invoiceDiscount.value}%`
+                      : String(invoiceDiscount.value),
+                })}
+              </p>
+            )}
             <FormTotals
               rows={[
                 {
                   label: <T k="pages.subtotal" />,
                   value: <Money amount={subtotal} currency={documentCurrency} />,
                 },
+                ...(discountTotal > 0
+                  ? [
+                      {
+                        label: t["invoices.credit.discounts"],
+                        value: <Money amount={-discountTotal} currency={documentCurrency} />,
+                      },
+                    ]
+                  : []),
                 {
                   label: t["forms.col.vat"],
                   value: <Money amount={vatAmount} currency={documentCurrency} />,
