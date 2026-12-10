@@ -22,7 +22,9 @@
 #                         BACKGROUND_JOBS_ENABLED=false, DOTENV_CONFIG_PATH=/dev/null), so no mail,
 #                         payment, AI or webhook variable of this shell reaches it. SESSION_SECRET and
 #                         JWT_SECRET must therefore be in the environment of this script.
-#                         DRILL_APP_PORT (default 5099) sets its port.
+#                         DRILL_APP_PORT (default 5099) sets its port. It also gets FRONTEND_URL
+#                         (http://127.0.0.1:<port>), ALLOW_LOCAL_STORAGE=true and, from DRILL_REDIS_URL
+#                         (a disposable local Redis, required in production mode), REDIS_URL.
 #
 # Manual steps the script cannot do (record them in the drill log): one login and one balance sheet on
 # the booted copy. See docs/BACKUP_RESTORE_DRILL.md.
@@ -187,7 +189,13 @@ if [ "${DRILL_BOOT_APP:-0}" = "1" ]; then
   # /dev/null so a .env file cannot add them back. The real jobs switch is BACKGROUND_JOBS_ENABLED=false.
   APP_ENV=(PATH="$PATH" HOME="${HOME:-/tmp}" NODE_ENV="${NODE_ENV:-production}"
     DATABASE_URL="$SCRATCH_DATABASE_URL" PORT="$PORT_USED" BACKGROUND_JOBS_ENABLED=false
-    DOTENV_CONFIG_PATH=/dev/null)
+    DOTENV_CONFIG_PATH=/dev/null FRONTEND_URL="http://127.0.0.1:$PORT_USED" ALLOW_LOCAL_STORAGE=true)
+  # A production boot also needs Redis. Give it a disposable local one, never the production Redis.
+  if [ -n "${DRILL_REDIS_URL:-}" ]; then
+    APP_ENV+=("REDIS_URL=$DRILL_REDIS_URL")
+  elif [ "${NODE_ENV:-production}" = "production" ]; then
+    fail "DRILL_BOOT_APP=1 in production mode needs DRILL_REDIS_URL (a disposable local Redis, e.g. redis://127.0.0.1:6380)"
+  fi
   for v in SESSION_SECRET JWT_SECRET TOKEN_ENCRYPTION_KEY TOKEN_ENCRYPTION_KEY_PREVIOUS; do
     if [ -n "${!v:-}" ]; then APP_ENV+=("$v=${!v}"); fi
   done
