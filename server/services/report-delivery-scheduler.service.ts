@@ -186,6 +186,50 @@ export function deliveryPeriodClock(
   return decision.skippedWindows ? decision.scheduledFor : now;
 }
 
+const MAX_RETRY_CHAIN = 25;
+
+/**
+ * The clock a retry gives the executor so it covers the period its original run covered.
+ * A retry's own `scheduledFor` is the retry time, so the chain is followed through
+ * `retriedFromRunId` to the first run. That run's period came from: its window time when it was
+ * queued for a known window (`scheduledFor` exactly on the cadence grid, month-based cadences
+ * only), otherwise the time it was created (the scan or send time). Returns undefined (keep the
+ * real clock) when the chain cannot be followed. A scan-time run from a cadence that was edited
+ * since is read with the current cadence: nothing stored proves the old one.
+ */
+export async function retryPeriodClock(
+  cadence: string,
+  failedRun: Pick<
+    CompanyReportDeliveryRun,
+    "id" | "scheduledFor" | "createdAt" | "retriedFromRunId"
+  >,
+  loadRun: (
+    runId: string
+  ) => Promise<
+    | Pick<CompanyReportDeliveryRun, "id" | "scheduledFor" | "createdAt" | "retriedFromRunId">
+    | undefined
+  >
+): Promise<Date | undefined> {
+  let root = failedRun;
+  const seen = new Set<string>([root.id]);
+  for (let hops = 0; root.retriedFromRunId; hops += 1) {
+    if (hops >= MAX_RETRY_CHAIN || seen.has(root.retriedFromRunId)) return undefined;
+    const parent = await loadRun(root.retriedFromRunId);
+    if (!parent) return undefined;
+    seen.add(parent.id);
+    root = parent;
+  }
+  const scheduledFor = new Date(root.scheduledFor);
+  const createdAt = new Date(root.createdAt);
+  const kind = cadenceKind(cadence);
+  const monthBased = kind === "month-end" || kind === "monthly" || kind === "tax-deadline";
+  const windowStart = monthBased ? latestReportDeliveryWindowStart(cadence, scheduledFor) : null;
+  if (windowStart && windowStart.getTime() === scheduledFor.getTime()) {
+    return deliveryPeriodClock(cadence, { scheduledFor }, createdAt);
+  }
+  return createdAt;
+}
+
 function countSkip(
   result: Pick<ReportDeliverySchedulerResult, "skippedPaused" | "skippedSetup" | "skippedNotDue">,
   reason: ReportDeliveryScheduleSkipReason
