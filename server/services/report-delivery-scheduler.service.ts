@@ -5,6 +5,7 @@ import {
   buildReportDeliveryHandoffReview,
   buildReportDeliveryNotificationForPlan,
   buildReportDeliveryRunInput,
+  cadenceKind,
   cadenceWindowIsDue,
   estimateReportDeliveryNextRun,
   getReportDeliveryPlans,
@@ -167,6 +168,24 @@ export function getReportDeliveryScheduleDecision(
   return { shouldQueue: true, reason: "due", scheduledFor: nextScheduledFor };
 }
 
+/**
+ * The clock the executor derives the pack period from. Month-based cadences (month-end,
+ * monthly, tax-deadline) report the month their window belongs to, so a late scan uses the
+ * window's own time; a first-ever run uses the window that opened on the scan's day.
+ * Other cadences are month to date: the scan time, or the window time after skipped windows.
+ */
+export function deliveryPeriodClock(
+  cadence: string,
+  decision: Pick<ReportDeliveryScheduleDecision, "scheduledFor" | "skippedWindows">,
+  now: Date
+): Date {
+  const kind = cadenceKind(cadence);
+  if (kind === "month-end" || kind === "monthly" || kind === "tax-deadline") {
+    return latestReportDeliveryWindowStart(cadence, decision.scheduledFor) ?? now;
+  }
+  return decision.skippedWindows ? decision.scheduledFor : now;
+}
+
 function countSkip(
   result: Pick<ReportDeliverySchedulerResult, "skippedPaused" | "skippedSetup" | "skippedNotDue">,
   reason: ReportDeliveryScheduleSkipReason
@@ -295,8 +314,7 @@ export async function scanDueReportDeliveries(
             companyId: company.id,
             runId: queuedRun.id,
             plan,
-            // A caught-up window reports its own period, not the scan day's.
-            now: decision.skippedWindows ? decision.scheduledFor : now,
+            now: deliveryPeriodClock(plan.cadence, decision, now),
           });
           companyResult.queuedRuns += 1;
           companyResult.queuedSubscriptionIds.push(plan.id);
