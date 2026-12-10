@@ -16,6 +16,7 @@ const SECRET = "whsec_test_customer_links";
 const TRN = "100300000000003";
 
 afterEach(async () => {
+  delete process.env.ACUBE_ENV;
   delete process.env.STRIPE_SECRET_KEY;
   delete process.env.INVOICE_PAYMENTS_ENABLED;
   delete process.env.STRIPE_INVOICE_WEBHOOK_SECRET;
@@ -139,6 +140,8 @@ describe("contact language drives messages and the invoice page", () => {
 
     // EmaraTax approval request: bilingual for an Arabic company, company name only, no TRN.
     await t.as.put(`${base(t)}/einvoicing/partner`, { partner: "acube" });
+    // T-1088: the approver e-mail is queued only for a production e-invoicing connection.
+    process.env.ACUBE_ENV = "production";
     const ap = await t.as.post(`${base(t)}/einvoicing/approver-links`, {
       approverName: "Khalid",
       approverEmail: "approver@c.test",

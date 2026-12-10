@@ -582,6 +582,9 @@ jobs:
           FRONTEND_URL: http://127.0.0.1:5003
           CORS_ORIGIN: http://127.0.0.1:5003
           ALLOW_LOCAL_STORAGE: "true"
+          # T-1088: the approver e-mail and the EmaraTax appointment steps exist only for a production
+          # connection. No A-Cube credentials are set, so production here makes no external call.
+          ACUBE_ENV: production
         run: |
           redis_dir="$(mktemp -d)"
           node tests/fixtures/redis-rest.mjs cert "$redis_dir"
@@ -614,6 +617,9 @@ jobs:
           FRONTEND_URL: http://127.0.0.1:5003
           CORS_ORIGIN: http://127.0.0.1:5003
           ALLOW_LOCAL_STORAGE: "true"
+          # T-1088: the approver e-mail and the EmaraTax appointment steps exist only for a production
+          # connection. No A-Cube credentials are set, so production here makes no external call.
+          ACUBE_ENV: production
         run: |
           fuser -k 5003/tcp 5083/tcp || true
           sleep 3

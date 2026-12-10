@@ -836,7 +836,9 @@ async function sendInvoice(browser, persona) {
     assert.equal(await queued.textContent(), `${copies[lang].queued} · ${copies[lang].sandbox}`);
     assert.equal(await send.count(), 0);
     const delivery = sheet.getByTestId("einvoice-track-delivery");
-    await delivery.getByText(copies[lang].sent, { exact: true }).waitFor({ timeout: 85_000 });
+    await delivery
+      .getByText(`${copies[lang].sent} · ${copies[lang].sandbox}`, { exact: true })
+      .waitFor({ timeout: 85_000 });
     assert.equal((await request(token, "GET", statusPath)).submissionState, "sent");
     await navigate("/dashboard");
     await openInvoice();
