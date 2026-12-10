@@ -771,7 +771,10 @@ export async function planBillJournal(
     lineSources: [...lineSources, null],
     lineItems: lineItems.map((l) => ({ description: l.description, amount: l.amount })),
     recoverableVatFils: recoverableBase,
-    recoveryRulesApplied: rulesApplied,
+    // T-1069: VAT left in the cost because the company was not registered on the bill date has
+    // recoverable base 0 on the posted bill, so a later (or backdated) registration cannot make
+    // VAT 201 claim input VAT the ledger never held. Reverse-charge bills keep their own path.
+    recoveryRulesApplied: rulesApplied || (!vatRegistered && rcVatDoc === 0 && vatDoc > 0),
   };
 }
 
