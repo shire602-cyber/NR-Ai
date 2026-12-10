@@ -392,6 +392,7 @@ export function DeliverySubscriptionsSection() {
                                 {subscriptionRequiresHandoffAcknowledgement ? (
                                   <Badge
                                     variant="warning"
+                                    className="max-w-full whitespace-normal rounded-xl"
                                     data-testid={`report-delivery-handoff-acknowledgement-${subscription.id}`}
                                   >
                                     <T k="reportCenter.acknowledgeHandoffGapsBeforeQueueing" />

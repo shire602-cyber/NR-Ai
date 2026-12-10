@@ -3095,7 +3095,9 @@ export default function Invoices() {
                       <TableHeader>
                         <TableRow>
                           <TableHead>{t.invoiceNumber}</TableHead>
-                          <TableHead className="w-full">{t.customerName}</TableHead>
+                          <TableHead className="w-full whitespace-normal">
+                            {t.customerName}
+                          </TableHead>
                           <TableHead>{t.date}</TableHead>
                           <TableHead>{t["invoices.colDue"]}</TableHead>
                           <TableHead data-numeric="">{t.total}</TableHead>
