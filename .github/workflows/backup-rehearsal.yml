@@ -361,3 +361,28 @@ jobs:
           TOKEN_ENCRYPTION_KEY="$(openssl rand -hex 32)" DATABASE_URL="$SOURCE_URL" node dist/reencrypt-vault.js | tee "$RUNNER_TEMP/reencrypt-dry.txt"
           grep -q 'Mode: DRY RUN' "$RUNNER_TEMP/reencrypt-dry.txt"
           grep -q '^total: scanned=0 ' "$RUNNER_TEMP/reencrypt-dry.txt"
+
+  # THROWAWAY (never merged): migration rehearsal on Postgres 17, the production major. Synthetic data only.
+  migration-rehearsal-pg17:
+    name: Migration rehearsal (disposable Postgres 17)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: package.json
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --prefer-offline --no-audit
+
+      - name: Docker server version
+        run: docker version --format '{{.Server.Version}}'
+
+      - name: Migration rehearsal (disposable Postgres 17)
+        env:
+          PG_CLIENT_MAJOR: "17"
+        run: npm run test:migration-rehearsal
