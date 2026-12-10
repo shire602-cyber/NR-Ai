@@ -8,7 +8,7 @@ import { WorkpaperWarnings } from "@/components/vat/WorkpaperWarnings";
 import { isWorkpaperReadOnly, workpaperLinkCan } from "@/lib/vat-workpaper-access";
 import { useFirmPermissions } from "@/hooks/useFirmPermissions";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useQuery, useMutation } from "@tanstack/react-query";
+import { useQuery, useMutation, onlineManager } from "@tanstack/react-query";
 import {
   Plus,
   BookOpen,
@@ -51,7 +51,7 @@ import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useToast } from "@/hooks/use-toast";
 import { apiUrl } from "@/lib/api";
-import { apiRequest, queryClient } from "@/lib/queryClient";
+import { ApiError, apiRequest, queryClient } from "@/lib/queryClient";
 import {
   evaluateAmountExpression,
   evaluateAmountStrict,
@@ -199,6 +199,8 @@ const VX_AR: Record<string, string> = {
   "Could not export workpaper": "تعذّر تصدير ورقة العمل",
   "Could not read the file": "تعذّرت قراءة الملف",
   "No invoice": "بلا فاتورة",
+  "The row may already be saved: check the list before you try again.":
+    "ربما حُفظ الصف بالفعل: تحقق من القائمة قبل المحاولة مرة أخرى.",
 };
 
 export function VatWorkspacePanel({
@@ -367,6 +369,13 @@ function SourceIcon({ method, label }: { method: VatWorkpaperRow["sourceMethod"]
  * The VAT workpaper body, rendered by the /firm/clients/:companyId/vat-workpaper page. The picked
  * workpaper lives in the page's query string (`?workpaper=`), so a refresh keeps it.
  */
+/** True when a write failed without a clear answer on whether the server saved it. */
+function isUnknownResult(e: unknown): boolean {
+  if (e instanceof TypeError) return true;
+  if (e instanceof ApiError) return e.status >= 500;
+  return typeof e === "object" && e !== null && (e as { name?: unknown }).name === "AbortError";
+}
+
 /** The row form with every typed value cleared (category, box and emirate are kept). */
 function blankRowForm<T extends { status: string; sourceMethod: string }>(form: T): T {
   return {
@@ -521,6 +530,7 @@ export function VatWorkspaceView({
   });
 
   const refreshSavedWorkpaper = (saved: SavedScope | undefined) => {
+    if (!onlineManager.isOnline()) return;
     queryClient.invalidateQueries({ queryKey: ["/api/firm/vat-workpapers"] });
     if (!saved) return;
     queryClient.invalidateQueries({ queryKey: ["/api/firm/vat-workpapers", saved.clientId] });
@@ -529,6 +539,14 @@ export function VatWorkspaceView({
         queryKey: ["/api/firm/vat-workpapers/detail", saved.workpaperId],
       });
     }
+  };
+
+  const unknownResultDescription = (e: unknown): string | undefined => {
+    const raw = (e as { message?: unknown } | null | undefined)?.message;
+    if (!isUnknownResult(e)) return raw as string | undefined;
+    const message = typeof raw === "string" ? raw.trim() : "";
+    const hint = vx("The row may already be saved: check the list before you try again.");
+    return message ? `${message} ${hint}` : hint;
   };
 
   const createMutation = useMutation({
@@ -652,12 +670,14 @@ export function VatWorkspaceView({
       refreshSavedWorkpaper(saved);
       if (sameScope(saved)) resetRowForm();
     },
-    onError: (e: any) =>
+    onError: (e: any, _vars, saved) => {
+      refreshSavedWorkpaper(saved);
       toast({
         variant: "destructive",
         title: vx("Could not add VAT row"),
-        description: e?.message,
-      }),
+        description: unknownResultDescription(e),
+      });
+    },
   });
 
   const saveRowMutation = useMutation({
@@ -677,12 +697,14 @@ export function VatWorkspaceView({
       if (sameScope(saved)) resetRowForm();
       toast({ title: translateNow("toasts.vatRowUpdated") });
     },
-    onError: (e: any) =>
+    onError: (e: any, _vars, saved) => {
+      refreshSavedWorkpaper(saved);
       toast({
         variant: "destructive",
         title: vx("Could not update VAT row"),
         description: e?.message,
-      }),
+      });
+    },
   });
 
   // The form's category applies only when the paste has no category column.
@@ -739,12 +761,14 @@ export function VatWorkspaceView({
         description: formatMessage(translateNow("toasts.rowsAddedAsApproved"), { count }),
       });
     },
-    onError: (e: any) =>
+    onError: (e: any, _vars, saved) => {
+      refreshSavedWorkpaper(saved);
       toast({
         variant: "destructive",
         title: translateNow("toasts.couldNotImportVatRows"),
-        description: e?.message,
-      }),
+        description: unknownResultDescription(e),
+      });
+    },
   });
 
   const scanMutation = useMutation({
@@ -793,12 +817,14 @@ export function VatWorkspaceView({
       }
       toast({ title: translateNow("toasts.ocrDraftRowLoggedForReview") });
     },
-    onError: (e: any) =>
+    onError: (e: any, _vars, saved) => {
+      refreshSavedWorkpaper(saved);
       toast({
         variant: "destructive",
         title: vx("Could not log OCR draft"),
-        description: e?.message,
-      }),
+        description: unknownResultDescription(e),
+      });
+    },
   });
 
   const updateRowMutation = useMutation({
@@ -811,12 +837,14 @@ export function VatWorkspaceView({
     onSuccess: (_data, _vars, saved) => {
       refreshSavedWorkpaper(saved);
     },
-    onError: (e: any) =>
+    onError: (e: any, _vars, saved) => {
+      refreshSavedWorkpaper(saved);
       toast({
         variant: "destructive",
         title: vx("Could not update VAT row"),
         description: e?.message,
-      }),
+      });
+    },
   });
 
   const deleteRowMutation = useMutation({
@@ -829,12 +857,14 @@ export function VatWorkspaceView({
       if (sameScope(saved) && editingRowId === rowId) resetRowForm();
       toast({ title: translateNow("toasts.vatRowDeleted") });
     },
-    onError: (e: any) =>
+    onError: (e: any, _vars, saved) => {
+      refreshSavedWorkpaper(saved);
       toast({
         variant: "destructive",
         title: vx("Could not delete VAT row"),
         description: e?.message,
-      }),
+      });
+    },
   });
 
   const postRowMutation = useMutation({
@@ -849,12 +879,14 @@ export function VatWorkspaceView({
         description: vx("This entry now shows in the journal, P&L and balance sheet."),
       });
     },
-    onError: (e: any) =>
+    onError: (e: any, _vars, saved) => {
+      refreshSavedWorkpaper(saved);
       toast({
         variant: "destructive",
         title: vx("Could not post to ledger"),
         description: e?.message,
-      }),
+      });
+    },
   });
 
   const recalculateMutation = useMutation({
@@ -865,12 +897,14 @@ export function VatWorkspaceView({
     onSuccess: (_data, _vars, saved) => {
       refreshSavedWorkpaper(saved);
     },
-    onError: (e: any) =>
+    onError: (e: any, _vars, saved) => {
+      refreshSavedWorkpaper(saved);
       toast({
         variant: "destructive",
         title: vx("Could not recalculate VAT workpaper"),
         description: e?.message,
-      }),
+      });
+    },
   });
 
   const generateMutation = useMutation({
@@ -885,12 +919,14 @@ export function VatWorkspaceView({
         description: vx("No FTA submission was performed."),
       });
     },
-    onError: (e: any) =>
+    onError: (e: any, _vars, saved) => {
+      refreshSavedWorkpaper(saved);
       toast({
         variant: "destructive",
         title: vx("Could not generate VAT return"),
         description: e?.message,
-      }),
+      });
+    },
   });
 
   // Never show a workpaper that belongs to another client, whatever the id in the URL said.
@@ -1010,12 +1046,14 @@ export function VatWorkspaceView({
             : undefined,
       });
     },
-    onError: (e: any) =>
+    onError: (e: any, _vars, saved) => {
+      refreshSavedWorkpaper(saved);
       toast({
         variant: "destructive",
         title: vx("Bulk approve failed"),
         description: e?.message,
-      }),
+      });
+    },
   });
 
   const pullFromBooksMutation = useMutation({
@@ -1040,12 +1078,14 @@ export function VatWorkspaceView({
             : "Every document in this period is already on the workpaper.",
       });
     },
-    onError: (e: any) =>
+    onError: (e: any, _vars, saved) => {
+      refreshSavedWorkpaper(saved);
       toast({
         variant: "destructive",
         title: vx("Could not pull from books"),
         description: e?.message,
-      }),
+      });
+    },
   });
 
   const importFileMutation = useMutation({
@@ -1075,12 +1115,14 @@ export function VatWorkspaceView({
         }),
       });
     },
-    onError: (e: any) =>
+    onError: (e: any, _vars, saved) => {
+      refreshSavedWorkpaper(saved);
       toast({
         variant: "destructive",
         title: translateNow("toasts.couldNotImportWorkbook"),
-        description: e?.message,
-      }),
+        description: unknownResultDescription(e),
+      });
+    },
   });
 
   const downloadTemplate = async () => {
