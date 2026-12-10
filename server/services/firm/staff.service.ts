@@ -8,7 +8,10 @@
  * POST /firm/command-center/staff/assign, GET /firm/command-center/staff/workload)
  * goes through this module.
  */
-import { tidyRecipientsOfUsers } from "../report-render/recipient-cleanup";
+import {
+  companiesListingWithAccess,
+  tidyRecipientsOfUsers,
+} from "../report-render/recipient-cleanup";
 import { and, desc, eq, inArray, isNull, ne, notExists, notInArray, or } from "drizzle-orm";
 import { databaseUtcNow } from "../../config/database-time";
 import { db } from "../../db";
@@ -704,6 +707,8 @@ export async function removeFirmMember(ctx: FirmContext, userId: string): Promis
     if (target.role === "firm_owner") {
       await requireFirmOwner(tx, ctx.firmId, userId);
     }
+    // Companies whose lists name this person while they still have access: only these are tidied.
+    const listedWithAccess = await companiesListingWithAccess(tx, userId);
     const { grants, assignments, timerCompanyId } = await lockMemberClients(tx, ctx, userId);
     const authorized = await authorizedTimerClients(tx, target, timerCompanyId);
     const endedAt = new Date();
@@ -753,7 +758,7 @@ export async function removeFirmMember(ctx: FirmContext, userId: string): Promis
       .delete(firmMembers)
       .where(and(eq(firmMembers.userId, userId), eq(firmMembers.firmId, ctx.firmId)));
     if (ctx.isNr) await tx.update(users).set({ firmRole: null }).where(eq(users.id, userId));
-    await tidyRecipientsOfUsers(tx, [userId]);
+    await tidyRecipientsOfUsers(tx, [userId], listedWithAccess);
     await settleFirmTimersAtAccessLoss(
       tx,
       memberTimerScope(ctx, userId),

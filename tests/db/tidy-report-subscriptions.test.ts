@@ -94,10 +94,14 @@ describe("tidy report subscriptions when access ends", () => {
     try {
       const memberMail = await queueMail(owner.company.id, owner.user.id, person.email);
       const outsideMail = await queueMail(owner.company.id, owner.user.id, EXTERNAL);
-      const removed = await owner.as.delete(
-        `/api/companies/${owner.company.id}/team/${membershipId}`
+      // Access ends by a path that leaves the lists alone: only the send-time check protects.
+      // The person edited a subscription earlier, which is the trace the check relies on.
+      await h.sql(
+        `INSERT INTO company_report_delivery_subscriptions (company_id, subscription_id, enabled, created_by)
+         VALUES ($1, 'tidy-trace', true, $2)`,
+        [owner.company.id, person.user.id]
       );
-      expect(removed.status, removed.text).toBe(204);
+      await h.sql(`DELETE FROM company_users WHERE id = $1`, [membershipId]);
 
       control.failCheck = true;
       await processOutbox(50);
@@ -261,17 +265,33 @@ describe("tidy report subscriptions when access ends", () => {
       companyId: client.company.id,
     });
     expect(accepted.status, accepted.text).toBe(200);
+    for (const s of [gone, colleague]) {
+      const assigned = await firmOwner.as.post(
+        `/api/firm/clients/${client.company.id}/assign-staff`,
+        { staffUserId: s.user.id, action: "assign" }
+      );
+      expect(assigned.status, assigned.text).toBe(200);
+      const approved = await client.as.post(
+        `/api/companies/${client.company.id}/firm-staff-requests/${assigned.body.requestId}/approve`,
+        {}
+      );
+      expect(approved.status, approved.text).toBe(200);
+    }
     await h.sql(`INSERT INTO company_users (company_id, user_id, role) VALUES ($1, $2, 'viewer')`, [
       client.company.id,
       direct.user.id,
     ]);
     await typedList(client.company.id, [gone.email, colleague.email, direct.email, EXTERNAL]);
+    // An unrelated company where the same address is an outside recipient on purpose.
+    const unrelated = await h.createTenant({ name: "TidyUnrelated", emailVerified: true });
+    await typedList(unrelated.company.id, [gone.email, EXTERNAL]);
 
     const del = await firmOwner.as.delete(`/api/firm/members/${gone.user.id}`);
     expect(del.status, del.text).toBe(200);
     const left = await listOf(client.company.id);
     expect(left).not.toContain(gone.email);
     for (const keep of [colleague.email, direct.email, EXTERNAL]) expect(left).toContain(keep);
+    expect(await listOf(unrelated.company.id)).toContain(gone.email);
     const del2 = await firmOwner.as.delete(`/api/firm/members/${direct.user.id}`);
     expect(del2.status, del2.text).toBe(200);
     expect(await listOf(client.company.id)).toContain(direct.email);
@@ -284,7 +304,15 @@ describe("tidy report subscriptions when access ends", () => {
     expect(created.status, created.text).toBe(201);
     const other = await nrOwner.as.post("/api/firm/clients", { name: "Tidy NR client two" });
     expect(other.status, other.text).toBe(201);
-    for (const c of [created.body.id, other.body.id]) await typedList(c, [nrStaff.email, EXTERNAL]);
+    for (const c of [created.body.id, other.body.id]) {
+      const assigned = await nrOwner.as.post(`/api/firm/clients/${c}/assign-staff`, {
+        staffUserId: nrStaff.user.id,
+        action: "assign",
+      });
+      expect(assigned.status, assigned.text).toBe(200);
+      expect((await nrStaff.as.get(`/api/companies/${c}/accounts`)).status).toBe(200);
+      await typedList(c, [nrStaff.email, EXTERNAL]);
+    }
     const del = await nrOwner.as.delete(`/api/firm/members/${nrStaff.user.id}`);
     expect(del.status, del.text).toBe(200);
     for (const c of [created.body.id, other.body.id]) {
@@ -292,5 +320,56 @@ describe("tidy report subscriptions when access ends", () => {
       expect(left).not.toContain(nrStaff.email);
       expect(left).toContain(EXTERNAL);
     }
+  });
+
+  it("removal cancels report mail waiting for that address; an admin email correction swaps the address, a delete drops it", async () => {
+    const owner = await h.createTenant({ name: "TidyAdminOwner", emailVerified: true });
+    const admin = await h.createTenant({ name: "TidyAdmin", isAdmin: true });
+    const { person, membershipId } = await addMember(owner, "TidyAdminMember");
+    const other = await addMember(owner, "TidyAdminOther");
+    await typedList(owner.company.id, [person.email, other.person.email, EXTERNAL]);
+    const queued = await queueMail(owner.company.id, owner.user.id, person.email);
+
+    const fixed = `fixed-${randomBytes(3).toString("hex")}@harness.test`;
+    const patched = await admin.as.patch(`/api/admin/users/${other.person.user.id}`, {
+      email: fixed,
+    });
+    expect(patched.status, patched.text).toBe(200);
+    const swapped = await listOf(owner.company.id);
+    expect(swapped).toContain(fixed);
+    expect(swapped).not.toContain(other.person.email);
+
+    const removed = await owner.as.delete(
+      `/api/companies/${owner.company.id}/team/${membershipId}`
+    );
+    expect(removed.status, removed.text).toBe(204);
+    const [mail] = await h.sql<{ status: string }>(
+      `SELECT status FROM email_outbox WHERE id = $1`,
+      [queued]
+    );
+    expect(mail.status).toBe("cancelled");
+
+    // A bare account (no other records) deleted by an admin is dropped from the lists.
+    const bare = `bare-${randomBytes(3).toString("hex")}@harness.test`;
+    const bareId = await insertRow(
+      h.sql,
+      "users",
+      { companyId: owner.company.id, userId: owner.user.id },
+      { email: bare }
+    );
+    await h.sql(`INSERT INTO company_users (company_id, user_id, role) VALUES ($1, $2, 'viewer')`, [
+      owner.company.id,
+      bareId,
+    ]);
+    await h.sql(
+      `UPDATE company_report_delivery_subscriptions SET recipients_override = recipients_override || ', ' || $2
+        WHERE company_id = $1 AND subscription_id = 'tidy-list'`,
+      [owner.company.id, bare]
+    );
+    const deleted = await admin.as.delete(`/api/admin/users/${bareId}`);
+    expect(deleted.status, deleted.text).toBe(200);
+    const final = await listOf(owner.company.id);
+    expect(final).not.toContain(bare);
+    expect(final).toContain(EXTERNAL);
   });
 });

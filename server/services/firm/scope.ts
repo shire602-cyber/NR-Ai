@@ -1355,7 +1355,6 @@ export async function revokeCompanyAccess(
     )
   );
   await stopDeliveriesOfRevokedUsers(exec, input.companyId, [...affected]);
-  await tidyRecipientsOfUsers(exec, [...affected], [input.companyId]);
   if (memberIds.length > 0) {
     await exec
       .delete(firmStaffAssignments)
@@ -1367,6 +1366,7 @@ export async function revokeCompanyAccess(
         )
       );
   }
+  await tidyRecipientsOfUsers(exec, [...affected], [input.companyId]);
   return { removedMemberships: removed };
 }
 
