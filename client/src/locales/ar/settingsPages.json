@@ -123,5 +123,11 @@
   "settingsPages.taxRates.noCompany": "أنشئ شركة أو انضم إلى شركة لعرض نسب الضريبة الخاصة بها.",
   "settingsPages.taxRates.otherTreatment": "معاملة ضريبية أخرى",
   "settingsPages.approvalsCancel": "إلغاء",
+  "settingsPages.approversWarning": "لا يستطيع أحد اعتماد قيوده بنفسه، لذلك يحتاج شخص آخر إلى دور يسمح له بالاعتماد على {kind}: {roles}. يُحتسب أعضاء فريق الشركة فقط هنا.",
+  "settingsPages.approversKind_journal": "القيود اليدوية",
+  "settingsPages.approversKind_bill": "فواتير الموردين",
+  "settingsPages.approversKind_purchase_order": "أوامر الشراء",
+  "settingsPages.approversKind_expense_claim": "مطالبات المصروفات",
+  "settingsPages.approversManageTeam": "إدارة الفريق",
   "settingsPages.approvalsSingleMemberNotice": "الموافقة الذاتية مفعّلة: ما دمت العضو الوحيد يمكنك الموافقة على مستنداتك. راجع «الشركات ذات الشخص الواحد» أدناه."
 }

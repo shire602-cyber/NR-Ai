@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
+import { Link } from "wouter";
 import { Loader2, Plus, Trash2 } from "lucide-react";
 import { SettingsLayout } from "@/components/layout/SettingsLayout";
 import { PageHeader } from "@/components/ui/page-header";
@@ -23,6 +24,12 @@ import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { formatMessage, translateNow, useTranslation } from "@/lib/i18n";
 import { formatMoneyText } from "@/lib/format-money";
 import { apiRequest, queryClient } from "@/lib/queryClient";
+import {
+  approverRoles,
+  countApprovers,
+  MIN_APPROVERS,
+  type ApprovalKind,
+} from "@/lib/approval-approvers";
 import { COMPANY_ROLE_LABELS, type CompanyRole } from "@shared/permissions";
 
 /*
@@ -58,15 +65,58 @@ interface RulesResponse {
   allowSingleMemberSelfApproval: boolean;
 }
 
+interface TeamMemberRow {
+  userId: string;
+  role: string;
+}
+
+function ApproverWarning({
+  kind,
+  requiredRole,
+  members,
+  testId,
+  className,
+}: {
+  kind: ApprovalKind;
+  requiredRole?: string | null;
+  members: readonly TeamMemberRow[] | null;
+  testId: string;
+  className?: string;
+}) {
+  const { t, locale } = useTranslation();
+  if (!members) return null;
+  if (countApprovers(members, kind, requiredRole) >= MIN_APPROVERS) return null;
+  const separator = locale === "ar" ? "، " : ", ";
+  const roles = approverRoles(kind, requiredRole)
+    .map((r) => (locale === "ar" ? COMPANY_ROLE_LABELS[r].ar : COMPANY_ROLE_LABELS[r].en))
+    .join(separator);
+  const message = formatMessage(t["settingsPages.approversWarning"], {
+    kind: t[`settingsPages.approversKind_${kind}`],
+    roles,
+  });
+  return (
+    <Alert tone="warning" data-testid={testId} className={className}>
+      <p>{message}</p>
+      <div className="mt-1">
+        <Link href="/team" className="font-medium underline underline-offset-4">
+          {t["settingsPages.approversManageTeam"]}
+        </Link>
+      </div>
+    </Alert>
+  );
+}
+
 function RuleForm({
   docType,
   companyId,
   disabled,
+  members,
   onClose,
 }: {
   docType: RuleDocType;
   companyId: string;
   disabled: boolean;
+  members: readonly TeamMemberRow[] | null;
   onClose: () => void;
 }) {
   const { t } = useTranslation();
@@ -202,6 +252,15 @@ function RuleForm({
           {error}
         </p>
       ) : null}
+      {members !== null && (min.trim() !== "" || max.trim() !== "") ? (
+        <ApproverWarning
+          kind={docType}
+          requiredRole={role}
+          members={members}
+          testId={`approvers-warning-form-${docType}`}
+          className="sm:col-span-6"
+        />
+      ) : null}
     </form>
   );
 }
@@ -211,10 +270,12 @@ export function RuleFormToggle({
   docType,
   companyId,
   disabled,
+  members = null,
 }: {
   docType: RuleDocType;
   companyId: string;
   disabled: boolean;
+  members?: readonly TeamMemberRow[] | null;
 }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
@@ -224,6 +285,7 @@ export function RuleFormToggle({
         docType={docType}
         companyId={companyId}
         disabled={disabled}
+        members={members}
         onClose={() => setOpen(false)}
       />
     );
@@ -250,7 +312,15 @@ function RoleLabel({ role }: { role: string }) {
   return <>{labels ? (locale === "ar" ? labels.ar : labels.en) : role}</>;
 }
 
-function JournalThreshold({ companyId, disabled }: { companyId: string; disabled: boolean }) {
+function JournalThreshold({
+  companyId,
+  disabled,
+  members,
+}: {
+  companyId: string;
+  disabled: boolean;
+  members: readonly TeamMemberRow[] | null;
+}) {
   const { t } = useTranslation();
   const { toast } = useToast();
   const settings = useQuery<{ manualApprovalThreshold: string | number | null }>({
@@ -292,7 +362,7 @@ function JournalThreshold({ companyId, disabled }: { companyId: string; disabled
           </Badge>
         </div>
       </CardHeader>
-      <CardContent>
+      <CardContent className="space-y-3">
         <form
           className="flex flex-wrap items-end gap-3"
           onSubmit={(e) => {
@@ -332,6 +402,9 @@ function JournalThreshold({ companyId, disabled }: { companyId: string; disabled
             </Button>
           ) : null}
         </form>
+        {shown.trim() !== "" ? (
+          <ApproverWarning kind="journal" members={members} testId="approvers-warning-journal" />
+        ) : null}
       </CardContent>
     </Card>
   );
@@ -348,6 +421,12 @@ export default function ApprovalsSettings() {
     queryKey: ["/api/companies", companyId, "approval-rules"],
     enabled: !!companyId,
   });
+
+  const team = useQuery<TeamMemberRow[]>({
+    queryKey: ["/api/companies", companyId, "team"],
+    enabled: !!companyId,
+  });
+  const members = team.isSuccess && Array.isArray(team.data) ? team.data : null;
 
   const remove = useMutation({
     mutationFn: (ruleId: string) =>
@@ -398,7 +477,9 @@ export default function ApprovalsSettings() {
           </Alert>
         ) : null}
 
-        {companyId ? <JournalThreshold companyId={companyId} disabled={!canManage} /> : null}
+        {companyId ? (
+          <JournalThreshold companyId={companyId} disabled={!canManage} members={members} />
+        ) : null}
 
         {RULE_DOC_TYPES.map((docType) => {
           const list = (rules.data?.rules ?? [])
@@ -406,6 +487,12 @@ export default function ApprovalsSettings() {
             .sort(
               (a, b) => a.step_order - b.step_order || Number(a.min_amount) - Number(b.min_amount)
             );
+          const understaffedRule = members
+            ? list.find(
+                (r) =>
+                  r.is_active && countApprovers(members, docType, r.required_role) < MIN_APPROVERS
+              )
+            : undefined;
           return (
             <Card key={docType} data-testid={`approvals-${docType}`}>
               <CardHeader>
@@ -472,8 +559,21 @@ export default function ApprovalsSettings() {
                     {t["settingsPages.approvalsNoRules"]}
                   </p>
                 )}
+                {understaffedRule ? (
+                  <ApproverWarning
+                    kind={docType}
+                    requiredRole={understaffedRule.required_role}
+                    members={members}
+                    testId={`approvers-warning-${docType}`}
+                  />
+                ) : null}
                 {companyId && canManage ? (
-                  <RuleFormToggle docType={docType} companyId={companyId} disabled={!canManage} />
+                  <RuleFormToggle
+                    docType={docType}
+                    companyId={companyId}
+                    disabled={!canManage}
+                    members={members}
+                  />
                 ) : null}
               </CardContent>
             </Card>

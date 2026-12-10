@@ -123,5 +123,11 @@
   "settingsPages.taxRates.noCompany": "Create or join a company to see its tax rates.",
   "settingsPages.taxRates.otherTreatment": "Other treatment",
   "settingsPages.approvalsCancel": "Cancel",
+  "settingsPages.approversWarning": "Nobody can approve their own entries, so someone else needs a role that can approve {kind}: {roles}. Only your company's team members are counted here.",
+  "settingsPages.approversKind_journal": "manual journals",
+  "settingsPages.approversKind_bill": "supplier bills",
+  "settingsPages.approversKind_purchase_order": "purchase orders",
+  "settingsPages.approversKind_expense_claim": "expense claims",
+  "settingsPages.approversManageTeam": "Manage team",
   "settingsPages.approvalsSingleMemberNotice": "Self-approval is on: while you are the only member you may approve your own documents. See One-person companies below."
 }
