@@ -40,6 +40,14 @@ export function PracticePlanTab() {
   const { setActiveClientCompany } = useActiveCompany();
   const [briefClientId, setBriefClientId] = useState<string | null>(null);
   const [vatWorkspaceClientId, setVatWorkspaceClientId] = useState<string | null>(null);
+  // Bumped on every open so each opening of the VAT window starts with a fresh component (no
+  // receipt, rows or form from the previous client). The key does not change while it closes, so
+  // the close animation, focus return and scroll lock still run.
+  const [vatWorkspaceOpenCount, setVatWorkspaceOpenCount] = useState(0);
+  const openVatWorkspace = (clientId: string) => {
+    setVatWorkspaceOpenCount((count) => count + 1);
+    setVatWorkspaceClientId(clientId);
+  };
 
   const { data: clients = [] } = useQuery<ClientWithStats[]>({ queryKey: ["/api/firm/clients"] });
   const { data: bookkeeperDashboard } = useQuery<BookkeeperDashboard>({
@@ -228,7 +236,7 @@ export function PracticePlanTab() {
                                 <Button
                                   size="sm"
                                   variant="outline"
-                                  onClick={() => setVatWorkspaceClientId(client.id)}
+                                  onClick={() => openVatWorkspace(client.id)}
                                 >
                                   {b("VAT", "ضريبة القيمة المضافة")}
                                 </Button>
@@ -261,7 +269,7 @@ export function PracticePlanTab() {
       <VatWorkspacePanel
         dashboard={bookkeeperDashboard}
         clients={clients}
-        onOpenWorkspace={setVatWorkspaceClientId}
+        onOpenWorkspace={openVatWorkspace}
       />
 
       <OperationsBriefDialog
@@ -272,6 +280,7 @@ export function PracticePlanTab() {
         onViewProfile={handleViewProfile}
       />
       <VatWorkspaceDialog
+        key={vatWorkspaceOpenCount}
         client={vatWorkspaceClient}
         ops={vatWorkspaceOps}
         open={!!vatWorkspaceClientId}
