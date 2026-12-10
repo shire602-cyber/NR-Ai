@@ -702,7 +702,7 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - T-1056 | building (PC2) PR #1364 (Neon: evidence file may carry over to another client; then Fable) | P1 | firm | VAT workpaper: a data reload during a row edit can reset the emirate to the client default, so saving stores the wrong emirate; also warn before switching period or row drops unsaved edits (prove first) | client/src/pages/firm/portfolio/VatWorkspace.tsx | #1322 | by: builder | fable
 - T-1057 | building (builder, PC2) | P1 | reporting | Retrying a failed report pack later uses today, so it covers the wrong month; use the original due date (prove first) | server/routes/report-delivery.routes.ts | #1362 | by: builder | fable
 - T-1058 | ci PR #1369 (Fable approved; after #1364) | P2 | tax | A VAT row save that finishes after switching workpapers leaves old rows cached for 60 seconds, so a row can be added twice; refresh the saved workpaper | VAT workpaper client | #1364 | by: gemini | fable
-- T-1059 | building (PC2) | P1 | firm | HOTFIX to main (owner OK needed to merge): VAT evidence file stays attached when switching clients in the old VAT window | client PracticePlanTab.tsx, VatWorkspaceDialog | - | by: builder | fable
+- T-1059 | owner OK needed: PR #1372 to main (Fable approved) | P1 | firm | HOTFIX to main (owner OK needed to merge): VAT evidence file stays attached when switching clients in the old VAT window | client PracticePlanTab.tsx, VatWorkspaceDialog | - | by: builder | fable
 - T-1060 | ready | P3 | tax | If a VAT row saves but its reply is lost, pressing Add again saves it twice; refresh the workpaper after an error too | VAT workpaper client | #1369 | by: gemini | fable
 
 ## PR pipeline
@@ -3158,3 +3158,4 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - 2026-12-10 | Closed #1370 (T-1041)
 - 2026-12-10 | Neon approves #1367 (index migration), minor notes: the 30s statement timeout covers all 8 indexes together, and a busy moment could deadlock and abort it (safe to re-run). Same release note: quiet time
 - 2026-12-10 | T-1046 #1368 approved. Later owner decision, not urgent: stop polling delivered e-invoices the buyer never accepts after N days
+- 2026-12-10 | RELEASE NOTE: release #1364 together with #1322 (receipt carry-over on the new VAT page). If #1372 reaches main first: take #1322's side in PracticePlanTab.tsx and drop #1372's test
