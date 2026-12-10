@@ -31,6 +31,7 @@ export interface AppNotification {
 export interface UseNotificationsReturn {
   notifications: AppNotification[];
   unreadCount: number;
+  otherCompaniesUnread: number;
   markAsRead: (id: string) => Promise<void>;
   markAllAsRead: () => Promise<void>;
   isConnected: boolean;
@@ -38,54 +39,76 @@ export interface UseNotificationsReturn {
 
 export function useNotifications(scopeCompanyId?: string, enabled = true): UseNotificationsReturn {
   const { data: user } = useCurrentUser();
-  const [inbox, setInbox] = useState<{ notifications: AppNotification[]; unreadCount: number }>({
+  const [inbox, setInbox] = useState<{
+    scope: string | undefined;
+    notifications: AppNotification[];
+    unreadCount: number;
+    otherCompaniesUnread: number;
+  }>({
+    scope: scopeCompanyId,
     notifications: [],
     unreadCount: 0,
+    otherCompaniesUnread: 0,
   });
   const [isConnected, setIsConnected] = useState(false);
   const socketRef = useRef<Socket | null>(null);
+  const scopeRef = useRef<string | undefined>(scopeCompanyId);
+  const enabledRef = useRef<boolean>(enabled);
+  const fetchSeqRef = useRef(0);
 
-  const identity =
-    user && enabled
-      ? JSON.stringify([
-          user.id,
-          user.companyId,
-          user.role,
-          user.userType,
-          user.permissions,
-          scopeCompanyId ?? null,
-        ])
-      : null;
+  const userIdentity = user
+    ? JSON.stringify([user.id, user.companyId, user.role, user.userType, user.permissions])
+    : null;
 
   const fetchNotifications = useCallback(
-    async (isCurrent: () => boolean) => {
+    async (targetScope: string | undefined, isCurrent: () => boolean) => {
+      const seq = ++fetchSeqRef.current;
       try {
-        const res = await fetch(apiUrl(notificationsPath(scopeCompanyId)), {
+        const res = await fetch(apiUrl(notificationsPath(targetScope)), {
           headers: getAuthHeaders(),
           credentials: "include",
         });
-        if (!res.ok || !isCurrent()) return;
+        if (!res.ok || !isCurrent() || seq !== fetchSeqRef.current) return;
         const data = await res.json();
-        if (!isCurrent()) return;
+        if (!isCurrent() || seq !== fetchSeqRef.current) return;
         setInbox({
+          scope: targetScope,
           notifications: data.notifications ?? [],
           unreadCount: data.unreadCount ?? 0,
+          otherCompaniesUnread: data.otherCompaniesUnread ?? 0,
         });
       } catch {
         // network error — silently ignore
       }
     },
-    [scopeCompanyId]
+    []
   );
 
+  // Refetch whenever user identity, scope, or readiness changes; keep latest scope in refs for socket handlers.
   useEffect(() => {
-    if (identity === null) return;
+    scopeRef.current = scopeCompanyId;
+    enabledRef.current = enabled;
+
+    if (userIdentity === null || !enabled) {
+      fetchSeqRef.current += 1;
+      return;
+    }
 
     let cancelled = false;
-
-    // Initial load for the subscription; state is only set after the response resolves.
+    // Initial load / scope-change refresh; state is only set after the response resolves.
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    void fetchNotifications(() => !cancelled);
+    void fetchNotifications(scopeCompanyId, () => !cancelled);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [fetchNotifications, userIdentity, scopeCompanyId, enabled]);
+
+  // Socket subscription is keyed on user identity only so switching companies never reconnects it.
+  useEffect(() => {
+    if (userIdentity === null) return;
+
+    let cancelled = false;
 
     // socket.io-client (15 KB) is fetched after the page is interactive, not with the shell.
     void import("socket.io-client").then(({ io }) => {
@@ -142,13 +165,9 @@ export function useNotifications(scopeCompanyId?: string, enabled = true): UseNo
         }, 1000);
       });
 
-      socket.on("notification:new", (notification: AppNotification) => {
-        if (cancelled) return;
-        if (!isNotificationInScope(notification, scopeCompanyId)) return;
-        setInbox((prev) => ({
-          notifications: [notification, ...prev.notifications],
-          unreadCount: prev.unreadCount + 1,
-        }));
+      socket.on("notification:new", () => {
+        if (cancelled || !enabledRef.current) return;
+        void fetchNotifications(scopeRef.current, () => !cancelled && enabledRef.current);
       });
     });
 
@@ -156,10 +175,10 @@ export function useNotifications(scopeCompanyId?: string, enabled = true): UseNo
       cancelled = true;
       socketRef.current?.disconnect();
       socketRef.current = null;
-      setInbox({ notifications: [], unreadCount: 0 });
+      setInbox({ scope: undefined, notifications: [], unreadCount: 0, otherCompaniesUnread: 0 });
       setIsConnected(false);
     };
-  }, [fetchNotifications, identity, scopeCompanyId]);
+  }, [fetchNotifications, userIdentity]);
 
   const markAsRead = useCallback(async (id: string) => {
     try {
@@ -170,6 +189,7 @@ export function useNotifications(scopeCompanyId?: string, enabled = true): UseNo
       });
       if (!res.ok) return;
       setInbox((prev) => ({
+        ...prev,
         notifications: prev.notifications.map((n) => (n.id === id ? { ...n, isRead: true } : n)),
         unreadCount: Math.max(0, prev.unreadCount - 1),
       }));
@@ -191,8 +211,10 @@ export function useNotifications(scopeCompanyId?: string, enabled = true): UseNo
           isNotificationInScope(n, scopeCompanyId) ? { ...n, isRead: true } : n
         );
         return {
+          ...prev,
           notifications: next,
           unreadCount: next.filter((n) => !n.isRead).length,
+          otherCompaniesUnread: scopeCompanyId ? prev.otherCompaniesUnread : 0,
         };
       });
     } catch {
@@ -200,11 +222,14 @@ export function useNotifications(scopeCompanyId?: string, enabled = true): UseNo
     }
   }, [scopeCompanyId]);
 
+  const current = userIdentity !== null && enabled && inbox.scope === scopeCompanyId;
+
   return {
-    notifications: inbox.notifications,
-    unreadCount: inbox.unreadCount,
+    notifications: current ? inbox.notifications : [],
+    unreadCount: current ? inbox.unreadCount : 0,
+    otherCompaniesUnread: current ? inbox.otherCompaniesUnread : 0,
     markAsRead,
     markAllAsRead,
-    isConnected,
+    isConnected: userIdentity !== null ? isConnected : false,
   };
 }

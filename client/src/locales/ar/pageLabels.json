@@ -1041,5 +1041,8 @@
   "pageLabels.receiptReadFailed": "تعذّرت قراءة الإيصال. حاول مرة أخرى.",
   "pageLabels.receiptSaveFailed": "تعذّر الحفظ",
   "pageLabels.uploadFailedRetry": "تعذّر رفع الملف. حاول مرة أخرى.",
-  "pageLabels.notificationCompany": "العميل: {name}"
+  "pageLabels.notificationCompany": "الشركة: {name}",
+  "pageLabels.notificationScopeCompany": "هذه الشركة",
+  "pageLabels.notificationScopeAll": "كل الشركات",
+  "pageLabels.notificationOtherCompanies": "{count} غير مقروء في شركات أخرى"
 }

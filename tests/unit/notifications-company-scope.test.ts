@@ -20,12 +20,20 @@ const h = vi.hoisted(() => ({
   apiRequest: vi.fn(),
   toast: vi.fn(),
   location: "/notifications",
+  search: "",
   navigate: vi.fn(),
   companyId: undefined as string | undefined,
   companyListState: "ready" as string,
+  companies: [] as Array<{ id: string; name: string }>,
+  isPaused: false,
+  companyError: null as unknown,
+  retryCompanyList: vi.fn(),
   currentUser: { data: { id: "u1", companyId: "alpha-id" } },
   socketHandlers: {} as Record<string, SocketHandler>,
   socketDisconnect: vi.fn(),
+  io: vi.fn(),
+  dropdownOpen: false,
+  dropdownOnOpenChange: undefined as ((open: boolean) => void) | undefined,
 }));
 
 vi.mock("wouter", () => ({
@@ -34,17 +42,27 @@ vi.mock("wouter", () => ({
     children,
     onClick,
     className,
+    ...rest
   }: {
     href: string;
     children: ReactNode;
     onClick?: () => void;
     className?: string;
-  }) => createElement("a", { href, onClick, className }, children),
+    [key: string]: unknown;
+  }) => createElement("a", { href, onClick, className, ...rest }, children),
   useLocation: () => [h.location, h.navigate] as const,
+  useSearch: () => h.search,
 }));
 
 vi.mock("@/components/ActiveCompanyProvider", () => ({
-  useActiveCompany: () => ({ companyId: h.companyId, companyListState: h.companyListState }),
+  useActiveCompany: () => ({
+    companyId: h.companyId,
+    companyListState: h.companyListState,
+    companies: h.companies,
+    isPaused: h.isPaused,
+    error: h.companyError,
+    retryCompanyList: h.retryCompanyList,
+  }),
 }));
 
 vi.mock("@/hooks/useCurrentUser", () => ({
@@ -66,13 +84,16 @@ vi.mock("@/lib/csrf", () => ({
 }));
 
 vi.mock("socket.io-client", () => ({
-  io: () => ({
-    on: (event: string, fn: SocketHandler) => {
-      h.socketHandlers[event] = fn;
-    },
-    connect: vi.fn(),
-    disconnect: h.socketDisconnect,
-  }),
+  io: (...args: unknown[]) => {
+    h.io(...args);
+    return {
+      on: (event: string, fn: SocketHandler) => {
+        h.socketHandlers[event] = fn;
+      },
+      connect: vi.fn(),
+      disconnect: h.socketDisconnect,
+    };
+  },
 }));
 
 vi.mock("@/lib/queryClient", () => {
@@ -96,7 +117,19 @@ vi.mock("@/lib/queryClient", () => {
 vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast: h.toast }) }));
 
 vi.mock("@/components/ui/dropdown-menu", () => ({
-  DropdownMenu: ({ children }: { children: ReactNode }) => children,
+  DropdownMenu: ({
+    children,
+    open,
+    onOpenChange,
+  }: {
+    children: ReactNode;
+    open?: boolean;
+    onOpenChange?: (open: boolean) => void;
+  }) => {
+    h.dropdownOpen = !!open;
+    h.dropdownOnOpenChange = onOpenChange;
+    return children;
+  },
   DropdownMenuTrigger: ({ children }: { children: ReactNode }) => children,
   DropdownMenuContent: ({ children }: { children: ReactNode }) =>
     createElement("div", { "data-testid": "dropdown-content" }, children),
@@ -126,6 +159,8 @@ import {
   notificationScopeCompanyId,
   notificationsPath,
   notificationsReadAllPath,
+  parseNotificationScope,
+  resolvePageNotificationScope,
 } from "../../client/src/lib/notification-scope";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -177,10 +212,19 @@ const accountRow = {
   createdAt: nowIso,
 };
 
-const listPayload = (rows: Array<typeof alphaRow | typeof echoRow | typeof accountRow>) => ({
+const listPayload = (
+  rows: Array<typeof alphaRow | typeof echoRow | typeof accountRow>,
+  otherCompaniesUnread = 0
+) => ({
   notifications: rows,
   unreadCount: rows.filter((r) => !r.isRead).length,
+  otherCompaniesUnread,
 });
+
+const twoCompanies = [
+  { id: ALPHA_ID, name: "Alpha LLC" },
+  { id: ECHO_ID, name: "Echo Trading" },
+];
 
 let root: Root;
 let container: HTMLElement;
@@ -230,13 +274,22 @@ beforeAll(async () => {
 
 beforeEach(() => {
   h.location = "/notifications";
+  h.search = "";
   h.companyId = ALPHA_ID;
+  h.companyListState = "ready";
+  h.companies = [twoCompanies[0]];
+  h.isPaused = false;
+  h.companyError = null;
+  h.retryCompanyList.mockReset();
   h.apiRequest.mockReset();
   h.apiRequest.mockResolvedValue({});
   h.toast.mockReset();
   h.navigate.mockReset();
   h.socketDisconnect.mockReset();
+  h.io.mockReset();
   h.socketHandlers = {};
+  h.dropdownOpen = false;
+  h.dropdownOnOpenChange = undefined;
   queryUrls = [];
   queryHandlers = {
     [`/api/notifications?companyId=${ALPHA_ID}`]: async () => listPayload([alphaRow, accountRow]),
@@ -264,6 +317,35 @@ describe("notification-scope helper", () => {
     expect(notificationScopeCompanyId("/firmware", ALPHA_ID)).toBe(ALPHA_ID);
     expect(notificationScopeCompanyId("/notifications", ALPHA_ID)).toBe(ALPHA_ID);
     expect(notificationScopeCompanyId("/dashboard", undefined)).toBeUndefined();
+  });
+
+  it("parses page scope from query string and resolves page scope without a /firm branch", () => {
+    expect(parseNotificationScope("")).toBe("company");
+    expect(parseNotificationScope("scope=company")).toBe("company");
+    expect(parseNotificationScope("?scope=company")).toBe("company");
+    expect(parseNotificationScope("scope=all")).toBe("all");
+    expect(parseNotificationScope("?scope=all&foo=1")).toBe("all");
+
+    expect(resolvePageNotificationScope("scope=all", undefined, "error")).toEqual({
+      ready: true,
+      scopeCompanyId: undefined,
+      mode: "all",
+    });
+    expect(resolvePageNotificationScope("scope=company", ALPHA_ID, "ready")).toEqual({
+      ready: true,
+      scopeCompanyId: ALPHA_ID,
+      mode: "company",
+    });
+    expect(resolvePageNotificationScope("", undefined, "error")).toEqual({
+      ready: false,
+      scopeCompanyId: undefined,
+      mode: "company",
+    });
+    expect(resolvePageNotificationScope("", undefined, "empty")).toEqual({
+      ready: true,
+      scopeCompanyId: undefined,
+      mode: "company",
+    });
   });
 
   it("builds notifications and read-all paths with optional companyId", () => {
@@ -296,13 +378,17 @@ describe("notification-scope helper", () => {
     expect(isNotificationInScope({ companyId: ECHO_ID }, ALPHA_ID)).toBe(false);
   });
 
-  it("loads pageLabels.notificationCompany in firm namespaces for both English and Arabic", async () => {
+  it("loads notification scope and company copy in firm namespaces for both English and Arabic", async () => {
     expect(namespacesForPath("/firm/staff")).toContain("pageLabels");
     await Promise.all([loadFirmNamespaces("en"), loadFirmNamespaces("ar")]);
-    expect(t.en["pageLabels.notificationCompany"]).toContain("{name}");
-    expect(t.ar["pageLabels.notificationCompany"]).toContain("{name}");
-    expect(t.ar["pageLabels.notificationCompany"]).not.toBe("pageLabels.notificationCompany");
-    expect(t.ar["pageLabels.notificationCompany"]).not.toBe(t.en["pageLabels.notificationCompany"]);
+    expect(t.en["pageLabels.notificationCompany"]).toBe("Company: {name}");
+    expect(t.ar["pageLabels.notificationCompany"]).toBe("الشركة: {name}");
+    expect(t.en["pageLabels.notificationScopeCompany"]).toBe("This company");
+    expect(t.ar["pageLabels.notificationScopeCompany"]).toBe("هذه الشركة");
+    expect(t.en["pageLabels.notificationScopeAll"]).toBe("All companies");
+    expect(t.ar["pageLabels.notificationScopeAll"]).toBe("كل الشركات");
+    expect(t.en["pageLabels.notificationOtherCompanies"]).toBe("{count} unread in other companies");
+    expect(t.ar["pageLabels.notificationOtherCompanies"]).toBe("{count} غير مقروء في شركات أخرى");
   });
 });
 
@@ -315,6 +401,7 @@ describe.each(["en", "ar"] as const)("Notifications page company scope (%s)", (l
     const client = makeClient();
     h.client = client;
     h.location = "/notifications";
+    h.search = "";
     h.companyId = ALPHA_ID;
 
     await renderPage(client);
@@ -327,10 +414,25 @@ describe.each(["en", "ar"] as const)("Notifications page company scope (%s)", (l
     expect(container.querySelector('[data-testid="notification-company-n-alpha"]')).toBeNull();
   });
 
+  it("ignores /firm route pathname on the page and stays in company mode without ?scope=all", async () => {
+    const client = makeClient();
+    h.client = client;
+    h.location = "/firm/clients";
+    h.search = "";
+    h.companyId = ALPHA_ID;
+
+    await renderPage(client);
+
+    expect(queryUrls).toContain(`/api/notifications?companyId=${ALPHA_ID}`);
+    expect(queryUrls).not.toContain("/api/notifications");
+    expect(container.querySelector('[data-testid="notification-company-n-alpha"]')).toBeNull();
+  });
+
   it("fetches the new company scope and updates the list when switching active company", async () => {
     const client = makeClient();
     h.client = client;
     h.location = "/notifications";
+    h.search = "scope=company";
     h.companyId = ALPHA_ID;
 
     await renderPage(client);
@@ -346,10 +448,11 @@ describe.each(["en", "ar"] as const)("Notifications page company scope (%s)", (l
     expect(container.querySelector('[data-testid="card-notification-n-alpha"]')).toBeNull();
   });
 
-  it("POSTs mark-all-read with the active companyId", async () => {
+  it("POSTs mark-all-read with the active companyId in company mode and unscoped in ?scope=all", async () => {
     const client = makeClient();
     h.client = client;
     h.location = "/notifications";
+    h.search = "";
     h.companyId = ALPHA_ID;
 
     await renderPage(client);
@@ -370,13 +473,29 @@ describe.each(["en", "ar"] as const)("Notifications page company scope (%s)", (l
     expect(
       queryUrls.filter((u) => u === `/api/notifications?companyId=${ALPHA_ID}`).length
     ).toBeGreaterThanOrEqual(2);
+
+    h.apiRequest.mockClear();
+    h.search = "scope=all";
+    await renderPage(client);
+
+    const markAllInAllMode = container.querySelector<HTMLButtonElement>(
+      '[data-testid="button-mark-all-read"]'
+    );
+    expect(markAllInAllMode).not.toBeNull();
+    await act(async () => {
+      markAllInAllMode!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    await flush();
+    expect(h.apiRequest).toHaveBeenCalledWith("POST", "/api/notifications/read-all");
   });
 
-  it("uses unscoped request and displays localized company labels on firm routes", async () => {
+  it("uses unscoped request and displays localized Company labels when ?scope=all is set, even if company list errored", async () => {
     const client = makeClient();
     h.client = client;
-    h.location = "/firm/clients";
-    h.companyId = ALPHA_ID;
+    h.location = "/notifications";
+    h.search = "scope=all";
+    h.companyId = undefined;
+    h.companyListState = "error";
 
     await renderPage(client);
 
@@ -400,6 +519,93 @@ describe.each(["en", "ar"] as const)("Notifications page company scope (%s)", (l
     ).toBe(expectedEchoLabel);
     expect(container.querySelector('[data-testid="notification-company-n-account"]')).toBeNull();
   });
+
+  it("shows the segmented scope switch only when the person has more than one company", async () => {
+    const client = makeClient();
+    h.client = client;
+    h.location = "/notifications";
+    h.search = "";
+    h.companyId = ALPHA_ID;
+    h.companies = [twoCompanies[0]];
+
+    await renderPage(client);
+    expect(container.querySelector('[data-testid="notification-scope-switch"]')).toBeNull();
+
+    h.companies = twoCompanies;
+    await renderPage(client);
+
+    const switcher = container.querySelector('[data-testid="notification-scope-switch"]');
+    expect(switcher).not.toBeNull();
+    const companyOption = switcher!.querySelector<HTMLAnchorElement>(
+      '[data-testid="notification-scope-company"]'
+    );
+    const allOption = switcher!.querySelector<HTMLAnchorElement>(
+      '[data-testid="notification-scope-all"]'
+    );
+    expect(companyOption?.textContent).toBe(t[locale]["pageLabels.notificationScopeCompany"]);
+    expect(companyOption?.getAttribute("href")).toBe("/notifications?scope=company");
+    expect(companyOption?.getAttribute("aria-current")).toBe("page");
+    expect(allOption?.textContent).toBe(t[locale]["pageLabels.notificationScopeAll"]);
+    expect(allOption?.getAttribute("href")).toBe("/notifications?scope=all");
+    expect(allOption?.getAttribute("aria-current")).toBeNull();
+  });
+
+  it("shows the other-companies unread link in company mode when otherCompaniesUnread > 0", async () => {
+    const client = makeClient();
+    h.client = client;
+    h.location = "/notifications";
+    h.search = "";
+    h.companyId = ALPHA_ID;
+    queryHandlers[`/api/notifications?companyId=${ALPHA_ID}`] = async () =>
+      listPayload([alphaRow, accountRow], 3);
+
+    await renderPage(client);
+
+    const banner = container.querySelector('[data-testid="notifications-other-companies"]');
+    expect(banner).not.toBeNull();
+    const link = banner!.querySelector<HTMLAnchorElement>('a[href="/notifications?scope=all"]');
+    expect(link).not.toBeNull();
+    expect(link!.textContent).toBe(
+      formatMessage(t[locale]["pageLabels.notificationOtherCompanies"], { count: 3 })
+    );
+
+    // Switching to ?scope=all hides the other-companies banner.
+    h.search = "scope=all";
+    await renderPage(client);
+    expect(container.querySelector('[data-testid="notifications-other-companies"]')).toBeNull();
+  });
+
+  it("shows LoadErrorState with Retry when company list is in error or paused state", async () => {
+    for (const state of [
+      { companyListState: "error", isPaused: false },
+      { companyListState: "waiting", isPaused: true },
+    ]) {
+      const client = makeClient();
+      h.client = client;
+      h.location = "/notifications";
+      h.search = "";
+      h.companyId = undefined;
+      h.companyListState = state.companyListState;
+      h.isPaused = state.isPaused;
+      h.retryCompanyList.mockReset();
+      queryUrls = [];
+
+      await renderPage(client);
+
+      expect(queryUrls.filter((u) => u.startsWith("/api/notifications"))).toEqual([]);
+      const errorPanel = container.querySelector('[role="alert"]');
+      expect(errorPanel).not.toBeNull();
+      expect(container.textContent).not.toContain(t[locale]["pageLabels.noNotifications"]);
+
+      const retryBtn = errorPanel!.querySelector<HTMLButtonElement>("button");
+      expect(retryBtn).not.toBeNull();
+      expect(retryBtn!.textContent).toContain(t[locale]["firm.retry"]);
+      await act(async () => {
+        retryBtn!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      });
+      expect(h.retryCompanyList).toHaveBeenCalledTimes(1);
+    }
+  });
 });
 
 describe.each(["en", "ar"] as const)("NotificationBell company scope (%s)", (locale) => {
@@ -407,8 +613,9 @@ describe.each(["en", "ar"] as const)("NotificationBell company scope (%s)", (loc
     act(() => useI18n.getState().setLocale(locale));
   });
 
-  it("uses the scoped count on an app route and ignores socket pushes for another company", async () => {
+  it("refetches on socket push, updates otherCompaniesUnread for another company, and updates active company rows", async () => {
     const fetchedUrls: string[] = [];
+    let currentResponse = listPayload([alphaRow, accountRow], 0);
     vi.stubGlobal(
       "fetch",
       vi.fn(async (url: string) => {
@@ -416,7 +623,7 @@ describe.each(["en", "ar"] as const)("NotificationBell company scope (%s)", (loc
         return {
           ok: true,
           status: 200,
-          json: async () => listPayload([alphaRow, accountRow]),
+          json: async () => currentResponse,
         };
       })
     );
@@ -430,12 +637,14 @@ describe.each(["en", "ar"] as const)("NotificationBell company scope (%s)", (loc
     await vi.waitFor(() => expect(h.socketHandlers["notification:new"]).toBeTypeOf("function"));
     await flush();
 
-    expect(fetchedUrls).toContain(`/api/notifications?companyId=${ALPHA_ID}`);
+    expect(fetchedUrls).toEqual([`/api/notifications?companyId=${ALPHA_ID}`]);
     const badge = () => container.querySelector('[data-testid="button-notifications"] span');
     expect(badge()?.textContent).toBe("2");
     expect(container.querySelector('[data-testid="notification-company-n-alpha"]')).toBeNull();
+    expect(container.querySelector('[data-testid="bell-other-companies"]')).toBeNull();
 
-    // Socket push for another company is ignored on ALPHA scope.
+    // Socket push for another company triggers a refetch and surfaces otherCompaniesUnread.
+    currentResponse = listPayload([alphaRow, accountRow], 1);
     await act(async () => {
       h.socketHandlers["notification:new"]({
         ...echoRow,
@@ -443,10 +652,43 @@ describe.each(["en", "ar"] as const)("NotificationBell company scope (%s)", (loc
         title: "Echo live push",
       });
     });
+    await flush();
+
     expect(badge()?.textContent).toBe("2");
     expect(container.textContent).not.toContain("Echo live push");
+    const otherLink = container.querySelector<HTMLAnchorElement>(
+      '[data-testid="bell-other-companies"] a[href="/notifications?scope=all"]'
+    );
+    expect(otherLink).not.toBeNull();
+    expect(otherLink!.textContent).toBe(
+      formatMessage(t[locale]["pageLabels.notificationOtherCompanies"], { count: 1 })
+    );
 
-    // Socket push for the active company updates the count and list.
+    // Clicking the other-companies link closes the bell menu.
+    await act(async () => h.dropdownOnOpenChange?.(true));
+    expect(h.dropdownOpen).toBe(true);
+    await act(async () => {
+      otherLink!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    expect(h.dropdownOpen).toBe(false);
+
+    // Non-firm bell footer links to /notifications (not ?scope=all).
+    const appViewAll = container.querySelector<HTMLAnchorElement>('[data-testid="bell-view-all"]');
+    expect(appViewAll?.getAttribute("href")).toBe("/notifications");
+
+    // Socket push for the active company refetches and updates the count and list.
+    currentResponse = listPayload(
+      [
+        {
+          ...alphaRow,
+          id: "n-alpha-live",
+          title: "Alpha live push",
+        },
+        alphaRow,
+        accountRow,
+      ],
+      1
+    );
     await act(async () => {
       h.socketHandlers["notification:new"]({
         ...alphaRow,
@@ -454,11 +696,69 @@ describe.each(["en", "ar"] as const)("NotificationBell company scope (%s)", (loc
         title: "Alpha live push",
       });
     });
+    await flush();
     expect(badge()?.textContent).toBe("3");
     expect(container.textContent).toContain("Alpha live push");
   });
 
-  it("bell: uses unscoped fetch and displays localized company labels on firm routes", async () => {
+  it("refetches on company switch without disconnecting or recreating the socket", async () => {
+    const fetchedUrls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        const u = String(url);
+        fetchedUrls.push(u);
+        if (u.includes(ECHO_ID)) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => listPayload([echoRow, accountRow], 1),
+          };
+        }
+        return {
+          ok: true,
+          status: 200,
+          json: async () => listPayload([alphaRow, accountRow], 1),
+        };
+      })
+    );
+
+    h.location = "/dashboard";
+    h.companyId = ALPHA_ID;
+
+    await act(async () => {
+      root.render(createElement(NotificationBell));
+    });
+    await vi.waitFor(() => expect(h.socketHandlers["notification:new"]).toBeTypeOf("function"));
+    await flush();
+
+    expect(h.io).toHaveBeenCalledTimes(1);
+    expect(h.socketDisconnect).not.toHaveBeenCalled();
+    expect(fetchedUrls).toEqual([`/api/notifications?companyId=${ALPHA_ID}`]);
+
+    // Switch company: must refetch ECHO scope without recreating the socket.
+    h.companyId = ECHO_ID;
+    await act(async () => {
+      root.render(createElement(NotificationBell));
+    });
+    await flush();
+
+    expect(h.io).toHaveBeenCalledTimes(1);
+    expect(h.socketDisconnect).not.toHaveBeenCalled();
+    expect(fetchedUrls).toEqual([
+      `/api/notifications?companyId=${ALPHA_ID}`,
+      `/api/notifications?companyId=${ECHO_ID}`,
+    ]);
+
+    // Subsequent socket push refetches using the updated ref scope (ECHO_ID).
+    await act(async () => {
+      h.socketHandlers["notification:new"]({ ...echoRow, id: "n-echo-2" });
+    });
+    await flush();
+    expect(fetchedUrls[fetchedUrls.length - 1]).toBe(`/api/notifications?companyId=${ECHO_ID}`);
+  });
+
+  it("bell: uses unscoped fetch, localized Company labels, and View all link to /notifications?scope=all on firm routes", async () => {
     const fetchedUrls: string[] = [];
     vi.stubGlobal(
       "fetch",
@@ -496,6 +796,53 @@ describe.each(["en", "ar"] as const)("NotificationBell company scope (%s)", (loc
       container.querySelector('[data-testid="notification-company-n-echo"]')?.textContent
     ).toBe(expectedEchoLabel);
     expect(container.querySelector('[data-testid="notification-company-n-account"]')).toBeNull();
+
+    const viewAllLink = container.querySelector<HTMLAnchorElement>('[data-testid="bell-view-all"]');
+    expect(viewAllLink).not.toBeNull();
+    expect(viewAllLink!.getAttribute("href")).toBe("/notifications?scope=all");
+    expect(viewAllLink!.textContent).toBe(t[locale]["components.notificationsViewAll"]);
+
+    await act(async () => h.dropdownOnOpenChange?.(true));
+    expect(h.dropdownOpen).toBe(true);
+    await act(async () => {
+      viewAllLink!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    expect(h.dropdownOpen).toBe(false);
+  });
+
+  it("bell: shows no count badge and renders Retry when company list is in error or paused state", async () => {
+    const fetchSpy = vi.fn();
+    vi.stubGlobal("fetch", fetchSpy);
+
+    for (const state of [
+      { companyListState: "error", isPaused: false },
+      { companyListState: "waiting", isPaused: true },
+    ]) {
+      fetchSpy.mockClear();
+      h.retryCompanyList.mockReset();
+      h.location = "/dashboard";
+      h.companyId = undefined;
+      h.companyListState = state.companyListState;
+      h.isPaused = state.isPaused;
+
+      await act(async () => {
+        root.render(createElement(NotificationBell));
+      });
+      await flush();
+
+      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(container.querySelector('[data-testid="button-notifications"] span')).toBeNull();
+
+      const errorPanel = container.querySelector('[role="alert"]');
+      expect(errorPanel).not.toBeNull();
+      const retryBtn = errorPanel!.querySelector<HTMLButtonElement>("button");
+      expect(retryBtn).not.toBeNull();
+      expect(retryBtn!.textContent).toContain(t[locale]["firm.retry"]);
+      await act(async () => {
+        retryBtn!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      });
+      expect(h.retryCompanyList).toHaveBeenCalledTimes(1);
+    }
   });
 });
 
@@ -503,6 +850,7 @@ describe("notification scope waits for the company list", () => {
   afterEach(() => {
     h.companyListState = "ready";
     h.companyId = undefined;
+    h.isPaused = false;
   });
 
   it("requests nothing while the company list is still loading", async () => {

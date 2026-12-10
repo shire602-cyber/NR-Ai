@@ -43,6 +43,7 @@ vi.mock("@/hooks/useNotifications", () => ({
   useNotifications: () => ({
     notifications: mockState.notifications,
     unreadCount: mockState.unreadCount,
+    otherCompaniesUnread: 0,
     markAsRead: vi.fn(async () => {}),
     markAllAsRead: vi.fn(async () => {}),
     isConnected: false,
@@ -50,7 +51,13 @@ vi.mock("@/hooks/useNotifications", () => ({
 }));
 
 vi.mock("@/components/ActiveCompanyProvider", () => ({
-  useActiveCompany: () => ({ companyId: undefined, companyListState: "empty" }),
+  useActiveCompany: () => ({
+    companyId: undefined,
+    companyListState: "empty",
+    companies: [],
+    isPaused: false,
+    retryCompanyList: vi.fn(),
+  }),
 }));
 
 vi.mock("@/hooks/useCurrentUser", () => ({

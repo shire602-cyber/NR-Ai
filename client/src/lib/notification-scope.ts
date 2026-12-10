@@ -50,3 +50,26 @@ export function resolveNotificationScope(
   if (companyListState === "empty") return { ready: true, scopeCompanyId: undefined };
   return { ready: false, scopeCompanyId: undefined };
 }
+
+export type NotificationPageScope = "company" | "all";
+
+export function parseNotificationScope(search: string): NotificationPageScope {
+  return new URLSearchParams(search).get("scope") === "all" ? "all" : "company";
+}
+
+/**
+ * Decides what the Notifications page requests. `?scope=all` loads every visible notice and never
+ * waits on the company list. Otherwise the page stays in company mode and waits for the company
+ * list to resolve before requesting.
+ */
+export function resolvePageNotificationScope(
+  search: string,
+  activeCompanyId: string | undefined,
+  companyListState: string
+): { ready: boolean; scopeCompanyId: string | undefined; mode: NotificationPageScope } {
+  const mode = parseNotificationScope(search);
+  if (mode === "all") return { ready: true, scopeCompanyId: undefined, mode };
+  if (activeCompanyId) return { ready: true, scopeCompanyId: activeCompanyId, mode };
+  if (companyListState === "empty") return { ready: true, scopeCompanyId: undefined, mode };
+  return { ready: false, scopeCompanyId: undefined, mode };
+}

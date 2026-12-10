@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { Bell, Check, CheckCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
+import { LoadErrorState } from "@/components/ui/load-error-state";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -37,17 +39,24 @@ function priorityDot(priority: string) {
 
 export function NotificationBell() {
   const [location, navigate] = useLocation();
-  const { companyId, companyListState } = useActiveCompany();
+  const {
+    companyId,
+    companyListState,
+    error: companyError,
+    isPaused = false,
+    retryCompanyList,
+  } = useActiveCompany();
+  const isFirmRoute = isFirmNotificationRoute(location);
   const scope = resolveNotificationScope(location, companyId, companyListState);
-  const showCompanyLabel = isFirmNotificationRoute(location);
-  const { notifications, unreadCount, markAsRead, markAllAsRead } = useNotifications(
-    scope.scopeCompanyId,
-    scope.ready
-  );
+  const showCompanyLabel = isFirmRoute;
+  const companyListFailed = !scope.ready && (companyListState === "error" || isPaused);
+  const { notifications, unreadCount, otherCompaniesUnread, markAsRead, markAllAsRead } =
+    useNotifications(scope.scopeCompanyId, scope.ready);
   const [open, setOpen] = useState(false);
   const { t, locale } = useTranslation(open ? BELL_OPEN_NAMESPACES : undefined);
 
   const recent = notifications.slice(0, 10);
+  const showUnreadBadge = scope.ready && unreadCount > 0;
   // Spec 3.5: the count is neutral; it turns red only when something unread is overdue/urgent.
   const hasOverdue = notifications.some(
     (n) => !n.isRead && (n.priority === "urgent" || /overdue/i.test(n.type ?? ""))
@@ -62,7 +71,7 @@ export function NotificationBell() {
           className="relative text-muted-foreground hover:text-foreground"
           data-testid="button-notifications"
           aria-label={
-            unreadCount > 0
+            showUnreadBadge
               ? t["components.notificationsUnreadAria"].replace(
                   "{count}",
                   unreadCount > 9 ? "9+" : String(unreadCount)
@@ -71,7 +80,7 @@ export function NotificationBell() {
           }
         >
           <Bell aria-hidden="true" />
-          {unreadCount > 0 && (
+          {showUnreadBadge && (
             <span
               aria-hidden="true"
               dir="ltr"
@@ -94,7 +103,7 @@ export function NotificationBell() {
       >
         <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-border">
           <span className="text-sm font-semibold">{t["components.notificationsTitle"]}</span>
-          {unreadCount > 0 && (
+          {showUnreadBadge && (
             <Button
               variant="ghost"
               size="sm"
@@ -108,7 +117,19 @@ export function NotificationBell() {
         </div>
 
         <div className="max-h-[22rem] overflow-y-auto">
-          {recent.length === 0 ? (
+          {companyListFailed ? (
+            <LoadErrorState
+              compact
+              error={companyListState === "error" ? (companyError ?? { status: 500 }) : null}
+              onRetry={retryCompanyList}
+              testId="bell-notifications-load-error"
+            />
+          ) : !scope.ready ? (
+            <div className="space-y-2 p-4" data-testid="bell-notifications-loading">
+              <Skeleton className="h-12 w-full" />
+              <Skeleton className="h-12 w-full" />
+            </div>
+          ) : recent.length === 0 ? (
             <p className="px-4 py-10 text-center text-sm text-muted-foreground">
               {t["components.notificationsEmpty"]}
             </p>
@@ -221,17 +242,32 @@ export function NotificationBell() {
           )}
         </div>
 
-        <div className="px-2 py-2 border-t border-border">
-          <Button
-            variant="ghost"
-            size="sm"
-            className="w-full text-xs"
-            onClick={() => {
-              navigate("/notifications");
-              setOpen(false);
-            }}
+        {!isFirmRoute && scope.ready && otherCompaniesUnread > 0 && (
+          <div
+            className="border-t border-border bg-muted/30 px-4 py-2 text-caption"
+            data-testid="bell-other-companies"
           >
-            {t["components.notificationsViewAll"]}
+            <Link
+              href="/notifications?scope=all"
+              onClick={() => setOpen(false)}
+              className="block font-medium text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              {formatMessage(t["pageLabels.notificationOtherCompanies"], {
+                count: otherCompaniesUnread,
+              })}
+            </Link>
+          </div>
+        )}
+
+        <div className="px-2 py-2 border-t border-border">
+          <Button variant="ghost" size="sm" className="w-full text-xs" asChild>
+            <Link
+              href={isFirmRoute ? "/notifications?scope=all" : "/notifications"}
+              onClick={() => setOpen(false)}
+              data-testid="bell-view-all"
+            >
+              {t["components.notificationsViewAll"]}
+            </Link>
           </Button>
         </div>
       </DropdownMenuContent>

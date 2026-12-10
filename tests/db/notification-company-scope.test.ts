@@ -160,4 +160,177 @@ describe("Notification company scoping", () => {
     const scopedPost = await actor.as.post(`/api/notifications/read-all?companyId=${echo.id}`);
     expect(scopedPost.status, scopedPost.text).toBe(404);
   });
+
+  it("returns otherCompaniesUnread on scoped GET, 0 on unscoped GET, and never counts account-level rows as other", async () => {
+    const { actor, alpha, echo } = await setupMultiCompanyUser();
+    // Add a second unread row and a read row for Echo so we verify unread-only counting.
+    await h.sql(
+      `INSERT INTO notifications (user_id, company_id, type, title, message, is_read)
+       VALUES ($1, $2, 'system', 'Echo second unread', 'Detail', false),
+              ($1, $2, 'system', 'Echo already read', 'Detail', true)`,
+      [actor.user.id, echo.id]
+    );
+
+    const alphaRes = await actor.as.get(`/api/notifications?companyId=${alpha.id}`);
+    expect(alphaRes.status, alphaRes.text).toBe(200);
+    expect(alphaRes.body.unreadCount).toBe(2);
+    expect(alphaRes.body.otherCompaniesUnread).toBe(2);
+
+    const echoRes = await actor.as.get(`/api/notifications?companyId=${echo.id}`);
+    expect(echoRes.status, echoRes.text).toBe(200);
+    expect(echoRes.body.unreadCount).toBe(3);
+    expect(echoRes.body.otherCompaniesUnread).toBe(1);
+
+    const allRes = await actor.as.get("/api/notifications");
+    expect(allRes.status, allRes.text).toBe(200);
+    expect(allRes.body.unreadCount).toBe(4);
+    expect(allRes.body.otherCompaniesUnread).toBe(0);
+
+    // Marking Alpha + account-level rows read leaves Echo's unread rows intact and counted as other.
+    const markAlpha = await actor.as.post(`/api/notifications/read-all?companyId=${alpha.id}`);
+    expect(markAlpha.status, markAlpha.text).toBe(200);
+
+    const alphaAfter = await actor.as.get(`/api/notifications?companyId=${alpha.id}`);
+    expect(alphaAfter.status, alphaAfter.text).toBe(200);
+    expect(alphaAfter.body.unreadCount).toBe(0);
+    expect(alphaAfter.body.otherCompaniesUnread).toBe(2);
+
+    const echoAfter = await actor.as.get(`/api/notifications?companyId=${echo.id}`);
+    expect(echoAfter.status, echoAfter.text).toBe(200);
+    expect(echoAfter.body.unreadCount).toBe(2);
+    expect(echoAfter.body.otherCompaniesUnread).toBe(0);
+  });
+
+  it("answers 403 PORTAL_SCOPE to a client_portal user on the notification list", async () => {
+    const portal = await h.createTenant({
+      name: "Portal Client Co",
+      userType: "client_portal",
+    });
+    const [companyNotice, accountNotice] = await h.sql<{ id: string }>(
+      `INSERT INTO notifications (user_id, company_id, type, title, message)
+       VALUES ($1, $2, 'system', 'Company notice', 'Should stay hidden'),
+              ($1, NULL, 'system', 'Portal account notice', 'Visible account row')
+       RETURNING id`,
+      [portal.user.id, portal.company.id]
+    );
+
+    // The portal guard closes every non-portal route to client_portal accounts before the
+    // notification rules run, so both the scoped and the unscoped list answer 403 PORTAL_SCOPE.
+    const scopedRes = await portal.as.get(`/api/notifications?companyId=${portal.company.id}`);
+    expect(scopedRes.status, scopedRes.text).toBe(403);
+    expect(scopedRes.body.code).toBe("PORTAL_SCOPE");
+
+    const unscopedRes = await portal.as.get("/api/notifications");
+    expect(unscopedRes.status, unscopedRes.text).toBe(403);
+    expect(unscopedRes.body.code).toBe("PORTAL_SCOPE");
+    expect(companyNotice.id).toBeTruthy();
+    expect(accountNotice.id).toBeTruthy();
+  });
+
+  it("allows an assigned NR firm_admin without company_users membership to read assigned client notices and 404s unassigned clients", async () => {
+    const NR_FIRM_ID = "00000000-0000-4000-8000-000000000001";
+    const staff = await h.createTenant({ name: "NR Admin Staff", firmRole: "firm_admin" });
+    const assignedClient = await h.createSecondTenant({
+      name: "Assigned Client Co",
+      companyColumns: { company_type: "client" },
+    });
+    const unassignedClient = await h.createSecondTenant({
+      name: "Unassigned Client Co",
+      companyColumns: { company_type: "client" },
+    });
+
+    await h.sql(
+      `INSERT INTO firm_client_links (firm_id, company_id, status)
+       VALUES ($1, $2, 'active'), ($1, $3, 'active')`,
+      [NR_FIRM_ID, assignedClient.company.id, unassignedClient.company.id]
+    );
+    await h.sql(
+      `INSERT INTO firm_staff_assignments (user_id, company_id, firm_id)
+       VALUES ($1, $2, $3)`,
+      [staff.user.id, assignedClient.company.id, NR_FIRM_ID]
+    );
+
+    // Confirm the staff member has no company_users membership in either client company.
+    const memberships = await h.sql<{ id: string }>(
+      `SELECT id FROM company_users WHERE user_id = $1 AND company_id = ANY($2::uuid[])`,
+      [staff.user.id, [assignedClient.company.id, unassignedClient.company.id]]
+    );
+    expect(memberships).toHaveLength(0);
+
+    const [assignedNotice, unassignedNotice, ownNotice] = await h.sql<{ id: string }>(
+      `INSERT INTO notifications (user_id, company_id, type, title, message)
+       VALUES ($1, $2, 'system', 'Assigned client notice', 'Visible to assigned firm_admin'),
+              ($1, $3, 'system', 'Unassigned client notice', 'Must remain hidden'),
+              ($1, $4, 'system', 'Own company notice', 'Counts in otherCompaniesUnread')
+       RETURNING id`,
+      [staff.user.id, assignedClient.company.id, unassignedClient.company.id, staff.company.id]
+    );
+
+    const assignedRes = await staff.as.get(
+      `/api/notifications?companyId=${assignedClient.company.id}`
+    );
+    expect(assignedRes.status, assignedRes.text).toBe(200);
+    expect(assignedRes.body.unreadCount).toBe(1);
+    expect(assignedRes.body.otherCompaniesUnread).toBe(1);
+    expect(assignedRes.body.notifications).toEqual([
+      expect.objectContaining({
+        id: assignedNotice.id,
+        companyId: assignedClient.company.id,
+        companyName: assignedClient.company.name,
+      }),
+    ]);
+
+    const unassignedRes = await staff.as.get(
+      `/api/notifications?companyId=${unassignedClient.company.id}`
+    );
+    expect(unassignedRes.status, unassignedRes.text).toBe(404);
+
+    const allRes = await staff.as.get("/api/notifications");
+    expect(allRes.status, allRes.text).toBe(200);
+    expect(allRes.body.unreadCount).toBe(2);
+    expect(allRes.body.otherCompaniesUnread).toBe(0);
+    expect(allRes.body.notifications.map((n: { id: string }) => n.id)).toEqual(
+      expect.arrayContaining([assignedNotice.id, ownNotice.id])
+    );
+    expect(allRes.body.notifications).not.toContainEqual(
+      expect.objectContaining({ id: unassignedNotice.id })
+    );
+  });
+
+  it("hides a soft-deleted company's notifications from scoped GET, unscoped GET, and otherCompaniesUnread", async () => {
+    const { actor, alpha, echo, alphaNotice, echoNotice, accountNotice } =
+      await setupMultiCompanyUser();
+
+    await h.sql(`UPDATE companies SET deleted_at = NOW() WHERE id = $1`, [echo.id]);
+
+    const unscopedRes = await actor.as.get("/api/notifications");
+    expect(unscopedRes.status, unscopedRes.text).toBe(200);
+    expect(unscopedRes.body.unreadCount).toBe(2);
+    expect(unscopedRes.body.otherCompaniesUnread).toBe(0);
+    expect(unscopedRes.body.notifications).not.toContainEqual(
+      expect.objectContaining({ id: echoNotice.id })
+    );
+    expect(unscopedRes.body.notifications.map((n: { id: string }) => n.id)).toEqual(
+      expect.arrayContaining([alphaNotice.id, accountNotice.id])
+    );
+
+    const alphaRes = await actor.as.get(`/api/notifications?companyId=${alpha.id}`);
+    expect(alphaRes.status, alphaRes.text).toBe(200);
+    expect(alphaRes.body.unreadCount).toBe(2);
+    expect(alphaRes.body.otherCompaniesUnread).toBe(0);
+    expect(alphaRes.body.notifications).not.toContainEqual(
+      expect.objectContaining({ id: echoNotice.id })
+    );
+
+    const echoRes = await actor.as.get(`/api/notifications?companyId=${echo.id}`);
+    expect(echoRes.status, echoRes.text).toBe(200);
+    expect(echoRes.body.notifications).not.toContainEqual(
+      expect.objectContaining({ id: echoNotice.id })
+    );
+    expect(echoRes.body.notifications).toEqual([
+      expect.objectContaining({ id: accountNotice.id, companyId: null }),
+    ]);
+    expect(echoRes.body.unreadCount).toBe(1);
+    expect(echoRes.body.otherCompaniesUnread).toBe(1);
+  });
 });

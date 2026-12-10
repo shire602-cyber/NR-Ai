@@ -33,7 +33,14 @@ export function registerNotificationRoutes(app: Express) {
       }
       const notifications = await storage.getNotificationsByUserId(userId, companyId);
       const unreadCount = await storage.getUnreadNotificationCount(userId, companyId);
-      res.json({ notifications: notifications.map(withNotificationCopy), unreadCount });
+      const otherCompaniesUnread = companyId
+        ? Math.max(0, (await storage.getUnreadNotificationCount(userId)) - unreadCount)
+        : 0;
+      res.json({
+        notifications: notifications.map(withNotificationCopy),
+        unreadCount,
+        otherCompaniesUnread,
+      });
     })
   );
 

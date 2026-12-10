@@ -1041,5 +1041,8 @@
   "pageLabels.receiptReadFailed": "Reading the receipt failed. Please try again.",
   "pageLabels.receiptSaveFailed": "Failed to save",
   "pageLabels.uploadFailedRetry": "The upload failed. Please try again.",
-  "pageLabels.notificationCompany": "Client: {name}"
+  "pageLabels.notificationCompany": "Company: {name}",
+  "pageLabels.notificationScopeCompany": "This company",
+  "pageLabels.notificationScopeAll": "All companies",
+  "pageLabels.notificationOtherCompanies": "{count} unread in other companies"
 }

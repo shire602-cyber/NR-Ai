@@ -1,13 +1,12 @@
 import { T } from "@/components/layout/T";
-import { Link, useLocation } from "wouter";
+import { Link, useSearch } from "wouter";
 import { formatMessage, useTranslation } from "@/lib/i18n";
 import { localizeNotification } from "@/lib/notification-display";
 import {
-  isFirmNotificationRoute,
   isNotificationsQueryKey,
   notificationsPath,
-  resolveNotificationScope,
   notificationsReadAllPath,
+  resolvePageNotificationScope,
 } from "@/lib/notification-scope";
 import { useActiveCompany } from "@/components/ActiveCompanyProvider";
 import { formatDate } from "@/lib/format";
@@ -49,11 +48,20 @@ type NotificationListItem = Notification & { companyName?: string | null };
 export default function Notifications() {
   const { toast } = useToast();
   const { t, locale } = useTranslation();
-  const [location] = useLocation();
-  const { companyId, companyListState } = useActiveCompany();
-  const scope = resolveNotificationScope(location, companyId, companyListState);
+  const search = useSearch();
+  const {
+    companyId,
+    companyListState,
+    companies = [],
+    error: companyError,
+    isPaused = false,
+    retryCompanyList,
+  } = useActiveCompany();
+  const scope = resolvePageNotificationScope(search, companyId, companyListState);
+  const isAllScope = scope.mode === "all";
   const scopeCompanyId = scope.scopeCompanyId;
-  const showCompanyLabel = isFirmNotificationRoute(location);
+  const showCompanyLabel = isAllScope;
+  const companyListFailed = !scope.ready && (companyListState === "error" || isPaused);
   const [activeTab, setActiveTab] = useState("notifications");
 
   const {
@@ -65,6 +73,7 @@ export default function Notifications() {
   } = useQuery<{
     notifications: NotificationListItem[];
     unreadCount: number;
+    otherCompaniesUnread?: number;
   }>({
     queryKey: [notificationsPath(scopeCompanyId)],
     enabled: scope.ready,
@@ -213,7 +222,7 @@ export default function Notifications() {
         title={t["pageLabels.notificationsPageTitle"]}
         description={t["pageLabels.notificationsPageDesc"]}
         actions={
-          effectiveTab === "notifications" && notificationsData?.unreadCount ? (
+          effectiveTab === "notifications" && scope.ready && notificationsData?.unreadCount ? (
             <Button
               onClick={() => markAllAsReadMutation.mutate()}
               disabled={markAllAsReadMutation.isPending}
@@ -233,7 +242,7 @@ export default function Notifications() {
           <TabsTrigger value="notifications" data-testid="tab-notifications">
             <Bell aria-hidden />
             <T k="pageLabels.notificationsTab" />
-            {notificationsData?.unreadCount ? (
+            {scope.ready && notificationsData?.unreadCount ? (
               <Badge variant="secondary" className="ms-1 px-1.5 py-0 tabular-nums">
                 {notificationsData.unreadCount}
               </Badge>
@@ -246,7 +255,67 @@ export default function Notifications() {
         </TabsList>
 
         <TabsContent value="notifications" className="mt-6">
-          {notificationsPending && notificationsFetchStatus !== "paused" ? (
+          {companies.length > 1 && (
+            <div
+              role="group"
+              aria-label={t["pageLabels.notificationsTab"]}
+              data-testid="notification-scope-switch"
+              className="mb-4 inline-flex items-center gap-1 rounded-md border border-border bg-muted/40 p-1"
+            >
+              <Button
+                asChild
+                variant={!isAllScope ? "secondary" : "ghost"}
+                size="sm"
+                className={!isAllScope ? "bg-background shadow-xs" : undefined}
+              >
+                <Link
+                  href="/notifications?scope=company"
+                  aria-current={!isAllScope ? "page" : undefined}
+                  data-testid="notification-scope-company"
+                >
+                  {t["pageLabels.notificationScopeCompany"]}
+                </Link>
+              </Button>
+              <Button
+                asChild
+                variant={isAllScope ? "secondary" : "ghost"}
+                size="sm"
+                className={isAllScope ? "bg-background shadow-xs" : undefined}
+              >
+                <Link
+                  href="/notifications?scope=all"
+                  aria-current={isAllScope ? "page" : undefined}
+                  data-testid="notification-scope-all"
+                >
+                  {t["pageLabels.notificationScopeAll"]}
+                </Link>
+              </Button>
+            </div>
+          )}
+
+          {!isAllScope && scope.ready && (notificationsData?.otherCompaniesUnread ?? 0) > 0 && (
+            <div
+              className="mb-4 flex items-center justify-between rounded-md border border-border bg-muted/40 px-4 py-2.5 text-small"
+              data-testid="notifications-other-companies"
+            >
+              <Link
+                href="/notifications?scope=all"
+                className="font-medium text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                {formatMessage(t["pageLabels.notificationOtherCompanies"], {
+                  count: notificationsData?.otherCompaniesUnread ?? 0,
+                })}
+              </Link>
+            </div>
+          )}
+
+          {companyListFailed ? (
+            <LoadErrorState
+              error={companyListState === "error" ? (companyError ?? { status: 500 }) : null}
+              onRetry={retryCompanyList}
+              testId="notifications-load-error"
+            />
+          ) : !scope.ready || (notificationsPending && notificationsFetchStatus !== "paused") ? (
             <div className="space-y-4">
               {[1, 2, 3].map((i) => (
                 <Skeleton key={i} className="h-24 w-full" />
