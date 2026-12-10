@@ -607,6 +607,7 @@
   "serverErrors.PAYROLL_RUN_NOT_CALCULATED": "احسب مسير الرواتب قبل إنشاء ملف SIF.",
   "serverErrors.PAYROLL_RUN_NOT_FOUND": "تعذّر العثور على مسير الرواتب.",
   "serverErrors.PAYROLL_RUN_PAID": "اعكس دفع الرواتب قبل إلغاء اعتماد المسير.",
+  "serverErrors.PAYROLL_RUN_SETTLED_GRATUITY": "أفرجت تسوية نهاية الخدمة بالفعل عن مخصص المكافأة الذي استحقه هذا المسير. اعكس التسوية أولًا ثم ألغِ اعتماد المسير.",
   "serverErrors.PAYROLL_RUN_ZERO_PAY": "جميع الموظفين في مسير الرواتب هذا رواتبهم صفر، فلا شيء للاعتماد. راجع الرواتب والإجازات غير المدفوعة.",
   "serverErrors.PAYSLIP_NOT_FOUND": "تعذّر العثور على قسيمة الراتب.",
   "serverErrors.PAYSLIP_NOT_READY": "اعتمد مسير الرواتب قبل إرسال قسائم الرواتب.",

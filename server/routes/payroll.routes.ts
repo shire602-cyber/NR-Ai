@@ -267,7 +267,7 @@ export function registerPayrollRoutes(app: Express) {
     requireCustomer,
     asyncHandler(async (req: Request, res: Response) => {
       const emp = await employeeRow(req);
-      await deleteEmployee(emp.company_id, emp.id);
+      await deleteEmployee(emp.company_id, emp.id, actorOf(req).id);
       log.info({ employeeId: emp.id }, "Employee deleted");
       res.json({ message: "Employee deleted successfully" });
     })

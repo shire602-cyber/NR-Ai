@@ -28,6 +28,7 @@ import {
   type PostJournalLineInput,
 } from "../../ledger";
 import { fromFils, toFils } from "../../../shared/money";
+import { convert } from "../fx/rates";
 import { addDays, calculateSettlement, isoDay, utcDate, type SettlementResult } from "./calc";
 import {
   assertPaymentAccount,
@@ -108,12 +109,41 @@ async function prepare(
   );
   // Runs' accruals plus any provision booked before go-live (X4: opening balance in 2036).
   const provisionFils = fils(provision?.total) + fils(employee.opening_gratuity_provision ?? 0);
+  // T-1067: the provision and every journal amount are base currency (AED), so a foreign-currency
+  // salary is converted at the termination date, as the monthly run does (fx.convert, tenant rates).
+  const company = await q1<{ base_currency: string | null }>(
+    `SELECT base_currency FROM companies WHERE id = $1`,
+    [companyId],
+    tx
+  );
+  const baseCurrency = (company?.base_currency || "AED").toUpperCase();
+  const salaryCurrency = String(employee.salary_currency || baseCurrency).toUpperCase();
+  const wageFils = [
+    fils(employee.basic_salary),
+    fils(employee.housing_allowance),
+    fils(employee.transport_allowance),
+    fils(employee.other_allowance),
+  ];
+  if (salaryCurrency !== baseCurrency) {
+    for (let i = 0; i < wageFils.length; i++) {
+      if (wageFils[i] === 0) continue;
+      const r = await convert(
+        companyId,
+        wageFils[i],
+        salaryCurrency,
+        baseCurrency,
+        body.terminationDate,
+        { tx }
+      );
+      wageFils[i] = r.convertedFils;
+    }
+  }
   const result = calculateSettlement(
     {
-      basicFils: fils(employee.basic_salary),
-      housingFils: fils(employee.housing_allowance),
-      transportFils: fils(employee.transport_allowance),
-      otherFils: fils(employee.other_allowance),
+      basicFils: wageFils[0],
+      housingFils: wageFils[1],
+      transportFils: wageFils[2],
+      otherFils: wageFils[3],
       joinDate: utcDate(join),
       terminationDate: utcDate(body.terminationDate),
       nationality: employee.nationality,
