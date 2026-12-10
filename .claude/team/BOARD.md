@@ -719,7 +719,7 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - T-1073 | building | P0 | ledger | LAUNCH: purchases audit (stocked supplier credits, bill void with debit notes, receipt to bill, reconciled receipt revise) | server/routes/bill-pay.routes.ts | - | by: pc2 | fable
 - T-1074 | B in train 16 pc2/t1074b-close-and-approval (b2a13fc2a, Fable approved); A (imports) fixing | P0 | ledger | LAUNCH: imports and close audit (dropped rows, partial imports, fiscal year, approval limit) | server/services/migration-import | - | by: pc2 | fable
 - T-1075 | building | P0 | platform | LAUNCH: tidy report subscriptions when access ends (details with the chief) | server/services/report-delivery | - | by: pc2 | fable
-- T-1076 | building | P0 | firm | LAUNCH: clear one client's data on four firm screens when the client changes | client/src/pages/firm | - | by: pc2 (gemini) | fable
+- T-1076 | train 16 pc2/t1076-client-switch-reset (e0ee8ab6f, Fable approved) | P0 | firm | LAUNCH: clear one client's data on four firm screens when the client changes | client/src/pages/firm | - | by: pc2 (gemini) | fable
 - T-1077 | train 16 pc2/t1077-refresh-after-saving (b13779b72) | P1 | frontend | LAUNCH: refresh Dashboard and Reports after invoices and payments | client/src/pages/Invoices.tsx | - | by: pc2 (gemini) | -
 - T-1078 | train 16 pc2/t1078-asset-disposal (01310cd25, Fable approved) | P0 | ledger | LAUNCH: disposing of an asset imported with an opening balance posts old depreciation twice; also 5% VAT default for unregistered companies | server/services/fixed-assets/index.ts | - | by: pc2 | fable
 - T-1079 | train 15/16 PR #1381 (7ac5c4cd4, Fable approved) | P1 | tax | LAUNCH: hide the qualifying free zone switch where off; warn where on | client corporate tax settings | - | by: pc2 (gemini) | fable
@@ -732,6 +732,7 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - T-1086 | later | P2 | frontend | AFTER LAUNCH: a save still running when the user moves to another record can send them back to the list and lose the new draft (add mounted check) | Quotes, PurchaseOrders, BillPay, RecurringInvoices, Invoices | - | by: gemini | fable
 - T-1087 | ready | P1 | ledger | LAUNCH if approved by Mon 14 Dec noon: imported opening balance on a foreign-currency bank blocks its reconciliation | server/services/migration-import | T-1071 | by: pc2 | fable
 - T-1088 | building | P0 | tax | LAUNCH BLOCKER: on sandbox the app tells users to appoint A-Cube in the real EmaraTax; hide it | client/src/components/einvoice/AcubeConnectCard.tsx | - | by: gemini | fable
+- T-1089 | ready | P1 | firm | firm VAT page: draft row or evidence file carries to another period after switching | VatWorkspace.tsx:1099 | - | by: pc2 | fable
 
 ## PR pipeline
 
