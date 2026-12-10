@@ -313,11 +313,22 @@ async function executeRun(input: {
   skipRecipients?: string[];
 }): Promise<CompanyReportDeliveryRun> {
   const { companyId, runId, plan } = input;
-  await updateRun(companyId, runId, {
-    status: "rendering",
-    errorMessage: null,
-    blockedReason: null,
-  });
+  // Only a run that is still `queued` may be started: anything else was taken over or finished.
+  const [started] = await db
+    .update(companyReportDeliveryRuns)
+    .set({ status: "rendering", errorMessage: null, blockedReason: null, updatedAt: new Date() })
+    .where(
+      and(
+        eq(companyReportDeliveryRuns.companyId, companyId),
+        eq(companyReportDeliveryRuns.id, runId),
+        eq(companyReportDeliveryRuns.status, "queued")
+      )
+    )
+    .returning();
+  if (!started) {
+    log.warn({ companyId, runId }, "Report delivery run is no longer queued; not started");
+    return finishRun(companyId, runId, {});
+  }
 
   let recipients: string[];
   try {

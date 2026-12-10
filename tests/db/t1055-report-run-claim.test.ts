@@ -430,6 +430,13 @@ describe("T-1055 report packs are never sent twice (real Postgres)", () => {
     expect(refused.status, refused.text).toBe(409);
     expect(refused.body.code).toBe("REPORT_RUN_RETRY_IN_PROGRESS");
     expect(sends).not.toHaveBeenCalled();
+    // An expired lock does not count as sent-or-not: the provider may have accepted it.
+    await h.sql(`UPDATE email_outbox SET locked_until = now() - interval '1 hour' WHERE id = $1`, [
+      flying,
+    ]);
+    const expired = await t.as.post(retryUrl(failed), {});
+    expect(expired.status, expired.text).toBe(409);
+    expect(expired.body.code).toBe("REPORT_RUN_RETRY_IN_PROGRESS");
     await h.sql(`UPDATE email_outbox SET status = 'retrying' WHERE id = $1`, [flying]);
     const ok = await t.as.post(retryUrl(failed), {});
     expect(ok.status, ok.text).toBe(201);
@@ -487,6 +494,20 @@ describe("T-1055 report packs are never sent twice (real Postgres)", () => {
       newestRunSeenAt: new Date(Date.now() - 60_000),
     });
     expect(stale.outcome).toBe("stale");
+  });
+
+  it("a run that is no longer queued is not started by a late worker", async (ctx) => {
+    if (!h.concurrencySupported) return ctx.skip();
+    await useTransport();
+    const failed = await insertRun("failed", "2026-12-07T08:00:00Z", "2026-12-07 08:30:00");
+    const { executeReportDeliveryRun } =
+      await import("../../server/services/report-render/delivery");
+    const { getReportDeliveryPlans } =
+      await import("../../server/services/report-delivery.service");
+    const plan = getReportDeliveryPlans({ now: MON_1, settings: [] }).find((p) => p.id === SUB)!;
+    const out = await executeReportDeliveryRun({ companyId: t.company.id, runId: failed, plan });
+    expect(out.status).toBe("failed");
+    expect(sends).not.toHaveBeenCalled();
   });
 
   // Last in the file: resetModules gives the second "instance" its own pool and module state, and

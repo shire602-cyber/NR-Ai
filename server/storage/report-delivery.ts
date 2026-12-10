@@ -351,7 +351,6 @@ export class ReportDeliveryStorage extends CompanyStorage {
             id: emailOutbox.id,
             status: emailOutbox.status,
             to: emailOutbox.toAddress,
-            lockedUntil: emailOutbox.lockedUntil,
             runId: emailOutbox.relatedEntityId,
           })
           .from(emailOutbox)
@@ -362,16 +361,12 @@ export class ReportDeliveryStorage extends CompanyStorage {
               inArray(emailOutbox.relatedEntityId, familyIds)
             )
           );
-        const nowMs = Date.now();
-        const beingSent = messages.find(
-          (m) =>
-            m.status === "sending" && (!m.lockedUntil || new Date(m.lockedUntil).getTime() > nowMs)
-        );
+        // Any `sending` message blocks the retry, even one whose lock has expired: the provider may
+        // have accepted it, and the outbox worker re-claims expired rows itself, so this clears.
+        const beingSent = messages.find((m) => m.status === "sending");
         if (beingSent) return { outcome: "in_progress", runId: beingSent.runId ?? failedId };
         const pending = messages
-          .filter((m) =>
-            ["queued", "retrying", "blocked_no_provider", "sending"].includes(m.status)
-          )
+          .filter((m) => ["queued", "retrying", "blocked_no_provider"].includes(m.status))
           .map((m) => m.id);
         if (pending.length) {
           await tx
