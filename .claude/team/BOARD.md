@@ -3128,3 +3128,4 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - 2026-12-10 | PC2 ready: #1343 #1345 #1350 #1353 #1357 (watch e2e in #1353 #1357). Owner: merge Train 12 when green
 - 2026-12-10 | PC2 CI check: Mac is 14 cores/24 GB (not 24 cores), about 2 CI jobs at once, est. 40-65 min a run vs GitHub up to 20 jobs; advises against moving all CI. Recommending full CI only on ready PRs and trains; CI_RUNNER stays unset. Waiting for owner
 - 2026-12-10 | Holds released: #1327 (55a397eed; Fable access check still needed before merge), #1330 (15e6b91a5), #1328 (117daeb57, merge before #1342), #1342. Ready: #1338. Still held: #1322 #1331
+- 2026-12-10 | PC2 ready: #1344 (with #1357: books e2e overlap), #1359 (changed after Fable's approval: re-check before merge), #1324 (cb9604127, bank rec; extra fixes after Fable: re-check). With Fable: #1356 #1358. #1360 approved, small fixes going in. T-1042 #1335 ready (f93abed95)
