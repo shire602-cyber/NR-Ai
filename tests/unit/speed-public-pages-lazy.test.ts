@@ -67,6 +67,47 @@ async function renderAt(path: string, readySelector: string) {
   );
 }
 
+/**
+ * Like renderAt, but with a fresh module graph so the lazy page is NOT already resolved (React.lazy
+ * caches a resolved import for the life of the module). React and react-dom are re-imported with
+ * the graph so PhaseSite and the renderer share one React instance.
+ */
+async function renderFresh(path: string, readySelector: string) {
+  vi.resetModules();
+  window.history.replaceState(null, "", path);
+  const React = await import("react");
+  const { createRoot: freshCreateRoot } = await import("react-dom/client");
+  const { loadLocale } = await import("../../client/src/lib/i18n");
+  await Promise.all([loadLocale("en"), loadLocale("ar")]);
+  const { default: PhaseSite } =
+    await import("../../client/src/components/marketing/phase/PhaseSite");
+  const freshContainer = document.createElement("div");
+  document.body.appendChild(freshContainer);
+  const freshRoot = freshCreateRoot(freshContainer);
+  let busyAtFirstRender = 0;
+  const unmount = () => {
+    React.act(() => freshRoot.unmount());
+    freshContainer.remove();
+  };
+  try {
+    // Not loaded yet when the render starts: look before any lazy import can resolve.
+    React.act(() => freshRoot.render(React.createElement(PhaseSite)));
+    busyAtFirstRender = freshContainer.querySelectorAll('[aria-busy="true"]').length;
+    await vi.waitFor(
+      () => {
+        if (!freshContainer.querySelector(readySelector)) {
+          throw new Error(`waiting for ${readySelector}`);
+        }
+      },
+      { timeout: 20000 }
+    );
+  } catch (error) {
+    unmount();
+    throw error;
+  }
+  return Object.assign(unmount, { busyAtFirstRender });
+}
+
 describe("PhaseSite lazy secondary pages", () => {
   it("renders the homepage without loading forms, launch pages, or pricing", async () => {
     await renderAt("/en", '[data-testid="hero-stage"]');
@@ -99,13 +140,15 @@ describe("PhaseSite lazy secondary pages", () => {
     };
     const lateTarget = document.createElement("div");
     lateTarget.id = "no-such-target";
+    let unmount = () => {};
     try {
-      await renderAt("/en/pricing#no-such-target", '[data-testid="section-pricing"]');
+      unmount = await renderFresh("/en/pricing#no-such-target", '[data-testid="section-pricing"]');
       window.dispatchEvent(new Event("wheel"));
       document.body.appendChild(lateTarget);
       await new Promise((r) => setTimeout(r, 50));
       expect(scrolled).not.toContain(lateTarget);
     } finally {
+      unmount();
       lateTarget.remove();
       HTMLElement.prototype.scrollIntoView = original;
     }
@@ -119,13 +162,15 @@ describe("PhaseSite lazy secondary pages", () => {
     };
     const lateTarget = document.createElement("div");
     lateTarget.id = "no-such-target";
+    let unmount = () => {};
     try {
-      await renderAt("/en/pricing#no-such-target", '[data-testid="section-pricing"]');
+      unmount = await renderFresh("/en/pricing#no-such-target", '[data-testid="section-pricing"]');
       await new Promise((r) => setTimeout(r, 3500));
       document.body.appendChild(lateTarget);
       await new Promise((r) => setTimeout(r, 50));
       expect(scrolled).not.toContain(lateTarget);
     } finally {
+      unmount();
       lateTarget.remove();
       HTMLElement.prototype.scrollIntoView = original;
     }
@@ -152,13 +197,23 @@ describe("PhaseSite lazy secondary pages", () => {
     HTMLElement.prototype.scrollIntoView = function (this: HTMLElement) {
       scrolled.push(this);
     };
+    let unmount = () => {};
     try {
-      await renderAt("/en/pricing#plan-matrix", '[data-testid="plan-matrix"]');
+      unmount = await renderFresh("/en/pricing#plan-matrix", '[data-testid="plan-matrix"]');
       await vi.waitFor(() => {
         expect(scrolled).toContain(document.getElementById("plan-matrix"));
       });
     } finally {
+      unmount();
       HTMLElement.prototype.scrollIntoView = original;
+    }
+  });
+
+  it("reserves no launch-page placeholder on /tools, in both languages", async () => {
+    for (const path of ["/en/tools", "/ar/tools", "/en/free-tools"]) {
+      const unmount = await renderFresh(path, "#phase-main");
+      expect(unmount.busyAtFirstRender, path).toBe(0);
+      unmount();
     }
   });
 });

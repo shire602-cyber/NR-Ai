@@ -17,7 +17,13 @@ import { Link, useLocation } from "wouter";
 import { featureBySlug, features, tools, type Bilingual } from "./content";
 import { MARKETING_BRAND } from "@shared/marketing-brand";
 import { isLocaleSwitch, siteLocale, type SiteLocale } from "./routes";
-import { editorialPages, editorialPath, launchPagePath, launchPages } from "./editorial/pages";
+import {
+  editorialPages,
+  editorialPath,
+  launchPagePath,
+  launchPages,
+  type LaunchPagePath,
+} from "./editorial/pages";
 import { SiteHeader } from "./SiteHeader";
 import { audiences } from "./audiences";
 import { Home } from "./home/Home";
@@ -91,15 +97,21 @@ const loadForms = () => import("./Forms");
 const loadLaunchPages = () => import("./LaunchPages");
 const loadPricing = () => import("./pages/PricingPage");
 
+// /tools is drawn by the lazy ToolsIndex; LaunchPages renders nothing for it, so it must not
+// preload the chunk or show its placeholder.
+function rendersLaunchPages(page: LaunchPagePath | undefined): page is LaunchPagePath {
+  return page !== undefined && page !== "/tools";
+}
+
 function preloadForPath(path: string) {
   const localPath = canonicalMarketingPath(
     path.replace(/^\/(?:en|ar)(?=\/|$)/, "").replace(/\/+$/, "")
   );
   if (localPath === "/pricing") {
     void loadPricing().catch(() => undefined);
-  } else if (launchPagePath(localPath)) {
+  } else if (rendersLaunchPages(launchPagePath(localPath))) {
     void loadLaunchPages().catch(() => undefined);
-  } else if (localPath === "/book-demo" || /^\/tools\/[^/]+$/.test(localPath)) {
+  } else if (localPath === "/book-demo" || tools.some((t) => localPath === `/tools/${t.slug}`)) {
     void loadForms().catch(() => undefined);
   }
 }
@@ -410,7 +422,7 @@ export default function PhaseSite() {
                     })}
                   </div>
                 )}
-                {launchPage && (
+                {rendersLaunchPages(launchPage) && (
                   <Suspense
                     fallback={<SectionPlaceholder className="min-h-[40rem] md:min-h-[48rem]" />}
                   >
