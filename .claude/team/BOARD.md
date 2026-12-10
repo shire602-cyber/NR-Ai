@@ -3173,3 +3173,4 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - 2026-12-10 | Launch audits back: ledger, ai, tax: no blockers (tax: e-invoicing cannot send live until A-Cube production). firm: #1364, #1369, #1372 and new T-1063
 - 2026-12-10 | Launch audits: platform NOT READY (owner setup: email, Stripe test payment, Turnstile, TOKEN_ENCRYPTION_KEY, backups, Railway pre-deploy); reporting: T-1064 new
 - 2026-12-10 | OWNER DECISION: e-invoicing stays on the A-Cube sandbox until they switch on production; not a launch blocker
+- 2026-12-10 | OWNER: email, Stripe test payment, Railway setup done; encrypted backups through GitHub OK. Legal details and release: later
