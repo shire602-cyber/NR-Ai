@@ -3271,3 +3271,4 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - 2026-12-11 | T-1112: the 0.01 can hold up a close (exact control tie, checklist required by default), but sign-off or override passes it and it's on main today; not a launch blocker, support note added to the release plan
 - 2026-12-11 | T-1112 proved: common for foreign-currency companies while documents are open, a few fils, clears when paid. Not a launch blocker; target a patch before 31 December so year-end closes don't meet it
 - 2026-12-11 | T-1112 design approved (open balance from posted amounts, two guards, bills first then invoices; imported balances stay as now). T-1110 server built eefcf3373, with Fable
+- 2026-12-11 | Second patch (Mac local): T-1108 820ecba88, T-1110 914374c80 (0187, Fable to read the last commit), T-1112a b3b8cc205 Fable approved, T-1112b building. Assemble after T-1112b; ready by 22 December for release before year end
