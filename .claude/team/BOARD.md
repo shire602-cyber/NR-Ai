@@ -3223,3 +3223,4 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - 2026-12-10 | Trains 14/15 first full CI: unit (8 tests), customer-links e2e 404, sandbox label e2e; one builder fixing all on train/15
 - 2026-12-10 | RELEASE CHECKLIST: test Google sign-in on staging from every public hostname (T-1068). AFTER LAUNCH: invite acceptance should verify email
 - 2026-12-10 | All Mac fix tickets done; Mac is pre-testing train/15. SUPPORT: customers already imported with a foreign bank need support to move the opening balance (steps on the Mac's after-launch list)
+- 2026-12-10 | train/16 pushed (0846c6691, no PR); Mac testing it
