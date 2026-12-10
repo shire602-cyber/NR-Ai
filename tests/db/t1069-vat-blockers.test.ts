@@ -261,26 +261,174 @@ describe("T-1091: mixed reverse-charge and supplier-VAT bill posted before regis
     box13: b.box13RecoverableTax,
   });
 
-  it("mixed bill: stores recoverable base 0 and Box 9 claims nothing the ledger did not post", async () => {
+  it("mixed bill: base 0, and after registration Box 3 and 10 are the same as two separate bills", async () => {
     const t = await unregistered();
     const id = await postBill(t, "B-MIX-1", [std, rc]);
     expect(await glBalance(t, "1050")).toBe(0);
     expect(await glBalance(t, "2020")).toBe(0);
-    // Base: null, so VAT 201 read the 100% bill percentage and claimed 20 in Box 9.
     expect(await stored(id)).toBe("0.00");
     await register(t);
+    const r = await t.as.get(`${base(t)}/vat/compute?from=2026-01-01&to=2026-03-31&detail=true`);
+    expect(pick(r.body.boxes)).toEqual({ box3: 100, box9: 0, box10: 100, box13: 100 });
+  });
+
+  const modes = {
+    backdated: `tax_registration_type = 'Registered', trn_vat_number = '100000000000003', tax_registration_date = '2026-01-01T00:00:00Z'`,
+    "Standard, no date": `tax_registration_type = 'Standard', trn_vat_number = '100000000000003'`,
+  } as const;
+  const shapes = {
+    mixed: { lines: [std, rc], before: [100, 0, 100, 100], after: [100, 20, 100, 120] },
+    "all reverse charge": { lines: [rc], before: [100, 0, 100, 100], after: [100, 0, 100, 100] },
+    "all supplier VAT": { lines: [std], before: [0, 0, 0, 0], after: [0, 20, 0, 20] },
+  } as const;
+  const asBoxes = (v: readonly number[]) => ({ box3: v[0], box9: v[1], box10: v[2], box13: v[3] });
+  for (const [mode, setSql] of Object.entries(modes)) {
+    for (const [shape, spec] of Object.entries(shapes)) {
+      it(`matrix, ${mode}, ${shape}: approved before registration`, async () => {
+        const t = await unregistered();
+        await postBill(t, "B-M-1", [...spec.lines]);
+        await h.sql(`UPDATE companies SET ${setSql} WHERE id = $1`, [t.company.id]);
+        expect(pick(await boxes(t))).toEqual(asBoxes(spec.before));
+      });
+      it(`matrix, ${mode}, ${shape}: approved after registration`, async () => {
+        const t = await unregistered();
+        await h.sql(`UPDATE companies SET ${setSql} WHERE id = $1`, [t.company.id]);
+        await postBill(t, "B-M-2", [...spec.lines]);
+        expect(pick(await boxes(t))).toEqual(asBoxes(spec.after));
+      });
+    }
+  }
+
+  const backdate = modes.backdated;
+  async function mixedThenRegistered(opts: Record<string, unknown> = {}) {
+    const t = await h.createTenant({
+      companyColumns: {
+        trn_vat_number: null,
+        tax_registration_type: "Non-registered",
+        emirate: "dubai",
+        vat_filing_frequency: "Quarterly",
+        vat_period_start_month: 1,
+        ...opts,
+      },
+    });
+    const id = await postBill(t, "B-MIX-X", [std, rc]);
+    await h.sql(`UPDATE companies SET ${backdate} WHERE id = $1`, [t.company.id]);
+    return { t, id };
+  }
+  const reference = { box3: 100, box9: 0, box10: 100, box13: 100 };
+
+  it("a registered mixed bill fully blocked by a category rule keeps Box 10 at 0 (it has a 2020 line)", async () => {
+    const t = await vatTenant();
+    const bl = await t.as.post(`${base(t)}/bills`, {
+      vendor_name: "Supplier LLC",
+      vendor_trn: "100000000000029",
+      bill_number: "B-BL",
+      bill_date: "2026-02-10",
+      due_date: "2026-12-31",
+      category: "Entertainment",
+      line_items: [std, rc],
+    });
+    expect(bl.status, bl.text).toBe(200);
+    expect((await t.as.post(`/api/bills/${bl.body.id}/approve`, {})).status).toBe(200);
+    expect(await stored(bl.body.id)).toBe("0.00");
+    expect(await glBalance(t, "1050")).toBe(0);
+    expect(await glBalance(t, "2020")).toBe(-100);
     expect(pick(await boxes(t))).toEqual({ box3: 100, box9: 0, box10: 0, box13: 0 });
   });
 
-  it("the same lines as two separate bills give the reference figures", async () => {
+  it("a bill dated before the registration date is excluded; the T-555 warning still reads it", async () => {
     const t = await unregistered();
-    const stdId = await postBill(t, "B-STD-1", [std]);
-    const rcId = await postBill(t, "B-RC-1", [rc]);
-    expect(await stored(stdId)).toBe("0.00");
-    // Reverse-charge-only bills keep their own path: base stays null, Box 3 and 10 net to zero.
-    expect(await stored(rcId)).toBeNull();
-    await register(t);
-    expect(pick(await boxes(t))).toEqual({ box3: 100, box9: 0, box10: 100, box13: 100 });
+    await postBill(t, "B-PRE", [std, rc]);
+    await h.sql(
+      `UPDATE companies SET tax_registration_type = 'Registered', trn_vat_number = '100000000000003',
+         tax_registration_date = '2026-02-28T20:00:00Z' WHERE id = $1`,
+      [t.company.id]
+    );
+    const r = await t.as.get(`${base(t)}/vat/compute?from=2026-01-01&to=2026-03-31&detail=true`);
+    expect(r.status, r.text).toBe(200);
+    expect(pick(r.body.boxes)).toEqual({ box3: 0, box9: 0, box10: 0, box13: 0 });
+    const w = r.body.issues.find(
+      (i: { code: string }) => i.code === "VAT_PRE_REGISTRATION_EXCLUDED"
+    );
+    expect(w?.message).toContain("input VAT 120.00");
+  });
+
+  it("a mixed bill revised after registration re-posts and the boxes tie to the ledger", async () => {
+    const { t, id } = await mixedThenRegistered();
+    const rev = await t.as.post(`/api/bills/${id}/revise`, {
+      reason: "Supplier corrected the invoice",
+      line_items: [std, rc],
+    });
+    expect(rev.status, rev.text).toBe(200);
+    expect(await stored(id)).toBeNull();
+    expect(await glBalance(t, "1050")).toBe(120);
+    expect(await glBalance(t, "2020")).toBe(-100);
+    const r = await t.as.get(`${base(t)}/vat/compute?from=2026-01-01&to=2026-03-31&detail=true`);
+    expect(pick(r.body.boxes)).toEqual({ box3: 100, box9: 20, box10: 100, box13: 120 });
+    expect(r.body.reconciliation.hasUnexplainedDifference).toBe(false);
+  });
+
+  it("voiding the mixed bill takes every box back to 0", async () => {
+    const { t, id } = await mixedThenRegistered();
+    expect((await t.as.post(`/api/bills/${id}/void`, { reason: "Duplicate" })).status).toBe(200);
+    expect(pick(await boxes(t))).toEqual({ box3: 0, box9: 0, box10: 0, box13: 0 });
+  });
+
+  it("a debit note on the mixed bill is refused and changes no box", async () => {
+    const { t, id } = await mixedThenRegistered();
+    const dn = await t.as.post(`${base(t)}/debit-notes`, {
+      bill_id: id,
+      note_date: "2026-03-01",
+      reason: "Price reduction",
+      lines: [{ description: "Supplies", amount: 400, vat_rate: 5 }],
+    });
+    expect(dn.status, dn.text).toBe(422);
+    expect(dn.body.code).toBe("DEBIT_NOTE_MIXED_BILL_VAT");
+    expect(pick(await boxes(t))).toEqual(reference);
+  });
+
+  it("a partial-exemption company gets the same boxes before apportionment", async () => {
+    const { t } = await mixedThenRegistered({ partial_exemption_enabled: true });
+    expect(pick(await boxes(t))).toEqual(reference);
+  });
+
+  it("an AED bill on foreign-currency (USD) books is filed at its own AED figures", async () => {
+    const t = await h.createTenant({
+      companyColumns: {
+        trn_vat_number: null,
+        tax_registration_type: "Non-registered",
+        base_currency: "USD",
+        emirate: "dubai",
+        vat_filing_frequency: "Quarterly",
+        vat_period_start_month: 1,
+      },
+    });
+    const ab = await t.as.post(`${base(t)}/bills`, {
+      vendor_name: "Supplier LLC",
+      vendor_trn: "100000000000029",
+      bill_number: "B-AED",
+      bill_date: "2026-02-10",
+      due_date: "2026-12-31",
+      currency: "AED",
+      exchange_rate: 0.27,
+      line_items: [std, rc],
+    });
+    expect(ab.status, ab.text).toBe(200);
+    expect((await t.as.post(`/api/bills/${ab.body.id}/approve`, {})).status).toBe(200);
+    await h.sql(`UPDATE companies SET ${backdate} WHERE id = $1`, [t.company.id]);
+    expect(pick(await boxes(t))).toEqual(reference);
+  });
+
+  it("marking the return ready without a reason is still 409 VAT_RECONCILIATION_DIFFERENCE", async () => {
+    const { t } = await mixedThenRegistered();
+    const gen = await t.as.post(`${base(t)}/vat-returns/generate`, {
+      periodStart: "2026-01-01",
+      periodEnd: "2026-03-31",
+    });
+    expect(gen.status, gen.text).toBe(201);
+    const ready = await t.as.post(`/api/vat-returns/${gen.body.id}/ready`, {});
+    expect(ready.status, ready.text).toBe(409);
+    expect(ready.body.code).toBe("VAT_RECONCILIATION_DIFFERENCE");
   });
 
   it("a mixed bill posted while registered is unchanged: null base, 1050 and 2020 posted", async () => {

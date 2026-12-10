@@ -1190,6 +1190,57 @@ async function columnExists(table: string, column: string, tx?: LedgerTx): Promi
   return rows.length > 0;
 }
 
+/**
+ * T-1091: ids of bills that mix reverse-charge lines with other lines, store recoverable base 0
+ * and whose live posted journal has no line on a VAT account (posted while the company was not
+ * VAT registered). A fully blocked registered bill also stores 0 but keeps its 2020 line, so only
+ * the journal tells them apart. One company-scoped read, only for candidate bills, on the bill's
+ * current entry (never a reversal or a reversed one); VAT accounts as `loadVatAccounts` finds them.
+ */
+async function rcBillsWithoutPostedVat(
+  companyId: string,
+  bills: Array<{
+    id?: unknown;
+    recoverable_vat_base?: unknown;
+    is_import?: boolean | null;
+    reverse_charge?: boolean | null;
+  }>,
+  byBill: Map<
+    string,
+    Array<{ vat_amount?: unknown; reverse_charge?: unknown; vat_supply_type?: unknown }>
+  >,
+  tx?: LedgerTx
+): Promise<Set<string>> {
+  const candidates = bills
+    .filter(
+      (b) =>
+        b.recoverable_vat_base !== null &&
+        b.recoverable_vat_base !== undefined &&
+        fils(b.recoverable_vat_base) === 0 &&
+        !b.is_import &&
+        !isBillWideReverseCharge(b.reverse_charge, b.is_import) &&
+        (byBill.get(String(b.id)) ?? []).some(
+          (l) =>
+            fils(l.vat_amount) > 0 &&
+            (l.reverse_charge === true || l.vat_supply_type === "reverse_charge")
+        )
+    )
+    .map((b) => String(b.id));
+  if (candidates.length === 0) return new Set();
+  const vatAccountIds = (await loadVatAccounts(companyId, tx)).map((a) => a.id);
+  const { rows } = await ledgerQueryable(tx).query(
+    `SELECT je.source_id,
+            bool_or(jl.account_id = ANY($3::uuid[])) AS has_vat_line
+       FROM journal_entries je
+       JOIN journal_lines jl ON jl.entry_id = je.id
+      WHERE je.company_id = $1 AND je.source = 'bill' AND je.source_id = ANY($2::uuid[])
+        AND je.status = 'posted' AND je.entry_kind <> 'reversal' AND je.reversed_by_entry_id IS NULL
+      GROUP BY je.source_id`,
+    [companyId, candidates, vatAccountIds]
+  );
+  return new Set(rows.filter((r) => r.has_vat_line !== true).map((r) => String(r.source_id)));
+}
+
 async function collectBills(
   companyId: string,
   from: string,
@@ -1242,6 +1293,7 @@ async function collectBills(
     list.push(l);
     byBill.set(l.bill_id, list);
   }
+  const unpostedRcBills = await rcBillsWithoutPostedVat(companyId, bills, byBill, tx);
   for (const b of bills) {
     const ref = b.bill_number || String(b.id).slice(0, 8);
     if (b.vendor_trn && eliminateTrns.has(String(b.vendor_trn).trim())) {
@@ -1357,20 +1409,21 @@ async function collectBills(
       }
       const rcVatBase = toBaseFils(rcVat, rate);
       const stdVatBase = vatBase - rcVatBase;
+      // T-1091: a mixed bill posted before registration stored base 0 for its supplier VAT and
+      // has no VAT line in its journal. A stored 0 would split pro rata and drop the reverse-charge
+      // reclaim too, so the reverse-charge part gets the same share as a reverse-charge-only bill
+      // and the supplier-VAT part stays 0.
+      const unposted = !informationOnly && unpostedRcBills.has(b.id);
+      const rcRecoverable = unposted ? recoverableShare(rcVatBase, pct) : recoverableOf(rcVatBase);
       if (rcNet !== 0 || rcVat !== 0) {
         out({
           ...base,
-          boxes: purchaseDelta(
-            "reverse_charge",
-            toBaseFils(rcNet, rate),
-            rcVatBase,
-            recoverableOf(rcVatBase)
-          ),
+          boxes: purchaseDelta("reverse_charge", toBaseFils(rcNet, rate), rcVatBase, rcRecoverable),
         });
       }
       if (stdNet !== 0 || stdVat !== 0) {
         // Recoverable split mirrors bill posting: % of the whole bill VAT, less the RC share.
-        const stdRecoverable = recoverableTotal - recoverableOf(rcVatBase);
+        const stdRecoverable = unposted ? 0 : recoverableTotal - rcRecoverable;
         out({
           ...base,
           boxes: purchaseDelta("standard", toBaseFils(stdNet, rate), stdVatBase, stdRecoverable),
