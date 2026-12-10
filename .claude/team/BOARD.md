@@ -708,6 +708,7 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - T-1062 | done locally on PC2, ab75227ca (never run; push alone after #1357 merges) | P3 | platform | Two books e2e error tests never trigger the failure they check; fix the URLs and assert the error state | tests/e2e/books-pages-flow.mjs | #1357 | by: gemini | -
 - T-1063 | building | P1 | firm | LAUNCH BLOCKER: client profile keeps unsaved edits when switching clients, so one client's details can overwrite another's | client/src/pages/firm/ClientProfile.tsx, client/src/App.tsx | - | by: gemini | fable
 - T-1064 | building | P1 | reporting | LAUNCH BLOCKER: Reports 'Revenue by customer' includes VAT and ignores credit notes, so it disagrees with the P&L | client/src/pages/reports/hooks/useReportsDerivedReports.ts | - | by: gemini | fable
+- T-1065 | building | P1 | frontend | LAUNCH BLOCKER: public copy says e-invoices are sent live through an accredited provider; neutralise it (sandbox only today) | client/src/locales | - | by: gemini | -
 
 ## PR pipeline
 
