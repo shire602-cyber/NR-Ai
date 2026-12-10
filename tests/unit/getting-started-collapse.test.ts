@@ -14,7 +14,7 @@ import { loadLocale, useI18n, useTranslation } from "../../client/src/lib/i18n";
 import { ApiError, queryClient as appQueryClient } from "../../client/src/lib/queryClient";
 import type { EInvoiceReadiness } from "../../client/src/components/einvoice/einvoice-meta";
 import type { DashboardModel } from "../../client/src/pages/dashboard/useCustomerDashboardModel";
-import { hasCompanyActivity } from "../../client/src/pages/dashboard/emptyCompany";
+import { companyActivity } from "../../client/src/pages/dashboard/emptyCompany";
 import {
   gettingStartedDismissKey,
   useGettingStartedState,
@@ -185,6 +185,7 @@ interface ModelOverrides {
   statsLoading?: boolean;
   statsError?: Error | null;
   recentInvoices?: unknown[];
+  invoicesLoading?: boolean;
   journalEntries?: unknown[];
   company?: { trnVatNumber?: string | null; baseCurrency?: string | null } | null;
 }
@@ -207,7 +208,7 @@ function makeModel(t: Record<string, string>, overrides: ModelOverrides = {}): D
 
 interface MountOptions {
   locale?: "en" | "ar";
-  seedCache?: (client: QueryClient) => void;
+  seedCache?: (client: QueryClient) => void | Promise<void>;
   queryResponder?: (path: string) => unknown;
 }
 
@@ -234,7 +235,7 @@ async function mountHost(Host: ComponentType, options: MountOptions = {}) {
       },
     },
   });
-  if (seedCache) seedCache(client);
+  if (seedCache) await seedCache(client);
   activeClient = client;
   node = document.createElement("div");
   document.body.appendChild(node);
@@ -257,29 +258,51 @@ function checklistPaths(paths: string[]) {
   return paths.filter((p) => CHECKLIST_ENDPOINTS.some((ep) => p.includes(ep)));
 }
 
-describe("hasCompanyActivity", () => {
-  it("returns false when stats are missing, loading, failed, or all zero", () => {
-    expect(hasCompanyActivity(makeModel({}, { stats: undefined }))).toBe(false);
-    expect(hasCompanyActivity(makeModel({}, { stats: ACTIVE_STATS, statsLoading: true }))).toBe(
-      false
-    );
+describe("companyActivity", () => {
+  it("returns 'none' when stats are missing, failed without data, all zero, or journal failed", () => {
+    expect(companyActivity(makeModel({}, { stats: undefined }))).toBe("none");
     expect(
-      hasCompanyActivity(makeModel({}, { stats: ACTIVE_STATS, statsError: new Error("failed") }))
-    ).toBe(false);
+      companyActivity(makeModel({}, { stats: undefined, statsError: new Error("failed") }))
+    ).toBe("none");
     expect(
-      hasCompanyActivity(
-        makeModel({}, { stats: ZERO_STATS, recentInvoices: [], journalEntries: [] })
+      companyActivity(makeModel({}, { stats: ZERO_STATS, recentInvoices: [], journalEntries: [] }))
+    ).toBe("none");
+    expect(
+      companyActivity(
+        makeModel({}, { stats: ZERO_STATS, recentInvoices: [], journalEntries: undefined }),
+        false
       )
-    ).toBe(false);
+    ).toBe("none");
   });
 
-  it("returns true when stats loaded and invoices, journals, or any core figure is non-zero", () => {
+  it("returns 'unknown' while stats, invoices or journal are loading without positive evidence", () => {
+    expect(companyActivity(makeModel({}, { stats: undefined, statsLoading: true }))).toBe(
+      "unknown"
+    );
+    expect(companyActivity(makeModel({}, { stats: ZERO_STATS, invoicesLoading: true }))).toBe(
+      "unknown"
+    );
     expect(
-      hasCompanyActivity(makeModel({}, { stats: ZERO_STATS, recentInvoices: [{ id: "inv-1" }] }))
-    ).toBe(true);
+      companyActivity(
+        makeModel({}, { stats: ZERO_STATS, recentInvoices: [], journalEntries: undefined }),
+        true
+      )
+    ).toBe("unknown");
+  });
+
+  it("returns 'active' on any positive evidence, including cached stats with statsError or statsLoading", () => {
     expect(
-      hasCompanyActivity(makeModel({}, { stats: ZERO_STATS, journalEntries: [{ id: "je-1" }] }))
-    ).toBe(true);
+      companyActivity(makeModel({}, { stats: ACTIVE_STATS, statsError: new Error("failed") }))
+    ).toBe("active");
+    expect(companyActivity(makeModel({}, { stats: ACTIVE_STATS, statsLoading: true }))).toBe(
+      "active"
+    );
+    expect(
+      companyActivity(makeModel({}, { stats: ZERO_STATS, recentInvoices: [{ id: "inv-1" }] }))
+    ).toBe("active");
+    expect(
+      companyActivity(makeModel({}, { stats: ZERO_STATS, journalEntries: [{ id: "je-1" }] }))
+    ).toBe("active");
     for (const key of [
       "revenue",
       "expenses",
@@ -287,8 +310,8 @@ describe("hasCompanyActivity", () => {
       "outstanding",
       "outstandingPayables",
     ] as const) {
-      expect(hasCompanyActivity(makeModel({}, { stats: { ...ZERO_STATS, [key]: 50 } })), key).toBe(
-        true
+      expect(companyActivity(makeModel({}, { stats: { ...ZERO_STATS, [key]: 50 } })), key).toBe(
+        "active"
       );
     }
   });
@@ -525,7 +548,7 @@ describe("T-844 Getting started collapse, dismiss and e-invoice chip", () => {
     expect(tid("needs-you-einvoice-readiness")).not.toBeNull();
   });
 
-  it("e3. mature company collapsed hides from known data (invoice + TRN) without requests", async () => {
+  it("e3. collapsed with partial data (only invoice and TRN) stays visible as a one-line strip with no requests, no progress text and no minute pills", async () => {
     const Host: ComponentType = () => {
       const { t } = useTranslation();
       const m = makeModel(t as Record<string, string>, {
@@ -535,6 +558,33 @@ describe("T-844 Getting started collapse, dismiss and e-invoice chip", () => {
       return createElement(GettingStarted, { m });
     };
     const { fetchedPaths } = await mountHost(Host);
+    const card = tid("card-first-invoice-guide");
+    expect(card).not.toBeNull();
+    expect(tid("button-toggle-getting-started")?.getAttribute("aria-expanded")).toBe("false");
+    expect(node!.querySelector("ol")).toBeNull();
+    expect(checklistPaths(fetchedPaths)).toEqual([]);
+    expect(card!.textContent).not.toMatch(/\d+\s+of\s+\d+/);
+    expect(node!.querySelectorAll('[data-testid^="getting-started-minutes-"]').length).toBe(0);
+  });
+
+  it("e3b. collapsed with cached contacts, bank lines and an invoice (3 certain done, four queries seeded) hides without requests", async () => {
+    const Host: ComponentType = () => {
+      const { t } = useTranslation();
+      const m = makeModel(t as Record<string, string>, {
+        stats: ACTIVE_STATS,
+        recentInvoices: [{ id: "inv-1" }],
+        company: { trnVatNumber: null, baseCurrency: "AED" },
+      });
+      return createElement(GettingStarted, { m });
+    };
+    const { fetchedPaths } = await mountHost(Host, {
+      seedCache: (client) => {
+        client.setQueryData(["/api/companies", "c1", "customer-contacts"], [{ id: "k1" }]);
+        client.setQueryData(["/api/companies", "c1", "bank-transactions"], [{ id: "b1" }]);
+        client.setQueryData(["/api/companies", "c1", "bills"], []);
+        client.setQueryData(["/api/companies", "c1", "receipts"], []);
+      },
+    });
     expect(tid("card-first-invoice-guide")).toBeNull();
     expect(checklistPaths(fetchedPaths)).toEqual([]);
   });
@@ -568,7 +618,7 @@ describe("T-844 Getting started collapse, dismiss and e-invoice chip", () => {
         createElement(GettingStarted, { m })
       );
     };
-    // Known data: invoice + customer done = 2 (no TRN), so the strip shows collapsed.
+    // Known data: only invoice is done = 1 (no TRN), so the strip shows collapsed.
     await mountHost(Host, {
       queryResponder: (path) =>
         path.includes("customer-contacts") || path.includes("bank-transactions")
@@ -812,5 +862,112 @@ describe("T-844 Getting started collapse, dismiss and e-invoice chip", () => {
     });
     await settle();
     expect(toggle.textContent).toBe("طي الخطوات");
+  });
+
+  it("h1. pending journal read with empty stats and no invoices hides the card with no checklist requests", async () => {
+    const Host: ComponentType = () => {
+      const { t } = useTranslation();
+      const m = makeModel(t as Record<string, string>, {
+        stats: ZERO_STATS,
+        recentInvoices: [],
+        journalEntries: undefined,
+      });
+      return createElement(GettingStarted, { m });
+    };
+    const { client, fetchedPaths } = await mountHost(Host, {
+      seedCache: (c) => {
+        void c.prefetchQuery({
+          queryKey: ["/api/companies", "c1", "journal"],
+          queryFn: () => new Promise(() => {}),
+        });
+      },
+    });
+    expect(client.getQueryState(["/api/companies", "c1", "journal"])?.status).toBe("pending");
+    expect(client.getQueryState(["/api/companies", "c1", "journal"])?.fetchStatus).toBe("fetching");
+    expect(tid("card-first-invoice-guide")).toBeNull();
+    expect(checklistPaths(fetchedPaths)).toEqual([]);
+  });
+
+  it("h2. failed journal read with empty stats and no invoices resolves to none and shows the checklist", async () => {
+    const Host: ComponentType = () => {
+      const { t } = useTranslation();
+      const m = makeModel(t as Record<string, string>, {
+        stats: ZERO_STATS,
+        recentInvoices: [],
+        journalEntries: undefined,
+      });
+      return createElement(GettingStarted, { m });
+    };
+    const { client } = await mountHost(Host, {
+      seedCache: async (c) => {
+        await c.prefetchQuery({
+          queryKey: ["/api/companies", "c1", "journal"],
+          queryFn: async () => {
+            throw new ApiError("Journal failed", 500, {});
+          },
+          retry: false,
+        });
+      },
+    });
+    expect(client.getQueryState(["/api/companies", "c1", "journal"])?.status).toBe("error");
+    expect(tid("card-first-invoice-guide")).not.toBeNull();
+    expect(tid("button-toggle-getting-started")).toBeNull();
+    expect(node!.querySelectorAll("ol li").length).toBeGreaterThanOrEqual(5);
+  });
+
+  it("h3. collapsed with one failed list (bills 500) and three certain done steps still auto-hides", async () => {
+    const Host: ComponentType = () => {
+      const { t } = useTranslation();
+      const m = makeModel(t as Record<string, string>, {
+        stats: ACTIVE_STATS,
+        recentInvoices: [{ id: "inv-1" }],
+        company: { trnVatNumber: null, baseCurrency: "AED" },
+      });
+      return createElement(GettingStarted, { m });
+    };
+    const { client, fetchedPaths } = await mountHost(Host, {
+      seedCache: async (c) => {
+        c.setQueryData(["/api/companies", "c1", "customer-contacts"], [{ id: "k1" }]);
+        c.setQueryData(["/api/companies", "c1", "bank-transactions"], [{ id: "b1" }]);
+        c.setQueryData(["/api/companies", "c1", "receipts"], []);
+        await c.prefetchQuery({
+          queryKey: ["/api/companies", "c1", "bills"],
+          queryFn: async () => {
+            throw new ApiError("Bills failed", 500, {});
+          },
+          retry: false,
+        });
+      },
+    });
+    expect(client.getQueryState(["/api/companies", "c1", "bills"])?.status).toBe("error");
+    expect(tid("card-first-invoice-guide")).toBeNull();
+    expect(checklistPaths(fetchedPaths)).toEqual([]);
+  });
+
+  it("h4. invoice with an empty contacts list does not count the customer step as done", async () => {
+    const Host: ComponentType = () => {
+      const { t } = useTranslation();
+      const m = makeModel(t as Record<string, string>, {
+        stats: ACTIVE_STATS,
+        recentInvoices: [{ id: "inv-1" }],
+      });
+      return createElement(GettingStarted, { m });
+    };
+    await mountHost(Host, {
+      seedCache: (c) => {
+        c.setQueryData(["/api/companies", "c1", "customer-contacts"], []);
+      },
+    });
+    expect(tid("card-first-invoice-guide")).not.toBeNull();
+    expect(tid("button-toggle-getting-started")?.getAttribute("aria-expanded")).toBe("false");
+    expect(tid("card-first-invoice-guide")!.textContent).not.toMatch(/\d+\s+of\s+\d+/);
+
+    await act(async () => {
+      (tid("button-toggle-getting-started") as HTMLButtonElement).click();
+    });
+    await settle();
+    expect(node!.textContent).toContain("2 of 5 done");
+    expect(tid("button-first-invoice")?.textContent).toContain("· done");
+    expect(tid("getting-started-customer")?.textContent).not.toContain("· done");
   });
 });

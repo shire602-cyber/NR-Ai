@@ -23,13 +23,17 @@ type StepId = "invoice" | "customer" | "bank" | "bill" | "vat" | "einvoice";
 
 /**
  * What the card can honestly say about a step. `unknown` = its records could not be read (a
- * failed load), which is neither done nor not done; `hidden` = the role may not read them (403).
+ * failed load), which is neither done nor not done; `hidden` = the role may not read them (403);
+ * `unloaded` = its queries have no data yet, are not fetching and did not error (disabled while
+ * collapsed), so it is excluded from totals.
  */
-type StepStatus = "done" | "todo" | "unknown" | "loading" | "hidden";
+type StepStatus = "done" | "todo" | "unknown" | "loading" | "hidden" | "unloaded";
 
 interface Source {
+  data: unknown;
   isError: boolean;
   isLoading: boolean;
+  isFetching: boolean;
   error: unknown;
 }
 
@@ -39,6 +43,7 @@ function resolveStatus(sources: Source[], hasRecords: boolean): StepStatus {
   const failed = sources.filter((q) => q.isError);
   if (failed.some((q) => classifyLoadError(q.error) !== "forbidden")) return "unknown";
   if (failed.length > 0 && failed.length === sources.length) return "hidden";
+  if (sources.some((q) => q.data === undefined && !q.isFetching && !q.isError)) return "unloaded";
   return "todo";
 }
 
@@ -62,7 +67,7 @@ const FIRST_TASK_STEP: Record<string, StepId> = {
  * real records, so a tick can never be claimed before the work exists. It replaces the old
  * first-invoice banner, keeps that banner's test id and deep link, collapses to one line once
  * the company has activity, and hides itself once three steps are done (with e-invoicing
- * not outstanding; counted from known data while collapsed) or the owner dismisses it.
+ * not outstanding) or the owner dismisses it.
  */
 export function GettingStarted({
   m,
@@ -199,7 +204,7 @@ export function GettingStarted({
   const steps = allSteps.filter((s) => s.status !== "hidden");
   const doneCount = steps.filter((s) => s.status === "done").length;
   const unknownCount = steps.filter((s) => s.status === "unknown").length;
-  // Progress is "done of the steps we could check": unknown and still-loading steps are
+  // Progress is "done of the steps we could check": unknown, still-loading and unloaded steps are
   // excluded from the total rather than counted as not done.
   const checkableTotal = steps.filter((s) => s.status === "done" || s.status === "todo").length;
   const einvoiceTodo = steps.some((s) => s.id === "einvoice" && s.status === "todo");
@@ -210,13 +215,8 @@ export function GettingStarted({
   const retryFailed = () => {
     for (const q of failedSources) void q.refetch();
   };
-  // Collapsed, the four reads do not run, so count what the dashboard model already knows: an
-  // invoice means the invoice and customer steps are done, plus VAT when a TRN is set.
-  const hasInvoice = (recentInvoices?.length ?? 0) > 0;
-  const knownDone = (hasInvoice ? 2 : 0) + (company?.trnVatNumber?.trim() ? 1 : 0);
   const einvoiceSettled = !einvoice.isLoading;
-  const meetsThreshold =
-    (progressKnown ? doneCount : knownDone) >= DONE_THRESHOLD && !einvoiceTodo && einvoiceSettled;
+  const meetsThreshold = doneCount >= DONE_THRESHOLD && !einvoiceTodo && einvoiceSettled;
   // A user who chose Expand in this visit keeps the card open until they collapse or dismiss.
   const autoHidden = gs.choice !== true && meetsThreshold;
   const unknownActivity = gs.activity === "unknown";

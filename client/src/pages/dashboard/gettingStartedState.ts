@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useEInvoiceAttention } from "@/components/einvoice/einvoice-attention";
 import { saveOnboardingProgress, useOnboardingProgress } from "../onboarding/first-task";
 import { companyActivity, isEmptyCompany } from "./emptyCompany";
@@ -30,7 +31,11 @@ export function focusPageHeading() {
  */
 export function useGettingStartedState(m: DashboardModel) {
   const companyId = m.selectedCompanyId;
-  const activity = companyActivity(m);
+  const qc = useQueryClient();
+  const js = qc.getQueryState(["/api/companies", companyId, "journal"]);
+  const journalPending =
+    Boolean(companyId) && js?.status === "pending" && js.fetchStatus !== "idle";
+  const activity = companyActivity(m, journalPending);
   const hasActivity = activity === "active";
   const progress = useOnboardingProgress(companyId);
   const readiness = useEInvoiceAttention(companyId);
@@ -43,10 +48,6 @@ export function useGettingStartedState(m: DashboardModel) {
   const choice: boolean | null = choiceState.companyId === companyId ? choiceState.value : null;
   // While activity is unknown (loading) the card is not shown, so nothing is expanded or fetched.
   const expanded = activity === "unknown" ? false : hasActivity ? choice === true : true;
-
-  const setExpanded = (next: boolean) => {
-    setChoiceState({ companyId, value: next });
-  };
 
   const toggleExpanded = () => {
     setChoiceState({ companyId, value: !expanded });
@@ -91,7 +92,6 @@ export function useGettingStartedState(m: DashboardModel) {
     hasActivity,
     choice,
     expanded,
-    setExpanded,
     toggleExpanded,
     dismissed,
     dismiss,
