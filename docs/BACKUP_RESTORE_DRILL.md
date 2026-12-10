@@ -166,12 +166,24 @@ Kit: `scripts/ops/railway-backup.sh` run by `.github/workflows/nightly-db-backup
 (22:30 UTC, 02:30 Dubai, plus manual `workflow_dispatch`). It does
 `pg_dump -Fc | age -r <recipient>`, writes a sha256 file, uploads both to
 `s3://<bucket>/muhasib/db/<UTC timestamp>.dump.age(.sha256)`, checks the stored
-size, prunes objects older than 30 days, and refuses unless `BACKUP_REGION=uae`
-(the workflow sets it; the bucket must really be in the UAE). On failure the
-workflow opens or updates a GitHub issue titled `NIGHTLY BACKUP FAILED` (label
+size, prunes objects older than 30 days (the Railway workflow sets 14), enforces
+the optional size cap `BACKUP_MAX_TOTAL_BYTES` (see Retention), and refuses unless `BACKUP_REGION` is
+exactly `uae` or `r2`. The Railway kit sets `r2`: the target is **Cloudflare R2**.
+With `r2` and an S3 endpoint, the script refuses any endpoint that is not
+`https://<account id>.r2.cloudflarestorage.com` (or `.eu.r2.cloudflarestorage.com`),
+before any connection or upload. On failure the workflow opens or updates a GitHub issue titled `NIGHTLY BACKUP FAILED` (label
 `backup-failure`) and closes it after the next good run. `backup-rehearsal.yml`
 runs the same script into a local directory with a throwaway age key, then
 decrypts, verifies the checksum and restores it (the "one restore of such a dump").
+
+**Storage decision (owner, 2026-12-10).** The Railway database is hosted in US East
+and the owner is an e-invoicing reseller. The nightly dump is therefore stored on
+**Cloudflare R2**, which is outside the UAE. The dump is produced on a GitHub-hosted
+runner (also outside the UAE), piped straight into `age` (no plaintext on disk),
+and only the encrypted `.age` file is uploaded to R2. The owner accepted storing
+these backups on R2 on 2026-12-10. This runbook does not claim legal or regulatory
+compliance for that choice. Self-hosted installs (`scripts/ops/backup.sh`,
+`SELF-HOSTING.md`) keep the UAE-only rule and are not changed by this decision.
 
 **What the owner sets** (repository Settings, Secrets and variables, Actions;
 names only here, never paste values into issues, chat or commits):
@@ -180,10 +192,10 @@ names only here, never paste values into issues, chat or commits):
 | -------- | ----------------------------- | ------------------------------------------------------------------------------------------ |
 | Secret   | `BACKUP_DATABASE_URL`         | read-only role URL, Railway public proxy host                                              |
 | Secret   | `BACKUP_AGE_RECIPIENT`        | age PUBLIC recipient (`age1...`), never the identity                                       |
-| Secret   | `BACKUP_S3_ENDPOINT`          | S3 endpoint URL of the UAE-region provider                                                 |
-| Secret   | `BACKUP_S3_BUCKET`            | bucket name (UAE region)                                                                   |
-| Secret   | `BACKUP_S3_REGION`            | the provider's region id for that bucket                                                   |
-| Secret   | `BACKUP_S3_ACCESS_KEY_ID`     | key id of an identity limited to this bucket (put, get, list under `muhasib/db/`; delete is optional, see Retention) |
+| Secret   | `BACKUP_S3_ENDPOINT`          | `https://<account id>.r2.cloudflarestorage.com` (the R2 S3 API endpoint of the account)    |
+| Secret   | `BACKUP_S3_BUCKET`            | the R2 bucket name (one bucket for the backups)                                            |
+| Secret   | `BACKUP_S3_REGION`            | `auto` (R2's region value)                                                                 |
+| Secret   | `BACKUP_S3_ACCESS_KEY_ID`     | R2 API token key id, **Object Read & Write** scoped to that one bucket (see Retention)     |
 | Secret   | `BACKUP_S3_SECRET_ACCESS_KEY` | its secret                                                                                 |
 | Variable | `BACKUP_ENABLED`              | `true` turns the schedule on; unset, the scheduled run is skipped                          |
 
@@ -195,13 +207,44 @@ backup nobody can decrypt is worthless, so test the identity with the restore
 below before relying on it, and never store the identity in GitHub, Railway or the
 bucket.
 
-**Retention.** Set a bucket lifecycle rule that expires objects under
-`muhasib/db/` after 30 days: it is the primary control. The script's own prune
-(30 days, `BACKUP_RETENTION_DAYS`) is the backstop. Record the rule in the drill
-log. Also turn on **bucket versioning or object lock**, or give the workflow's
-access key no delete right: a leaked key must not be able to wipe the backups. If
-the key cannot delete, the script's own prune is skipped with a `::warning::`
-(expected, the run still succeeds) and the lifecycle rule is the retention.
+**R2 setup (owner, in the Cloudflare dashboard).** Create one R2 bucket for the
+backups. Create an R2 API token with **Object Read & Write** permission scoped to
+that bucket only; its S3 access key id and secret go into the two `BACKUP_S3_*`
+secrets above. The S3 endpoint is `https://<account id>.r2.cloudflarestorage.com`
+and the region is `auto`. Do not paste the token into issues, chat or commits.
+
+**Retention.** R2 tokens cannot be given "delete" alone, and R2 has no S3 object
+versioning. The workflow's token can therefore delete the backups it wrote, so
+protect them with **R2 bucket lock rules** instead:
+
+- A lifecycle expiry rule on the prefix `muhasib/db/` after **14 days**.
+- A lock rule on the prefix `muhasib/db/` with a retention of **7 days**.
+
+The lock must be shorter than the expiry, so an object can be expired only after
+its lock has ended. Both rules are set by the owner in the dashboard for the
+bucket; record them in the drill log. The workflow sets `BACKUP_RETENTION_DAYS=14`
+for its own prune (the script's default stays 30). If a delete fails, it is skipped with a
+`::warning::` (expected, the run still succeeds) and the lifecycle expiry is the
+retention. A leaked token can still write or delete objects that are not locked,
+so rotate the token if it leaks.
+
+**Size cap (R2 free tier, 10 GB).** The Railway workflow sets
+`BACKUP_MAX_TOTAL_BYTES=8000000000` (8 GB), because the owner never wants to exceed
+R2's free 10 GB and the bucket holds only these backups. The cap counts every
+object in the bucket, not only the prefix, and the listing covers all pages (a failed
+listing is a failure). Before the upload, if the existing objects plus the new dump
+and its checksum would exceed the cap, the script deletes the oldest backup pairs
+(`muhasib/db/<timestamp>.dump.age` and its `.sha256`, nothing else) until it fits. It
+never deletes the newest 7 dumps. If pruning cannot make it fit, the run fails
+**before** deleting or uploading anything, with a message that the cap is reached and
+existing backups are kept; the failure issue then alerts. In that case move backups
+to another store or raise the cap with the owner's decision. An unset cap means no cap
+(the default for other uses); a non-numeric value is refused. The rehearsal tests this
+on a local directory.
+
+**Failed uploads and multipart debris.** A failed upload must not leave incomplete
+multipart uploads counted against the bucket. Keep R2's default **abort incomplete
+multipart uploads** lifecycle rule on the bucket, and do not remove it.
 
 **Restore from the bucket** (on a machine with `age`, the PG16 client and the
 identity file):
@@ -215,12 +258,6 @@ pg_restore --no-owner --no-privileges --exit-on-error -d "$EMPTY_PG16_URL" resto
 ```
 
 Then run the verification checklist. Delete `restore.dump` afterwards.
-
-**Open decision for the owner.** The dump is produced on a GitHub-hosted runner
-(outside the UAE) and piped straight into `age` (no plaintext on disk), so
-customer data transits that runner in memory. If that is not acceptable under the
-residency rule, run the same script from a Railway cron service or a self-hosted
-runner inside the UAE; the script and its inputs do not change.
 
 ## Drill log
 

@@ -169,7 +169,7 @@ jobs:
           RECIPIENT=$(age-keygen -y "$RUNNER_TEMP/rehearsal-age.key")
           export BACKUP_AGE_RECIPIENT="$RECIPIENT"
           BUCKET="$RUNNER_TEMP/bucket"
-          # residency guard: anything but "uae", or nothing, must fail and write nothing
+          # storage guard: anything but "uae" or "r2", or nothing, must fail and write nothing
           if BACKUP_REGION=eu bash scripts/ops/railway-backup.sh --local-dir "$BUCKET"; then echo "accepted non-UAE region"; exit 1; fi
           if env -u BACKUP_REGION bash scripts/ops/railway-backup.sh --local-dir "$BUCKET"; then echo "accepted unset region"; exit 1; fi
           # a private identity is never accepted as the recipient
@@ -246,6 +246,83 @@ jobs:
             bash scripts/ops/railway-backup.sh > "$NEG/prune.out" 2>&1
           grep -q '::warning::railway-backup: could not list old backups to prune' "$NEG/prune.out"
           grep -q 'railway-backup: ok' "$NEG/prune.out"
+
+          # 4. Storage declaration "r2": accepted in local-dir mode (no endpoint rule there).
+          BACKUP_REGION=r2 SOURCE_DATABASE_URL="$SOURCE_URL" \
+            bash scripts/ops/railway-backup.sh --local-dir "$NEG/r2bucket" > "$NEG/r2local.out" 2>&1
+          grep -q 'railway-backup: ok' "$NEG/r2local.out"
+          [ -n "$(find "$NEG/r2bucket" -name '*.dump.age' 2>/dev/null)" ] || { echo "r2 local run wrote no dump"; exit 1; }
+
+          # 5. Storage declaration "r2" in s3 mode with a non-R2 endpoint: refused before any upload or
+          #    connection. The stand-in aws logs every call; the log must not exist. The endpoint is not printed.
+          mkdir -p "$NEG/bin2"
+          cat > "$NEG/bin2/aws" <<'SH'
+          #!/usr/bin/env bash
+          echo called >> "${FAKE_AWS_LOG:?}"
+          exit 1
+          SH
+          chmod +x "$NEG/bin2/aws"
+          for ep in https://fake.invalid https://evil-r2.cloudflarestorage.com.example.com https://acct.r2.cloudflarestorage.com.example.com http://acct.r2.cloudflarestorage.com https://user@acct.r2.cloudflarestorage.com; do
+            set +e
+            PATH="$NEG/bin2:$PATH" FAKE_AWS_LOG="$NEG/aws-calls.log" SOURCE_DATABASE_URL="$SOURCE_URL" \
+              BACKUP_REGION=r2 BACKUP_S3_BUCKET=fake BACKUP_S3_ENDPOINT="$ep" \
+              bash scripts/ops/railway-backup.sh > "$NEG/r2s3.out" 2>&1
+            code=$?
+            set -e
+            [ "$code" -ne 0 ] || { echo "r2 accepted a non-R2 endpoint"; exit 1; }
+            grep -q 'BACKUP_S3_ENDPOINT' "$NEG/r2s3.out"
+            if grep -q 'fake.invalid\|example.com\|user@' "$NEG/r2s3.out"; then echo "log printed the endpoint"; exit 1; fi
+          done
+          [ ! -e "$NEG/aws-calls.log" ] || { echo "aws was called for a refused r2 endpoint"; exit 1; }
+          echo "storage declaration checks ok"
+
+          # 6. Size cap (BACKUP_MAX_TOTAL_BYTES), local-dir stand-in. First measure one real dump without a cap,
+          #    then fill the target with nine old pairs of 1000 + 100 bytes. The retention window is opened so
+          #    only the cap acts.
+          CAPD="$NEG/cap"
+          mkdir -p "$CAPD/dry"
+          BACKUP_RETENTION_DAYS=36500 SOURCE_DATABASE_URL="$SOURCE_URL" bash scripts/ops/railway-backup.sh --local-dir "$CAPD/dry" > "$NEG/capdry.out" 2>&1
+          NEW_DUMP=$(wc -c < "$CAPD"/dry/muhasib/db/*.dump.age | tr -d ' ')
+          NEW_SHA=$(wc -c < "$CAPD"/dry/muhasib/db/*.sha256 | tr -d ' ')
+          fill_cap_bucket() {
+            rm -rf "$CAPD/bucket"; mkdir -p "$CAPD/bucket/muhasib/db"
+            for i in 1 2 3 4 5 6 7 8 9; do
+              head -c 1000 /dev/zero > "$CAPD/bucket/muhasib/db/2020010${i}T000000Z.dump.age"
+              head -c 100 /dev/zero > "$CAPD/bucket/muhasib/db/2020010${i}T000000Z.dump.age.sha256"
+            done
+          }
+          capped() {
+            BACKUP_RETENTION_DAYS=36500 SOURCE_DATABASE_URL="$SOURCE_URL" BACKUP_MAX_TOTAL_BYTES="$1" \
+              bash scripts/ops/railway-backup.sh --local-dir "$CAPD/bucket"
+          }
+
+          # 6a. Cap that needs one pair freed: the oldest pair (20200101) goes, the other eight and the new dump stay.
+          fill_cap_bucket
+          set +e; capped $(( 9900 + NEW_DUMP + NEW_SHA - 1 )) > "$NEG/cap1.out" 2>&1; code=$?; set -e
+          [ "$code" -eq 0 ] || { echo "cap run failed"; exit 1; }
+          [ ! -e "$CAPD/bucket/muhasib/db/20200101T000000Z.dump.age" ] && [ ! -e "$CAPD/bucket/muhasib/db/20200101T000000Z.dump.age.sha256" ] \
+            || { echo "cap did not delete the oldest pair"; exit 1; }
+          for i in 2 3 4 5 6 7 8 9; do
+            [ -f "$CAPD/bucket/muhasib/db/2020010${i}T000000Z.dump.age" ] && [ -f "$CAPD/bucket/muhasib/db/2020010${i}T000000Z.dump.age.sha256" ] \
+              || { echo "cap deleted a kept pair"; exit 1; }
+          done
+          [ "$(find "$CAPD/bucket" -name '*.dump.age' | wc -l)" -eq 9 ] || { echo "cap run: unexpected dump count"; exit 1; }
+          grep -q 'size cap ok' "$NEG/cap1.out"
+
+          # 6b. Cap that cannot be met even after deleting every deletable pair (the newest 7 are protected, so
+          #     only 2 pairs = 2200 bytes are deletable): refuse, delete nothing, upload nothing.
+          fill_cap_bucket
+          set +e; capped $(( 9900 - 2200 + NEW_DUMP + NEW_SHA - 1 )) > "$NEG/cap2.out" 2>&1; code=$?; set -e
+          [ "$code" -ne 0 ] || { echo "cap accepted an upload that cannot fit"; exit 1; }
+          grep -q 'cap reached' "$NEG/cap2.out"
+          [ "$(find "$CAPD/bucket" -type f | wc -l)" -eq 18 ] || { echo "refused cap run changed the bucket"; exit 1; }
+
+          # 6c. A non-numeric cap is refused before any work.
+          set +e; capped 8GB > "$NEG/cap3.out" 2>&1; code=$?; set -e
+          [ "$code" -ne 0 ] || { echo "non-numeric cap accepted"; exit 1; }
+          grep -q 'BACKUP_MAX_TOTAL_BYTES must be a whole number' "$NEG/cap3.out"
+          [ "$(find "$CAPD/bucket" -type f | wc -l)" -eq 18 ] || { echo "non-numeric cap changed the bucket"; exit 1; }
+          echo "size cap checks ok"
 
       - name: Restore from the encrypted dump (checksum, decrypt, pg_restore, compare)
         run: |
