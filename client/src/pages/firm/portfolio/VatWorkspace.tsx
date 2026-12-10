@@ -8,7 +8,7 @@ import { WorkpaperWarnings } from "@/components/vat/WorkpaperWarnings";
 import { isWorkpaperReadOnly, workpaperLinkCan } from "@/lib/vat-workpaper-access";
 import { useFirmPermissions } from "@/hooks/useFirmPermissions";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useQuery, useMutation, onlineManager } from "@tanstack/react-query";
+import { useQuery, useMutation } from "@tanstack/react-query";
 import {
   Plus,
   BookOpen,
@@ -530,7 +530,6 @@ export function VatWorkspaceView({
   });
 
   const refreshSavedWorkpaper = (saved: SavedScope | undefined) => {
-    if (!onlineManager.isOnline()) return;
     queryClient.invalidateQueries({ queryKey: ["/api/firm/vat-workpapers"] });
     if (!saved) return;
     queryClient.invalidateQueries({ queryKey: ["/api/firm/vat-workpapers", saved.clientId] });

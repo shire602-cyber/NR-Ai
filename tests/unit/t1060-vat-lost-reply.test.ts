@@ -26,6 +26,7 @@ type MockOpts = {
   scanGate?: Promise<void>;
   createGate?: Promise<void>;
   replyLostPosts?: boolean;
+  offlineAfterLostPost?: boolean;
   postStatus?: number;
   postMessage?: string;
 };
@@ -160,6 +161,10 @@ function mockFetch(clients: MockClient[], options: MockOpts = {}) {
         }
         const created = row(`r-new-${++nextRowId}`, "manual", parsed);
         rowsByWp[wpId] = [...(rowsByWp[wpId] ?? []), created];
+        if (options.offlineAfterLostPost) {
+          onlineManager.setOnline(false);
+          throw new TypeError("Failed to fetch");
+        }
         if (options.replyLostPosts) {
           throw new TypeError("Failed to fetch");
         }
@@ -439,9 +444,30 @@ describe("T-1060 VAT lost reply", () => {
       expect(renderedInvoices()).toEqual(["INV-r1", "INV-r2"]);
       expect(spy.posts).toHaveLength(0);
       expect(spy.detail.length).toBe(detailBefore);
-      expect(
-        queryClient.getQueryState(["/api/firm/vat-workpapers/detail", "wp-1"])?.isInvalidated
-      ).toBe(false);
+    } finally {
+      onlineManager.setOnline(true);
+    }
+  }, 60_000);
+
+  it("shows the saved row after reconnecting when the reply was lost while offline", async () => {
+    mockFetch([{ id: CLIENT_ID, name: "Client LLC", emirate: "dubai" }], {
+      offlineAfterLostPost: true,
+    });
+    await mountAt(PAGE);
+    expect(renderedInvoices()).toEqual(["INV-r1", "INV-r2"]);
+
+    try {
+      await typeInvoice("INV-LOST-OFF");
+      await clickEntry("Add");
+      await settle();
+
+      expect(renderedInvoices()).toEqual(["INV-r1", "INV-r2"]);
+      expect(invoiceInput().value).toBe("INV-LOST-OFF");
+
+      onlineManager.setOnline(true);
+      await settle(30);
+
+      expect(renderedInvoices()).toContain("INV-LOST-OFF");
     } finally {
       onlineManager.setOnline(true);
     }
