@@ -27,6 +27,25 @@ vi.mock("../../server/storage", () => ({
   storage: {
     hasCompanyAccess: vi.fn(async () => true),
     getReceiptsByCompanyId: vi.fn(async () => state.receipts),
+    listReceiptSummariesByCompanyId: vi.fn(async (companyId: string) =>
+      state.receipts
+        .filter((r) => !r.companyId || r.companyId === companyId)
+        .map(({ imageData, rawText: _rawText, lines: _lines, ...rest }) => ({
+          ...rest,
+          hasImage: Boolean((rest.imagePath ?? "") !== "" || (imageData ?? "") !== ""),
+        }))
+    ),
+    getReceiptDetailForCompany: vi.fn(async (companyId: string, id: string) => {
+      const found = state.receipts.find(
+        (r) => r.id === id && (!r.companyId || r.companyId === companyId)
+      );
+      if (!found) return undefined;
+      const { imageData, ...rest } = found;
+      return {
+        ...rest,
+        hasImage: Boolean((rest.imagePath ?? "") !== "" || (imageData ?? "") !== ""),
+      };
+    }),
     getReceipt: vi.fn(async (id: string) => state.receipts.find((r) => r.id === id)),
     getCapturedReceipt: vi.fn(async () => undefined),
     createCapturedReceipt: vi.fn(async (r: any) => {
