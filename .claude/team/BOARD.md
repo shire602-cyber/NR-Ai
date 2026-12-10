@@ -3152,3 +3152,4 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - 2026-12-10 | #1363 fixed (145b76b8d), Fable approved. T-1055 widened: retry racing a scan. All Neon reviews done; #1357 passed. New, after #1357: journal and account ledger error tests never trigger the failure (books-pages-flow.mjs:739, :806)
 - 2026-12-10 | Neon: #1364 blocking, back to PC2; #1365 approve, test notes to PC2
 - 2026-12-10 | RELEASE NOTE: 0183 (#1367) blocks writes to its tables while it runs, so release at a quiet time. Later, optional: idx_journal_entries_company_entry_number (0027) duplicates the unique constraint
+- 2026-12-10 | Train 13 PR #1371 open (21 PRs, head 1ca2d583d), CI running. Local: tsc clean, unit suite only known Windows failures plus 3 that pass alone
