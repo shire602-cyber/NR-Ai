@@ -158,18 +158,14 @@ function typeValue(input: HTMLInputElement, value: string) {
   input.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
-// Last match: after a keyed remount (company switch) the harness can keep the stale node first in DOM order.
-const lastOf = <E extends Element>(sel: string) => {
-  const all = container.querySelectorAll<E>(sel);
-  return all[all.length - 1] ?? null;
-};
-const disclosure = (id: string) => lastOf<HTMLElement>(`[data-testid="${id}"]`);
-const trigger = (id: string) => lastOf<HTMLButtonElement>(`[data-testid="${id}"] > h3 > button`);
+const disclosure = (id: string) => container.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+const trigger = (id: string) =>
+  container.querySelector<HTMLButtonElement>(`[data-testid="${id}"] > h3 > button`);
 const chevronSvg = (id: string) =>
   Array.from(trigger(id)?.children ?? []).find((el) => el.tagName.toLowerCase() === "svg") ?? null;
 const region = (id: string) =>
   disclosure(id)?.querySelector<HTMLElement>('[role="region"]') ?? null;
-const badge = (id: string) => lastOf<HTMLElement>(`[data-testid="${id}"]`);
+const badge = (id: string) => container.querySelector<HTMLElement>(`[data-testid="${id}"]`);
 
 describe("T-905: corporate tax accountant options disclosures", () => {
   beforeEach(async () => {
@@ -355,7 +351,7 @@ describe("T-905: corporate tax accountant options disclosures", () => {
     });
     expect(trigger("ct-options-external")!.getAttribute("aria-expanded")).toBe("true");
 
-    const lossInput = lastOf<HTMLInputElement>("#ct-ext-loss")!;
+    const lossInput = container.querySelector<HTMLInputElement>("#ct-ext-loss")!;
     expect(lossInput).not.toBeNull();
     await act(async () => {
       typeValue(lossInput, "45000");
@@ -373,7 +369,7 @@ describe("T-905: corporate tax accountant options disclosures", () => {
     });
     expect(trigger("ct-options-external")!.getAttribute("aria-expanded")).toBe("true");
     expect(region("ct-options-external")!.hasAttribute("hidden")).toBe(false);
-    expect(lastOf<HTMLInputElement>("#ct-ext-loss")!.value).toBe("45000");
+    expect(container.querySelector<HTMLInputElement>("#ct-ext-loss")!.value).toBe("45000");
   });
 
   it("opens empty closed sections when late data arrives on refetch", async () => {
@@ -513,7 +509,7 @@ describe("T-905: corporate tax accountant options disclosures", () => {
       trigger("ct-options-deferred")!.click();
       trigger("ct-options-related")!.click();
     });
-    const lossInput = lastOf<HTMLInputElement>("#ct-ext-loss")!;
+    const lossInput = container.querySelector<HTMLInputElement>("#ct-ext-loss")!;
     const partyInput = region("ct-options-related")!.querySelector<HTMLInputElement>(
       `input[aria-label="${translateNow("corporateTax.partyName")}"]`
     )!;
@@ -532,6 +528,7 @@ describe("T-905: corporate tax accountant options disclosures", () => {
     expect(trigger("ct-options-related")!.getAttribute("aria-expanded")).toBe("true");
 
     // Switch to company c2 and re-render CorporateTax so panels remount cleanly.
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     companyState.companyId = "c2";
     await renderNode(createElement(CorporateTax));
 
@@ -542,13 +539,28 @@ describe("T-905: corporate tax accountant options disclosures", () => {
       expect(region("ct-options-external")!.hasAttribute("hidden")).toBe(true);
       expect(trigger("ct-options-deferred")!.getAttribute("aria-expanded")).toBe("false");
       expect(trigger("ct-options-related")!.getAttribute("aria-expanded")).toBe("false");
-      expect(lastOf<HTMLInputElement>("#ct-ext-loss")!.value).toBe("");
+      expect(container.querySelector<HTMLInputElement>("#ct-ext-loss")!.value).toBe("");
       expect(
         region("ct-options-related")!.querySelector<HTMLInputElement>(
           `input[aria-label="${translateNow("corporateTax.partyName")}"]`
         )!.value
       ).toBe("");
     });
+
+    for (const id of ["ct-options-external", "ct-options-deferred", "ct-options-related"]) {
+      expect(container.querySelectorAll(`[data-testid="${id}"]`)).toHaveLength(1);
+    }
+    expect(container.querySelectorAll("#ct-ext-loss")).toHaveLength(1);
+    // Company A's nodes and typed text are gone, not just hidden behind company B's.
+    expect(lossInput.isConnected).toBe(false);
+    expect(partyInput.isConnected).toBe(false);
+    const values = Array.from(container.querySelectorAll("input")).map((i) => i.value);
+    expect(values).not.toContain("45000");
+    expect(values).not.toContain("Alpha Holdings");
+    expect(container.textContent).not.toContain("Alpha Holdings");
+    const dupKey = errorSpy.mock.calls.filter((c) => String(c[0]).includes("same key"));
+    expect(dupKey).toEqual([]);
+    errorSpy.mockRestore();
   });
 
   it("opens and locks closed sections when late rows arrive on refetch", async () => {

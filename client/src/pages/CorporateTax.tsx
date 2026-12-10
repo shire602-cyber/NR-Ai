@@ -1742,8 +1742,10 @@ export default function CorporateTax() {
           forceMount
           className="mt-0 space-y-6 data-[state=inactive]:hidden"
         >
-          <CtCompliancePanel key={companyId} companyId={companyId} />
-          <CtYearEndPanel key={companyId} companyId={companyId} />
+          <Fragment key={companyId}>
+            <CtCompliancePanel companyId={companyId} />
+            <CtYearEndPanel companyId={companyId} />
+          </Fragment>
         </TabsContent>
       </Tabs>
 
