@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { uaeToday } from "@shared/uae-date";
 import { useMutation } from "@tanstack/react-query";
+import { markCompanyFiguresStale } from "@/lib/company-figures";
 import { Button } from "@/components/ui/button";
 import { DatePicker } from "@/components/ui/date-picker";
 import { Label } from "@/components/ui/label";
@@ -50,8 +51,10 @@ function WriteOffInvoiceDialogBody({
         date,
         reason: reason.trim(),
       }),
-    onSuccess: () => {
+    onMutate: () => ({ companyId }),
+    onSuccess: (_data, _vars, ctx) => {
       queryClient.invalidateQueries({ queryKey: ["/api/companies", companyId, "invoices"] });
+      if (ctx?.companyId) markCompanyFiguresStale(queryClient, ctx.companyId);
       toast({
         title: t["invoices.writeOffDone"],
         description: formatMessage(t["invoices.writeOffDoneBody"], {

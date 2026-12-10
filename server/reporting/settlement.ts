@@ -51,7 +51,18 @@ export const liveReceiptSql = (p: string) =>
        WHERE rv.company_id = ${p}.company_id AND rv.invoice_id = ${p}.invoice_id
          AND rv.method = '${PAYMENT_REVERSAL_METHOD}' AND rv.reference = ${p}.id::text))`;
 
-/** UAE date cutoff on a UTC timestamp, leaving the indexed column unmodified. */
+/**
+ * Sargable UAE-date range predicates on a UTC wall-clock `timestamp` column (UAE = UTC+4, no DST).
+ * They leave the column unmodified so (company_id, date) can serve the range, and are exactly
+ * equivalent to comparing `localDateSql(col)` with the date (a date literal is local midnight):
+ *   local >= D  <=>  col >= D - 4h      local < D  <=>  col < D - 4h      local <= D  <=>  col < D + 20h.
+ * `date` is a SQL date expression (e.g. `$2::date`); NULL yields NULL. Use only in WHERE; keep
+ * `localDateSql` for SELECT / GROUP BY bucketing. T-1042.
+ */
+export const localDateOnOrAfterSql = (col: string, date: string) =>
+  `${col} >= ((${date}) - interval '4 hours')`;
+export const localDateBeforeSql = (col: string, date: string) =>
+  `${col} < ((${date}) - interval '4 hours')`;
 export const localDateOnOrBeforeSql = (col: string, date: string) =>
   `${col} < ((${date}) + interval '20 hours')`;
 

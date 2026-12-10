@@ -46,6 +46,8 @@ export interface DisclosureProps extends Omit<React.HTMLAttributes<HTMLDivElemen
   triggerClassName?: string;
   /** Optional extra classes applied to the content region. */
   contentClassName?: string;
+  /** Optional heading level wrapping the toggle button. */
+  headingLevel?: 3;
 }
 
 const Disclosure = React.forwardRef<HTMLDivElement, DisclosureProps>(
@@ -61,6 +63,7 @@ const Disclosure = React.forwardRef<HTMLDivElement, DisclosureProps>(
       onOpenChange,
       triggerClassName,
       contentClassName,
+      headingLevel,
       ...props
     },
     ref
@@ -99,6 +102,38 @@ const Disclosure = React.forwardRef<HTMLDivElement, DisclosureProps>(
       }
     };
 
+    const triggerButton = (
+      <button
+        id={triggerId}
+        type="button"
+        aria-expanded={expanded}
+        aria-controls={contentId}
+        aria-disabled={forceOpen ? "true" : undefined}
+        data-state={expanded ? "open" : "closed"}
+        onClick={toggle}
+        onKeyDown={handleKeyDown}
+        className={cn(
+          "flex min-h-control w-full items-center justify-between gap-2 rounded-lg py-2.5 pe-4 ps-4 text-start text-sm font-medium text-foreground",
+          "transition-colors duration-fast ease-standard hover:bg-secondary/60",
+          "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
+          "[@media(pointer:coarse)]:min-h-11",
+          expanded && "rounded-b-none",
+          triggerClassName
+        )}
+      >
+        <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{title}</span>
+        {!forceOpen && (
+          <ChevronDown
+            aria-hidden="true"
+            className={cn(
+              "h-4 w-4 shrink-0 text-muted-foreground transition-transform duration-fast ease-standard motion-reduce:transition-none",
+              expanded && "rotate-180"
+            )}
+          />
+        )}
+      </button>
+    );
+
     return (
       <div
         ref={ref}
@@ -109,32 +144,7 @@ const Disclosure = React.forwardRef<HTMLDivElement, DisclosureProps>(
         )}
         {...props}
       >
-        <button
-          id={triggerId}
-          type="button"
-          aria-expanded={expanded}
-          aria-controls={contentId}
-          data-state={expanded ? "open" : "closed"}
-          onClick={toggle}
-          onKeyDown={handleKeyDown}
-          className={cn(
-            "flex min-h-control w-full items-center justify-between gap-2 rounded-lg py-2.5 pe-4 ps-4 text-start text-sm font-medium text-foreground",
-            "transition-colors duration-fast ease-standard hover:bg-secondary/60",
-            "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
-            "[@media(pointer:coarse)]:min-h-11",
-            expanded && "rounded-b-none",
-            triggerClassName
-          )}
-        >
-          <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{title}</span>
-          <ChevronDown
-            aria-hidden="true"
-            className={cn(
-              "h-4 w-4 shrink-0 text-muted-foreground transition-transform duration-fast ease-standard motion-reduce:transition-none",
-              expanded && "rotate-180"
-            )}
-          />
-        </button>
+        {headingLevel === 3 ? <h3 className="m-0">{triggerButton}</h3> : triggerButton}
         <div
           id={contentId}
           role="region"

@@ -24,7 +24,7 @@ import { formatDays, hasClientService, ownerPreview, priorityLabel } from "./por
 import { PriorityBadge, ServiceScopeBadges, StatusBadge } from "./portfolio/badges";
 import { OperationsBriefDialog } from "./portfolio/OperationsBriefDialog";
 import { BookkeeperCommandCenter } from "./portfolio/BookkeeperCommandCenter";
-import { VatWorkspaceDialog, VatWorkspacePanel } from "./portfolio/VatWorkspace";
+import { VatWorkspacePanel } from "./portfolio/VatWorkspace";
 import { useFirmText } from "./portfolio/text";
 
 /**
@@ -39,7 +39,6 @@ export function PracticePlanTab() {
   const { b, fx, fdShort } = useFirmText();
   const { setActiveClientCompany } = useActiveCompany();
   const [briefClientId, setBriefClientId] = useState<string | null>(null);
-  const [vatWorkspaceClientId, setVatWorkspaceClientId] = useState<string | null>(null);
 
   const { data: clients = [] } = useQuery<ClientWithStats[]>({ queryKey: ["/api/firm/clients"] });
   const { data: bookkeeperDashboard } = useQuery<BookkeeperDashboard>({
@@ -51,13 +50,6 @@ export function PracticePlanTab() {
     [bookkeeperDashboard]
   );
   const briefClient = briefClientId ? bookkeeperByClientId.get(briefClientId) : undefined;
-  const vatWorkspaceClient = vatWorkspaceClientId
-    ? clients.find((client) => client.id === vatWorkspaceClientId)
-    : undefined;
-  const vatWorkspaceOps = vatWorkspaceClientId
-    ? bookkeeperByClientId.get(vatWorkspaceClientId)
-    : undefined;
-
   const switchMutation = useMutation({
     mutationFn: (companyId: string) => apiRequest("POST", `/api/firm/clients/${companyId}/switch`),
     onSuccess: async (_, companyId) => {
@@ -76,6 +68,7 @@ export function PracticePlanTab() {
   });
 
   const handleOpenBooks = (id: string) => switchMutation.mutate(id);
+  const openVatWorkpaper = (id: string) => navigate(`/firm/clients/${id}/vat-workpaper`);
   const handleViewProfile = (id: string) => navigate(`/firm/clients/${id}`);
 
   return (
@@ -228,7 +221,7 @@ export function PracticePlanTab() {
                                 <Button
                                   size="sm"
                                   variant="outline"
-                                  onClick={() => setVatWorkspaceClientId(client.id)}
+                                  onClick={() => openVatWorkpaper(client.id)}
                                 >
                                   {b("VAT", "ضريبة القيمة المضافة")}
                                 </Button>
@@ -261,7 +254,7 @@ export function PracticePlanTab() {
       <VatWorkspacePanel
         dashboard={bookkeeperDashboard}
         clients={clients}
-        onOpenWorkspace={setVatWorkspaceClientId}
+        onOpenWorkspace={openVatWorkpaper}
       />
 
       <OperationsBriefDialog
@@ -270,12 +263,6 @@ export function PracticePlanTab() {
         onOpenChange={(open) => !open && setBriefClientId(null)}
         onOpenBooks={handleOpenBooks}
         onViewProfile={handleViewProfile}
-      />
-      <VatWorkspaceDialog
-        client={vatWorkspaceClient}
-        ops={vatWorkspaceOps}
-        open={!!vatWorkspaceClientId}
-        onOpenChange={(open) => !open && setVatWorkspaceClientId(null)}
       />
     </div>
   );

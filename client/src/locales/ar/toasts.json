@@ -98,6 +98,8 @@
   "toasts.yourNotificationPreferencesHaveBeenUpdated": "تم تحديث تفضيلات الإشعارات.",
   "toasts.preferencesSaved": "تم حفظ التفضيلات",
   "toasts.recurringInvoiceHasBeenDeleted": "تم حذف الفاتورة المتكررة.",
+  "toasts.recurringBlockedDocumentDiscount": "لم يتم إنشاء الفاتورة المتكررة: على هذه الفاتورة خصم على إجمالي الفاتورة ولا يمكن للقالب المتكرر الاحتفاظ به، وبذلك تُصدر كل دورة بمبلغ خاطئ. طبّق الخصم على البنود بدلًا من ذلك.",
+  "toasts.recurringBlockedReverseCharge": "لم يتم إنشاء الفاتورة المتكررة: هذه الفاتورة تخضع لآلية الاحتساب العكسي ولا يمكن للقالب المتكرر الاحتفاظ بها، وبذلك تُصدر كل دورة بمبلغ خاطئ.",
   "toasts.deleted": "تم الحذف",
   "toasts.theRecurringInvoiceTemplateHasBeenUpdated": "تم تحديث قالب الفاتورة المتكررة.",
   "toasts.recurringInvoiceUpdated": "تم تحديث الفاتورة المتكررة",

@@ -23,6 +23,7 @@ import {
   type IsoDate,
   type Queryable,
 } from "../reporting";
+import { localDateOnOrAfterSql, localDateOnOrBeforeSql } from "../reporting/settlement";
 
 const db: Queryable = pool as unknown as Queryable;
 
@@ -170,7 +171,7 @@ export async function computeBudgetVariance(
        FROM journal_lines jl
        JOIN journal_entries je ON je.id = jl.entry_id
       WHERE je.company_id = $1 AND je.status = 'posted'
-        AND ${ENTRY_LOCAL_DATE_SQL} >= $2::date AND ${ENTRY_LOCAL_DATE_SQL} <= $3::date
+        AND ${localDateOnOrAfterSql("je.date", "$2::date")} AND ${localDateOnOrBeforeSql("je.date", "$3::date")}
         AND ${NOT_CLOSING_SQL}
       GROUP BY 1, 2, 3`,
     [plan.company_id, monthStart(start), monthEnd(end)]

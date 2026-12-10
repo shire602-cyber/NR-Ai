@@ -283,7 +283,7 @@ it("renders mirrored dashboard action arrows in Arabic with motion on and paused
       h(CompliancePanel, { m: model }),
       h(NeedsYouStrip, {
         companyId: "company",
-        invoices: [],
+        overdueInvoices: 0,
         compliance: { vatStatus: { filingStatus: "overdue", overdueCount: 1 } },
       })
     );

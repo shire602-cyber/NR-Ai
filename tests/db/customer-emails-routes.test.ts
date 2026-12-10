@@ -3,7 +3,7 @@
  * own preference (subject, HTML and plain text), amounts and dates use the app's formatters,
  * links are absolute from the configured base, and no TRN or internal id leaks.
  */
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { useHarness, type Tenant } from "./harness";
 import { dubaiToday } from "../helpers/dates";
 
@@ -174,7 +174,11 @@ describe("customer e-mails: language follows the customer", () => {
     expect(row.html).toContain("840.00");
   });
 
+  afterEach(() => vi.unstubAllEnvs());
+
+  // T-1088: the e-mail asks the approver to act in EmaraTax, so only a production connection sends it.
   it("EmaraTax approver request is a branded, bilingual, absolute-link e-mail with the company name only", async () => {
+    vi.stubEnv("ACUBE_ENV", "production");
     const t = await h.createTenant({
       companyColumns: {
         trn_vat_number: "100123456700003",
@@ -199,6 +203,32 @@ describe("customer e-mails: language follows the customer", () => {
     expect(created.body.url).toMatch(/^https?:\/\/[^/]+\/portal\/einvoicing-approve\/[\w-]{30,}$/);
     expect(row.text_body).toContain(created.body.url);
     expect(row.html + row.text_body).not.toMatch(/100123456700003|\bTRN\b/);
+    expect(created.body.emailQueued).toBe(true);
+  });
+
+  it.each([
+    ["sandbox", "sandbox"],
+    ["unset (defaults to sandbox)", ""],
+  ])("queues no approver e-mail while the e-invoicing environment is %s", async (_label, env) => {
+    vi.stubEnv("ACUBE_ENV", env);
+    const t = await h.createTenant();
+    const partners = (await t.as.get(`${base(t)}/einvoicing/partner`)).body.partners as Array<{
+      id: string;
+    }>;
+    await t.as.put(`${base(t)}/einvoicing/partner`, { partner: partners[0].id });
+    const created = await t.as.post(`${base(t)}/einvoicing/approver-links`, {
+      approverName: "Huda",
+      approverEmail: "huda-sandbox@example.test",
+    });
+    expect(created.status, created.text).toBe(201);
+    expect(created.body.emailQueued).toBe(false);
+    // The link itself is still created and returned once.
+    expect(created.body.url).toMatch(/\/portal\/einvoicing-approve\//);
+    const rows = await h.sql(
+      `SELECT 1 FROM email_outbox WHERE category = 'einvoice_approver_link' AND to_address = $1`,
+      ["huda-sandbox@example.test"]
+    );
+    expect(rows).toHaveLength(0);
   });
 });
 

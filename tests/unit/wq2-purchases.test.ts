@@ -209,6 +209,7 @@ describe("WQ2 debit-note form", () => {
         vat_supply_type: "zero_rated",
         account_id: null,
         product_id: "p1",
+        stock_item: true,
         quantity: "2",
       },
     ]);
@@ -220,6 +221,10 @@ describe("WQ2 debit-note form", () => {
         accountId: "acc",
         productId: null,
         quantity: 4,
+        billedQuantity: 4,
+        billedAmountFils: 200000,
+        priceOnly: false,
+        cogsAccountId: null,
       },
       {
         description: "Export",
@@ -228,6 +233,10 @@ describe("WQ2 debit-note form", () => {
         accountId: "",
         productId: "p1",
         quantity: 2,
+        billedQuantity: 2,
+        billedAmountFils: 10000,
+        priceOnly: false,
+        cogsAccountId: null,
       },
     ]);
     expect(debitNoteTotals(lines)).toEqual({ subtotal: 2100, vat: 100, total: 2200 });

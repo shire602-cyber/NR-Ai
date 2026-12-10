@@ -377,7 +377,17 @@ export async function emailPayslips(
     const subject = `Payslip ${period} - ${it.company_name}`;
     const body = `Dear ${it.full_name},\n\nYour payslip for ${period} is available at:\n${link}\n\nThe link expires in ${TOKEN_TTL_DAYS} days.\n\n${it.company_name}`;
     const html = `<p>Dear ${escapeHtml(it.full_name)},</p><p>Your payslip for ${escapeHtml(period)} is available here: <a href="${escapeHtml(link)}">${escapeHtml(link)}</a></p><p>The link expires in ${TOKEN_TTL_DAYS} days.</p><p dir="rtl">قسيمة راتبك للفترة ${escapeHtml(period)} متاحة على الرابط أعلاه.</p><p>${escapeHtml(it.company_name)}</p>`;
-    const r = await sendEmail(it.email, subject, body, { fromName: it.company_name, html });
+    // T-1067: the link is a 90-day bearer token to salary data, so the stored outbox row is
+    // redacted once delivered (sensitive) and scoped to the company's delivery log.
+    const r = await sendEmail(it.email, subject, body, {
+      fromName: it.company_name,
+      html,
+      companyId,
+      category: "payslip",
+      relatedEntityType: "payroll_item",
+      relatedEntityId: it.id,
+      sensitive: true,
+    });
     if (r.sent)
       await q(`UPDATE payroll_items SET payslip_emailed_at = NOW() WHERE id = $1`, [it.id]);
     results.push({

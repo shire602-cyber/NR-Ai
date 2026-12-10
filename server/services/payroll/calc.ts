@@ -330,18 +330,24 @@ export function overtimePayFils(
   );
 }
 
-/** Deduction for unpaid leave days: basis / divisor per day (R09-15). */
+/**
+ * Deduction for unpaid leave days: basis / divisor per day (R09-15). `w` is the pay actually
+ * earned in the period (prorated for a joiner or leaver). T-1067: the daily rate comes from the
+ * contractual monthly wage (`monthly`, defaults to `w`), and the deduction is capped at the
+ * period's own basis, so a part-month employee is not under-deducted.
+ */
 export function unpaidLeaveDeductionFils(
   w: WageComponents,
   days: number,
-  params: PayrollLegalParams = DEFAULT_LEGAL_PARAMS
+  params: PayrollLegalParams = DEFAULT_LEGAL_PARAMS,
+  monthly: WageComponents = w
 ): number {
   if (!(days > 0)) return 0;
-  const basis =
+  const pick = (c: WageComponents) =>
     params.unpaidLeave.basis === "basic"
-      ? w.basicFils
-      : w.basicFils + w.housingFils + w.transportFils + w.otherFils;
-  return Math.min(basis, mulDiv(basis, String(days), params.unpaidLeave.divisor));
+      ? c.basicFils
+      : c.basicFils + c.housingFils + c.transportFils + c.otherFils;
+  return Math.min(pick(w), mulDiv(pick(monthly), String(days), params.unpaidLeave.divisor));
 }
 
 // ─── Payroll line ────────────────────────────────────────────────────────────
@@ -359,6 +365,11 @@ export interface PayrollLineInput extends WageComponents {
    * contractual basic even in a prorated month (joiner / leaver); defaults to `basicFils`.
    */
   overtimeBasisFils?: number;
+  /**
+   * Unprorated monthly wage components the unpaid-leave daily rate is priced on (T-1067). Defaults
+   * to the (possibly prorated) components above, which is correct for a full month.
+   */
+  unpaidLeaveBasis?: WageComponents;
   generalDeductionsFils?: number;
   unpaidLeaveDays?: number;
   /** Monthly gratuity accrual for the line (fils), computed by the caller as a true-up. */
@@ -403,7 +414,12 @@ export function calculatePayrollLine(
       multiplier,
       params
     );
-  const unpaid = unpaidLeaveDeductionFils(w, input.unpaidLeaveDays ?? 0, params);
+  const unpaid = unpaidLeaveDeductionFils(
+    w,
+    input.unpaidLeaveDays ?? 0,
+    params,
+    input.unpaidLeaveBasis ?? w
+  );
   const grossPayFils =
     w.basicFils + w.housingFils + w.transportFils + w.otherFils + overtimeFils - unpaid;
   const generalDeductionsFils = input.generalDeductionsFils ?? 0;

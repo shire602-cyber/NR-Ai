@@ -49,21 +49,21 @@ describe("B14 throttle messages", () => {
     }
   });
 
-  it("shows the named sentence in Arabic and English, and falls back to the server text", () => {
+  it("shows the named sentence in Arabic and English, and falls back to the server text", async () => {
     const body = {
       message: "Too many reset requests for this email. Please wait before trying again.",
       code: "RATE_LIMITED",
       messageKey: "components.authErrors.resetRequestsLimited",
     };
     useI18n.setState({ locale: "ar" });
-    const ar = serverErrorMessage(body, "fallback");
+    const ar = await serverErrorMessage(body, "fallback");
     expect(ar).toMatch(/[؀-ۿ]/);
     expect(ar).not.toMatch(/[A-Za-z]/);
     useI18n.setState({ locale: "en" });
-    expect(serverErrorMessage(body, "fallback")).toMatch(/^Too many reset requests/);
-    expect(serverErrorMessage({ message: "Plain server text" }, "fallback")).toBe(
+    expect(await serverErrorMessage(body, "fallback")).toMatch(/^Too many reset requests/);
+    expect(await serverErrorMessage({ message: "Plain server text" }, "fallback")).toBe(
       "Plain server text"
     );
-    expect(serverErrorMessage(undefined, "fallback")).toBe("fallback");
+    expect(await serverErrorMessage(undefined, "fallback")).toBe("fallback");
   });
 });

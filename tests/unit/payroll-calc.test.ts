@@ -149,6 +149,25 @@ describe("R09-15 unpaid leave and overtime rules", () => {
     expect(line.netSalaryFils).toBe(1_300_000 - 166_667);
   });
 
+  it("T-1067: a joiner's unpaid leave is priced on the contractual monthly basic, not the prorated pay", () => {
+    // Joined on day 16 of a 30-day month: pay is half of AED 10,000; 5 unpaid days cost 5/30 of
+    // the contractual basic (AED 1,666.67), not 5/30 of the prorated AED 5,000 (AED 833.33).
+    const prorated = wages(500_000);
+    const monthly = wages(basic10k);
+    expect(unpaidLeaveDeductionFils(prorated, 5)).toBe(83_333);
+    expect(unpaidLeaveDeductionFils(prorated, 5, undefined, monthly)).toBe(166_667);
+    const line = calculatePayrollLine({
+      ...prorated,
+      nationality: "IN",
+      unpaidLeaveDays: 5,
+      unpaidLeaveBasis: monthly,
+    });
+    expect(line.unpaidLeaveDeductionFils).toBe(166_667);
+    expect(line.netSalaryFils).toBe(500_000 - 166_667);
+    // An absence longer than the employed days cannot push the pay below zero.
+    expect(unpaidLeaveDeductionFils(prorated, 25, undefined, monthly)).toBe(500_000);
+  });
+
   it("R09-15: overtime is hours x basic/30/8 x multiplier", () => {
     // 10 hours at 1.25 on basic 10,000: 10,000/240 = 41.6667/h -> 520.83
     expect(overtimePayFils(basic10k, 10, "1.25")).toBe(52_083);

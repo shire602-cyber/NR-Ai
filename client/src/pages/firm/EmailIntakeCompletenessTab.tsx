@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { AlertTriangle, CheckCircle2 } from "lucide-react";
 import { T } from "@/components/layout/T";
@@ -29,6 +29,7 @@ import type { ClientCompany } from "./EmailIntake";
 import {
   buildChaseRequest,
   completenessRunPath,
+  sameCompletenessInputs,
   type CompletenessInputs,
   type CompletenessRun,
 } from "./emailIntakeCompletenessRun";
@@ -64,6 +65,11 @@ export default function EmailIntakeCompletenessTab({ clients }: { clients: Clien
   const [periodStart, setPeriodStart] = useState("");
   const [periodEnd, setPeriodEnd] = useState("");
   const [run, setRun] = useState<CompletenessRun<CompletenessResult> | null>(null);
+  const currentInputsRef = useRef<CompletenessInputs>({
+    companyId: "",
+    periodStart: "",
+    periodEnd: "",
+  });
   const result = run?.data ?? null;
 
   const canRun = companyId && periodStart && periodEnd;
@@ -71,12 +77,37 @@ export default function EmailIntakeCompletenessTab({ clients }: { clients: Clien
   // Any input change invalidates the displayed result (it belongs to the inputs it ran for).
   const clearRun = () => setRun(null);
 
+  const handleCompanyChange = (nextCompanyId: string) => {
+    if (!nextCompanyId || nextCompanyId === currentInputsRef.current.companyId) return;
+    currentInputsRef.current = { ...currentInputsRef.current, companyId: nextCompanyId };
+    setCompanyId(nextCompanyId);
+    clearRun();
+  };
+
+  const handlePeriodStartChange = (nextPeriodStart: string) => {
+    if (nextPeriodStart === currentInputsRef.current.periodStart) return;
+    currentInputsRef.current = { ...currentInputsRef.current, periodStart: nextPeriodStart };
+    setPeriodStart(nextPeriodStart);
+    clearRun();
+  };
+
+  const handlePeriodEndChange = (nextPeriodEnd: string) => {
+    if (nextPeriodEnd === currentInputsRef.current.periodEnd) return;
+    currentInputsRef.current = { ...currentInputsRef.current, periodEnd: nextPeriodEnd };
+    setPeriodEnd(nextPeriodEnd);
+    clearRun();
+  };
+
   const runMutation = useMutation({
     mutationFn: async (inputs: CompletenessInputs) => ({
       ...inputs,
       data: (await apiRequest("GET", completenessRunPath(inputs))) as CompletenessResult,
     }),
-    onSuccess: (captured) => setRun(captured),
+    onSuccess: (captured) => {
+      if (sameCompletenessInputs(captured, currentInputsRef.current)) {
+        setRun(captured);
+      }
+    },
     onError: (e: any) =>
       toast({
         title: translateNow("toasts.couldNotLoad"),
@@ -120,13 +151,7 @@ export default function EmailIntakeCompletenessTab({ clients }: { clients: Clien
               <Label>
                 <T k="pages.client" />
               </Label>
-              <Select
-                value={companyId}
-                onValueChange={(v) => {
-                  setCompanyId(v);
-                  clearRun();
-                }}
-              >
+              <Select value={companyId} onValueChange={handleCompanyChange}>
                 <SelectTrigger
                   aria-label={t["pages.client"]}
                   data-testid="select-completeness-client"
@@ -146,25 +171,13 @@ export default function EmailIntakeCompletenessTab({ clients }: { clients: Clien
               <Label>
                 <T k="pages.periodStart2" />
               </Label>
-              <DatePicker
-                value={periodStart}
-                onChange={(v) => {
-                  setPeriodStart(v);
-                  clearRun();
-                }}
-              />
+              <DatePicker value={periodStart} onChange={handlePeriodStartChange} />
             </div>
             <div className="space-y-1.5">
               <Label>
                 <T k="pages.periodEnd2" />
               </Label>
-              <DatePicker
-                value={periodEnd}
-                onChange={(v) => {
-                  setPeriodEnd(v);
-                  clearRun();
-                }}
-              />
+              <DatePicker value={periodEnd} onChange={handlePeriodEndChange} />
             </div>
             <div className="flex items-end">
               <Button

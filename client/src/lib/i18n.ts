@@ -1126,7 +1126,7 @@ export function namespacesForPath(pathname: string): string[] | null {
   // The /en and /ar marketing site also reads the rebuilt-site copy (`marketingHome`); sign-in,
   // in-app pricing and every other route keep loading only the small `marketing` catalog.
   if (siteLocale(path)) return ["marketing", "marketingMeta", "marketingHome"];
-  if (path === "/portal/join") return [...AUTH_FORM_NAMESPACES, "portal", "serverErrors"];
+  if (path === "/portal/join") return [...AUTH_FORM_NAMESPACES, "portal"];
   if (APPROVER_LINK_PATH.test(path)) return ["components", "einvoicing", "customerLink"];
   if (PORTAL_LINK_PATH.test(path) || INVOICE_LINK_PATH.test(path))
     return ["components", "portal", "customerLink"];
@@ -1174,7 +1174,7 @@ const pendingLocales = new Map<Locale, Promise<void>>();
  * Loaded only by the component that declares them, never by the app-wide load: a failed chunk
  * stays inside that component instead of rejecting `loadLocale` for the whole app.
  */
-const ON_DEMAND_NAMESPACES = new Set(["yearEndClose", "bankStatement"]);
+const ON_DEMAND_NAMESPACES = new Set(["yearEndClose", "bankStatement", "serverErrors"]);
 
 function pathsFor(locale: Locale, namespaces: string[] | null): string[] {
   const loaders = namespaceLoaders[locale] ?? {};

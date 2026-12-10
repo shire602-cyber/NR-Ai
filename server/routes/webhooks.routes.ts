@@ -160,11 +160,26 @@ export function registerWebhookRoutes(app: Express) {
       const body = parsedBody<z.output<typeof createEndpointBody>>(req);
       await assertSafeUrl(body.url);
       const secret = `whsec_${crypto.randomBytes(32).toString("hex")}`;
+      // Insert only while the creator's token_version still equals this request token's, with the
+      // creator row share-locked (same guard as API keys), so a recovery reset cannot miss it.
       const { rows } = await pq<EndpointRow>(
         `INSERT INTO webhook_endpoints (company_id, url, secret, events, is_active, created_by)
-              VALUES ($1, $2, $3, $4, true, $5) RETURNING ${ENDPOINT_COLUMNS}`,
-        [req.params.companyId, body.url, encryptSecret(secret), body.events, req.user!.id]
+              SELECT $1, $2, $3, $4, true, u.id FROM users u
+               WHERE u.id = $5 AND u.token_version = $6
+                 FOR SHARE OF u
+          RETURNING ${ENDPOINT_COLUMNS}`,
+        [
+          req.params.companyId,
+          body.url,
+          encryptSecret(secret),
+          body.events,
+          req.user!.id,
+          req.authTokenVersion ?? 0,
+        ]
       );
+      if (!rows[0]) {
+        throw new DomainError("TOKEN_REVOKED", 401, undefined, "Token has been revoked");
+      }
       // The signing secret is returned ONLY on creation.
       res.status(201).json({ ...present(rows[0]), secret });
     })
@@ -180,14 +195,28 @@ export function registerWebhookRoutes(app: Express) {
       const body = parsedBody<z.output<typeof updateEndpointBody>>(req);
       const existing = await endpointForUser(req.params.id, req.user!.id);
       if (body.url) await assertSafeUrl(body.url);
+      // The editing user's row is share-locked while its token_version matches (see creation).
       const { rows } = await pq<EndpointRow>(
-        `UPDATE webhook_endpoints
+        `WITH guard AS (
+           SELECT u.id FROM users u WHERE u.id = $5 AND u.token_version = $6 FOR SHARE OF u
+         )
+         UPDATE webhook_endpoints
             SET url = COALESCE($2, url), events = COALESCE($3, events),
                 is_active = COALESCE($4, is_active),
                 failure_count = CASE WHEN $4 IS TRUE THEN 0 ELSE failure_count END
-          WHERE id = $1 RETURNING ${ENDPOINT_COLUMNS}`,
-        [existing.id, body.url ?? null, body.events ?? null, body.isActive ?? null]
+          WHERE id = $1 AND EXISTS (SELECT 1 FROM guard) RETURNING ${ENDPOINT_COLUMNS}`,
+        [
+          existing.id,
+          body.url ?? null,
+          body.events ?? null,
+          body.isActive ?? null,
+          req.user!.id,
+          req.authTokenVersion ?? 0,
+        ]
       );
+      if (!rows[0]) {
+        throw new DomainError("TOKEN_REVOKED", 401, undefined, "Token has been revoked");
+      }
       res.json(present(rows[0]));
     })
   );

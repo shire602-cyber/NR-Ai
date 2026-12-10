@@ -14,7 +14,15 @@ import { useReadOnlyPlanCta } from "@/hooks/useReadOnlyPlanCta";
 import { NeedsYouStrip } from "./NeedsYouStrip";
 import type { DashboardModel } from "./useCustomerDashboardModel";
 
-export function DashboardHero({ m, empty = false }: { m: DashboardModel; empty?: boolean }) {
+export function DashboardHero({
+  m,
+  empty = false,
+  hideEinvoiceChip = false,
+}: {
+  m: DashboardModel;
+  empty?: boolean;
+  hideEinvoiceChip?: boolean;
+}) {
   const { t, locale, stats } = m;
   const companyName = m.companyName;
   const tt = t as Record<string, string>;
@@ -32,8 +40,9 @@ export function DashboardHero({ m, empty = false }: { m: DashboardModel; empty?:
         <div className="flex flex-col gap-stack px-card py-6 lg:flex-row lg:items-center lg:justify-between lg:gap-8 lg:py-8">
           <div className="min-w-0">
             <h1
-              className="text-h2 text-foreground md:text-h1"
+              className="text-h2 text-foreground focus:outline-none md:text-h1"
               dir="auto"
+              tabIndex={-1}
               data-testid="dashboard-title"
             >
               {tt["dashboard.overviewTitle"]}
@@ -118,9 +127,10 @@ export function DashboardHero({ m, empty = false }: { m: DashboardModel; empty?:
       {!empty && (
         <NeedsYouStrip
           companyId={m.selectedCompanyId}
-          invoices={m.recentInvoices}
+          overdueInvoices={m.invoiceSummary?.needsYouOverdueCount}
           compliance={m.compliance}
           complianceQuery={m.complianceQuery}
+          hideEinvoiceChip={hideEinvoiceChip}
         />
       )}
     </header>

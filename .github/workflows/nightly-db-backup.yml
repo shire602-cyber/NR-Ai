@@ -1,7 +1,9 @@
 name: Nightly database backup
 
-# T-715. Encrypted pg_dump of the Railway database to a UAE-region S3-compatible bucket, independent of
-# Railway (a platform outage, a lost account or a bad restore cannot take the only copy with it).
+# T-715. Encrypted pg_dump of the Railway database to a Cloudflare R2 bucket (S3-compatible API), independent
+# of Railway (a platform outage, a lost account or a bad restore cannot take the only copy with it). The dump
+# is encrypted in memory on this GitHub-hosted runner (outside the UAE) and stored in R2 (outside the UAE);
+# owner decision 2026-12-10. Self-hosted installs keep the UAE rule (scripts/ops/backup.sh).
 # GitHub only runs scheduled workflows from the default branch (main), so the schedule starts working once
 # released. The scheduled run is a no-op until the owner sets the repository variable BACKUP_ENABLED=true,
 # so it does not fail every night before the secrets exist. Setup, secret names, age key custody and the
@@ -27,17 +29,19 @@ defaults:
 
 jobs:
   backup:
-    name: Encrypted dump to the UAE bucket
+    name: Encrypted dump to Cloudflare R2
     if: github.event_name == 'workflow_dispatch' || vars.BACKUP_ENABLED == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
-      GH_TOKEN: ${{ github.token }}
       # One setting for the client major version: repository variable PG_CLIENT_MAJOR (default 16).
       PG_CLIENT_MAJOR: ${{ vars.PG_CLIENT_MAJOR || '16' }}
       PG_BIN: /usr/lib/postgresql/${{ vars.PG_CLIENT_MAJOR || '16' }}/bin
     steps:
-      - uses: actions/checkout@v4
+      # Pinned: this job holds production secrets. The token is not left in .git/config.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Check the configuration (names only)
         env:
@@ -90,9 +94,12 @@ jobs:
           AWS_DEFAULT_REGION: ${{ secrets.BACKUP_S3_REGION }}
           AWS_ACCESS_KEY_ID: ${{ secrets.BACKUP_S3_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.BACKUP_S3_SECRET_ACCESS_KEY }}
-          # The bucket must be in the UAE. This value is the declaration the script's residency guard checks.
-          BACKUP_REGION: uae
-          BACKUP_RETENTION_DAYS: "30"
+          # Storage declaration for the script's guard: "r2" means the endpoint must be a Cloudflare R2 endpoint.
+          BACKUP_REGION: r2
+          BACKUP_RETENTION_DAYS: "14"
+          # The R2 bucket holds only these backups; the cap keeps them within R2's free 10 GB (8 GB here, leaving
+          # room for the checksum files and any leftover). The script prunes the oldest pairs first, never the newest 7.
+          BACKUP_MAX_TOTAL_BYTES: "8000000000"
         run: bash scripts/ops/railway-backup.sh | tee "$RUNNER_TEMP/backup-log.txt"
 
       - name: Record the result
@@ -107,6 +114,8 @@ jobs:
 
       - name: Close the failure issue after a good run
         if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           existing=$(gh issue list --state open --label backup-failure --search '"NIGHTLY BACKUP FAILED" in:title' --json number --jq '.[0].number // empty')
           if [ -n "$existing" ]; then
@@ -116,6 +125,8 @@ jobs:
 
       - name: Open or update the failure issue
         if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           now=$(date -u +"%Y-%m-%d %H:%M UTC")
           gh label create backup-failure --color B60205 --description "Nightly database backup failed" 2>/dev/null || true

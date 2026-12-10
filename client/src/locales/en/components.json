@@ -849,6 +849,7 @@
   "components.srv.reportDelivery.run.failed": "Report delivery failed: {reason}",
   "components.srv.reportDelivery.run.recipientsFailed": "Could not resolve recipients: {reason}",
   "components.srv.reportDelivery.run.renderFailed": "Report pack could not be rendered: {reason}",
+  "components.srv.reportDelivery.run.interrupted": "The send was interrupted before it finished. Check whether the recipients received the report, then retry this run.",
   "components.srv.reportDelivery.run.sheetsCopy": "Google Sheets copy: {url}",
   "components.srv.reportDelivery.run.sheetsFailed": "Google Sheets copy failed: {reason}",
   "components.srv.reportDelivery.run.providerRejected": "Email provider did not accept the message",

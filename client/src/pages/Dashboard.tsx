@@ -1,4 +1,3 @@
-import { EInvoiceAttentionChip } from "@/components/einvoice/EInvoiceAttentionChip";
 import { PageSkeleton } from "@/components/PageSkeleton";
 import { ErrorState } from "@/components/ui/error-state";
 import { TrialBanner } from "@/components/TrialBanner";
@@ -13,6 +12,7 @@ import { DashboardRecent } from "./dashboard/DashboardRecent";
 import { DashboardEmpty } from "./dashboard/DashboardEmpty";
 import { isEmptyCompany } from "./dashboard/emptyCompany";
 import { GettingStarted } from "./dashboard/GettingStarted";
+import { useGettingStartedState } from "./dashboard/gettingStartedState";
 
 // Dashboard page shell. State and derived data live in
 // dashboard/useCustomerDashboardModel; each visual section is a component under dashboard/.
@@ -28,24 +28,27 @@ export default function Dashboard() {
 function CustomerDashboard() {
   const m = useCustomerDashboardModel();
   const empty = isEmptyCompany(m);
+  const statsFailed = Boolean(m.statsError && !m.stats);
+  const gettingStarted = useGettingStartedState(m);
   return (
     // Rhythm: one section gap between sections (`--section-gap`), one stack gap inside them.
     // Sections rise in one after another on first render (`stagger-in`, index.css).
     <div className="stagger-in grid min-w-0 grid-cols-[minmax(0,1fr)] gap-y-section">
       <TrialBanner />
       <div className="min-w-0 space-y-3">
-        <DashboardHero m={m} empty={empty} />
-        {!empty && !(m.statsError && !m.stats) && (
-          <EInvoiceAttentionChip companyId={m.selectedCompanyId} />
-        )}
+        <DashboardHero
+          m={m}
+          empty={empty}
+          hideEinvoiceChip={!statsFailed && gettingStarted.einvoiceChipHidden}
+        />
       </div>
-      {m.statsError && !m.stats ? (
+      {statsFailed ? (
         <ErrorState onRetry={() => void m.refetchStats()} />
       ) : empty ? (
-        <DashboardEmpty m={m} />
+        <DashboardEmpty m={m} gettingStarted={gettingStarted} />
       ) : (
         <>
-          <GettingStarted m={m} />
+          <GettingStarted m={m} state={gettingStarted} />
           <DashboardOverview m={m} />
           <DashboardCharts m={m} />
           <DashboardRecent m={m} />

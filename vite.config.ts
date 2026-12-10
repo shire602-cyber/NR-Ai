@@ -194,8 +194,15 @@ function marketingPreloads(): Plugin {
       function walk(fileName: string) {
         const file = bundle[fileName];
         if (!file || file.type !== "chunk" || file.isEntry || scripts.has(fileName)) return;
-        scripts.add(fileName);
         for (const css of file.viteMetadata?.importedCss ?? []) styles.add(css);
+        // A style-only chunk keeps its stylesheet, but Vite deletes its empty script after this
+        // hook runs; preloading that script would be a 404 on every public page.
+        if (
+          file.moduleIds.length > 0 &&
+          file.moduleIds.every((id) => /\.(css|scss|less)(\?|$)/.test(id))
+        )
+          return;
+        scripts.add(fileName);
         for (const dependency of file.imports) walk(dependency);
       }
       for (const file of entries) {

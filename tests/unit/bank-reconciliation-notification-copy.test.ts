@@ -44,7 +44,7 @@ describe("bank reconciliation copy", () => {
 
   it.each(["en", "ar"] as const)(
     "shows approved CSV guidance for legacy API errors in %s",
-    (locale) => {
+    async (locale) => {
       const original = useI18n.getState().locale;
       useI18n.setState({ locale });
       try {
@@ -62,7 +62,7 @@ describe("bank reconciliation copy", () => {
           "REDIRECT_URI_NOT_ALLOWED",
         ]) {
           expect(
-            serverErrorMessage({ code, message: "Example provider HTTP 502" }, "Fallback"),
+            await serverErrorMessage({ code, message: "Example provider HTTP 502" }, "Fallback"),
             code
           ).toBe(BANK_RECONCILIATION_COPY[locale]);
         }

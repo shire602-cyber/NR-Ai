@@ -31,6 +31,7 @@ const SERVER_SHAPES: Record<string, string> = {
   "journal.create_posted": "Journal entry {ref} posted",
   "journal.create_draft": "Journal entry {ref} saved as draft",
   "journal.reverse": "Journal entry {ref} reversed",
+  "journal.void": "Journal entry {ref} voided",
   "account.create": "Account {ref} created",
   "account.update": "Account {ref} updated",
   "account.type_change": "Account {ref} type changed",

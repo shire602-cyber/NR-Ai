@@ -6,7 +6,11 @@ import { AuthLayout } from "@/components/auth/AuthLayout";
 import { fetchCurrentUser } from "@/lib/auth";
 import { apiUrl } from "@/lib/api";
 import { ApiError, apiRequest } from "@/lib/queryClient";
-import { isNetworkFailure, serverErrorMessage, VALIDATION_NAMESPACES } from "@/lib/validation-messages";
+import {
+  isNetworkFailure,
+  serverErrorMessage,
+  VALIDATION_NAMESPACES,
+} from "@/lib/validation-messages";
 import { establishAuthenticatedSession } from "@/lib/authSession";
 import { useTranslation } from "@/lib/i18n";
 import { Button } from "@/components/ui/button";
@@ -68,7 +72,7 @@ function MfaChallenge({
         body: JSON.stringify({ ...(mfaToken ? { mfaToken } : {}), code: code.trim() }),
       });
       const body = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(serverErrorMessage(body, t["security.error"]));
+      if (!res.ok) throw new Error(await serverErrorMessage(body, t["security.error"]));
       await onDone(body.user, body);
     } catch (err) {
       setError(isNetworkFailure(err) ? t["components.authNetworkError"] : (err as Error).message);

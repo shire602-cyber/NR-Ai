@@ -548,5 +548,8 @@
   "journal.colStatus": "Status",
   "journal.colAmount": "Amount",
   "journal.showLines": "Show lines",
-  "journal.hideLines": "Hide lines"
+  "journal.hideLines": "Hide lines",
+  "journal.loadMore": "Load more",
+  "journal.loadingMore": "Loading more",
+  "journal.loadedSoFar": "Showing {count} loaded entries"
 }

@@ -9,6 +9,8 @@ import {
   formSpanFull,
 } from "@/components/ui/form-layout";
 import { useState } from "react";
+import { isVatRegistered } from "@shared/vat-registration";
+import { isVatRegisteredCompany } from "@/lib/invoice-defaults";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@/lib/zod-resolver";
@@ -232,7 +234,9 @@ export default function FixedAssets() {
     (locale === "ar" && asset.asset_name_ar) || asset.asset_name;
   const fa = FA_COPY[locale === "ar" ? "ar" : "en"];
   const { toast } = useToast();
-  const { companyId, isLoading: isLoadingCompany } = useDefaultCompany();
+  const { company, companyId, isLoading: isLoadingCompany } = useDefaultCompany();
+  // T-1078: a company that is not VAT registered cannot charge VAT on a disposal sale.
+  const vatRegistered = isVatRegistered(company) && isVatRegisteredCompany(company);
   // E2 (J4-r2): a viewer is not offered writes the server refuses (403).
   const { gate, can } = useCompanyPermission();
 
@@ -585,6 +589,7 @@ export default function FixedAssets() {
     disposeForm.reset({
       disposalDate: uaeToday(),
       disposalAmount: 0,
+      vatTreatment: vatRegistered ? "standard" : "out_of_scope",
       notes: "",
     });
     setDisposeDialogOpen(true);
@@ -1520,12 +1525,17 @@ export default function FixedAssets() {
                         </SelectTrigger>
                       </FormControl>
                       <SelectContent>
-                        <SelectItem value="standard">{fa.vatStandard}</SelectItem>
+                        <SelectItem value="standard" disabled={!vatRegistered}>
+                          {fa.vatStandard}
+                        </SelectItem>
                         <SelectItem value="zero_rated">{fa.vatZero}</SelectItem>
                         <SelectItem value="exempt">{fa.vatExempt}</SelectItem>
                         <SelectItem value="out_of_scope">{fa.vatOutOfScope}</SelectItem>
                       </SelectContent>
                     </Select>
+                    {!vatRegistered && (
+                      <p className="text-xs text-muted-foreground">{fa.vatNotRegistered}</p>
+                    )}
                   </FormItem>
                 )}
               />
@@ -1839,6 +1849,8 @@ const FA_COPY = {
     vatZero: "Zero rated",
     vatExempt: "Exempt",
     vatOutOfScope: "Out of scope",
+    vatNotRegistered:
+      "Your company is not registered for VAT, so no VAT can be charged on this sale.",
   },
   ar: {
     usefulLife: "العمر الإنتاجي (سنوات) — غير مطلوب للأراضي",
@@ -1858,5 +1870,7 @@ const FA_COPY = {
     vatZero: "خاضع بنسبة الصفر",
     vatExempt: "معفى",
     vatOutOfScope: "خارج النطاق",
+    vatNotRegistered:
+      "شركتك غير مسجلة في ضريبة القيمة المضافة، لذلك لا يمكن تحصيل ضريبة على هذا البيع.",
   },
 } as const;

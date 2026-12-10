@@ -49,6 +49,20 @@ const log = createLogger("einvoice-acube");
 export const ACUBE_ACCREDITATION_NUMBER = "188961";
 export const ACUBE_PROVIDER_NAME = "acube";
 export const MOF_ASP_REGISTER_URL = REGISTER_URL;
+/** Default A-Cube hosts. Shared by readAcubeConfig and the sandbox-endpoint proof (T-1082). */
+export const ACUBE_SANDBOX_BASE_URL = "https://ae-sandbox.api.acubeapi.com";
+export const ACUBE_PRODUCTION_BASE_URL = "https://ae.api.acubeapi.com";
+const ACUBE_SANDBOX_HOSTNAME = new URL(ACUBE_SANDBOX_BASE_URL).hostname;
+
+/** T-1082: https and exactly the sandbox host. A malformed URL is not proof. */
+export function acubeBaseUrlIsSandboxHost(baseUrl: string): boolean {
+  try {
+    const url = new URL(baseUrl);
+    return url.protocol === "https:" && url.hostname === ACUBE_SANDBOX_HOSTNAME;
+  } catch {
+    return false;
+  }
+}
 
 export type AcubeEnvironment = "sandbox" | "production";
 
@@ -84,9 +98,7 @@ export function readAcubeConfig(env: NodeJS.ProcessEnv = process.env): AcubeConf
     environment,
     baseUrl: trimSlash(
       env.ACUBE_BASE_URL ||
-        (environment === "production"
-          ? "https://ae.api.acubeapi.com"
-          : "https://ae-sandbox.api.acubeapi.com")
+        (environment === "production" ? ACUBE_PRODUCTION_BASE_URL : ACUBE_SANDBOX_BASE_URL)
     ),
     loginUrl: env.ACUBE_LOGIN_URL || "https://common.api.acubeapi.com/login",
     email: env.ACUBE_EMAIL as string,
@@ -214,6 +226,8 @@ type FetchLike = typeof fetch;
 export class AcubeEInvoiceProvider implements EInvoiceProvider {
   readonly name = ACUBE_PROVIDER_NAME;
   readonly environment: EInvoiceProviderEnvironment;
+  /** T-1082: sandbox AND the resolved base URL is the sandbox host (ACUBE_BASE_URL can override). */
+  readonly sandboxEndpoint: boolean;
   // No cancel: A-Cube has no withdraw call; a sent invoice is corrected with a credit note.
   readonly capabilities: EInvoiceProviderCapabilities = {
     submit: true,
@@ -230,6 +244,8 @@ export class AcubeEInvoiceProvider implements EInvoiceProvider {
   constructor(env: NodeJS.ProcessEnv = process.env, deps: { fetch?: FetchLike } = {}) {
     this.cfg = readAcubeConfig(env);
     this.environment = this.cfg.environment;
+    this.sandboxEndpoint =
+      this.cfg.environment === "sandbox" && acubeBaseUrlIsSandboxHost(this.cfg.baseUrl);
     this.fetchImpl = deps.fetch ?? fetch;
     this.cacheKey = createHash("sha256")
       .update(

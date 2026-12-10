@@ -40,7 +40,7 @@ function InsightsPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        eyebrow="Insights"
+        eyebrow={t["analytics.modeInsights"]}
         title={t["analytics.modeReports"]}
         description={t["analytics.insightsDescription"]}
       />

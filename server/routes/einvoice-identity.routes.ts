@@ -29,6 +29,8 @@ import { recordAudit } from "../services/audit.service";
 import { enqueueEmail } from "../outbox";
 import { buildApproverDoneEmail, buildApproverRequestEmail } from "../services/email.service";
 import { resolveEmailLanguage } from "../services/email-layout";
+import { providerModule } from "../services/einvoice/providers/registry";
+import { appointmentMode } from "../../shared/einvoice-appointment-mode";
 import { getEnv } from "../config/env";
 import { createLogger } from "../config/logger";
 import { portalGuard, notePortalFailure } from "./portal.public.routes";
@@ -214,8 +216,11 @@ export function registerEInvoiceIdentityRoutes(app: Express) {
         approverEmail: body.approverEmail ?? null,
       });
       const url = approverPageUrl(token);
+      // T-1088: the e-mail asks the approver to act in EmaraTax, so it is sent only for production.
+      const partnerEnvironment =
+        providerModule(company.einvoicePartner ?? null)?.environment(process.env) ?? null;
       let emailQueued = false;
-      if (link.approverEmail) {
+      if (link.approverEmail && appointmentMode(partnerEnvironment) === "production") {
         try {
           const built = buildApproverRequestEmail({
             companyName: company.name,

@@ -81,13 +81,11 @@ jobs:
       - name: Migration secret scan
         run: npm run check:migrations
 
-      - name: Unit tests
-        env:
-          DATABASE_URL: postgres://ci:ci@127.0.0.1:5432/ci
-          SESSION_SECRET: ci_session_secret_that_is_long_enough_for_validation
-        run: npm test
-
-      - name: Coverage ratchet (tests/helpers/coverage-ratchet.json)
+      # T-1047: one run. `npm test` (vitest run) and `npm run test:coverage` (vitest run --coverage)
+      # use the same vitest.config.ts include/exclude/setup, so the coverage run executes the full
+      # unit set and fails on any failing test as well as on the coverage ratchet. Running both cost
+      # ~7 min of this job's critical path.
+      - name: Unit tests + coverage ratchet (tests/helpers/coverage-ratchet.json)
         env:
           DATABASE_URL: postgres://ci:ci@127.0.0.1:5432/ci
           SESSION_SECRET: ci_session_secret_that_is_long_enough_for_validation
@@ -110,7 +108,7 @@ jobs:
           NODE_OPTIONS: --max-old-space-size=6144
         run: npm run build
 
-      # These read dist/public, so they cannot run in the earlier "Unit tests" step; with
+      # These read dist/public, so they cannot run in the earlier "Unit tests + coverage ratchet" step; with
       # REQUIRE_BUILD_OUTPUT=1 a missing build fails instead of skipping.
       - name: Build-output tests (first-load chunks, i18n code split)
         env:
@@ -496,17 +494,9 @@ jobs:
       - name: Run migrations
         run: npx tsx server/migrate.ts
 
-      - name: Start dev server (port 5000)
-        run: |
-          npm run dev > /tmp/server.log 2>&1 &
-          for i in $(seq 1 60); do
-            if curl -sf http://127.0.0.1:5000/health/ready > /dev/null; then exit 0; fi
-            sleep 2
-          done
-          echo "Server failed to become ready"; tail -50 /tmp/server.log; exit 1
-
       # The customer-links, books-pages and e-invoice-client flows check production-build behaviour
       # (FRONTEND_URL must equal the origin they browse), so they run on `npm start` on port 5003.
+      # T-1047: no dev server on port 5000 here; the books flow only talks to port 5003.
       - name: Production build
         run: npm run build
 
@@ -543,7 +533,6 @@ jobs:
       - name: Server log on failure
         if: failure()
         run: |
-          tail -100 /tmp/server.log || true
           tail -100 /tmp/server-prod.log || true
 
       - name: Upload failure screenshots
@@ -628,6 +617,9 @@ jobs:
           FRONTEND_URL: http://127.0.0.1:5003
           CORS_ORIGIN: http://127.0.0.1:5003
           ALLOW_LOCAL_STORAGE: "true"
+          # T-1088: the approver e-mail and the EmaraTax appointment steps exist only for a production
+          # connection. No A-Cube credentials are set, so production here makes no external call.
+          ACUBE_ENV: production
         run: |
           redis_dir="$(mktemp -d)"
           node tests/fixtures/redis-rest.mjs cert "$redis_dir"
@@ -660,6 +652,9 @@ jobs:
           FRONTEND_URL: http://127.0.0.1:5003
           CORS_ORIGIN: http://127.0.0.1:5003
           ALLOW_LOCAL_STORAGE: "true"
+          # T-1088: the approver e-mail and the EmaraTax appointment steps exist only for a production
+          # connection. No A-Cube credentials are set, so production here makes no external call.
+          ACUBE_ENV: production
         run: |
           fuser -k 5003/tcp 5083/tcp || true
           sleep 3

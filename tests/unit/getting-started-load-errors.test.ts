@@ -111,10 +111,6 @@ describe.each(["en", "ar"] as const)("Getting started load errors (%s)", (locale
     const unknown = tid("getting-started-unknown-bill");
     expect(unknown).not.toBeNull();
     expect(unknown!.textContent).toBe(couldntCheck);
-    // No "about N min" not-done chip on that step.
-    expect(tid("getting-started-minutes-bill")).toBeNull();
-    // The steps that did load stay "not done".
-    expect(tid("getting-started-minutes-customer")).not.toBeNull();
     expect(node!.querySelectorAll("[data-testid='button-getting-started-retry']").length).toBe(1);
     expect(node!.textContent).not.toContain("Server exploded");
   });
@@ -137,7 +133,6 @@ describe.each(["en", "ar"] as const)("Getting started load errors (%s)", (locale
     await settle();
     // Contacts recovered: the customer step is now done; receipts still fail.
     expect(tid("getting-started-unknown-customer")).toBeNull();
-    expect(tid("getting-started-minutes-customer")).toBeNull();
     expect(tid("getting-started-unknown-bill")).not.toBeNull();
   });
 
@@ -152,11 +147,10 @@ describe.each(["en", "ar"] as const)("Getting started load errors (%s)", (locale
   it("403 on the bills and receipts lists: the step is not shown as not done", async () => {
     await mount(locale, lists({ "/bills": "forbid", "/receipts": "forbid" }));
     expect(tid("getting-started-bill")).toBeNull();
-    expect(tid("getting-started-minutes-bill")).toBeNull();
     expect(tid("getting-started-unknown-bill")).toBeNull();
     expect(tid("button-getting-started-retry")).toBeNull();
     // Other steps are untouched.
-    expect(tid("getting-started-minutes-customer")).not.toBeNull();
+    expect(tid("getting-started-customer")).not.toBeNull();
   });
 
   it("first load is neutral: no not-done chip and no couldn't-check while the lists are pending", async () => {
@@ -165,8 +159,6 @@ describe.each(["en", "ar"] as const)("Getting started load errors (%s)", (locale
       lists({ "customer-contacts": "hang", "/bills": "hang", "/receipts": "hang" })
     );
     expect(tid("getting-started-customer")).not.toBeNull();
-    expect(tid("getting-started-minutes-customer")).toBeNull();
-    expect(tid("getting-started-minutes-bill")).toBeNull();
     expect(tid("getting-started-unknown-customer")).toBeNull();
     expect(tid("button-getting-started-retry")).toBeNull();
   });
@@ -174,15 +166,12 @@ describe.each(["en", "ar"] as const)("Getting started load errors (%s)", (locale
   it("success with records: the step is done, with no chip", async () => {
     await mount(locale, lists({ "/bills": ok([{ id: "b1" }]) }));
     expect(tid("getting-started-bill")).not.toBeNull();
-    expect(tid("getting-started-minutes-bill")).toBeNull();
     expect(tid("getting-started-unknown-bill")).toBeNull();
-    expect(tid("getting-started-minutes-customer")).not.toBeNull();
   });
 
   it("a bill step with records stays done when the receipts list fails", async () => {
     await mount(locale, lists({ "/bills": ok([{ id: "b1" }]), "/receipts": "fail" }));
     expect(tid("getting-started-unknown-bill")).toBeNull();
-    expect(tid("getting-started-minutes-bill")).toBeNull();
   });
 
   it("cached records plus a failed refetch: the step stays done, not couldn't check", async () => {
@@ -192,7 +181,6 @@ describe.each(["en", "ar"] as const)("Getting started load errors (%s)", (locale
       return ok([]);
     });
     expect(tid("getting-started-unknown-customer")).toBeNull();
-    expect(tid("getting-started-minutes-customer")).toBeNull();
     failContacts = true;
     await act(async () => {
       await client.refetchQueries({ queryKey: ["/api/companies", "c1", "customer-contacts"] });
@@ -202,7 +190,6 @@ describe.each(["en", "ar"] as const)("Getting started load errors (%s)", (locale
       "error"
     );
     expect(tid("getting-started-unknown-customer")).toBeNull();
-    expect(tid("getting-started-minutes-customer")).toBeNull();
     expect(tid("getting-started-unknown-note")).toBeNull();
   });
 });

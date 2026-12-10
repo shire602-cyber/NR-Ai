@@ -6,6 +6,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { generateSync } from "otplib";
 import type { OutgoingEmail } from "../../server/outbox";
+import { withOAuthState } from "./oauth-state-cookie";
 import { useHarness } from "./harness";
 import { BANK_STATEMENT_ENTRY } from "../../shared/bank-statement-routes";
 import { FAKE_PASSWORD } from "../fixtures/credentials/fake-credentials";
@@ -93,7 +94,9 @@ function accessFrom(headers: Headers) {
 
 async function callback(provider = "google") {
   const options =
-    provider === "microsoft" ? { headers: { cookie: await startMicrosoft() } } : undefined;
+    provider === "microsoft"
+      ? { headers: { cookie: await startMicrosoft() } }
+      : await withOAuthState(provider);
   const r = await h.anon.get(`/api/auth/oauth/${provider}/callback?state=s&code=c`, options);
   return {
     r,
@@ -294,7 +297,8 @@ describe("R01-15 OAuth flow with a mocked provider", () => {
   });
 
   it("revalidates a legacy Microsoft link against the account's current mailbox", async () => {
-    const t = await h.createTenant();
+    // A verified account: an unverified one loses a link whose provider email differs (T-1068).
+    const t = await h.createTenant({ emailVerified: true });
     const oldEmail = `former-${t.email}`;
     const legacy = microsoft("ms-legacy", oldEmail);
     await h.sql(

@@ -100,7 +100,7 @@ describe("W5-E email verification", () => {
 
     expect((await user.as.post("/api/auth/verify-email/resend", {})).status).toBe(200);
     const token = tokenFrom(sent.find((mail) => mail.to === replacement));
-    expect((await h.anon.post("/api/auth/verify-email", { token })).status).toBe(200);
+    expect((await user.as.post("/api/auth/verify-email", { token })).status).toBe(200);
     expect(await h.sql("SELECT email_verified FROM users WHERE id = $1", [user.user.id])).toEqual([
       { email_verified: true },
     ]);
@@ -145,7 +145,11 @@ describe("W5-E email verification", () => {
     const [before] = await h.sql(`SELECT email_verified FROM users WHERE email = $1`, [email]);
     expect(before.email_verified).toBe(false);
 
-    const ok = await h.anon.post("/api/auth/verify-email", { token });
+    // The link is redeemed only inside a session of the account it was sent to.
+    const session = await h.anon.post("/api/auth/login", { email, password: STRONG });
+    expect(session.status, session.text).toBe(200);
+    const signedIn = h.client(session.body.token as string);
+    const ok = await signedIn.post("/api/auth/verify-email", { token });
     expect(ok.status, ok.text).toBe(200);
     const [after] = await h.sql(
       `SELECT email_verified, email_verified_at FROM users WHERE email = $1`,
@@ -153,7 +157,7 @@ describe("W5-E email verification", () => {
     );
     expect(after.email_verified).toBe(true);
     expect(after.email_verified_at).toBeTruthy();
-    const again = await h.anon.post("/api/auth/verify-email", { token });
+    const again = await signedIn.post("/api/auth/verify-email", { token });
     expect(again.status).toBe(400);
     expect(again.body.code).toBe("VERIFICATION_TOKEN_INVALID");
   });
@@ -203,7 +207,7 @@ describe("W5-E email verification", () => {
     sent.length = 0;
     const resend = await late.as.post("/api/auth/verify-email/resend", {});
     expect(resend.status, resend.text).toBe(200);
-    const ok = await h.anon.post("/api/auth/verify-email", {
+    const ok = await late.as.post("/api/auth/verify-email", {
       token: tokenFrom(sent.find((m) => m.to === late.email)),
     });
     expect(ok.status).toBe(200);
@@ -273,7 +277,7 @@ describe("STEP5 N-1 no live verification link at rest", () => {
     );
     expect(after.length).toBeGreaterThan(0);
     expect(after.every((r) => r.html === null)).toBe(true);
-    expect((await h.anon.post("/api/auth/verify-email", { token })).status).toBe(200);
+    expect((await user.as.post("/api/auth/verify-email", { token })).status).toBe(200);
   });
 });
 

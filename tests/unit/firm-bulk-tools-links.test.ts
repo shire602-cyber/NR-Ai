@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-/** T-914: /firm/bulk is reachable from the Practice nav strip and the Practice work page. */
+/** T-914 / T-915: /firm/bulk is reachable from the Practice work page, not the Practice nav strip. */
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createElement, act } from "react";
 import { createRoot } from "react-dom/client";
@@ -46,7 +46,7 @@ function bulkLink(): HTMLAnchorElement | null {
 }
 
 describe("T-914 Bulk tools links", () => {
-  it("the Practice nav strip links Bulk tools", async () => {
+  it("the Practice nav strip does not link Bulk tools", async () => {
     const host = document.createElement("div");
     document.body.appendChild(host);
     const root = createRoot(host);
@@ -55,7 +55,7 @@ describe("T-914 Bulk tools links", () => {
         createElement(QueryClientProvider, { client: queryClient }, createElement(PracticeNav))
       );
     });
-    expect(bulkLink()?.textContent).toBe(catalogs.en["shell.nav.bulkTools"]);
+    expect(bulkLink()).toBeNull();
     act(() => root.unmount());
     host.remove();
   });

@@ -208,7 +208,7 @@ describe("firm audit fixes (2026-11-19)", () => {
     expect(found.body.map((c: { name: string }) => c.name)).toContain("النور للتجارة");
 
     const lite = await owner.as.get("/api/firm/clients?view=names");
-    expect(Object.keys(lite.body[0]).sort()).toEqual(["id", "name"]);
+    expect(Object.keys(lite.body[0]).sort()).toEqual(["createdAt", "id", "name"]);
   });
 
   it("[defect 9] one VAT-due count and invoices issued this month count by issue date", async () => {

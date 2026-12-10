@@ -18,6 +18,7 @@ import {
   uaeToday,
   type Queryable,
 } from "../reporting";
+import { localDateOnOrAfterSql, localDateOnOrBeforeSql } from "../reporting/settlement";
 
 export type AnomalySeverity = "critical" | "warning" | "info";
 
@@ -569,7 +570,7 @@ async function crossPeriodBaseline(companyId: string, out: Anomaly[], q: Queryab
        JOIN journal_entries je ON je.id = jl.entry_id
        JOIN accounts a ON a.id = jl.account_id
       WHERE je.company_id = $1 AND je.status = 'posted' AND a.type = 'expense' AND ${NOT_CLOSING_SQL}
-        AND ${ENTRY_LOCAL_DATE_SQL} >= $2::date AND ${ENTRY_LOCAL_DATE_SQL} <= $3::date
+        AND ${localDateOnOrAfterSql("je.date", "$2::date")} AND ${localDateOnOrBeforeSql("je.date", "$3::date")}
       GROUP BY 1, 2, 3`,
     [companyId, from, today]
   );

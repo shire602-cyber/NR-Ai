@@ -71,6 +71,14 @@ export interface ClientCompany {
   id: string;
   name: string;
 }
+interface ClientNameRow extends ClientCompany {
+  createdAt: string;
+}
+
+function createdAtMs(value: string): number {
+  const ms = new Date(value).getTime();
+  return Number.isFinite(ms) ? ms : 0;
+}
 
 function CompletenessPanel({ clients }: { clients: ClientCompany[] }) {
   const { t } = useTranslation();
@@ -124,18 +132,19 @@ export default function EmailIntake() {
     queryFn: ({ signal }) =>
       apiRequest("GET", "/api/firm/email-intake/sources", undefined, undefined, { signal }),
   });
-  const clientsQuery = useQuery<ClientCompany[]>({
-    queryKey: ["/api/firm/clients"],
+  const clientsQuery = useQuery<ClientNameRow[]>({
+    queryKey: ["/api/firm/clients", "names"],
     queryFn: ({ signal }) =>
-      apiRequest("GET", "/api/firm/clients", undefined, undefined, { signal }),
+      apiRequest("GET", "/api/firm/clients?view=names", undefined, undefined, { signal }),
   });
   const sourcesState = queryReadState(sourcesQuery);
   const clientsState = queryReadState(clientsQuery);
   const sourcesData = hasReadData(sourcesState) ? sourcesQuery.data : undefined;
-  const clients = useMemo(
-    () => (hasReadData(clientsState) ? (clientsQuery.data ?? []) : []),
-    [clientsState, clientsQuery.data]
-  );
+  const clients = useMemo(() => {
+    if (!hasReadData(clientsState)) return [];
+    const rows = clientsQuery.data ?? [];
+    return [...rows].sort((a, b) => createdAtMs(b.createdAt) - createdAtMs(a.createdAt));
+  }, [clientsState, clientsQuery.data]);
 
   const clientName = useMemo(() => {
     const m = new Map(clients.map((c) => [c.id, c.name]));
@@ -260,6 +269,16 @@ function SendersTab({
 
   const invalidate = () => refreshAfterWrite(["/api/firm/email-intake/sources"]);
 
+  // Switching from one client clears the sender typed for it; the first pick keeps what was typed.
+  const handleCompanyChange = (nextCompanyId: string) => {
+    if (!nextCompanyId || nextCompanyId === companyId) return;
+    if (companyId) {
+      setSenderEmail("");
+      setLabel("");
+    }
+    setCompanyId(nextCompanyId);
+  };
+
   const createMutation = useMutation({
     mutationFn: () =>
       apiRequest("POST", "/api/firm/email-intake/sources", {
@@ -317,7 +336,7 @@ function SendersTab({
               <Label>
                 <T k="pages.client" />
               </Label>
-              <Select value={companyId} onValueChange={setCompanyId}>
+              <Select value={companyId} onValueChange={handleCompanyChange}>
                 <SelectTrigger aria-label={t["pages.client"]} data-testid="select-client">
                   <SelectValue placeholder={t["bulkOperations.selectClient"]} />
                 </SelectTrigger>

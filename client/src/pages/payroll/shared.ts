@@ -95,6 +95,12 @@ export interface PayrollItem {
   status: string;
 }
 
+/** An employee paid exactly zero: left out of the SIF (T-1090). */
+export interface SifOmitted {
+  employeeId: string;
+  employeeName: string;
+}
+
 export interface SifIssue {
   scope: "employer" | "employee";
   employeeId?: string;

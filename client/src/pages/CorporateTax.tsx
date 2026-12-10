@@ -1742,8 +1742,10 @@ export default function CorporateTax() {
           forceMount
           className="mt-0 space-y-6 data-[state=inactive]:hidden"
         >
-          <CtCompliancePanel companyId={companyId} />
-          <CtYearEndPanel companyId={companyId} />
+          <Fragment key={companyId}>
+            <CtCompliancePanel companyId={companyId} />
+            <CtYearEndPanel companyId={companyId} />
+          </Fragment>
         </TabsContent>
       </Tabs>
 
@@ -2150,7 +2152,8 @@ export function CtCompliancePanel({ companyId }: { companyId: string }) {
   const profileKey = [`/api/companies/${companyId}/corporate-tax/profile`];
   const partiesKey = [`/api/companies/${companyId}/corporate-tax/related-parties`];
   const { data: profile } = useQuery<CtProfile>({ queryKey: profileKey });
-  const { data: parties = [] } = useQuery<RelatedParty[]>({ queryKey: partiesKey });
+  const partiesQuery = useQuery<RelatedParty[]>({ queryKey: partiesKey });
+  const parties = partiesQuery.data ?? [];
   // T-1012: the band is set in e-invoicing settings; this screen only shows what the resolver uses.
   const { data: einvoiceSettings, isError: bandFailed } = useQuery<{
     effectiveBand?: string | null;
@@ -2224,6 +2227,14 @@ export function CtCompliancePanel({ companyId }: { companyId: string }) {
   const total = parties
     .filter((p) => p.relationship === "related_party")
     .reduce((s, p) => s + p.transactionValue, 0);
+  const relatedHasInput = partyName.trim() !== "" || partyValue !== "";
+  const relatedStateText = partiesQuery.isPending
+    ? t["corporateTax.optionsLoading"]
+    : partiesQuery.isError && parties.length === 0
+      ? t["corporateTax.optionsLoadFailed"]
+      : parties.length > 0
+        ? formatMessage(t["corporateTax.optionsRecordedCount"], { count: parties.length })
+        : t["corporateTax.optionsNoneRecorded"];
 
   return (
     <Card data-testid="ct-compliance-panel">
@@ -2269,17 +2280,32 @@ export function CtCompliancePanel({ companyId }: { companyId: string }) {
         )}
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div className="flex items-center justify-between rounded-md border p-3">
-            <div>
-              <Label htmlFor="ct-qfzp">{t["corporateTax.qfzpLabel"]}</Label>
-              <p className="text-xs text-muted-foreground">{t["corporateTax.qfzpHelp"]}</p>
+          {profile?.isQfzp === true && (
+            <div className="flex items-start justify-between gap-3 rounded-md border p-3">
+              <div className="space-y-1.5">
+                <Label htmlFor="ct-qfzp">{t["corporateTax.qfzpLabel"]}</Label>
+                <div
+                  id="ct-qfzp-warning"
+                  className="flex items-start gap-2 rounded-md border border-warning/40 bg-warning/10 p-2 text-xs text-foreground"
+                  data-testid="ct-qfzp-warning"
+                >
+                  <AlertTriangle
+                    className="w-4 h-4 mt-0.5 text-warning shrink-0"
+                    aria-hidden="true"
+                  />
+                  <span>{t["corporateTax.qfzpWarning"]}</span>
+                </div>
+              </div>
+              <Switch
+                id="ct-qfzp"
+                aria-describedby="ct-qfzp-warning"
+                data-testid="ct-qfzp"
+                checked={profile?.isQfzp === true}
+                disabled={saveProfile.isPending}
+                onCheckedChange={(checked) => saveProfile.mutate({ isQfzp: checked })}
+              />
             </div>
-            <Switch
-              id="ct-qfzp"
-              checked={profile?.isQfzp === true}
-              onCheckedChange={(checked) => saveProfile.mutate({ isQfzp: checked })}
-            />
-          </div>
+          )}
           <div className="flex items-center justify-between rounded-md border p-3">
             <div>
               <Label htmlFor="ct-excise">{t["corporateTax.exciseLabel"]}</Label>
@@ -2336,16 +2362,58 @@ export function CtCompliancePanel({ companyId }: { companyId: string }) {
           </div>
         </div>
 
-        <div className="space-y-3">
-          <div className="flex items-center justify-between">
-            <h3 className="font-medium flex items-center gap-2">
-              <Users className="w-4 h-4" /> {t["corporateTax.relatedPartiesTitle"]}
-            </h3>
+        <Disclosure
+          data-testid="ct-options-related"
+          title={
+            <span className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-normal text-muted-foreground">
+                {t["corporateTax.accountantOptions"]}
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <Users className="w-4 h-4 shrink-0" aria-hidden />
+                {t["corporateTax.relatedPartiesTitle"]}
+              </span>
+              <span
+                className={badgeVariants({ variant: "outline" })}
+                data-testid="ct-options-state-related"
+              >
+                {relatedStateText}
+              </span>
+            </span>
+          }
+          headingLevel={3}
+          forceOpen={partiesQuery.isPending || partiesQuery.isError || parties.length > 0}
+          latchOpen={relatedHasInput}
+          contentClassName="space-y-3"
+        >
+          {partiesQuery.isError && (
+            <div
+              role="alert"
+              data-testid="ct-related-parties-error"
+              className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm"
+            >
+              <span>
+                {parties.length > 0
+                  ? t["corporateTax.optionsRefreshFailed"]
+                  : t["corporateTax.relatedPartiesLoadError"]}
+              </span>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => void partiesQuery.refetch()}
+                disabled={partiesQuery.fetchStatus === "fetching"}
+              >
+                {t["components.errorTryAgain"]}
+              </Button>
+            </div>
+          )}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs text-muted-foreground">{t["corporateTax.relatedPartiesHelp"]}</p>
             <span className="text-sm text-muted-foreground">
               {t["corporateTax.relatedPartiesTotal"]} <Money amount={total} currency={"AED"} />
             </span>
           </div>
-          <p className="text-xs text-muted-foreground">{t["corporateTax.relatedPartiesHelp"]}</p>
           <div className="flex flex-wrap gap-2">
             <Input
               className="max-w-xs"
@@ -2415,7 +2483,7 @@ export function CtCompliancePanel({ companyId }: { companyId: string }) {
               ))}
             </ul>
           )}
-        </div>
+        </Disclosure>
       </CardContent>
     </Card>
   );

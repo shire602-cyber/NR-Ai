@@ -26,12 +26,17 @@ import { useDefaultCompany } from "@/hooks/useDefaultCompany";
 import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
+import { markCompanyFiguresStale } from "@/lib/company-figures";
 import { formatMessage, useTranslation } from "@/lib/i18n";
 import { withoutControlAccounts } from "@/lib/control-account-options";
 import { uaeToday as uaeTodayIso } from "@shared/uae-date";
 import {
+  debitNoteRequestLines,
   debitNoteTotals,
   linesFromBill,
+  returnQuantityValid,
+  withPriceOnly,
+  withReturnQuantity,
   PAYABLE_BILL_STATUSES,
   type DebitNoteBill,
   type DebitNoteDraftLine,
@@ -46,6 +51,8 @@ interface BillDetail extends DebitNoteBill {
     account_id: string | null;
     product_id?: string | null;
     quantity: string;
+    stock_item?: boolean | null;
+    product_cogs_account_id?: string | null;
   }>;
 }
 
@@ -61,6 +68,10 @@ const blankLine = (): DebitNoteDraftLine => ({
   accountId: "",
   productId: null,
   quantity: 1,
+  billedQuantity: 1,
+  billedAmountFils: 0,
+  priceOnly: false,
+  cogsAccountId: null,
 });
 
 export default function DebitNoteEditor() {
@@ -143,13 +154,7 @@ export default function DebitNoteEditor() {
         debit_note_number: number.trim() || null,
         currency: bill?.currency,
         reason: reason.trim(),
-        lines: lines.map((l) => ({
-          description: l.description.trim(),
-          amount: l.amount,
-          vat_rate: l.vatRate,
-          account_id: l.accountId || null,
-          ...(l.productId ? { product_id: l.productId, quantity: l.quantity } : {}),
-        })),
+        lines: debitNoteRequestLines(lines),
       });
       if (applyNow && billId && bill && PAYABLE_BILL_STATUSES.includes(bill.status)) {
         // Checked in submit() before anything posts; re-resolved here from the same lists.
@@ -168,14 +173,18 @@ export default function DebitNoteEditor() {
       }
       return note;
     },
-    onSuccess: () => {
+    onMutate: () => ({ companyId }),
+    onSuccess: (_n, _v, ctx) => {
       void queryClient.invalidateQueries({ queryKey: ["/api/companies", companyId] });
+      if (ctx?.companyId) markCompanyFiguresStale(queryClient, ctx.companyId);
       toast({ title: t["purchases.debitNote.saved"] });
       navigate("/debit-notes");
     },
-    onError: (e: Error) => {
+    onError: (e: Error, _v, ctx) => {
       if (e instanceof NoteSavedNotAppliedError) {
         void queryClient.invalidateQueries({ queryKey: ["/api/companies", companyId] });
+        // The note itself is posted even though applying it failed.
+        if (ctx?.companyId) markCompanyFiguresStale(queryClient, ctx.companyId);
         toast({
           title: t["purchases.debitNote.savedNotApplied"],
           description: e.message,
@@ -218,6 +227,10 @@ export default function DebitNoteEditor() {
     if (!reason.trim()) return setError(t["purchases.debitNote.reasonRequired"]);
     if (lines.some((l) => !l.description.trim() || !(Number(l.amount) > 0)))
       return setError(t["purchases.debitNote.lineRequired"]);
+    if (!lines.every(returnQuantityValid))
+      return setError(t["purchases.debitNote.quantityInvalid"]);
+    if (lines.some((l) => l.priceOnly && !l.accountId))
+      return setError(t["purchases.debitNote.priceOnlyAccountRequired"]);
     if (applyNow && billId && bill && PAYABLE_BILL_STATUSES.includes(bill.status)) {
       const listed = bills.find((b) => b.id === billId);
       if (!listed) return block(t["purchases.debitNote.billNotInList"]);
@@ -414,17 +427,58 @@ export default function DebitNoteEditor() {
                   onChange={(e) => setLine(i, { description: e.target.value })}
                 />
               </div>
+              {l.productId && (
+                <div className="space-y-1.5 sm:col-span-6">
+                  <div className="flex items-center gap-2 text-sm">
+                    <Checkbox
+                      id={`dn-price-only-${i}`}
+                      checked={l.priceOnly}
+                      onCheckedChange={(v) => setLine(i, withPriceOnly(l, v === true))}
+                      data-testid={`debit-note-price-only-${i}`}
+                    />
+                    <Label htmlFor={`dn-price-only-${i}`} className="font-normal">
+                      {t["purchases.debitNote.priceOnly"]}
+                    </Label>
+                  </div>
+                  {l.priceOnly ? (
+                    <p className="text-xs text-muted-foreground">
+                      {t["purchases.debitNote.priceOnlyHint"]}
+                    </p>
+                  ) : (
+                    <>
+                      <Label htmlFor={`dn-qty-${i}`}>
+                        {t["purchases.debitNote.returnQuantity"]}
+                      </Label>
+                      <Input
+                        id={`dn-qty-${i}`}
+                        ltr
+                        inputMode="numeric"
+                        value={String(l.quantity)}
+                        onChange={(e) => setLine(i, withReturnQuantity(l, e.target.value))}
+                        data-testid={`debit-note-quantity-${i}`}
+                      />
+                      <p className="text-xs text-muted-foreground">
+                        {formatMessage(t["purchases.debitNote.returnQuantityHint"], {
+                          n: l.billedQuantity,
+                        })}
+                      </p>
+                    </>
+                  )}
+                </div>
+              )}
               <div className="space-y-1.5 sm:col-span-3">
                 <Label>{t["forms.col.account"]}</Label>
                 <Select
                   value={l.accountId || ""}
                   onValueChange={(v) => setLine(i, { accountId: v })}
-                  disabled={!!l.productId}
+                  disabled={!!l.productId && !l.priceOnly}
                 >
                   <SelectTrigger>
                     <SelectValue
                       placeholder={
-                        l.productId ? t["purchases.debitNote.stockReturn"] : t["screens.account"]
+                        l.productId && !l.priceOnly
+                          ? t["purchases.debitNote.stockReturn"]
+                          : t["screens.account"]
                       }
                     />
                   </SelectTrigger>

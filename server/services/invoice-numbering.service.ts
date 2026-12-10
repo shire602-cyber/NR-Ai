@@ -184,15 +184,18 @@ async function numberExists(
   number: string,
   executor: Executor
 ): Promise<boolean> {
-  const table =
-    docType === "credit_note"
-      ? sql`credit_notes`
-      : docType === "quote"
-        ? sql`quotes`
-        : sql`invoices`;
-  const result = await executor.execute(
-    sql`SELECT 1 AS hit FROM ${table} WHERE company_id = ${companyId} AND number = ${number} LIMIT 1`
-  );
+  // Credit notes are rows of `invoices` (unique per company and number), so a number printed on
+  // any invoice document is taken; the legacy credit_notes table is checked as well.
+  const query =
+    docType === "quote"
+      ? sql`SELECT 1 AS hit FROM quotes WHERE company_id = ${companyId} AND number = ${number} LIMIT 1`
+      : docType === "credit_note"
+        ? sql`SELECT 1 AS hit FROM invoices WHERE company_id = ${companyId} AND number = ${number}
+              UNION ALL
+              SELECT 1 FROM credit_notes WHERE company_id = ${companyId} AND number = ${number}
+              LIMIT 1`
+        : sql`SELECT 1 AS hit FROM invoices WHERE company_id = ${companyId} AND number = ${number} LIMIT 1`;
+  const result = await executor.execute(query);
   return rowsOf<unknown>(result).length > 0;
 }
 

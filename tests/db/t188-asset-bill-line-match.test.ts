@@ -63,6 +63,7 @@ async function debitNote(t: Tenant, billId: string, accountId: string, descripti
     lines: [{ description, amount: 1000, vat_rate: 5, account_id: accountId }],
   });
   expect(dn.status, dn.text).toBeLessThan(300);
+  return dn.body.id as string;
 }
 
 describe("T-188 fixed assets match bill lines by id", () => {
@@ -89,17 +90,48 @@ describe("T-188 fixed assets match bill lines by id", () => {
     expect(await cost(chair.id)).toBe(2000);
   });
 
-  it("a bill revision keeps the renamed, re-costed asset (same id, no duplicate draft)", async () => {
+  it("a bill whose debit note re-costed an asset cannot be revised, and changes nothing", async () => {
     const { t, office, billId, desk, chair } = await billWithTwoAssets("T188Revise");
     await rename(t, desk.id);
-    await debitNote(t, billId, office.id, "Desk");
-    const rev = await t.as.post(`/api/bills/${billId}/revise`, {
+    const noteId = await debitNote(t, billId, office.id, "Desk");
+    expect(await cost(desk.id)).toBe(5000);
+    const revision = {
       reason: "Vendor corrected the invoice",
       line_items: [
         { description: "Desk", quantity: 1, unit_price: 6000, vat_rate: 5, account_id: office.id },
         { description: "Chair", quantity: 1, unit_price: 2000, vat_rate: 5, account_id: office.id },
       ],
+    };
+    // T-1073: the note already reversed part of the bill, so revising under it is refused.
+    const refused = await t.as.post(`/api/bills/${billId}/revise`, revision);
+    expect(refused.status, refused.text).toBe(409);
+    expect(refused.body.code).toBe("DEBIT_NOTE_ON_BILL");
+    expect(await cost(desk.id)).toBe(5000);
+    expect(await cost(chair.id)).toBe(2000);
+    expect(
+      await h.sql(`SELECT id FROM fixed_assets WHERE source_bill_id = $1`, [billId])
+    ).toHaveLength(2);
+
+    // The note re-costed an asset, so it cannot be voided either (existing guard).
+    const voided = await t.as.post(`${base(t)}/debit-notes/${noteId}/void`, {
+      reason: "Replaced by a corrected bill",
     });
+    expect(voided.status, voided.text).toBe(409);
+    expect(voided.body.code).toBe("DEBIT_NOTE_ASSET_RECOSTED");
+    expect(await cost(desk.id)).toBe(5000);
+  });
+
+  it("a bill revision keeps the renamed asset (same id, no duplicate draft)", async () => {
+    const { t, office, billId, desk, chair } = await billWithTwoAssets("T188Revise2");
+    await rename(t, desk.id);
+    const revision = {
+      reason: "Vendor corrected the invoice",
+      line_items: [
+        { description: "Desk", quantity: 1, unit_price: 6000, vat_rate: 5, account_id: office.id },
+        { description: "Chair", quantity: 1, unit_price: 2000, vat_rate: 5, account_id: office.id },
+      ],
+    };
+    const rev = await t.as.post(`/api/bills/${billId}/revise`, revision);
     expect(rev.status, rev.text).toBe(200);
     const rows = await h.sql<{ id: string; asset_name: string }>(
       `SELECT id, asset_name FROM fixed_assets WHERE source_bill_id = $1`,
@@ -108,7 +140,7 @@ describe("T-188 fixed assets match bill lines by id", () => {
     expect(rows).toHaveLength(2);
     expect(rows.find((r) => r.id === desk.id)?.asset_name).toBe("Executive desk");
     expect(rows.some((r) => r.id === chair.id)).toBe(true);
-    expect(await cost(desk.id)).toBe(5000);
+    expect(await cost(desk.id)).toBe(6000);
     expect(await cost(chair.id)).toBe(2000);
   });
 

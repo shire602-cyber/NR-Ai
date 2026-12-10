@@ -233,20 +233,36 @@ describe("T-894 CustomerContacts decluttered portal actions", () => {
     });
 
     it(`shows Portal access (and no standalone Portal link) in mobile row menu (${locale})`, async () => {
-      await mount(createElement(CustomerContacts), locale);
+      const originalWidth = window.innerWidth;
+      Object.defineProperty(window, "innerWidth", {
+        value: 375,
+        configurable: true,
+        writable: true,
+      });
+      window.dispatchEvent(new Event("resize"));
+      try {
+        await mount(createElement(CustomerContacts), locale);
 
-      await openMenu('[data-testid="mobile-contact-list"] button[aria-haspopup="menu"]');
-      const action = $('[data-testid="button-portal-access-k-1"]');
-      expect(action).toBeTruthy();
-      expect(action!.textContent?.trim()).toBe(
-        locale === "ar" ? "الوصول إلى البوابة" : "Portal access"
-      );
-      expect(document.querySelector('[data-testid^="button-portal-link-"]')).toBeNull();
-      const menuLabels = [...document.querySelectorAll('[role="menuitem"]')].map((el) =>
-        el.textContent?.trim()
-      );
-      expect(menuLabels).not.toContain("Portal link");
-      expect(menuLabels).not.toContain("رابط البوابة");
+        await openMenu('[data-testid="mobile-contact-list"] button[aria-haspopup="menu"]');
+        const action = $('[data-testid="button-portal-access-k-1"]');
+        expect(action).toBeTruthy();
+        expect(action!.textContent?.trim()).toBe(
+          locale === "ar" ? "الوصول إلى البوابة" : "Portal access"
+        );
+        expect(document.querySelector('[data-testid^="button-portal-link-"]')).toBeNull();
+        const menuLabels = [...document.querySelectorAll('[role="menuitem"]')].map((el) =>
+          el.textContent?.trim()
+        );
+        expect(menuLabels).not.toContain("Portal link");
+        expect(menuLabels).not.toContain("رابط البوابة");
+      } finally {
+        Object.defineProperty(window, "innerWidth", {
+          value: originalWidth,
+          configurable: true,
+          writable: true,
+        });
+        window.dispatchEvent(new Event("resize"));
+      }
     });
   }
 

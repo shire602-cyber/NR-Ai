@@ -10,7 +10,7 @@ export const REPORT_URLS = [
   "/reports?tab=pl&report=profit-loss&persona=owner",
   "/reports?tab=bs&report=balance-sheet&persona=owner",
   "/reports?tab=vat&report=vat-summary&persona=owner",
-  "/financial-statements?tab=cash-flow",
+  "/reports?tab=cf&report=cash-flow&persona=owner",
   "/reports?tab=sales&report=ar-aging&persona=owner",
   "/reports?tab=balances&report=ap-aging&persona=owner",
   "/reports?tab=trial&report=trial-balance&persona=accountant",

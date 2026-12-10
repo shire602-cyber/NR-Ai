@@ -323,9 +323,9 @@ async function postInvoices(batch: MigrationBatch, userId: string, rows: Migrati
 }
 
 /**
- * Import open documents. Each document is committed in its own transaction and its row is marked
- * posted in that same transaction, so a failure part-way leaves every committed document owned
- * (and unwindable) by the batch.
+ * Import open documents. All documents of the file are created in ONE transaction (T-1074A) and
+ * each row is marked posted in that same transaction, so a failure rolls back every document and
+ * every mark: nothing is left half posted, and the step can simply be run again.
  */
 async function runDocumentImport(
   batch: MigrationBatch,

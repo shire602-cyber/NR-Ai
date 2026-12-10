@@ -162,7 +162,7 @@ export function registerReceiptRoutes(app: Express) {
       // Check if user has access to this company
       await assertCompanyReachable(req.user!, companyId);
 
-      const receipts = await storage.getReceiptsByCompanyId(companyId);
+      const receipts = await storage.listReceiptSummariesByCompanyId(companyId);
       res.json(receipts);
     })
   );
@@ -1141,6 +1141,25 @@ export function registerReceiptRoutes(app: Express) {
         "Content-Length": pdfBuffer.length.toString(),
       });
       res.send(pdfBuffer);
+    })
+  );
+
+  // Customer-only: Receipt detail (slim summary + rawText + lines, no imageData).
+  // Registered after literal GET routes (/upload-policy, /export-pdf) so they are not shadowed.
+  app.get(
+    "/api/companies/:companyId/receipts/:id",
+    authMiddleware,
+    requireCustomer,
+    asyncHandler(async (req: Request, res: Response) => {
+      const { companyId, id } = req.params;
+
+      await assertCompanyReachable(req.user!, companyId);
+
+      const receipt = await storage.getReceiptDetailForCompany(companyId, id);
+      if (!receipt) {
+        throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
+      }
+      res.json(receipt);
     })
   );
 

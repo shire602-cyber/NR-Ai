@@ -145,6 +145,7 @@ more than one provider may stay.
 - `server/services/einvoice/providers/company-credentials.ts`: the A-Cube credential schema
 - `server/services/einvoice/providers/company-provider.ts`: scoped authentication configuration for the provider
 - `server/services/einvoice/workflow.ts`: provider-specific reconciliation rules and error codes
+- `server/services/einvoice-appointment.service.ts`: the `acube` name in `sandboxSendExempt` (the sandbox send exemption from the appointment gate, T-1082)
 - `server/services/einvoice/legacy-tracking.ts`: A-Cube original source and outbound reference proof
 - `server/routes.ts`: `registerEInvoiceAcubeRoutes` import and call
 - `server/routes/einvoice.routes.ts` exposes the A-Cube submission reconciliation action.
@@ -182,6 +183,8 @@ more than one provider may stay.
 - `einvoicing.step(Reserve|Approve|Synced)*`
 - `einvoicing.approver*`
 - `einvoicing.leStatus_none`
+- `einvoicing.leStatus_reserved_neutral`
+- `einvoicing.delinkedBody_neutral`
 - `einvoicing.stepsTitle`
 - `einvoicing.tinLabel`
 - `einvoicing.tinMissing`

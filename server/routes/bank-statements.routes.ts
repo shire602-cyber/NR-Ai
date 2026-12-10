@@ -745,6 +745,12 @@ export function registerBankStatementRoutes(app: Express) {
         validRows,
         errorRows: errorRows.length,
         ignoredRows: parsed.ignored.length,
+        // T-1071: the lines the parser skipped, so the import screen can show them before confirm.
+        ignoredList: parsed.ignored.slice(0, 50).map((r) => ({
+          rowIndex: r.rowIndex,
+          reason: r.reason,
+          raw: r.raw.slice(0, 200),
+        })),
         firstInvalidDateRow: parsed.rows.find((row) => row.date === null)?.rowIndex ?? null,
         sampleRows: parsed.rows.slice(0, 10).map((r) => ({
           rowIndex: r.rowIndex,

@@ -10,6 +10,7 @@ import { randomBytes } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { planPrice, PAID_PLAN_IDS, type BillingCycle, type PaidPlanId } from "../../shared/plans";
 import { UPGRADE_CONTACT_EMAIL } from "../../shared/trial";
+import { withOAuthState } from "./oauth-state-cookie";
 import { useHarness, type Tenant } from "./harness";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -435,7 +436,8 @@ describe("STEP4 OAuth sign-up", () => {
     name: "Plan Person",
     claims: { sub: subject },
   });
-  const callback = () => h.anon.get("/api/auth/oauth/google/callback?state=s&code=c");
+  const callback = async () =>
+    h.anon.get("/api/auth/oauth/google/callback?state=s&code=c", await withOAuthState("google"));
 
   it("[STEP4-oauth] a new account keeps the plan from the next path; a linked account and junk are safe", async () => {
     oauthNext.path =

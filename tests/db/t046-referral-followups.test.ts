@@ -10,6 +10,7 @@
  */
 import { randomBytes } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
+import { withOAuthState } from "./oauth-state-cookie";
 import { useHarness } from "./harness";
 
 const oauth = vi.hoisted(() => ({
@@ -202,7 +203,10 @@ describe("T-046 referral code through the OAuth sign-up", () => {
       name: "Social Person",
       claims: {},
     };
-    const res = await h.anon.get("/api/auth/oauth/google/callback?state=s&code=c");
+    const res = await h.anon.get(
+      "/api/auth/oauth/google/callback?state=s&code=c",
+      await withOAuthState("google")
+    );
     const [user] = await h.sql(`SELECT id FROM users WHERE email = $1`, [email]);
     return { res, user: user as { id: string } | undefined, email };
   }

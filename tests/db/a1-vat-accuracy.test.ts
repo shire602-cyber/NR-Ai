@@ -495,7 +495,7 @@ describe("A1 C6: partial exemption (Exec. Reg. Art. 55)", () => {
     expect(c.partialExemption.advisory).toBe("PARTIAL_EXEMPTION_NOT_ENABLED");
   });
 
-  it("[C6] group submission apportions input VAT in the enabled member's books and rolls back on stale figures", async () => {
+  it("[C6] a group with a partially exempt member is refused (T-1069) but still previews; without one, stale figures roll back and submission succeeds", async () => {
     const representative = await vatTenant({ partial_exemption_enabled: false });
     const member = await vatTenant({
       trn_vat_number: "100000000000037",
@@ -545,12 +545,34 @@ describe("A1 C6: partial exemption (Exec. Reg. Art. 55)", () => {
         periodStart: "2026-07-01",
         periodEnd: "2026-09-30",
       });
+    // T-1069: group apportionment of input VAT is not supported, so the return is refused
+    // (nothing stored, nothing posted) while the preview still shows the figures.
+    const refused = await generate();
+    expect(refused.status, refused.text).toBe(422);
+    expect(refused.body.code).toBe("VAT_GROUP_PARTIAL_EXEMPTION_UNSUPPORTED");
+    expect(
+      await h.sql("SELECT id FROM vat_returns WHERE company_id = $1", [representative.company.id])
+    ).toEqual([]);
+    expect(await linesOf(representative.company.id, "vat_partial_exemption")).toEqual([]);
+    expect(await linesOf(member.company.id, "vat_partial_exemption")).toEqual([]);
+    const preview = await compute(representative, "2026-07-01", "2026-09-30");
+    expect(preview.boxes).toMatchObject({
+      box12TotalDueTax: 500,
+      box13RecoverableTax: 130,
+      box14PayableTax: 370,
+    });
+
+    // Without a partially exempt member the group files normally: stale figures roll back.
+    await h.sql(
+      "UPDATE companies SET partial_exemption_enabled = false, exempt_supply_ratio = 0 WHERE id = $1",
+      [member.company.id]
+    );
     const draft = await generate();
     expect(draft.status, draft.text).toBe(201);
     expect(draft.body).toMatchObject({
       box12TotalDueTax: 500,
-      box13RecoverableTax: 130,
-      box14PayableTax: 370,
+      box13RecoverableTax: 150,
+      box14PayableTax: 350,
     });
     const submit = () => representative.as.post(`/api/vat-returns/${draft.body.id}/submit`, {});
     const memberApportionment = () =>
@@ -574,26 +596,23 @@ describe("A1 C6: partial exemption (Exec. Reg. Art. 55)", () => {
     const submitted = await submit();
     expect(submitted.status, submitted.text).toBe(200);
     expect(await linesOf(representative.company.id, "vat_partial_exemption")).toEqual([]);
-    expect(await memberApportionment()).toEqual([
-      ["1050", 0, 20],
-      ["5160", 20, 0],
-    ]);
+    expect(await memberApportionment()).toEqual([]);
     expect(submitted.body).toMatchObject({
       status: "submitted",
       vatGroupId: group.body.id,
       box12TotalDueTax: 550,
-      box13RecoverableTax: 130,
-      box14PayableTax: 420,
+      box13RecoverableTax: 150,
+      box14PayableTax: 400,
       reconciliationSnapshot: {
         filingReconciliation: {
           hasUnexplainedDifference: false,
-          ledgerInputVatFils: 13_000,
+          ledgerInputVatFils: 15_000,
           members: expect.arrayContaining([
             expect.objectContaining({
               companyId: representative.company.id,
               ledgerInputBaseFils: 5_000,
             }),
-            expect.objectContaining({ companyId: member.company.id, ledgerInputBaseFils: 8_000 }),
+            expect.objectContaining({ companyId: member.company.id, ledgerInputBaseFils: 10_000 }),
           ]),
         },
       },
@@ -601,9 +620,6 @@ describe("A1 C6: partial exemption (Exec. Reg. Art. 55)", () => {
     const replay = await submit();
     expect(replay.status, replay.text).toBe(200);
     expect(replay.body.id).toBe(draft.body.id);
-    expect(await memberApportionment()).toEqual([
-      ["1050", 0, 20],
-      ["5160", 20, 0],
-    ]);
+    expect(await memberApportionment()).toEqual([]);
   });
 });

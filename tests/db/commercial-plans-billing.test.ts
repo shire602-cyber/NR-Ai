@@ -326,6 +326,7 @@ describe("W5-B billing", () => {
           period_start: 1767225600,
           period_end: 1769904000,
           total_discount_amounts: [],
+          total_tax_amounts: [{ amount: 500 }], // the 5% Stripe charged
         },
       },
     };
@@ -355,6 +356,39 @@ describe("W5-B billing", () => {
     ]);
     const credList = await referrer.as.get(`/api/referral/credits`);
     expect(credList.body).toHaveLength(1);
+  });
+
+  it("[R19-16] an invoice Stripe charged no tax on records VAT 0, not a split of the total", async () => {
+    const t = await h.createTenant({ name: "No tax" });
+    await h.sql(`UPDATE subscriptions SET stripe_customer_id = 'cus_notax' WHERE company_id = $1`, [
+      t.company.id,
+    ]);
+    const { handleWebhookEvent } = await import("../../server/services/stripe.service");
+    await handleWebhookEvent({
+      id: `evt_notax_${Date.now()}`,
+      type: "invoice.paid",
+      data: {
+        object: {
+          id: "in_notax",
+          customer: "cus_notax",
+          total: 10000,
+          currency: "aed",
+          period_start: 1767225600,
+          period_end: 1769904000,
+          total_discount_amounts: [],
+          total_tax_amounts: [],
+        },
+      },
+    } as never);
+    const docs = await h.sql(
+      `SELECT kind, subtotal_fils::int AS net, vat_fils::int AS vat, total_fils::int AS total
+         FROM billing_documents WHERE company_id = $1 ORDER BY kind`,
+      [t.company.id]
+    );
+    expect(docs).toEqual([
+      { kind: "invoice", net: 10000, vat: 0, total: 10000 },
+      { kind: "receipt", net: 10000, vat: 0, total: 10000 },
+    ]);
   });
 
   it("[R19-16] a failed payment marks past_due and queues an escalating dunning email", async () => {

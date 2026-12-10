@@ -60,6 +60,10 @@ export const auditLogs = pgTable(
     createdAtIdx: index("idx_audit_logs_created_at").on(table.createdAt),
     companyCreatedIdx: index("idx_audit_logs_company_created").on(table.companyId, table.createdAt),
     chainSeqIdx: uniqueIndex("uniq_audit_logs_chain_seq").on(table.chainKey, table.seq),
+    // 0183: the once-a-minute seal job; sealed rows leave this index.
+    unsealedIdx: index("idx_audit_logs_unsealed")
+      .on(table.chainKey)
+      .where(sql`seq IS NULL AND chain_key IS NOT NULL`),
   })
 );
 

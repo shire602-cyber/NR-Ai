@@ -4,6 +4,7 @@ import {
   eInvoicePartner,
   appointmentGate,
   appointmentState,
+  sandboxSendExempt,
 } from "../../server/services/einvoice-appointment.service";
 import {
   acceptPartnerTermsBody,
@@ -102,5 +103,42 @@ describe("e-invoicing partner (reseller model)", () => {
 
   it("does not gate the mock provider, which transmits nothing", () => {
     expect(appointmentGate(null, eInvoicePartner(undefined, {} as NodeJS.ProcessEnv))).toBeNull();
+  });
+});
+
+describe("T-1082 sandbox send exemption", () => {
+  const sandboxAcube = { name: "acube", environment: "sandbox", sandboxEndpoint: true };
+  const sandboxPin = { provider: "acube", environment: "sandbox" };
+
+  it("exempts only A-Cube sandbox sends on a proven sandbox endpoint", () => {
+    expect(sandboxSendExempt(sandboxAcube)).toBe(true);
+    expect(sandboxSendExempt(sandboxAcube, undefined)).toBe(true);
+    expect(sandboxSendExempt(sandboxAcube, sandboxPin)).toBe(true);
+  });
+
+  it("never exempts production, unknown environments, or a missing or false sandboxEndpoint", () => {
+    expect(sandboxSendExempt({ ...sandboxAcube, environment: "production" })).toBe(false);
+    expect(sandboxSendExempt({ ...sandboxAcube, environment: "mock" })).toBe(false);
+    expect(sandboxSendExempt({ ...sandboxAcube, environment: "" })).toBe(false);
+    expect(sandboxSendExempt({ ...sandboxAcube, sandboxEndpoint: undefined })).toBe(false);
+    expect(sandboxSendExempt({ ...sandboxAcube, sandboxEndpoint: false })).toBe(false);
+  });
+
+  it("never exempts other providers, even when sandboxed", () => {
+    expect(sandboxSendExempt({ ...sandboxAcube, name: "http" })).toBe(false);
+    expect(sandboxSendExempt({ ...sandboxAcube, name: "mock" })).toBe(false);
+    expect(sandboxSendExempt({ ...sandboxAcube, name: "ACUBE" })).toBe(false);
+  });
+
+  it("requires a pinned document, if any, to be an A-Cube sandbox document", () => {
+    expect(sandboxSendExempt(sandboxAcube, null)).toBe(false);
+    expect(sandboxSendExempt(sandboxAcube, { provider: "acube", environment: null })).toBe(false);
+    expect(sandboxSendExempt(sandboxAcube, { provider: "acube", environment: "production" })).toBe(
+      false
+    );
+    expect(sandboxSendExempt(sandboxAcube, { provider: "http", environment: "sandbox" })).toBe(
+      false
+    );
+    expect(sandboxSendExempt(sandboxAcube, {})).toBe(false);
   });
 });
