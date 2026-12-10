@@ -10,6 +10,7 @@ import { isNraFirmRole } from "../../shared/access";
 import { strictBody } from "../http/strict-body";
 import { parsedBody } from "../http/parsed-body";
 import { DomainError } from "../errors";
+import { pool } from "../db";
 import { assertReportAccess, deprecate } from "../reporting/http";
 import { readRange } from "../reporting";
 import { recordAudit } from "../services/audit.service";
@@ -208,6 +209,24 @@ function exportShape(r: Record<string, unknown>): Vat201ExportReturn {
     periodEnd: iso(r.periodEnd as string),
     dueDate: iso(r.dueDate as string),
   };
+}
+
+/**
+ * T-1069: a VAT group return is filed under the group's TRN and name (FDL 8/2017 Art. 14), not
+ * the representative company's. The return row carries `vatGroupId` from its computation.
+ */
+async function filerIdentity(
+  vatGroupId: string | null | undefined,
+  company: { name?: string | null; trnVatNumber?: string | null }
+): Promise<{ name?: string | null; trnVatNumber?: string | null }> {
+  if (!vatGroupId) return { name: company.name, trnVatNumber: company.trnVatNumber };
+  const { rows } = await pool.query(`SELECT name, group_trn FROM vat_groups WHERE id = $1`, [
+    vatGroupId,
+  ]);
+  const group = rows[0] as { name: string; group_trn: string } | undefined;
+  return group
+    ? { name: group.name, trnVatNumber: group.group_trn }
+    : { name: company.name, trnVatNumber: company.trnVatNumber };
 }
 
 export function registerVATRoutes(app: Express) {
@@ -743,7 +762,7 @@ export function registerVATRoutes(app: Express) {
       if (!access) return;
       const company = await storage.getCompany(access.existing.companyId);
       const shaped = exportShape(access.existing as unknown as Record<string, unknown>);
-      const info = { name: company?.name, trnVatNumber: company?.trnVatNumber };
+      const info = await filerIdentity(access.existing.vatGroupId, company ?? {});
       const format = req.query.format === "csv" ? "csv" : "xlsx";
       const name = vat201ExportFilename(shaped, info);
       if (format === "csv") {
@@ -767,13 +786,14 @@ export function registerVATRoutes(app: Express) {
       if (!access) return;
       const company = await storage.getCompany(access.existing.companyId);
       if (!company) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
+      const filer = await filerIdentity(access.existing.vatGroupId, company);
       const pdf = await renderVat201Pdf(
         access.existing as unknown as Vat201PdfReturn,
-        company as Vat201PdfCompany
+        { ...company, ...filer } as Vat201PdfCompany
       );
       const name = vat201ExportFilename(
         exportShape(access.existing as unknown as Record<string, unknown>),
-        { name: company.name, trnVatNumber: company.trnVatNumber }
+        filer
       );
       res.set({
         "Content-Type": "application/pdf",

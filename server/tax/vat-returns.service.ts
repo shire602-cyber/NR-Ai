@@ -13,6 +13,7 @@ import { validateUaeTrn } from "../../shared/receipt-ocr-parser";
 import { lockPeriodPolicy } from "../services/period-lock.service";
 import { recordAudit } from "../services/audit.service";
 import { defineMachine, withLedgerTx, type LedgerTx } from "../ledger";
+import { ledgerQueryable } from "../ledger/tx";
 import { todayIso } from "../ledger/normalize";
 import {
   findFiledVatPeriod,
@@ -250,6 +251,37 @@ async function loadVatReturnForUpdate(
 
 const dateOf = (value: Date) => value.toISOString().slice(0, 10);
 
+/**
+ * T-1069: a VAT group files one return, through its representative (FDL 8/2017 Art. 14). A
+ * non-representative member generating or filing its own return would later block the group's
+ * (VAT_RETURN_SCOPE_OVERLAP), so a first return for it is refused. Amendments of returns it
+ * filed before joining the group are still allowed.
+ */
+async function assertNotGroupMember(tx: LedgerTx, companyId: string): Promise<void> {
+  const {
+    rows: [table],
+  } = await ledgerQueryable(tx).query("SELECT to_regclass('public.vat_group_members') AS t");
+  if (!table?.t) return;
+  const {
+    rows: [row],
+  } = await ledgerQueryable(tx).query(
+    `SELECT g.representative_company_id AS rep
+       FROM vat_group_members m JOIN vat_groups g ON g.id = m.group_id
+      WHERE m.company_id = $1 AND g.representative_company_id <> $1 LIMIT 1`,
+    [companyId]
+  );
+  if (!row) return;
+  throw new DomainError(
+    "VAT_GROUP_MEMBER_CANNOT_FILE",
+    409,
+    { representativeCompanyId: row.rep },
+    "This company is a member of a VAT group. The group's representative files one VAT return for all members."
+  );
+}
+
+const isFirstReturnDraft = (r: VatReturn) =>
+  !r.amendsReturnId && ["draft", "pending_review", "ready"].includes(r.status);
+
 export function assertReturnIsEditable(existing: VatReturn | undefined): void {
   if (!existing || ["draft", "pending_review", "ready"].includes(existing.status)) return;
   throw new DomainError(
@@ -311,6 +343,7 @@ export async function generateVatReturn(input: {
         : effective;
     assertReturnIsEditable(existing);
     const scope = await lockVatReturnScope(tx, input.companyId, existing);
+    if (!existing && !scope) await assertNotGroupMember(tx, input.companyId);
     assertVerifiedVatGroup(scope);
     const group = await authorizeVatFilingGroup(tx, scope, input.userId);
     const computation = await computeVat201({ companyId: input.companyId, from, to }, tx, group);
@@ -584,6 +617,7 @@ export async function markVatReturnReady(input: {
       throw new DomainError("INVALID_TRANSITION", 409, { from: existing.status, to: "ready" });
     }
     assertVerifiedVatGroup(scope);
+    if (!scope && isFirstReturnDraft(existing)) await assertNotGroupMember(tx, existing.companyId);
     const group = await authorizeVatFilingGroup(tx, scope, input.userId);
     await assertNoOtherFinalReturn(tx, existing, group);
     const reconciliation = await prepareReturnForFinalization(tx, existing, group, input);
@@ -674,6 +708,7 @@ export async function submitVatReturn(input: {
       throw new DomainError("INVALID_TRANSITION", 409, { from: existing.status, to: target });
     }
     assertVerifiedVatGroup(scope);
+    if (!scope && isFirstReturnDraft(existing)) await assertNotGroupMember(tx, existing.companyId);
     const group = await authorizeVatFilingGroup(tx, scope, input.userId);
     await assertNoOtherFinalReturn(tx, existing, group);
     // T-553: no lock check here. A closed period must still allow preparing and recording the filing;
