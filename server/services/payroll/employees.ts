@@ -395,7 +395,11 @@ const HAS_HISTORY_ERROR = () =>
  * the check and the delete. The payroll_items / settlements / leave FKs are ON DELETE RESTRICT, so
  * a stray row would fail the delete with 23503; that (or 23001) is mapped to the same 409 as a backstop.
  */
-export async function deleteEmployee(companyId: string, employeeId: string): Promise<void> {
+export async function deleteEmployee(
+  companyId: string,
+  employeeId: string,
+  actorId: string
+): Promise<void> {
   try {
     await withLedgerTx(async (tx) => {
       await q(
@@ -420,6 +424,23 @@ export async function deleteEmployee(companyId: string, employeeId: string): Pro
         [employeeId, companyId],
         tx
       );
+      // T-1067: the employee's booked opening gratuity (Dr 3040 / Cr 2036) must not outlive the
+      // record. The sync posts the reversing adjustment through the ledger in this transaction
+      // (history is never rewritten); a closed period refuses it and the delete rolls back.
+      try {
+        await syncOpeningGratuity(companyId, actorId, tx);
+      } catch (err) {
+        const code = (err as { code?: string }).code;
+        if (code === "PERIOD_LOCKED" || code === "PERIOD_SOFT_LOCKED") {
+          throw new DomainError(
+            "EMPLOYEE_OPENING_PERIOD_LOCKED",
+            409,
+            undefined,
+            "This employee's opening gratuity provision is booked in a closed period, so it cannot be reversed. Reopen the period, or archive the employee instead."
+          );
+        }
+        throw err;
+      }
     });
   } catch (err) {
     // 23503 (foreign_key_violation) or 23001 (restrict_violation, reported for ON DELETE RESTRICT

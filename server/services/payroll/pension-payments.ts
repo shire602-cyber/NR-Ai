@@ -250,6 +250,24 @@ export async function reversePensionPayment(
     if (row.status !== "posted") {
       throw new DomainError("PENSION_PAYMENT_REVERSED", 409, { status: row.status });
     }
+    // T-1067: a payment matched to a bank line is released only by unmatching that line.
+    const matched = await q(
+      `SELECT bm.id FROM bank_transaction_matches bm
+         JOIN journal_entries je ON je.id = bm.journal_entry_id
+        WHERE bm.company_id = $1 AND bm.status IN ('active', 'pending')
+          AND je.company_id = $1 AND je.source = $2 AND je.source_id = $3
+        LIMIT 1`,
+      [companyId, PENSION_PAYMENT_SOURCE, paymentId],
+      tx
+    );
+    if (matched.length > 0) {
+      throw new DomainError(
+        "PAYMENT_BANK_MATCHED",
+        409,
+        undefined,
+        "This payment is matched to a bank statement line. Unmatch the line first."
+      );
+    }
     await reverseBySource(
       companyId,
       PENSION_PAYMENT_SOURCE,

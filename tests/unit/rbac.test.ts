@@ -245,6 +245,10 @@ describe("R01-02 policy resolution", () => {
     expect(resolvePermission("POST", "/bills/x/approve")).toEqual(["documents.approve"]);
     expect(resolvePermission("POST", "/bills/x/payments")).toEqual(["payments.release"]);
     expect(resolvePermission("POST", "/payroll-runs/x/approve")).toEqual(["payroll.approve"]);
+    // T-1067: reversing a run needs the same permission as the handlers (payroll.approve).
+    expect(resolvePermission("POST", "/payroll-runs/x/unapprove")).toEqual(["payroll.approve"]);
+    expect(resolvePermission("POST", "/payroll-runs/x/unpay")).toEqual(["payroll.approve"]);
+    expect(resolvePermission("POST", "/payroll-runs/x/pay")).toEqual(["payroll.manage"]);
     expect(resolvePermission("GET", `${C}/payroll-runs`)).toEqual([
       "payroll.manage",
       "payroll.approve",

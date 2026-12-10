@@ -158,6 +158,17 @@ export async function syncOpeningGratuity(
       const fils = toFils(String(d.outstanding), { rounding: "halfUp" });
       const up = fils > 0;
       const amount = Math.abs(fils);
+      // T-1067: the key names the state AND how many adjustments this date already has, so
+      // returning to an earlier amount (5,000 -> 0 -> 5,000) posts a new entry instead of
+      // replaying the first one. A concurrent retry of the same adjustment sees the same count
+      // and still replays.
+      const prior = await q<{ n: string }>(
+        `SELECT COUNT(*)::text AS n FROM journal_entries
+          WHERE company_id = $1 AND idempotency_key LIKE $2`,
+        [companyId, `opening-gratuity:${companyId}:${d.asOf}:%`],
+        tx
+      );
+      const adjustment = Number(prior[0]?.n ?? 0);
       const { entry } = await postJournal(
         {
           companyId,
@@ -167,7 +178,7 @@ export async function syncOpeningGratuity(
           kind: "opening",
           source: OPENING_GRATUITY_SOURCE,
           sourceId: companyId,
-          idempotencyKey: `opening-gratuity:${companyId}:${d.asOf}:${state}:${fils}`,
+          idempotencyKey: `opening-gratuity:${companyId}:${d.asOf}:${adjustment}:${state}:${fils}`,
           lines: [
             {
               accountId: equityAccount,
