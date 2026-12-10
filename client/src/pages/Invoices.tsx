@@ -3115,7 +3115,11 @@ export default function Invoices() {
                                 {invoice.number}
                               </span>
                             </TableCell>
-                            <TableCell data-truncate="" title={invoice.customerName}>
+                            <TableCell
+                              data-truncate=""
+                              title={invoice.customerName}
+                              className="w-full [&[data-truncate]]:max-w-0"
+                            >
                               <span dir="auto" translate="no">
                                 {invoice.customerName}
                               </span>
@@ -3131,7 +3135,7 @@ export default function Invoices() {
                               <BalanceLine invoice={invoice} />
                             </TableCell>
                             <TableCell data-nowrap="">
-                              <div className="inline-flex items-center gap-1.5 [&>button]:ms-0">
+                              <div className="flex max-w-full flex-wrap items-center gap-1.5 [&>button]:ms-0">
                                 <Select
                                   value={invoice.status}
                                   onValueChange={(newStatus) =>
@@ -3149,7 +3153,7 @@ export default function Invoices() {
                                       badgeVariants({
                                         variant: statusBadgeVariant(invoiceDisplayStatus(invoice)),
                                       }),
-                                      "h-6 min-h-6 w-auto gap-1.5 py-0 ps-2 pe-1.5 shadow-none [&>svg]:size-3 [&>svg]:opacity-60"
+                                      "h-6 min-h-6 w-auto shrink-0 gap-1.5 py-0 ps-2 pe-1.5 shadow-none [&>span]:min-w-max [&>svg]:size-3 [&>svg]:opacity-60"
                                     )}
                                     aria-label={formatMessage(t["components.statusChange"], {
                                       status: invoiceStatusText(t, invoice),
@@ -3179,11 +3183,13 @@ export default function Invoices() {
                                 </Select>
                                 <InvoiceSecondaryBadge invoice={invoice} />
                                 {/* E1: single e-invoice indicator; opens the status sheet. */}
-                                <EInvoiceListCell
-                                  invoice={invoice}
-                                  evidence={einvoiceEvidence[invoice.id]}
-                                  onEdit={() => openInvoiceEditor(invoice)}
-                                />
+                                <span className="inline-flex min-w-max max-w-full empty:hidden">
+                                  <EInvoiceListCell
+                                    invoice={invoice}
+                                    evidence={einvoiceEvidence[invoice.id]}
+                                    onEdit={() => openInvoiceEditor(invoice)}
+                                  />
+                                </span>
                               </div>
                             </TableCell>
                             <TableCell data-nowrap="" className="w-px">
