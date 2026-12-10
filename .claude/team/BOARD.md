@@ -720,7 +720,7 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - T-1074 | building | P0 | ledger | LAUNCH: imports and close audit (dropped rows, partial imports, fiscal year, approval limit) | server/services/migration-import | - | by: pc2 | fable
 - T-1075 | building | P0 | platform | LAUNCH: tidy report subscriptions when access ends (details with the chief) | server/services/report-delivery | - | by: pc2 | fable
 - T-1076 | building | P0 | firm | LAUNCH: clear one client's data on four firm screens when the client changes | client/src/pages/firm | - | by: pc2 (gemini) | fable
-- T-1077 | building | P1 | frontend | LAUNCH: refresh Dashboard and Reports after invoices and payments | client/src/pages/Invoices.tsx | - | by: pc2 (gemini) | -
+- T-1077 | train 16 pc2/t1077-refresh-after-saving (b13779b72) | P1 | frontend | LAUNCH: refresh Dashboard and Reports after invoices and payments | client/src/pages/Invoices.tsx | - | by: pc2 (gemini) | -
 - T-1078 | building | P0 | ledger | LAUNCH: disposing of an asset imported with an opening balance posts old depreciation twice; also 5% VAT default for unregistered companies | server/services/fixed-assets/index.ts | - | by: pc2 | fable
 - T-1079 | train 15/16 PR #1381 (7ac5c4cd4, Fable approved) | P1 | tax | LAUNCH: hide the qualifying free zone switch where off; warn where on | client corporate tax settings | - | by: pc2 (gemini) | fable
 - T-1080 | building | P0 | ledger | LAUNCH: 'Make recurring' drops discounts, stock links, cost centre and margin scheme, so repeat invoices overbill | client/src/pages/RecurringInvoices.tsx | T-1063 (same file) | by: pc2 | fable
