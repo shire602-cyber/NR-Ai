@@ -1,4 +1,4 @@
-import { WhenPriced } from "@/components/billing/PricesUnavailable";
+import { PricesUnavailable, WhenPriced } from "@/components/billing/PricesUnavailable";
 import { useState, type ReactNode } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@/lib/zod-resolver";
@@ -216,6 +216,7 @@ export function RegisterForm({
             <strong className="font-semibold text-foreground">{t[planNameKey(plan.planId)]}</strong>{" "}
             <span aria-hidden="true">·</span>{" "}
             <WhenPriced
+              failedFallback={<PricesUnavailable inline className="text-muted-foreground" />}
               fallback={
                 <span
                   aria-busy="true"

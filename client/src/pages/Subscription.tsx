@@ -766,6 +766,7 @@ export default function Subscription() {
               </h2>
               <p className="text-small text-muted-foreground">
                 <WhenPriced
+                  failedFallback={null}
                   fallback={
                     <span
                       aria-busy="true"

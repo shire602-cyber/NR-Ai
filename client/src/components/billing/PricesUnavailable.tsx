@@ -31,32 +31,45 @@ export function PricesPending({
  * Shown wherever a price would be, when the price book failed to load. Never a zero or a default
  * price: the owner edits prices as data, so any figure we guessed could be wrong.
  */
-export function PricesUnavailable({ className }: { className?: string }) {
+export function PricesUnavailable({
+  className,
+  inline = false,
+}: {
+  className?: string;
+  /** A span, for use inside a paragraph or a sentence. */
+  inline?: boolean;
+}) {
   const locale = useI18n((s) => s.locale);
+  const Tag = inline ? "span" : "p";
   return (
-    <p role="status" data-testid="prices-unavailable" className={className}>
+    <Tag role="status" data-testid="prices-unavailable" className={className}>
       {metaText(locale, "hxPricesUnavailable")}
-    </p>
+    </Tag>
   );
 }
 
 /**
  * Renders `children()` once the price book is loaded, a neutral placeholder while loading, and the
- * unavailable state after failure (or `fallback` whenever the book is not ready).
+ * unavailable state after failure. `fallback` only replaces the loading placeholder and
+ * `failedFallback` only the failed state, so a skeleton never pulses forever after a failure.
  */
 export function WhenPriced({
   children,
   fallback,
+  failedFallback,
   placeholderClassName,
 }: {
   children: () => ReactNode;
+  /** Shown while the price book loads (default: the neutral placeholder). */
   fallback?: ReactNode;
+  /** Shown after the load failed (default: the "prices unavailable" state; `null` shows nothing). */
+  failedFallback?: ReactNode;
   placeholderClassName?: string;
 }) {
   const status = usePriceBookStatus();
   if (status === "ready") return <>{children()}</>;
   if (status === "failed") {
-    return <>{fallback === undefined ? <PricesUnavailable /> : fallback}</>;
+    return <>{failedFallback === undefined ? <PricesUnavailable /> : failedFallback}</>;
   }
   return (
     <>{fallback === undefined ? <PricesPending className={placeholderClassName} /> : fallback}</>

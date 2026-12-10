@@ -273,6 +273,7 @@ export function PricingPage({ base, locale, tr }: LegacySectionProps) {
             />
             <p className="mz-price-note" data-testid="billing-cycle-note">
               <WhenPriced
+                failedFallback={null}
                 fallback={
                   <span
                     aria-busy="true"

@@ -2,7 +2,7 @@ import { T } from "@/components/layout/T";
 import { FileDrop } from "@/components/ui/file-drop";
 import { PageHeader } from "@/components/ui/page-header";
 import { formatMessage, useTranslation, translateNow } from "@/lib/i18n";
-import { localizeApiError, SERVER_ERROR_NAMESPACES } from "@/lib/validation-messages";
+import { ensureServerErrorCopy, localizeApiError } from "@/lib/validation-messages";
 import { monthName, vatCloseGroups } from "@/lib/month-labels";
 import { cn } from "@/lib/utils";
 import { useMemo, useState } from "react";
@@ -225,7 +225,7 @@ const importFieldCopy = new Map([
 export default function ClientPortfolio() {
   const [, navigate] = useLocation();
   const { toast } = useToast();
-  const { t, locale } = useTranslation(SERVER_ERROR_NAMESPACES);
+  const { t, locale } = useTranslation();
   const { b, fx, fdShort } = useFirmText();
   const { setActiveClientCompany } = useActiveCompany();
   const [search, setSearch] = useState("");
@@ -341,7 +341,9 @@ export default function ClientPortfolio() {
             : undefined,
       });
     },
-    onError: (error) => {
+    onError: async (error) => {
+      // The per-code error copy lives in the serverErrors catalog: load it only when an import fails.
+      await ensureServerErrorCopy();
       const body = error instanceof ApiError ? error.body : undefined;
       const key = typeof body?.code === "string" ? importFailureCopy.get(body.code) : undefined;
       showImportError(

@@ -79,6 +79,7 @@ export const SignupPlanStep = forwardRef<HTMLHeadingElement, SignupPlanStepProps
           />
           <p className="mt-2 text-caption text-muted-foreground">
             <WhenPriced
+              failedFallback={null}
               fallback={
                 <span
                   aria-busy="true"
