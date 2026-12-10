@@ -45,7 +45,8 @@ vi.mock("../../client/src/hooks/useSubscription", () => ({
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const KEY = ["/api/companies", COMPANY_ID, "journal", "paged"];
+const KEY_PREFIX = ["/api/companies", COMPANY_ID, "journal", "paged"];
+const KEY = [...KEY_PREFIX, 50];
 const ROW = { id: "j1", status: "posted", lifecycleStatus: "posted", lines: [] };
 const fixtureKey = `/api/companies/${COMPANY_ID}/journal`;
 const fetchStatusOf = () => queryClient.getQueryState(KEY)?.fetchStatus;
@@ -79,7 +80,7 @@ afterEach(async () => {
   await unmountPage();
   // Drop any per-test handler so later tests use the harness fixtures.
   setGetHandler(null);
-  queryClient.setQueryDefaults(KEY, {});
+  queryClient.setQueryDefaults(KEY_PREFIX, {});
   onlineManager.setOnline(true);
   window.history.replaceState({}, "", "/");
 });
@@ -145,7 +146,7 @@ describe("journal list", { timeout: 60_000 }, () => {
     await renderPage(Journal);
     await flushUntil(() => !!byTestId("journal-row-j1"));
     await act(async () => {
-      await queryClient.refetchQueries({ queryKey: KEY }).catch(() => undefined);
+      await queryClient.refetchQueries({ queryKey: KEY_PREFIX }).catch(() => undefined);
     });
     await flush();
     expect(calls).toBe(2);
@@ -188,7 +189,7 @@ describe("journal list", { timeout: 60_000 }, () => {
       expect(byTestId("empty-state-journal")?.textContent).toContain(emptyTitle);
       expect(byTestId("journal-refresh-error")).toBeFalsy();
       await act(async () => {
-        await queryClient.refetchQueries({ queryKey: KEY });
+        await queryClient.refetchQueries({ queryKey: KEY_PREFIX });
       });
       await flushUntil(() => !!byTestId("journal-refresh-error"));
       expect(calls).toBe(2);
@@ -212,7 +213,7 @@ describe("journal list", { timeout: 60_000 }, () => {
     await flushUntil(() => !!byTestId("empty-state-journal"));
     onlineManager.setOnline(false);
     await act(async () => {
-      void queryClient.refetchQueries({ queryKey: KEY });
+      void queryClient.refetchQueries({ queryKey: KEY_PREFIX });
     });
     await flushUntil(() => !!byTestId("journal-paused"));
     expect(fetchStatusOf()).toBe("paused");
@@ -233,9 +234,9 @@ describe("journal list", { timeout: 60_000 }, () => {
     expect(byTestId("journal-load-error")).toBeFalsy();
     expect(byTestId("journal-refresh-error")).toBeFalsy();
     // The journal query is disabled, so it stays idle (nothing loading, paused or failed).
-    expect(queryClient.getQueryState(["/api/companies", "", "journal", "paged"])?.fetchStatus).toBe(
-      "idle"
-    );
+    expect(
+      queryClient.getQueryState(["/api/companies", "", "journal", "paged", 50])?.fetchStatus
+    ).toBe("idle");
   });
 
   it("uses draft-specific empty copy when the drafts filter matches nothing", async () => {

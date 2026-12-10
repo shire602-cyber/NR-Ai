@@ -316,4 +316,191 @@ describe("journal cursor paging (T-1040)", { timeout: 60_000 }, () => {
     expect(byTestId("journal-load-error")).toBeFalsy();
     expect(byTestId("empty-state-journal")).toBeFalsy();
   });
+
+  it("disables Load more during an in-flight post refetch and does not cancel the refetch", async () => {
+    let page1Calls = 0;
+    let refetchAborted = false;
+    let resolveRefetch!: (rows: unknown[]) => void;
+    const refetchPromise = new Promise<unknown[]>((resolve) => {
+      resolveRefetch = resolve;
+    });
+
+    setGetHandler(async (url, opts) => {
+      if (url.split("?")[0] !== BASE_PATH) return [];
+      const cursor = queryParamsOf(url).get("cursor");
+      if (!cursor) {
+        page1Calls += 1;
+        if (page1Calls === 1) {
+          opts?.onResponseHeaders?.(new Headers({ "X-Next-Cursor": "cur-after-post" }));
+          return [DRAFT_1];
+        }
+        opts?.signal?.addEventListener("abort", () => {
+          refetchAborted = true;
+        });
+        const rows = await refetchPromise;
+        opts?.onResponseHeaders?.(new Headers({ "X-Next-Cursor": "cur-after-post" }));
+        return rows;
+      }
+      opts?.onResponseHeaders?.(new Headers());
+      return [POSTED_2];
+    });
+
+    const { default: Journal } = await import("../../client/src/pages/Journal");
+    await renderPage(Journal);
+    await flushUntil(
+      () => !!byTestId("button-post-journal-d1") && !!byTestId("button-journal-load-more")
+    );
+
+    expect((byTestId("button-journal-load-more") as HTMLButtonElement).disabled).toBe(false);
+
+    // Posting triggers invalidateQueries on the journal prefix, starting a refetch of page 1.
+    await click(byTestId("button-post-journal-d1"));
+    await flushUntil(() => page1Calls === 2);
+
+    const loadMoreBtn = byTestId("button-journal-load-more") as HTMLButtonElement;
+    expect(loadMoreBtn.disabled).toBe(true);
+
+    // Attempting to load more while the refetch is running must not cancel or start a cursor fetch.
+    await click(loadMoreBtn);
+    expect(refetchAborted).toBe(false);
+    expect(journalGets()).toHaveLength(2);
+
+    await act(async () => {
+      resolveRefetch([{ ...DRAFT_1, status: "posted", lifecycleStatus: "posted" }]);
+    });
+    await flushUntil(() => !byTestId("button-post-journal-d1"));
+
+    expect(refetchAborted).toBe(false);
+    expect(byTestId("journal-row-d1")?.textContent).toContain("Posted");
+    expect((byTestId("button-journal-load-more") as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("requests limit=1000 with no cursor in drafts view while keeping limit=50 in the normal view", async () => {
+    setGetHandler((url, opts) => {
+      if (url.split("?")[0] !== BASE_PATH) return [];
+      opts?.onResponseHeaders?.(new Headers());
+      return [POSTED_1, DRAFT_1];
+    });
+
+    const { default: Journal } = await import("../../client/src/pages/Journal");
+
+    window.history.replaceState({}, "", "/journal?status=draft");
+    await renderPage(Journal);
+    await flushUntil(() => !!byTestId("journal-row-d1"));
+
+    const draftGets = journalGets();
+    expect(draftGets).toHaveLength(1);
+    expect(queryParamsOf(draftGets[0].url).get("limit")).toBe("1000");
+    expect(queryParamsOf(draftGets[0].url).has("cursor")).toBe(false);
+
+    await unmountPage();
+    resetHarness();
+    queryClient.clear();
+    setGetHandler((url, opts) => {
+      if (url.split("?")[0] !== BASE_PATH) return [];
+      opts?.onResponseHeaders?.(new Headers());
+      return [POSTED_1, DRAFT_1];
+    });
+
+    window.history.replaceState({}, "", "/journal");
+    await renderPage(Journal);
+    await flushUntil(() => !!byTestId("journal-row-j1"));
+
+    const normalGets = journalGets();
+    expect(normalGets).toHaveLength(1);
+    expect(queryParamsOf(normalGets[0].url).get("limit")).toBe("50");
+    expect(queryParamsOf(normalGets[0].url).has("cursor")).toBe(false);
+  });
+
+  it("renders an entry id once when the same entry appears on two pages", async () => {
+    setGetHandler((url, opts) => {
+      if (url.split("?")[0] !== BASE_PATH) return [];
+      const cursor = queryParamsOf(url).get("cursor");
+      if (!cursor) {
+        opts?.onResponseHeaders?.(new Headers({ "X-Next-Cursor": "cur-dup-2" }));
+        return [POSTED_1, { ...POSTED_2, memo: "First page copy" }];
+      }
+      opts?.onResponseHeaders?.(new Headers({ "X-Next-Cursor": "cur-dup-3" }));
+      return [{ ...POSTED_2, memo: "Shifted duplicate copy" }, POSTED_3];
+    });
+
+    const { default: Journal } = await import("../../client/src/pages/Journal");
+    await renderPage(Journal);
+    await flushUntil(() => !!byTestId("journal-row-j2") && !!byTestId("button-journal-load-more"));
+
+    await click(byTestId("button-journal-load-more"));
+    await flushUntil(() => !!byTestId("journal-row-j3"));
+
+    const renderedIds = [...document.querySelectorAll('[data-testid^="journal-row-"]')].map((el) =>
+      el.getAttribute("data-testid")
+    );
+    expect(renderedIds).toEqual(["journal-row-j1", "journal-row-j2", "journal-row-j3"]);
+    expect(document.querySelectorAll('[data-testid="journal-row-j2"]')).toHaveLength(1);
+    expect(byTestId("journal-row-j2")?.textContent).toContain("First page copy");
+    expect(byTestId("journal-row-j2")?.textContent).not.toContain("Shifted duplicate copy");
+    expect(byTestId("journal-loaded-count")?.textContent).toContain("3");
+  });
+
+  it("shows the blocking error with Retry (not the refresh banner or empty copy) when a drafts background refetch fails before all pages are in", async () => {
+    let page1Calls = 0;
+    let page2Calls = 0;
+
+    setGetHandler((url, opts) => {
+      if (url.split("?")[0] !== BASE_PATH) return [];
+      const cursor = queryParamsOf(url).get("cursor");
+      if (!cursor) {
+        page1Calls += 1;
+        if (page1Calls === 2) {
+          throw new Error("Background refetch failed");
+        }
+        opts?.onResponseHeaders?.(new Headers({ "X-Next-Cursor": "cur-drafts-bg" }));
+        return [POSTED_1];
+      }
+      page2Calls += 1;
+      if (page2Calls === 1) {
+        return new Promise((_resolve, reject) => {
+          opts?.signal?.addEventListener("abort", () => {
+            reject(new Error("Aborted"));
+          });
+        });
+      }
+      opts?.onResponseHeaders?.(new Headers());
+      return [DRAFT_2];
+    });
+
+    window.history.replaceState({}, "", "/journal?status=draft");
+    const { default: Journal } = await import("../../client/src/pages/Journal");
+    await renderPage(Journal);
+    await flushUntil(() => page1Calls === 1 && page2Calls === 1);
+
+    // Trigger a background refetch before page 2 completes, and have it fail.
+    await act(async () => {
+      await queryClient
+        .refetchQueries({ queryKey: ["/api/companies", COMPANY_ID, "journal"] })
+        .catch(() => undefined);
+    });
+    await flush();
+
+    expect(page1Calls).toBe(2);
+    expect(byTestId("journal-load-error")).toBeTruthy();
+    expect(byTestId("journal-refresh-error")).toBeFalsy();
+    expect(byTestId("empty-state-journal")).toBeFalsy();
+    expect(document.body.textContent ?? "").not.toContain("No draft entries");
+    expect(byTestId("journal-table")).toBeFalsy();
+
+    const retryButton = () => {
+      const err = byTestId("journal-load-error");
+      return err ? buttonByText(/^Try again$/i, err) : null;
+    };
+    await flushUntil(() => !!retryButton());
+    await click(retryButton());
+    await flushUntil(() => !!byTestId("journal-row-d2"));
+
+    expect(page1Calls).toBe(3);
+    expect(page2Calls).toBe(2);
+    expect(byTestId("journal-row-d2")).toBeTruthy();
+    expect(byTestId("journal-load-error")).toBeFalsy();
+    expect(byTestId("journal-refresh-error")).toBeFalsy();
+    expect(byTestId("empty-state-journal")).toBeFalsy();
+  });
 });

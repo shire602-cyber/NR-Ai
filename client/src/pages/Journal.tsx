@@ -154,6 +154,7 @@ interface JournalPayload {
 }
 
 const JOURNAL_PAGE_SIZE = 50;
+const JOURNAL_DRAFTS_PAGE_SIZE = 1000;
 
 interface JournalListPage {
   entries: any[];
@@ -162,10 +163,11 @@ interface JournalListPage {
 
 async function fetchJournalListPage(
   companyId: string,
+  pageSize: number,
   cursor: string | undefined,
   signal?: AbortSignal
 ): Promise<JournalListPage> {
-  const params = new URLSearchParams({ limit: String(JOURNAL_PAGE_SIZE) });
+  const params = new URLSearchParams({ limit: String(pageSize) });
   if (cursor) params.set("cursor", cursor);
   let nextCursor: string | undefined;
   const body = await apiRequest(
@@ -251,6 +253,12 @@ export default function Journal() {
     retry: false,
   });
 
+  // STEP1 F3: the AI-drafts notice (and the legacy /journal-entries?status=draft link) opens the
+  // journal filtered to drafts.
+  const [, navigateJournal] = useLocation();
+  const draftsOnly = new URLSearchParams(useSearch()).get("status") === "draft";
+  const pageSize = draftsOnly ? JOURNAL_DRAFTS_PAGE_SIZE : JOURNAL_PAGE_SIZE;
+
   const {
     data: entryPages,
     isLoading,
@@ -261,24 +269,33 @@ export default function Journal() {
     error: entriesError,
     refetch: refetchEntries,
     hasNextPage,
+    isFetching,
     isFetchingNextPage,
     isFetchNextPageError,
     fetchNextPage,
   } = useInfiniteQuery({
-    queryKey: ["/api/companies", selectedCompanyId, "journal", "paged"],
-    queryFn: ({ pageParam, signal }) => fetchJournalListPage(selectedCompanyId!, pageParam, signal),
+    queryKey: ["/api/companies", selectedCompanyId, "journal", "paged", pageSize],
+    queryFn: ({ pageParam, signal }) =>
+      fetchJournalListPage(selectedCompanyId!, pageSize, pageParam, signal),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (lastPage) => lastPage.nextCursor,
     enabled: !!selectedCompanyId,
   });
-  const allEntries = useMemo(
-    () => (entryPages ? entryPages.pages.flatMap((page) => page.entries) : undefined),
-    [entryPages]
-  );
-  // STEP1 F3: the AI-drafts notice (and the legacy /journal-entries?status=draft link) opens the
-  // journal filtered to drafts.
-  const [, navigateJournal] = useLocation();
-  const draftsOnly = new URLSearchParams(useSearch()).get("status") === "draft";
+  const allEntries = useMemo(() => {
+    if (!entryPages) return undefined;
+    const seen = new Set<string>();
+    const out: any[] = [];
+    for (const page of entryPages.pages) {
+      for (const entry of page.entries) {
+        if (entry?.id != null) {
+          if (seen.has(entry.id)) continue;
+          seen.add(entry.id);
+        }
+        out.push(entry);
+      }
+    }
+    return out;
+  }, [entryPages]);
   const entries = useMemo(
     () =>
       draftsOnly
@@ -289,30 +306,31 @@ export default function Journal() {
 
   // A paused query (network or focus) is neither loading nor failed; do not guess the cause.
   const entriesPaused = entriesFetchStatus === "paused";
+  const isRefetchingEntries = isFetching && !isFetchingNextPage;
   // Server paging has no status filter: in drafts view drain every remaining page before showing
   // any rows or the drafts empty state.
   const draftsIncomplete = draftsOnly && hasNextPage;
   const draftsLoadingMore =
-    draftsIncomplete &&
-    !entriesPaused &&
-    (isFetchingNextPage || (!isError && !isFetchNextPageError));
-  const draftsBlockingError = draftsIncomplete && isFetchNextPageError && !isFetchingNextPage;
+    draftsIncomplete && !entriesPaused && (isFetching || (!isError && !isFetchNextPageError));
+  const draftsBlockingError = draftsIncomplete && (isError || isFetchNextPageError) && !isFetching;
 
   useEffect(() => {
     if (
       draftsOnly &&
       hasNextPage &&
       !isFetchingNextPage &&
+      !isRefetchingEntries &&
       !isFetchNextPageError &&
       !isError &&
       !entriesPaused
     ) {
-      void fetchNextPage();
+      void fetchNextPage({ cancelRefetch: false });
     }
   }, [
     draftsOnly,
     hasNextPage,
     isFetchingNextPage,
+    isRefetchingEntries,
     isFetchNextPageError,
     isError,
     entriesPaused,
@@ -1046,7 +1064,7 @@ export default function Journal() {
       )}
 
       {/* A failed refresh keeps the cached result: say so without replacing the list. */}
-      {isError && !isLoadingError && !draftsBlockingError && !entriesPaused && (
+      {isError && !isLoadingError && !draftsIncomplete && !entriesPaused && (
         <div
           className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-surface-sunken px-3 py-2 text-small"
           data-testid="journal-refresh-error"
@@ -1057,7 +1075,11 @@ export default function Journal() {
           <Button
             variant="outline"
             size="sm"
-            onClick={() => void (isFetchNextPageError ? fetchNextPage() : refetchEntries())}
+            onClick={() =>
+              void (isFetchNextPageError
+                ? fetchNextPage({ cancelRefetch: false })
+                : refetchEntries())
+            }
             data-testid="button-retry-journal-refresh"
           >
             {t["firm.retry"]}
@@ -1079,7 +1101,9 @@ export default function Journal() {
       ) : (isLoadingError || draftsBlockingError) && !entriesPaused ? (
         <LoadErrorState
           error={entriesError}
-          onRetry={() => void (draftsBlockingError ? fetchNextPage() : refetchEntries())}
+          onRetry={() =>
+            void (isFetchNextPageError ? fetchNextPage({ cancelRefetch: false }) : refetchEntries())
+          }
           testId="journal-load-error"
         />
       ) : !draftsIncomplete && entries && entries.length > 0 ? (
@@ -1130,8 +1154,8 @@ export default function Journal() {
               <Button
                 type="button"
                 variant="outline"
-                onClick={() => void fetchNextPage()}
-                disabled={isFetchingNextPage}
+                onClick={() => void fetchNextPage({ cancelRefetch: false })}
+                disabled={isFetchingNextPage || isRefetchingEntries}
                 data-testid="button-journal-load-more"
               >
                 {isFetchingNextPage ? t["journal.loadingMore"] : t["journal.loadMore"]}

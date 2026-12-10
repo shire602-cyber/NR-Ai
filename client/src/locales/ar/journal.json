@@ -551,5 +551,5 @@
   "journal.hideLines": "إخفاء البنود",
   "journal.loadMore": "تحميل المزيد",
   "journal.loadingMore": "جاري تحميل المزيد",
-  "journal.loadedSoFar": "عرض {count} من القيود المحمّلة"
+  "journal.loadedSoFar": "تم تحميل {count} قيدًا حتى الآن"
 }
