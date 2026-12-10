@@ -148,8 +148,12 @@ function EditableField({
 }
 
 export default function ClientProfile() {
-  const { t, locale } = useTranslation();
   const { companyId } = useParams<{ companyId: string }>();
+  return <ClientProfileInner key={companyId ?? ""} companyId={companyId} />;
+}
+
+function ClientProfileInner({ companyId }: { companyId: string | undefined }) {
+  const { t, locale } = useTranslation();
   const [location, navigate] = useLocation();
   const search = useSearch();
   const tabParam = new URLSearchParams(search).get("tab");
@@ -312,6 +316,7 @@ export default function ClientProfile() {
   };
 
   const handleSave = () => {
+    if (!companyId || (company.id && company.id !== companyId)) return;
     if (Object.keys(editData).length === 0) {
       setEditing(false);
       return;
@@ -335,6 +340,7 @@ export default function ClientProfile() {
   };
 
   const handleSaveScope = () => {
+    if (!companyId || (company.id && company.id !== companyId)) return;
     const savedScope = company.serviceScope ?? DEFAULT_CLIENT_SERVICE_CODES;
     if (
       !scopeDraft ||

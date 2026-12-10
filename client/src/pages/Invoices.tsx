@@ -401,6 +401,8 @@ export default function Invoices() {
   const [isEditRoute, editParams] = useRoute<{ id: string }>("/invoices/:id/edit");
   /** "new", or the id of the invoice being edited, when on an editor route. */
   const editor = isNewRoute ? "new" : isEditRoute ? editParams?.id : undefined;
+  const currentEditorRef = useRef(editor);
+  const prevEditorRef = useRef<string | undefined>(editor);
   const { t, locale } = useTranslation();
   const { toast } = useToast();
   const {
@@ -664,8 +666,29 @@ export default function Invoices() {
 
   // The editor routes: open a blank invoice or load the one being edited.
   useEffect(() => {
-    if (editor === "new") setEditorOpen(true);
-    else if (editor) void handleEditInvoice({ id: editor } as Invoice);
+    const prev = prevEditorRef.current;
+    prevEditorRef.current = editor;
+    currentEditorRef.current = editor;
+    if (editor === "new") {
+      clearRecordDialogs();
+      setDraftNudge(null);
+      resetForm();
+      setSidePanel("preview");
+      setEditorOpen(true);
+    } else if (editor) {
+      clearRecordDialogs();
+      setDraftNudge(null);
+      resetForm();
+      setSidePanel("preview");
+      setEditorOpen(false);
+      void handleEditInvoice({ id: editor } as Invoice);
+    } else if (routed && prev !== undefined) {
+      clearRecordDialogs();
+      setEditorOpen(false);
+      stripNewInvoiceParam();
+      resetForm();
+      setSidePanel("preview");
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editor]);
 
@@ -712,7 +735,10 @@ export default function Invoices() {
 
   const openNewInvoice = () => {
     if (routed) navigate("/invoices/new");
-    else setEditorOpen(true);
+    else {
+      resetForm();
+      setEditorOpen(true);
+    }
   };
 
   function openInvoiceEditor(invoice: Invoice) {
@@ -754,26 +780,28 @@ export default function Invoices() {
   });
 
   const createMutation = useMutation({
-    mutationFn: (data: InvoiceFormData) =>
+    mutationFn: ({ data }: { data: InvoiceFormData; startedEditor: string | undefined }) =>
       apiRequest("POST", `/api/companies/${selectedCompanyId}/invoices`, data),
-    onSuccess: (created: any) => {
+    onSuccess: (created: any, { startedEditor }) => {
       refreshAfterWrite(["/api/companies", selectedCompanyId, "invoices"]);
       toast({
         title: t["invoices.toastCreated"],
         description: t["invoices.toastCreatedBody"],
       });
-      if (created?.id && (created.status ?? "draft") === "draft") {
-        setDraftNudge({ id: created.id, number: created.number ?? "" });
+      if (currentEditorRef.current === startedEditor) {
+        if (created?.id && (created.status ?? "draft") === "draft") {
+          setDraftNudge({ id: created.id, number: created.number ?? "" });
+        }
+        setEditorOpen(false);
+        setEditingInvoice(null);
+        form.reset({
+          companyId: selectedCompanyId,
+          ...BLANK_HEADER,
+          date: uaeTodayAsLocalDate(),
+          currency: baseCurrency,
+          lines: [blankLine()],
+        });
       }
-      setEditorOpen(false);
-      setEditingInvoice(null);
-      form.reset({
-        companyId: selectedCompanyId,
-        ...BLANK_HEADER,
-        date: uaeTodayAsLocalDate(),
-        currency: baseCurrency,
-        lines: [blankLine()],
-      });
     },
     onError: (error: any) => {
       toast({
@@ -785,23 +813,31 @@ export default function Invoices() {
   });
 
   const editMutation = useMutation({
-    mutationFn: ({ id, data }: { id: string; data: InvoiceFormData }) =>
-      apiRequest("PUT", `/api/invoices/${id}`, data),
-    onSuccess: () => {
+    mutationFn: ({
+      id,
+      data,
+    }: {
+      id: string;
+      data: InvoiceFormData;
+      startedEditor: string | undefined;
+    }) => apiRequest("PUT", `/api/invoices/${id}`, data),
+    onSuccess: (_res, { startedEditor }) => {
       refreshAfterWrite(["/api/companies", selectedCompanyId, "invoices"]);
       toast({
         title: t["invoices.toastUpdated"],
         description: t["invoices.toastUpdatedBody"],
       });
-      setEditorOpen(false);
-      setEditingInvoice(null);
-      form.reset({
-        companyId: selectedCompanyId,
-        ...BLANK_HEADER,
-        date: uaeTodayAsLocalDate(),
-        currency: baseCurrency,
-        lines: [blankLine()],
-      });
+      if (currentEditorRef.current === startedEditor) {
+        setEditorOpen(false);
+        setEditingInvoice(null);
+        form.reset({
+          companyId: selectedCompanyId,
+          ...BLANK_HEADER,
+          date: uaeTodayAsLocalDate(),
+          currency: baseCurrency,
+          lines: [blankLine()],
+        });
+      }
     },
     onError: (error: any) => {
       toast({
@@ -1083,6 +1119,7 @@ export default function Invoices() {
   const handleEditInvoice = async (invoice: Invoice) => {
     try {
       const fullInvoice = await apiRequest("GET", `/api/invoices/${invoice.id}`);
+      if (routed && currentEditorRef.current !== invoice.id) return;
       setEditingInvoice(fullInvoice);
       form.reset({
         companyId: fullInvoice.companyId,
@@ -1156,6 +1193,25 @@ export default function Invoices() {
     }
   };
 
+  const clearRecordDialogs = () => {
+    setTaxPrompt(null);
+    setSimilarWarningOpen(false);
+    setSimilarInvoices([]);
+    setPendingInvoiceData(null);
+    setInvoiceToShare(null);
+    setInvoiceToWriteOff(null);
+    setEinvoiceIssues(null);
+    setPaymentDialogOpen(false);
+    setInvoiceForPayment(null);
+    setSelectedPaymentAccount("");
+    setAddPaymentDialogOpen(false);
+    setViewPaymentsDialogOpen(false);
+    setInvoiceForPaymentDetail(null);
+    setInvoicePayments([]);
+    setInvoicePendingDelete(null);
+    setDepositsOpen(false);
+  };
+
   const resetForm = () => {
     form.reset({
       companyId: selectedCompanyId,
@@ -1171,6 +1227,25 @@ export default function Invoices() {
   };
 
   const onSubmit = async (data: InvoiceFormData, finalise = false) => {
+    if (routed) {
+      if (!editor) return;
+      if (editor === "new" && editingInvoice) {
+        toast({
+          variant: "destructive",
+          title: t["invoices.toastUpdateFailed"],
+          description: translateNow("toasts.pleaseTryAgain"),
+        });
+        return;
+      }
+      if (editor !== "new" && (!editingInvoice || editingInvoice.id !== editor)) {
+        toast({
+          variant: "destructive",
+          title: t["invoices.toastUpdateFailed"],
+          description: translateNow("toasts.pleaseTryAgain"),
+        });
+        return;
+      }
+    }
     try {
       // An issued invoice is immutable: only the fields that do not change the supply or the
       // tax are sent (the server refuses anything else with 409).
@@ -1239,8 +1314,15 @@ export default function Invoices() {
   };
 
   const performInvoiceSave = async (invoiceData: any, editing: any, finalise = false) => {
+    if (routed) {
+      if (!editor) return;
+      if (editor === "new" && editing) return;
+      if (editor !== "new" && (!editing || editing.id !== editor)) return;
+    }
+    const startedEditor = currentEditorRef.current;
+    const filesToUpload = editing ? [] : [...pendingAttachments];
     if (editing) {
-      await editMutation.mutateAsync({ id: editing.id, data: invoiceData });
+      await editMutation.mutateAsync({ id: editing.id, data: invoiceData, startedEditor });
       // E1 validate-on-save: the e-invoice status re-runs its checks on the saved data.
       refreshAfterWrite(["einvoice-status", editing.id]);
       refreshAfterWrite(["einvoice-validate", editing.id]);
@@ -1248,12 +1330,13 @@ export default function Invoices() {
         await updateStatusMutation.mutateAsync({ id: editing.id, status: "sent" });
       }
     } else {
-      const created = await createMutation.mutateAsync(invoiceData);
+      const created = await createMutation.mutateAsync({ data: invoiceData, startedEditor });
       // WQ1 (7.2g): files chosen before the first save go up now.
-      if (created?.id && pendingAttachments.length) {
-        const files = pendingAttachments;
-        setPendingAttachments([]);
-        for (const file of files) {
+      if (created?.id && filesToUpload.length) {
+        if (currentEditorRef.current === startedEditor) {
+          setPendingAttachments([]);
+        }
+        for (const file of filesToUpload) {
           try {
             await uploadInvoiceAttachment(created.id, file);
           } catch (error: any) {
@@ -1268,6 +1351,7 @@ export default function Invoices() {
       if (finalise && created?.id) {
         // WQ1 (7.22): Finalise = save and issue in one step (the Checks passed).
         await updateStatusMutation.mutateAsync({ id: created.id, status: "sent" });
+        if (currentEditorRef.current !== startedEditor) return;
         setDraftNudge(null);
         if (routed && editor) {
           navigate("/invoices");
@@ -1278,6 +1362,7 @@ export default function Invoices() {
         return;
       }
       if (routed && editor) {
+        if (currentEditorRef.current !== startedEditor) return;
         // A new invoice is a draft: the list opens with the "Issue now / Keep as draft" nudge.
         const draft = created?.id && (created.status ?? "draft") === "draft";
         navigate(
@@ -1289,6 +1374,7 @@ export default function Invoices() {
       }
     }
 
+    if (currentEditorRef.current !== startedEditor) return;
     if (routed && editor) {
       navigate("/invoices");
       return;
@@ -1326,11 +1412,16 @@ export default function Invoices() {
         )
       : undefined,
   });
-  const validateId = editorOpen && einvoiceEnabled ? editingInvoice?.id : undefined;
+  const showEditor =
+    editorOpen &&
+    (!routed ||
+      (editor === "new" && !editingInvoice) ||
+      (!!editor && editor !== "new" && editingInvoice?.id === editor));
+  const validateId = showEditor && einvoiceEnabled ? editingInvoice?.id : undefined;
   const { data: savedAttachments = [] } = useQuery<Array<{ id: string }>>({
     queryKey: [`/api/invoices/${editingInvoice?.id}/attachments`],
     queryFn: () => apiRequest("GET", `/api/invoices/${editingInvoice?.id}/attachments`),
-    enabled: editorOpen && !!editingInvoice?.id,
+    enabled: showEditor && !!editingInvoice?.id,
   });
   const attachmentCount = savedAttachments.length + pendingAttachments.length;
   const hasAttachments = attachmentCount > 0;
@@ -1378,13 +1469,14 @@ export default function Invoices() {
   const saving =
     createMutation.isPending || editMutation.isPending || updateStatusMutation.isPending;
   const editorDirty = form.formState.isDirty || pendingAttachments.length > 0;
-  const leaveGuard = useUnsavedChangesGuard(editorOpen && editorDirty && !saving);
+  const leaveGuard = useUnsavedChangesGuard(showEditor && editorDirty && !saving);
   const isIssued = !!editingInvoice && editingInvoice.status !== "draft";
   // WQ5 (mounted by WQ1): "Save and issue" on a new invoice first asks, once per company, for
   // the seller's missing e-invoice identity fields; Save or Later continues the issue.
   const [taxPrompt, setTaxPrompt] = useState<TaxReadyState | null>(null);
   const finalise = () => void form.handleSubmit((data) => onSubmit(data, true))();
   const onFinaliseClick = async () => {
+    const startedEditor = currentEditorRef.current;
     if (!editingInvoice && selectedCompanyId) {
       try {
         const state = await queryClient.fetchQuery<TaxReadyState>({
@@ -1399,6 +1491,7 @@ export default function Invoices() {
             ),
           staleTime: 60_000,
         });
+        if (routed && currentEditorRef.current !== startedEditor) return;
         if (shouldOpenTaxReady(state)) {
           setTaxPrompt(state);
           return;
@@ -1407,6 +1500,7 @@ export default function Invoices() {
         // The prompt is a convenience: issuing never waits on it.
       }
     }
+    if (routed && currentEditorRef.current !== startedEditor) return;
     finalise();
   };
 
@@ -2573,7 +2667,7 @@ export default function Invoices() {
           </ul>
         </DialogContent>
       </Dialog>
-      {!editorOpen && (
+      {!showEditor && (
         <PageHeader
           eyebrow={t["pages.sales"]}
           title={t.invoices}
@@ -2665,7 +2759,7 @@ export default function Invoices() {
         />
       )}
 
-      {!editorOpen && selectedCompanyId && canDo("ledger.post") && (
+      {!showEditor && selectedCompanyId && canDo("ledger.post") && (
         <PaymentsNeedingReviewCard companyId={selectedCompanyId} />
       )}
 
@@ -2774,7 +2868,7 @@ export default function Invoices() {
         </AlertDialogContent>
       </AlertDialog>
 
-      {editorOpen ? (
+      {showEditor ? (
         invoiceEditor
       ) : (
         <div className="stagger-in space-y-stack">

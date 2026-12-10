@@ -185,6 +185,8 @@ export default function PurchaseOrders() {
   const { company: _company, companyId: selectedCompanyId } = useDefaultCompany();
   const { canAccess, getRequiredTier, isLoading: subLoading } = useSubscription();
   const { routed, editor, toNew, toEdit, toList } = useEditorRoute("/purchase-orders");
+  const currentEditorRef = useRef(editor);
+  const prevEditorRef = useRef<string | undefined>(editor);
   const [editorOpen, setEditorOpen] = useState(false);
   const [editingPO, setEditingPO] = useState<PurchaseOrder | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
@@ -244,9 +246,9 @@ export default function PurchaseOrders() {
   });
 
   const createMutation = useMutation({
-    mutationFn: (data: PoPayload) =>
+    mutationFn: ({ data }: { data: PoPayload; startedEditor: string | undefined }) =>
       apiRequest("POST", `/api/companies/${selectedCompanyId}/purchase-orders`, data),
-    onSuccess: () => {
+    onSuccess: (_res, { startedEditor }) => {
       queryClient.invalidateQueries({
         queryKey: ["/api/companies", selectedCompanyId, "purchase-orders"],
       });
@@ -254,7 +256,9 @@ export default function PurchaseOrders() {
         title: translateNow("toasts.purchaseOrderCreated"),
         description: translateNow("toasts.yourPurchaseOrderHasBeenCreatedSuccessfully"),
       });
-      leaveEditor();
+      if (currentEditorRef.current === startedEditor) {
+        leaveEditor();
+      }
     },
     onError: (error: any) => {
       toast({
@@ -266,9 +270,15 @@ export default function PurchaseOrders() {
   });
 
   const editMutation = useMutation({
-    mutationFn: ({ id, data }: { id: string; data: PoPayload }) =>
-      apiRequest("PUT", `/api/purchase-orders/${id}`, data),
-    onSuccess: () => {
+    mutationFn: ({
+      id,
+      data,
+    }: {
+      id: string;
+      data: PoPayload;
+      startedEditor: string | undefined;
+    }) => apiRequest("PUT", `/api/purchase-orders/${id}`, data),
+    onSuccess: (_res, { startedEditor }) => {
       queryClient.invalidateQueries({
         queryKey: ["/api/companies", selectedCompanyId, "purchase-orders"],
       });
@@ -276,7 +286,9 @@ export default function PurchaseOrders() {
         title: translateNow("toasts.purchaseOrderUpdated"),
         description: translateNow("toasts.yourPurchaseOrderHasBeenUpdatedSuccessfully"),
       });
-      leaveEditor();
+      if (currentEditorRef.current === startedEditor) {
+        leaveEditor();
+      }
     },
     onError: (error: any) => {
       toast({
@@ -373,6 +385,7 @@ export default function PurchaseOrders() {
   const handleEditPO = async (po: PurchaseOrder) => {
     try {
       const full = await apiRequest("GET", `/api/purchase-orders/${po.id}`);
+      if (routed && currentEditorRef.current !== po.id) return;
       setEditingPO(full);
       form.reset({
         companyId: full.companyId,
@@ -399,13 +412,16 @@ export default function PurchaseOrders() {
         title: translateNow("toasts.error"),
         description: error?.message || translateNow("toasts.failedToLoadPurchaseOrderDetails"),
       });
-      if (routed) toList();
+      if (routed && currentEditorRef.current === po.id) toList();
     }
   };
 
   const openNewPO = () => {
     if (routed) toNew();
-    else setEditorOpen(true);
+    else {
+      resetForm();
+      setEditorOpen(true);
+    }
   };
 
   const openPOEditor = (po: PurchaseOrder) => {
@@ -424,12 +440,44 @@ export default function PurchaseOrders() {
 
   // The editor routes: a blank purchase order, or the one being edited.
   useEffect(() => {
-    if (editor === "new") setEditorOpen(true);
-    else if (editor) void handleEditPO({ id: editor } as PurchaseOrder);
+    const prev = prevEditorRef.current;
+    prevEditorRef.current = editor;
+    currentEditorRef.current = editor;
+    if (editor === "new") {
+      resetForm();
+      setEditorOpen(true);
+    } else if (editor) {
+      resetForm();
+      setEditorOpen(false);
+      void handleEditPO({ id: editor } as PurchaseOrder);
+    } else if (routed && prev !== undefined) {
+      setEditorOpen(false);
+      resetForm();
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editor]);
 
   const onSubmit = async (data: PurchaseOrderFormData) => {
+    if (routed) {
+      if (!editor) return;
+      if (editor === "new" && editingPO) {
+        toast({
+          variant: "destructive",
+          title: translateNow("toasts.failedToUpdatePurchaseOrder"),
+          description: translateNow("toasts.pleaseTryAgain"),
+        });
+        return;
+      }
+      if (editor !== "new" && (!editingPO || editingPO.id !== editor)) {
+        toast({
+          variant: "destructive",
+          title: translateNow("toasts.failedToUpdatePurchaseOrder"),
+          description: translateNow("toasts.pleaseTryAgain"),
+        });
+        return;
+      }
+    }
+
     const poData: PoPayload = {
       vendorName: data.vendorName,
       vendorTrn: data.vendorTrn || null,
@@ -448,10 +496,11 @@ export default function PurchaseOrders() {
       })),
     };
 
+    const startedEditor = currentEditorRef.current;
     if (editingPO) {
-      editMutation.mutate({ id: editingPO.id, data: poData });
+      editMutation.mutate({ id: editingPO.id, data: poData, startedEditor });
     } else {
-      createMutation.mutate(poData);
+      createMutation.mutate({ data: poData, startedEditor });
     }
   };
 
@@ -889,7 +938,10 @@ export default function PurchaseOrders() {
     </EditorShell>
   );
 
-  if (editor && editor !== "new" && !editingPO) return <PageSkeleton variant="form" />;
+  if (editor && editor !== "new" && editingPO?.id !== editor) {
+    return <PageSkeleton variant="form" />;
+  }
+  if (editor === "new" && editingPO) return <PageSkeleton variant="form" />;
   if (editorOpen || editor) return poEditor;
 
   return (

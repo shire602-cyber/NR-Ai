@@ -148,6 +148,9 @@ export default function RecurringInvoices() {
   const { can, gate } = useCompanyPermission();
   const canPostTemplates = can("ledger.post");
   const { routed, editor, toNew, toEdit, toList } = useEditorRoute("/recurring-invoices");
+  const currentEditorRef = useRef(editor);
+  const prevEditorRef = useRef<string | undefined>(editor);
+  const loadedEditorRef = useRef<string | null>(null);
   const [editorOpen, setEditorOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<RecurringInvoice | null>(null);
   const [itemToDelete, setItemToDelete] = useState<string | null>(null);
@@ -201,7 +204,12 @@ export default function RecurringInvoices() {
   const watchedCurrency = form.watch("currency");
 
   const createMutation = useMutation({
-    mutationFn: async (data: RecurringInvoiceFormData) => {
+    mutationFn: async ({
+      data,
+    }: {
+      data: RecurringInvoiceFormData;
+      startedEditor: string | undefined;
+    }) => {
       return await apiRequest("POST", `/api/companies/${selectedCompanyId}/recurring-invoices`, {
         ...seededHeader(data),
         customerName: data.customerName,
@@ -216,11 +224,13 @@ export default function RecurringInvoices() {
         sendToEmail: data.autoSend && data.sendToEmail ? data.sendToEmail : null,
       });
     },
-    onSuccess: () => {
+    onSuccess: (_res, { startedEditor }) => {
       queryClient.invalidateQueries({
         queryKey: ["/api/companies", selectedCompanyId, "recurring-invoices"],
       });
-      leaveEditor();
+      if (currentEditorRef.current === startedEditor) {
+        leaveEditor();
+      }
       toast({
         title: translateNow("toasts.recurringInvoiceCreated"),
         description: translateNow("toasts.theRecurringInvoiceTemplateHasBeenCreated"),
@@ -236,7 +246,18 @@ export default function RecurringInvoices() {
   });
 
   const updateMutation = useMutation({
-    mutationFn: async ({ id, data }: { id: string; data: RecurringInvoiceFormData }) => {
+    mutationFn: async ({
+      id,
+      data,
+      totalGenerated,
+      previousStartDate,
+    }: {
+      id: string;
+      data: RecurringInvoiceFormData;
+      totalGenerated: number | null | undefined;
+      previousStartDate: string;
+      startedEditor: string | undefined;
+    }) => {
       const startDate = format(data.startDate, "yyyy-MM-dd");
       return await apiRequest("PATCH", `/api/recurring-invoices/${id}`, {
         // Always sent so changing or clearing the contact updates the link.
@@ -247,8 +268,8 @@ export default function RecurringInvoices() {
         frequency: data.frequency,
         startDate,
         ...editNextRunDate({
-          totalGenerated: editingItem?.totalGenerated,
-          previousStartDate: String(editingItem?.startDate ?? ""),
+          totalGenerated,
+          previousStartDate,
           newStartDate: startDate,
         }),
         endDate: data.endDate ? format(data.endDate, "yyyy-MM-dd") : null,
@@ -258,11 +279,13 @@ export default function RecurringInvoices() {
         sendToEmail: data.autoSend && data.sendToEmail ? data.sendToEmail : null,
       });
     },
-    onSuccess: () => {
+    onSuccess: (_res, { startedEditor }) => {
       queryClient.invalidateQueries({
         queryKey: ["/api/companies", selectedCompanyId, "recurring-invoices"],
       });
-      leaveEditor();
+      if (currentEditorRef.current === startedEditor) {
+        leaveEditor();
+      }
       toast({
         title: translateNow("toasts.recurringInvoiceUpdated"),
         description: translateNow("toasts.theRecurringInvoiceTemplateHasBeenUpdated"),
@@ -338,6 +361,8 @@ export default function RecurringInvoices() {
   };
 
   const handleEdit = (item: RecurringInvoice) => {
+    setSeededFrom(null);
+    setSeeded(false);
     setEditingItem(item);
     let parsedLines = [{ description: "", quantity: 1, unitPrice: 0, vatRate: 0.05 }];
     try {
@@ -379,8 +404,11 @@ export default function RecurringInvoices() {
 
   /** Closes the editor and returns to the list. */
   function leaveEditor() {
+    loadedEditorRef.current = null;
     setEditorOpen(false);
     setEditingItem(null);
+    setSeededFrom(null);
+    setSeeded(false);
     form.reset();
     if (routed && editor) toList();
   }
@@ -395,12 +423,14 @@ export default function RecurringInvoices() {
   const seedFromInvoice = async (invoiceId: string) => {
     try {
       const inv = await apiRequest("GET", `/api/invoices/${encodeURIComponent(invoiceId)}`);
+      if (routed && currentEditorRef.current !== "new") return;
       let email = "";
       if (inv.contactId) {
         const contacts: Array<{ id: string; email?: string | null }> = await apiRequest(
           "GET",
           `/api/companies/${selectedCompanyId}/customer-contacts`
         ).catch(() => []);
+        if (routed && currentEditorRef.current !== "new") return;
         email = contacts.find((c) => c.id === inv.contactId)?.email ?? "";
       }
       setEditingItem(null);
@@ -442,33 +472,104 @@ export default function RecurringInvoices() {
         description: (error as Error)?.message,
         variant: "destructive",
       });
-      handleCreate();
+      if (!routed || currentEditorRef.current === "new") {
+        handleCreate();
+      }
     }
   };
 
   // The editor routes: a blank template, or the one being edited once the list has loaded.
   useEffect(() => {
+    const prev = prevEditorRef.current;
+    prevEditorRef.current = editor;
+    currentEditorRef.current = editor;
     const fromInvoice =
       typeof window === "undefined"
         ? null
         : new URLSearchParams(window.location.search).get("fromInvoice");
-    if (editor === "new" && fromInvoice && selectedCompanyId) {
-      if (!editorOpen) void seedFromInvoice(fromInvoice);
-    } else if (editor === "new") {
-      if (!editorOpen) handleCreate();
-    } else if (editor && !editingItem && recurringInvoices) {
-      const item = recurringInvoices.find((r) => r.id === editor);
-      if (item) handleEdit(item);
-      else toList();
+    if (editor === "new") {
+      const newKey = fromInvoice ? `new:${fromInvoice}` : "new";
+      if (loadedEditorRef.current !== newKey) {
+        setItemToDelete(null);
+        if (fromInvoice) {
+          if (!selectedCompanyId) {
+            setEditingItem(null);
+            return;
+          }
+          loadedEditorRef.current = newKey;
+          setEditingItem(null);
+          setSeededFrom(null);
+          setSeeded(false);
+          void seedFromInvoice(fromInvoice);
+        } else {
+          loadedEditorRef.current = newKey;
+          handleCreate();
+        }
+      }
+    } else if (editor) {
+      if (loadedEditorRef.current !== editor) {
+        setItemToDelete(null);
+        setSeededFrom(null);
+        setSeeded(false);
+        if (editingItem && editingItem.id !== editor) {
+          setEditingItem(null);
+          setEditorOpen(false);
+        }
+        if (recurringInvoices) {
+          const item = recurringInvoices.find((r) => r.id === editor);
+          if (item) {
+            loadedEditorRef.current = editor;
+            handleEdit(item);
+          } else {
+            loadedEditorRef.current = null;
+            setEditingItem(null);
+            setEditorOpen(false);
+            toList();
+          }
+        }
+      }
+    } else if (routed && prev !== undefined) {
+      loadedEditorRef.current = null;
+      setEditorOpen(false);
+      setEditingItem(null);
+      setSeededFrom(null);
+      setSeeded(false);
+      setItemToDelete(null);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editor, recurringInvoices, selectedCompanyId]);
 
   const onSubmit = (data: RecurringInvoiceFormData) => {
+    if (routed) {
+      if (!editor) return;
+      if (editor === "new" && editingItem) {
+        toast({
+          title: translateNow("toasts.error"),
+          description: translateNow("toasts.pleaseTryAgain"),
+          variant: "destructive",
+        });
+        return;
+      }
+      if (editor !== "new" && (!editingItem || editingItem.id !== editor)) {
+        toast({
+          title: translateNow("toasts.error"),
+          description: translateNow("toasts.pleaseTryAgain"),
+          variant: "destructive",
+        });
+        return;
+      }
+    }
+    const startedEditor = currentEditorRef.current;
     if (editingItem) {
-      updateMutation.mutate({ id: editingItem.id, data });
+      updateMutation.mutate({
+        id: editingItem.id,
+        data,
+        totalGenerated: editingItem.totalGenerated,
+        previousStartDate: String(editingItem.startDate ?? ""),
+        startedEditor,
+      });
     } else {
-      createMutation.mutate(data);
+      createMutation.mutate({ data, startedEditor });
     }
   };
 
@@ -968,8 +1069,11 @@ export default function RecurringInvoices() {
     </EditorShell>
   );
 
-  if (editor && editor !== "new" && !editingItem) {
+  if (editor && editor !== "new" && editingItem?.id !== editor) {
     return isLoading ? <PageSkeleton variant="form" /> : null;
+  }
+  if (editor === "new" && editingItem) {
+    return <PageSkeleton variant="form" />;
   }
   if (editorOpen || editor) return recurringEditor;
 

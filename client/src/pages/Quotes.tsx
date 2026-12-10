@@ -15,7 +15,7 @@ import { PageHeader } from "@/components/ui/page-header";
 import { EditorShell } from "@/components/ui/editor-shell";
 import { PageSkeleton } from "@/components/PageSkeleton";
 import { useEditorRoute } from "@/hooks/useEditorRoute";
-import { useState, useEffect, lazy, Suspense } from "react";
+import { useState, useEffect, useRef, lazy, Suspense } from "react";
 
 // WQ1: the email dialog loads when a quote is sent.
 const SendQuoteDialog = lazy(() =>
@@ -143,6 +143,8 @@ export default function Quotes() {
   const { canAccess, getRequiredTier } = useSubscription();
   const { gate } = useCompanyPermission();
   const { routed, editor, toNew, toEdit, toList } = useEditorRoute("/quotes");
+  const currentEditorRef = useRef(editor);
+  const prevEditorRef = useRef<string | undefined>(editor);
   const [editorOpen, setEditorOpen] = useState(false);
   const [editingQuote, setEditingQuote] = useState<Quote | null>(null);
 
@@ -195,15 +197,17 @@ export default function Quotes() {
   });
 
   const createMutation = useMutation({
-    mutationFn: (data: Record<string, unknown>) =>
+    mutationFn: ({ data }: { data: Record<string, unknown>; startedEditor: string | undefined }) =>
       apiRequest("POST", `/api/companies/${selectedCompanyId}/quotes`, data),
-    onSuccess: () => {
+    onSuccess: (_res, { startedEditor }) => {
       queryClient.invalidateQueries({ queryKey: ["/api/companies", selectedCompanyId, "quotes"] });
       toast({
         title: translateNow("toasts.quoteCreated"),
         description: translateNow("toasts.yourQuoteHasBeenCreatedSuccessfully"),
       });
-      leaveEditor();
+      if (currentEditorRef.current === startedEditor) {
+        leaveEditor();
+      }
     },
     onError: (error: any) => {
       toast({
@@ -215,15 +219,23 @@ export default function Quotes() {
   });
 
   const editMutation = useMutation({
-    mutationFn: ({ id, data }: { id: string; data: Record<string, unknown> }) =>
-      apiRequest("PUT", `/api/quotes/${id}`, data),
-    onSuccess: () => {
+    mutationFn: ({
+      id,
+      data,
+    }: {
+      id: string;
+      data: Record<string, unknown>;
+      startedEditor: string | undefined;
+    }) => apiRequest("PUT", `/api/quotes/${id}`, data),
+    onSuccess: (_res, { startedEditor }) => {
       queryClient.invalidateQueries({ queryKey: ["/api/companies", selectedCompanyId, "quotes"] });
       toast({
         title: translateNow("toasts.quoteUpdated"),
         description: translateNow("toasts.yourQuoteHasBeenUpdatedSuccessfully"),
       });
-      leaveEditor();
+      if (currentEditorRef.current === startedEditor) {
+        leaveEditor();
+      }
     },
     onError: (error: any) => {
       toast({
@@ -294,6 +306,7 @@ export default function Quotes() {
   const handleEditQuote = async (quote: Quote) => {
     try {
       const fullQuote = await apiRequest("GET", `/api/quotes/${quote.id}`);
+      if (routed && currentEditorRef.current !== quote.id) return;
       setEditingQuote(fullQuote);
       form.reset({
         companyId: fullQuote.companyId,
@@ -325,13 +338,16 @@ export default function Quotes() {
         title: translateNow("toasts.error"),
         description: error?.message || translateNow("toasts.failedToLoadQuoteDetails"),
       });
-      if (routed) toList();
+      if (routed && currentEditorRef.current === quote.id) toList();
     }
   };
 
   const openNewQuote = () => {
     if (routed) toNew();
-    else setEditorOpen(true);
+    else {
+      resetForm();
+      setEditorOpen(true);
+    }
   };
 
   const openQuoteEditor = (quote: Quote) => {
@@ -350,12 +366,47 @@ export default function Quotes() {
 
   // The editor routes: a blank quote, or the one being edited.
   useEffect(() => {
-    if (editor === "new") setEditorOpen(true);
-    else if (editor) void handleEditQuote({ id: editor } as Quote);
+    const prev = prevEditorRef.current;
+    prevEditorRef.current = editor;
+    currentEditorRef.current = editor;
+    if (editor === "new") {
+      setQuoteToSend(null);
+      resetForm();
+      setEditorOpen(true);
+    } else if (editor) {
+      setQuoteToSend(null);
+      resetForm();
+      setEditorOpen(false);
+      void handleEditQuote({ id: editor } as Quote);
+    } else if (routed && prev !== undefined) {
+      setQuoteToSend(null);
+      setEditorOpen(false);
+      resetForm();
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editor]);
 
   const onSubmit = async (data: QuoteFormData) => {
+    if (routed) {
+      if (!editor) return;
+      if (editor === "new" && editingQuote) {
+        toast({
+          variant: "destructive",
+          title: translateNow("toasts.failedToUpdateQuote"),
+          description: translateNow("toasts.pleaseTryAgain"),
+        });
+        return;
+      }
+      if (editor !== "new" && (!editingQuote || editingQuote.id !== editor)) {
+        toast({
+          variant: "destructive",
+          title: translateNow("toasts.failedToUpdateQuote"),
+          description: translateNow("toasts.pleaseTryAgain"),
+        });
+        return;
+      }
+    }
+
     // R03-11: strict contract — number, status and totals are server-owned.
     const quoteData = {
       ...(data.contactId ? { contactId: data.contactId } : {}),
@@ -377,10 +428,11 @@ export default function Quotes() {
       }),
     };
 
+    const startedEditor = currentEditorRef.current;
     if (editingQuote) {
-      editMutation.mutate({ id: editingQuote.id, data: quoteData });
+      editMutation.mutate({ id: editingQuote.id, data: quoteData, startedEditor });
     } else {
-      createMutation.mutate(quoteData);
+      createMutation.mutate({ data: quoteData, startedEditor });
     }
   };
 
@@ -785,7 +837,10 @@ export default function Quotes() {
     </EditorShell>
   );
 
-  if (editor && editor !== "new" && !editingQuote) return <PageSkeleton variant="form" />;
+  if (editor && editor !== "new" && editingQuote?.id !== editor) {
+    return <PageSkeleton variant="form" />;
+  }
+  if (editor === "new" && editingQuote) return <PageSkeleton variant="form" />;
   if (editorOpen || editor) return quoteEditor;
 
   return (

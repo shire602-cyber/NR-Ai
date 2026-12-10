@@ -459,6 +459,8 @@ export default function BillPay() {
   const search = useSearch();
   const [activeTab, setActiveTab] = useState<BillPayTab>(() => billPayTabFromSearch(search));
   const { routed, editor, toNew, toEdit, toList } = useEditorRoute("/bill-pay");
+  const currentEditorRef = useRef(editor);
+  const prevEditorRef = useRef<string | undefined>(editor);
   const [billEditorOpen, setBillEditorOpen] = useState(false);
   const [paymentDialogOpen, setPaymentDialogOpen] = useState(false);
   const [editingBill, setEditingBill] = useState<BillDetail | null>(null);
@@ -685,12 +687,12 @@ export default function BillPay() {
   });
 
   /** WQ2: the file chosen in the editor becomes the bill's attachment once the bill is saved. */
-  const uploadPendingFile = async (billId: string) => {
-    if (!pendingFile) return;
+  const uploadPendingFile = async (billId: string, file: PendingBillFile | null = pendingFile) => {
+    if (!file) return;
     try {
       await apiRequest("POST", `/api/bills/${billId}/attachment`, {
-        file: pendingFile.dataUrl,
-        filename: pendingFile.name.slice(0, 200),
+        file: file.dataUrl,
+        filename: file.name.slice(0, 200),
       });
     } catch (error) {
       toast({
@@ -702,22 +704,31 @@ export default function BillPay() {
   };
 
   const createBillMutation = useMutation({
-    mutationFn: async (data: BillFormData) => {
+    mutationFn: async ({
+      data,
+      file,
+    }: {
+      data: BillFormData;
+      file: PendingBillFile | null;
+      startedEditor: string | undefined;
+    }) => {
       const bill = await apiRequest(
         "POST",
         `/api/companies/${companyId}/bills`,
         buildBillPayload(data)
       );
-      if (bill?.id) await uploadPendingFile(bill.id);
+      if (bill?.id) await uploadPendingFile(bill.id, file);
       return bill;
     },
-    onSuccess: () => {
+    onSuccess: (_res, { startedEditor }) => {
       invalidateBills();
       toast({
         title: translateNow("toasts.billCreated"),
         description: translateNow("toasts.vendorBillHasBeenCreatedSuccessfully"),
       });
-      leaveEditor();
+      if (currentEditorRef.current === startedEditor) {
+        leaveEditor();
+      }
     },
     onError: (error: any) => {
       toast({
@@ -733,32 +744,39 @@ export default function BillPay() {
       id,
       data,
       reason,
+      file,
     }: {
       id: string;
       data: BillFormData;
       reason?: string;
+      file: PendingBillFile | null;
+      startedEditor: string | undefined;
     }) => {
       const payload = buildBillPayload(data);
       // Approved bills are corrected by reversal + repost (POST /revise), never edited in place.
       const out = reason
         ? await apiRequest("POST", `/api/bills/${id}/revise`, { ...payload, reason })
         : await apiRequest("PATCH", `/api/bills/${id}`, payload);
-      await uploadPendingFile(id);
+      await uploadPendingFile(id, file);
       return out;
     },
-    onSuccess: () => {
+    onSuccess: (_res, { startedEditor }) => {
       invalidateBills();
       toast({
         title: translateNow("toasts.billUpdated"),
         description: translateNow("toasts.vendorBillHasBeenUpdatedSuccessfully"),
       });
-      leaveEditor();
+      if (currentEditorRef.current === startedEditor) {
+        leaveEditor();
+      }
     },
-    onError: (error: Error) => {
-      billForm.setError("root.server", {
-        type: "server",
-        message: error.message || translateNow("toasts.pleaseTryAgain"),
-      });
+    onError: (error: Error, { startedEditor }) => {
+      if (currentEditorRef.current === startedEditor) {
+        billForm.setError("root.server", {
+          type: "server",
+          message: error.message || translateNow("toasts.pleaseTryAgain"),
+        });
+      }
     },
   });
 
@@ -888,6 +906,7 @@ export default function BillPay() {
   const handleEditBill = async (bill: VendorBill) => {
     try {
       const detail: BillDetail = await apiRequest("GET", `/api/bills/${bill.id}`);
+      if (routed && currentEditorRef.current !== bill.id) return;
       setPendingFile(null);
       setCapture(null);
       setLineMode("lines");
@@ -943,13 +962,16 @@ export default function BillPay() {
         title: translateNow("toasts.error"),
         description: error?.message || translateNow("toasts.failedToLoadBillDetails"),
       });
-      if (routed) toList();
+      if (routed && currentEditorRef.current === bill.id) toList();
     }
   };
 
   const openNewBill = () => {
     if (routed) toNew();
-    else setBillEditorOpen(true);
+    else {
+      resetBillForm();
+      setBillEditorOpen(true);
+    }
   };
 
   const openBillEditor = (bill: VendorBill) => {
@@ -966,10 +988,32 @@ export default function BillPay() {
 
   const closeEditor = leaveEditor;
 
+  const clearRecordDialogs = () => {
+    setPaymentDialogOpen(false);
+    setPayingBillId(null);
+    setDeleteBillId(null);
+    setReasonRequest(null);
+  };
+
   // The editor routes: a blank bill, or the one being edited.
   useEffect(() => {
-    if (editor === "new") setBillEditorOpen(true);
-    else if (editor) void handleEditBill({ id: editor } as VendorBill);
+    const prev = prevEditorRef.current;
+    prevEditorRef.current = editor;
+    currentEditorRef.current = editor;
+    if (editor === "new") {
+      clearRecordDialogs();
+      resetBillForm();
+      setBillEditorOpen(true);
+    } else if (editor) {
+      clearRecordDialogs();
+      resetBillForm();
+      setBillEditorOpen(false);
+      void handleEditBill({ id: editor } as VendorBill);
+    } else if (routed && prev !== undefined) {
+      clearRecordDialogs();
+      setBillEditorOpen(false);
+      resetBillForm();
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editor]);
 
@@ -999,21 +1043,50 @@ export default function BillPay() {
     const req = reasonRequest;
     if (!req) return;
     if (req.kind === "revise") {
-      if (req.data) updateBillMutation.mutate({ id: req.id, data: req.data, reason });
+      if (routed && currentEditorRef.current !== req.id) return;
+      if (req.data) {
+        updateBillMutation.mutate({
+          id: req.id,
+          data: req.data,
+          reason,
+          file: pendingFile,
+          startedEditor: currentEditorRef.current,
+        });
+      }
     } else {
       billActionMutation.mutate({ id: req.id, action: req.kind, reason });
     }
   };
 
   const onBillSubmit = (data: BillFormData) => {
+    if (routed) {
+      if (!editor) return;
+      if (editor === "new" && editingBill) {
+        toast({
+          variant: "destructive",
+          title: translateNow("toasts.failedToCreateBill"),
+          description: translateNow("toasts.pleaseTryAgain"),
+        });
+        return;
+      }
+      if (editor !== "new" && (!editingBill || editingBill.id !== editor)) {
+        toast({
+          variant: "destructive",
+          title: translateNow("toasts.error"),
+          description: translateNow("toasts.pleaseTryAgain"),
+        });
+        return;
+      }
+    }
+    const startedEditor = currentEditorRef.current;
     if (editingBill) {
       if (["approved", "overdue"].includes(editingBill.status)) {
         setReasonRequest({ kind: "revise", id: editingBill.id, data });
         return;
       }
-      updateBillMutation.mutate({ id: editingBill.id, data });
+      updateBillMutation.mutate({ id: editingBill.id, data, file: pendingFile, startedEditor });
     } else {
-      createBillMutation.mutate(data);
+      createBillMutation.mutate({ data, file: pendingFile, startedEditor });
     }
   };
 
@@ -1279,6 +1352,7 @@ export default function BillPay() {
       description={editingBill ? t["screens.billDialogEditDesc"] : t["screens.billDialogNewDesc"]}
       preview={
         <BillCapturePanel
+          key={editor ?? "list"}
           companyId={companyId}
           file={pendingFile}
           onFile={(f) => {
@@ -1975,7 +2049,10 @@ export default function BillPay() {
     </EditorShell>
   );
 
-  if (editor && editor !== "new" && !editingBill) return <PageSkeleton variant="form" />;
+  if (editor && editor !== "new" && editingBill?.id !== editor) {
+    return <PageSkeleton variant="form" />;
+  }
+  if (editor === "new" && editingBill) return <PageSkeleton variant="form" />;
   if (billEditorOpen || editor) return billEditor;
 
   return (

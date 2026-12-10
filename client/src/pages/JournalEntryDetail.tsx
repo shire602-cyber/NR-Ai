@@ -97,6 +97,10 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 export default function JournalEntryDetail() {
   const { id } = useParams<{ id: string }>();
+  return <JournalEntryDetailInner key={id ?? ""} id={id} />;
+}
+
+function JournalEntryDetailInner({ id }: { id: string | undefined }) {
   const { t, locale } = useTranslation();
   const { gate, gateApproval, role, known } = useCompanyPermission();
   // The server's approve route also needs an approver role (APPROVER_ROLE_REQUIRED), which is
@@ -386,7 +390,10 @@ export default function JournalEntryDetail() {
                       <T k="pages.cancel" />
                     </AlertDialogCancel>
                     <AlertDialogAction
-                      onClick={() => voidMutation.mutate()}
+                      onClick={() => {
+                        if (!id || (entry.id && entry.id !== id)) return;
+                        voidMutation.mutate();
+                      }}
                       className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
                     >
                       {t["journal.confirmVoid"]}
@@ -441,7 +448,12 @@ export default function JournalEntryDetail() {
                     <AlertDialogCancel>
                       <T k="pages.cancel" />
                     </AlertDialogCancel>
-                    <AlertDialogAction onClick={() => reverseMutation.mutate()}>
+                    <AlertDialogAction
+                      onClick={() => {
+                        if (!id || (entry.id && entry.id !== id)) return;
+                        reverseMutation.mutate();
+                      }}
+                    >
                       {t["journal.confirmReverse"]}
                     </AlertDialogAction>
                   </AlertDialogFooter>
@@ -450,7 +462,10 @@ export default function JournalEntryDetail() {
             )}
             {canApprove && (
               <Button
-                onClick={() => approveMutation.mutate()}
+                onClick={() => {
+                  if (!id || (entry.id && entry.id !== id)) return;
+                  approveMutation.mutate();
+                }}
                 data-testid="button-approve-entry"
                 {...approveGate(entry.createdBy)}
                 disabled={approveMutation.isPending || "disabled" in approveGate(entry.createdBy)}
