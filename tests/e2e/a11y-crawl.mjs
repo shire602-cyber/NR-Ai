@@ -41,6 +41,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
 import { LAUNCH_ROUTES } from "./launch-routes.mjs";
+import { finishExpressOnboarding, settlePage } from "./lib/settle-page.mjs";
 
 const BASE = (process.env.BASE_URL || "http://127.0.0.1:5000").replace(/\/$/, "");
 // Fable N1: browse in UAE time so a business date formatted as a browser-zone instant (a 30 Sep
@@ -193,22 +194,7 @@ async function main() {
 
   // Express onboarding so protected routes render instead of redirecting.
   await page.goto(`${BASE}/dashboard`);
-  await page.waitForTimeout(2200);
-  const express = page.locator('[data-testid="onboarding-express"]');
-  // The redirect to /onboarding can land after a fixed wait on a cold build.
-  await express.waitFor({ timeout: 10000 }).catch(() => undefined);
-  if (await express.count()) {
-    await express.click();
-    await page.waitForTimeout(3500);
-    // WP-B: onboarding is three screens; skip the starting point, then look around.
-    for (const id of ["onboarding-skip", "onboarding-task-explore"]) {
-      const next = page.locator(`[data-testid="${id}"]`);
-      if (await next.count()) {
-        await next.click();
-        await page.waitForTimeout(1500);
-      }
-    }
-  }
+  await finishExpressOnboarding(page);
 
   // Multi-company variant: once the first company is onboarded, a second one makes the shell
   // company switcher render (it is hidden for one-company users).
@@ -246,19 +232,7 @@ async function main() {
     }
     // The new company may become the active one: onboard it too so protected routes render.
     await page.goto(`${BASE}/dashboard`);
-    await page.waitForTimeout(2200);
-    if (await page.locator('[data-testid="onboarding-express"]').count()) {
-      await page.locator('[data-testid="onboarding-express"]').click();
-      await page.waitForTimeout(3500);
-      // WP-B: onboarding is three screens; skip the starting point, then look around.
-      for (const id of ["onboarding-skip", "onboarding-task-explore"]) {
-        const next = page.locator(`[data-testid="${id}"]`);
-        if (await next.count()) {
-          await next.click();
-          await page.waitForTimeout(1500);
-        }
-      }
-    }
+    await finishExpressOnboarding(page, 2200);
     // Eleven unread notifications make the bell badge show "9+" (its accessible name must
     // contain that visible text; D4).
     await page.evaluate(async (base) => {
@@ -301,7 +275,7 @@ async function main() {
 
   for (const route of ROUTES) {
     await page.goto(`${BASE}${route}`, { timeout: 45000 });
-    await page.waitForTimeout(1800);
+    await settlePage(page, { networkMs: 1800, maxMs: 1800 });
     await countTour();
     await closeTour();
     const entry = { finalPath: cleanPath(page.url()) };

@@ -77,6 +77,7 @@ import { Badge } from "@/components/ui/badge";
 import { apiUrl } from "@/lib/api";
 import { getAuthHeaders } from "@/lib/auth";
 import { useDefaultCompany } from "@/hooks/useDefaultCompany";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { useOpenInvoiceParam } from "@/hooks/use-open-invoice-param";
 import type { CustomerContact } from "@shared/schema";
 import { ContactForm } from "@/components/contacts/ContactForm";
@@ -152,6 +153,7 @@ interface PortalLinkRow {
 export default function CustomerContacts() {
   const { toast } = useToast();
   const { t, locale } = useTranslation();
+  const isMobile = useIsMobile();
   const {
     company,
     companyId,
@@ -791,260 +793,263 @@ export default function CustomerContacts() {
                   }
             }
           >
-            {/* Phones: one two-line row per contact (name + TRN, email · city), actions in ⋯. */}
-            <div className="divide-hairline md:hidden" data-testid="mobile-contact-list">
-              {filteredContacts.map((contact) => (
-                <div key={contact.id} className="flex items-start gap-2 px-4 py-3">
-                  {bulkMode && contact.isCustomer !== false && (
-                    // The label is the 44px tap target; the box inside stays 20px.
-                    <label
-                      htmlFor={`select-contact-${contact.id}`}
-                      className="-ms-2 grid h-11 w-11 shrink-0 cursor-pointer place-items-center"
-                    >
-                      <Checkbox
-                        id={`select-contact-${contact.id}`}
-                        checked={selected.has(contact.id)}
-                        onCheckedChange={(v) => toggleSelected(contact.id, v === true)}
-                        aria-label={formatMessage(t["portal.select.row"], {
-                          name: locale === "ar" && contact.nameAr ? contact.nameAr : contact.name,
-                        })}
-                        data-testid={`select-contact-${contact.id}`}
-                      />
-                    </label>
-                  )}
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-baseline justify-between gap-3">
-                      <p dir="auto" className="truncate text-sm font-medium text-foreground">
-                        {locale === "ar" && contact.nameAr ? contact.nameAr : contact.name}
-                      </p>
-                      {contact.trnNumber ? (
-                        <span
-                          dir="ltr"
-                          className="shrink-0 text-caption text-muted-foreground [unicode-bidi:isolate]"
-                        >
-                          {contact.trnNumber}
-                        </span>
-                      ) : null}
-                    </div>
-                    {portalSummary[contact.id] ? (
-                      <div className="mt-1">
-                        <PortalStatusChip
-                          entry={portalSummary[contact.id]}
-                          contactId={contact.id}
-                        />
-                      </div>
-                    ) : null}
-                    <p className="mt-1 truncate text-caption text-muted-foreground">
-                      <span dir="ltr" className="[unicode-bidi:isolate]">
-                        {contact.email || contact.phone}
-                      </span>
-                      {contact.city ? ` · ${contact.city}` : ""}
-                    </p>
-                  </div>
-                  <RowActions
-                    className="-me-2 -mt-1"
-                    menu={
-                      <>
-                        <DropdownMenuItem onSelect={() => setEditContact(contact)}>
-                          <Edit aria-hidden />
-                          {t.edit}
-                        </DropdownMenuItem>
-                        <DropdownMenuItem
-                          onSelect={() => openInvite(contact)}
-                          data-testid={`button-portal-access-${contact.id}`}
-                        >
-                          <UserPlus aria-hidden />
-                          {t["customerContacts.portalAccessAction"]}
-                        </DropdownMenuItem>
-                        <DropdownMenuSeparator />
-                        <DropdownMenuItem
-                          className="text-destructive focus:text-destructive"
-                          onSelect={() => setContactToDelete(contact)}
-                        >
-                          <Trash2 aria-hidden />
-                          {t.delete}
-                        </DropdownMenuItem>
-                      </>
-                    }
-                  />
-                </div>
-              ))}
-            </div>
-            <div className="hidden md:block">
-              <VirtualTable<CustomerContact>
-                rows={filteredContacts}
-                height={560}
-                estimateRowHeight={44}
-                getRowId={(contact) => contact.id}
-                rowTestId={(contact) => `row-contact-${contact.id}`}
-                columns={[
-                  ...(bulkMode
-                    ? [
-                        {
-                          key: "select",
-                          header: (
-                            <Checkbox
-                              checked={
-                                allSelected
-                                  ? true
-                                  : selectedIds.length > 0
-                                    ? "indeterminate"
-                                    : false
-                              }
-                              onCheckedChange={(v) =>
-                                setSelected(v === true ? new Set(selectableIds) : new Set())
-                              }
-                              aria-label={t["portal.select.all"]}
-                              data-testid="select-all-contacts"
-                            />
-                          ),
-                          width: "44px",
-                          cell: (contact: CustomerContact) =>
-                            contact.isCustomer !== false ? (
-                              <Checkbox
-                                checked={selected.has(contact.id)}
-                                onCheckedChange={(v) => toggleSelected(contact.id, v === true)}
-                                aria-label={formatMessage(t["portal.select.row"], {
-                                  name:
-                                    locale === "ar" && contact.nameAr
-                                      ? contact.nameAr
-                                      : contact.name,
-                                })}
-                                data-testid={`select-contact-${contact.id}`}
-                              />
-                            ) : null,
-                        },
-                      ]
-                    : []),
-                  {
-                    key: "name",
-                    header: t["pages.contactsColName"],
-                    width: "minmax(0, 1.4fr)",
-                    cell: (contact) => (
-                      <span className="flex min-w-0 items-center gap-2">
-                        <span dir="auto" className="truncate font-medium text-foreground">
-                          {locale === "ar" && contact.nameAr ? contact.nameAr : contact.name}
-                        </span>
-                        {/* WQ5: one record, customer and/or supplier. */}
-                        {contact.isSupplier && (
-                          <Badge
-                            variant="outline"
-                            className="shrink-0"
-                            data-testid="contact-role-badge"
-                          >
-                            {contact.isCustomer
-                              ? t["forms.contact.roleBoth"]
-                              : t["forms.contact.roleSupplier"]}
-                          </Badge>
-                        )}
-                      </span>
-                    ),
-                  },
-                  {
-                    key: "email",
-                    header: t["pages.contactsColEmail"],
-                    width: "minmax(0, 1.4fr)",
-                    cell: (contact) => (
-                      <span
-                        dir="ltr"
-                        className="block truncate text-muted-foreground [unicode-bidi:isolate]"
+            {isMobile ? (
+              /* Phones: one two-line row per contact (name + TRN, email · city), actions in ⋯. */
+              <div className="divide-hairline" data-testid="mobile-contact-list">
+                {filteredContacts.map((contact) => (
+                  <div key={contact.id} className="flex items-start gap-2 px-4 py-3">
+                    {bulkMode && contact.isCustomer !== false && (
+                      // The label is the 44px tap target; the box inside stays 20px.
+                      <label
+                        htmlFor={`select-contact-${contact.id}`}
+                        className="-ms-2 grid h-11 w-11 shrink-0 cursor-pointer place-items-center"
                       >
-                        {contact.email}
-                      </span>
-                    ),
-                  },
-                  {
-                    key: "portal",
-                    header: t["portal.chip.column"],
-                    width: "minmax(0, 0.9fr)",
-                    cell: (contact) =>
-                      portalSummary[contact.id] ? (
-                        <PortalStatusChip
-                          entry={portalSummary[contact.id]}
-                          contactId={contact.id}
+                        <Checkbox
+                          id={`select-contact-${contact.id}`}
+                          checked={selected.has(contact.id)}
+                          onCheckedChange={(v) => toggleSelected(contact.id, v === true)}
+                          aria-label={formatMessage(t["portal.select.row"], {
+                            name: locale === "ar" && contact.nameAr ? contact.nameAr : contact.name,
+                          })}
+                          data-testid={`select-contact-${contact.id}`}
                         />
-                      ) : (
-                        <span className="text-muted-foreground">—</span>
-                      ),
-                  },
-                  {
-                    key: "phone",
-                    header: t["pages.contactsColPhone"],
-                    cell: (contact) =>
-                      contact.phone ? (
-                        <span
-                          dir="ltr"
-                          className="whitespace-nowrap text-muted-foreground [unicode-bidi:isolate]"
-                        >
-                          {contact.phone}
+                      </label>
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-baseline justify-between gap-3">
+                        <p dir="auto" className="truncate text-sm font-medium text-foreground">
+                          {locale === "ar" && contact.nameAr ? contact.nameAr : contact.name}
+                        </p>
+                        {contact.trnNumber ? (
+                          <span
+                            dir="ltr"
+                            className="shrink-0 text-caption text-muted-foreground [unicode-bidi:isolate]"
+                          >
+                            {contact.trnNumber}
+                          </span>
+                        ) : null}
+                      </div>
+                      {portalSummary[contact.id] ? (
+                        <div className="mt-1">
+                          <PortalStatusChip
+                            entry={portalSummary[contact.id]}
+                            contactId={contact.id}
+                          />
+                        </div>
+                      ) : null}
+                      <p className="mt-1 truncate text-caption text-muted-foreground">
+                        <span dir="ltr" className="[unicode-bidi:isolate]">
+                          {contact.email || contact.phone}
                         </span>
-                      ) : (
-                        <span className="text-muted-foreground">—</span>
-                      ),
-                  },
-                  {
-                    key: "trn",
-                    header: t["screens.trn"],
-                    cell: (contact) =>
-                      contact.trnNumber ? (
-                        <span
-                          dir="ltr"
-                          className="whitespace-nowrap tabular-nums [unicode-bidi:isolate]"
-                        >
-                          {contact.trnNumber}
-                        </span>
-                      ) : (
-                        <span className="text-muted-foreground">—</span>
-                      ),
-                  },
-                  {
-                    key: "location",
-                    header: t["pages.contactsColLocation"],
-                    cell: (contact) =>
-                      contact.city || contact.country ? (
-                        <span className="block truncate text-muted-foreground">
-                          {[contact.city, contact.country].filter(Boolean).join(", ")}
-                        </span>
-                      ) : (
-                        <span className="text-muted-foreground">—</span>
-                      ),
-                  },
-                  {
-                    key: "actions",
-                    header: <span className="sr-only">{t["pages.contactsColActions"]}</span>,
-                    width: "80px",
-                    cell: (contact) => (
-                      <RowActions
-                        maxInline={1}
-                        menu={
+                        {contact.city ? ` · ${contact.city}` : ""}
+                      </p>
+                    </div>
+                    <RowActions
+                      className="-me-2 -mt-1"
+                      menu={
+                        <>
+                          <DropdownMenuItem onSelect={() => setEditContact(contact)}>
+                            <Edit aria-hidden />
+                            {t.edit}
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            onSelect={() => openInvite(contact)}
+                            data-testid={`button-portal-access-${contact.id}`}
+                          >
+                            <UserPlus aria-hidden />
+                            {t["customerContacts.portalAccessAction"]}
+                          </DropdownMenuItem>
+                          <DropdownMenuSeparator />
                           <DropdownMenuItem
                             className="text-destructive focus:text-destructive"
                             onSelect={() => setContactToDelete(contact)}
-                            data-testid={`button-delete-contact-${contact.id}`}
                           >
                             <Trash2 aria-hidden />
                             {t.delete}
                           </DropdownMenuItem>
-                        }
-                      >
-                        <RowActionButton
-                          label={t.edit}
-                          icon={Edit}
-                          onClick={() => setEditContact(contact)}
-                          data-testid={`button-edit-contact-${contact.id}`}
-                        />
-                        <RowActionButton
-                          label={t["customerContacts.portalAccessAction"]}
-                          icon={UserPlus}
-                          onClick={() => openInvite(contact)}
-                          data-testid={`button-portal-access-${contact.id}`}
-                        />
-                      </RowActions>
-                    ),
-                  },
-                ]}
-              />
-            </div>
+                        </>
+                      }
+                    />
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div>
+                <VirtualTable<CustomerContact>
+                  rows={filteredContacts}
+                  height={560}
+                  estimateRowHeight={44}
+                  getRowId={(contact) => contact.id}
+                  rowTestId={(contact) => `row-contact-${contact.id}`}
+                  columns={[
+                    ...(bulkMode
+                      ? [
+                          {
+                            key: "select",
+                            header: (
+                              <Checkbox
+                                checked={
+                                  allSelected
+                                    ? true
+                                    : selectedIds.length > 0
+                                      ? "indeterminate"
+                                      : false
+                                }
+                                onCheckedChange={(v) =>
+                                  setSelected(v === true ? new Set(selectableIds) : new Set())
+                                }
+                                aria-label={t["portal.select.all"]}
+                                data-testid="select-all-contacts"
+                              />
+                            ),
+                            width: "44px",
+                            cell: (contact: CustomerContact) =>
+                              contact.isCustomer !== false ? (
+                                <Checkbox
+                                  checked={selected.has(contact.id)}
+                                  onCheckedChange={(v) => toggleSelected(contact.id, v === true)}
+                                  aria-label={formatMessage(t["portal.select.row"], {
+                                    name:
+                                      locale === "ar" && contact.nameAr
+                                        ? contact.nameAr
+                                        : contact.name,
+                                  })}
+                                  data-testid={`select-contact-${contact.id}`}
+                                />
+                              ) : null,
+                          },
+                        ]
+                      : []),
+                    {
+                      key: "name",
+                      header: t["pages.contactsColName"],
+                      width: "minmax(0, 1.4fr)",
+                      cell: (contact) => (
+                        <span className="flex min-w-0 items-center gap-2">
+                          <span dir="auto" className="truncate font-medium text-foreground">
+                            {locale === "ar" && contact.nameAr ? contact.nameAr : contact.name}
+                          </span>
+                          {/* WQ5: one record, customer and/or supplier. */}
+                          {contact.isSupplier && (
+                            <Badge
+                              variant="outline"
+                              className="shrink-0"
+                              data-testid="contact-role-badge"
+                            >
+                              {contact.isCustomer
+                                ? t["forms.contact.roleBoth"]
+                                : t["forms.contact.roleSupplier"]}
+                            </Badge>
+                          )}
+                        </span>
+                      ),
+                    },
+                    {
+                      key: "email",
+                      header: t["pages.contactsColEmail"],
+                      width: "minmax(0, 1.4fr)",
+                      cell: (contact) => (
+                        <span
+                          dir="ltr"
+                          className="block truncate text-muted-foreground [unicode-bidi:isolate]"
+                        >
+                          {contact.email}
+                        </span>
+                      ),
+                    },
+                    {
+                      key: "portal",
+                      header: t["portal.chip.column"],
+                      width: "minmax(0, 0.9fr)",
+                      cell: (contact) =>
+                        portalSummary[contact.id] ? (
+                          <PortalStatusChip
+                            entry={portalSummary[contact.id]}
+                            contactId={contact.id}
+                          />
+                        ) : (
+                          <span className="text-muted-foreground">—</span>
+                        ),
+                    },
+                    {
+                      key: "phone",
+                      header: t["pages.contactsColPhone"],
+                      cell: (contact) =>
+                        contact.phone ? (
+                          <span
+                            dir="ltr"
+                            className="whitespace-nowrap text-muted-foreground [unicode-bidi:isolate]"
+                          >
+                            {contact.phone}
+                          </span>
+                        ) : (
+                          <span className="text-muted-foreground">—</span>
+                        ),
+                    },
+                    {
+                      key: "trn",
+                      header: t["screens.trn"],
+                      cell: (contact) =>
+                        contact.trnNumber ? (
+                          <span
+                            dir="ltr"
+                            className="whitespace-nowrap tabular-nums [unicode-bidi:isolate]"
+                          >
+                            {contact.trnNumber}
+                          </span>
+                        ) : (
+                          <span className="text-muted-foreground">—</span>
+                        ),
+                    },
+                    {
+                      key: "location",
+                      header: t["pages.contactsColLocation"],
+                      cell: (contact) =>
+                        contact.city || contact.country ? (
+                          <span className="block truncate text-muted-foreground">
+                            {[contact.city, contact.country].filter(Boolean).join(", ")}
+                          </span>
+                        ) : (
+                          <span className="text-muted-foreground">—</span>
+                        ),
+                    },
+                    {
+                      key: "actions",
+                      header: <span className="sr-only">{t["pages.contactsColActions"]}</span>,
+                      width: "80px",
+                      cell: (contact) => (
+                        <RowActions
+                          maxInline={1}
+                          menu={
+                            <DropdownMenuItem
+                              className="text-destructive focus:text-destructive"
+                              onSelect={() => setContactToDelete(contact)}
+                              data-testid={`button-delete-contact-${contact.id}`}
+                            >
+                              <Trash2 aria-hidden />
+                              {t.delete}
+                            </DropdownMenuItem>
+                          }
+                        >
+                          <RowActionButton
+                            label={t.edit}
+                            icon={Edit}
+                            onClick={() => setEditContact(contact)}
+                            data-testid={`button-edit-contact-${contact.id}`}
+                          />
+                          <RowActionButton
+                            label={t["customerContacts.portalAccessAction"]}
+                            icon={UserPlus}
+                            onClick={() => openInvite(contact)}
+                            data-testid={`button-portal-access-${contact.id}`}
+                          />
+                        </RowActions>
+                      ),
+                    },
+                  ]}
+                />
+              </div>
+            )}
           </QueryTableCard>
         </TabsContent>
 

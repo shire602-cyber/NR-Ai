@@ -19,6 +19,7 @@ import {
 import { db } from "../db";
 import { and, desc, eq } from "drizzle-orm";
 import { CompanyStorage } from "./companies";
+import type { ReportDeliveryRunSummary } from "./types";
 
 export class ReportDeliveryStorage extends CompanyStorage {
   async getReportDeliverySubscriptionSettings(
@@ -155,6 +156,46 @@ export class ReportDeliveryStorage extends CompanyStorage {
       .where(whereClause)
       .orderBy(desc(companyReportDeliveryRuns.createdAt))
       .limit(options.limit ?? 20);
+  }
+
+  async getRecentReportDeliveryRunSummaries(
+    companyId: string,
+    options: { limit?: number } = {}
+  ): Promise<ReportDeliveryRunSummary[]> {
+    return await db
+      .select({
+        id: companyReportDeliveryRuns.id,
+        subscriptionId: companyReportDeliveryRuns.subscriptionId,
+        scheduledFor: companyReportDeliveryRuns.scheduledFor,
+        status: companyReportDeliveryRuns.status,
+        readinessStatus: companyReportDeliveryRuns.readinessStatus,
+        errorMessage: companyReportDeliveryRuns.errorMessage,
+        readyReportCount: companyReportDeliveryRuns.readyReportCount,
+        reportCount: companyReportDeliveryRuns.reportCount,
+        blockedReason: companyReportDeliveryRuns.blockedReason,
+      })
+      .from(companyReportDeliveryRuns)
+      .where(eq(companyReportDeliveryRuns.companyId, companyId))
+      .orderBy(desc(companyReportDeliveryRuns.createdAt))
+      .limit(options.limit ?? 200);
+  }
+
+  async getLatestReportDeliveryRunScheduledFor(
+    companyId: string,
+    subscriptionId: string
+  ): Promise<Date | null> {
+    const [row] = await db
+      .select({ scheduledFor: companyReportDeliveryRuns.scheduledFor })
+      .from(companyReportDeliveryRuns)
+      .where(
+        and(
+          eq(companyReportDeliveryRuns.companyId, companyId),
+          eq(companyReportDeliveryRuns.subscriptionId, subscriptionId)
+        )
+      )
+      .orderBy(desc(companyReportDeliveryRuns.createdAt))
+      .limit(1);
+    return row?.scheduledFor ?? null;
   }
 
   async getReportDeliveryRun(

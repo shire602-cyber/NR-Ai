@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { FileDrop } from "@/components/ui/file-drop";
 import { apiRequest, ApiError } from "@/lib/queryClient";
 import { formatMessage, useTranslation } from "@/lib/i18n";
+import { SERVER_ERROR_NAMESPACES } from "@/lib/validation-messages";
 import {
   dataUrlToBlob,
   fetchStoredFile,
@@ -88,7 +89,7 @@ export function BillCapturePanel({
   result: BillCaptureResult | null;
   aiAvailable?: boolean;
 }) {
-  const { t } = useTranslation();
+  const { t } = useTranslation(SERVER_ERROR_NAMESPACES);
   const [reading, setReading] = useState(false);
   const [error, setError] = useState<{ code: string; message: string } | null>(null);
   const [preview, setPreview] = useState<{

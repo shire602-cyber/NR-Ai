@@ -262,6 +262,38 @@ export type NewUserInput = Omit<InsertUser, "password"> & {
 export type AnomalyScanInvoice = Pick<Invoice, "id" | "number" | "customerName" | "total" | "date">;
 export type AnomalyScanReceipt = Pick<Receipt, "id" | "merchant" | "amount" | "date" | "category">;
 
+/** Narrow row shapes of the AI reconcile scan: never image data, OCR text or e-invoice XML. */
+export type ReconcileScanInvoice = Pick<
+  Invoice,
+  "id" | "customerName" | "total" | "date" | "number"
+>;
+export type ReconcileScanReceipt = Pick<Receipt, "id" | "merchant" | "amount" | "date">;
+
+/** Narrow row shape of accepted AI classification learning examples. */
+export type AcceptedClassificationExample = Pick<
+  TransactionClassification,
+  "description" | "suggestedCategory"
+>;
+
+/** Aggregated expense-account line usage for a merchant's linked receipts. */
+export interface MerchantExpenseAccountUsage {
+  receiptCount: number;
+  accounts: Array<{ accountId: string; count: number }>;
+}
+
+export type ReportDeliveryRunSummary = Pick<
+  CompanyReportDeliveryRun,
+  | "id"
+  | "subscriptionId"
+  | "scheduledFor"
+  | "status"
+  | "readinessStatus"
+  | "errorMessage"
+  | "readyReportCount"
+  | "reportCount"
+  | "blockedReason"
+>;
+
 export interface IStorage {
   // Users
   getUser(id: string): Promise<User | undefined>;
@@ -327,6 +359,15 @@ export interface IStorage {
     companyId: string,
     options?: { subscriptionId?: string; limit?: number }
   ): Promise<CompanyReportDeliveryRun[]>;
+  getRecentReportDeliveryRunSummaries(
+    companyId: string,
+    options?: { limit?: number }
+  ): Promise<ReportDeliveryRunSummary[]>;
+  /** `scheduledFor` of the subscription's most recently created run (the scheduler's latest run). */
+  getLatestReportDeliveryRunScheduledFor(
+    companyId: string,
+    subscriptionId: string
+  ): Promise<Date | null>;
   getReportDeliveryRun(
     companyId: string,
     runId: string
@@ -409,6 +450,7 @@ export interface IStorage {
   // Invoices
   getInvoice(id: string, companyId: string): Promise<Invoice | undefined>;
   getInvoicesByCompanyId(companyId: string): Promise<Invoice[]>;
+  getInvoicesForReconcileScan(companyId: string): Promise<ReconcileScanInvoice[]>;
   getInvoicesSummaryByCompanyId(
     companyId: string,
     opts?: { limit?: number; offset?: number }
@@ -452,6 +494,12 @@ export interface IStorage {
   getReceiptsByCompanyId(companyId: string): Promise<Receipt[]>;
   listReceiptSummariesByCompanyId(companyId: string): Promise<ReceiptSummary[]>;
   getReceiptDetailForCompany(companyId: string, id: string): Promise<ReceiptDetail | undefined>;
+  getUnpostedReceiptsForReconcileScan(companyId: string): Promise<ReconcileScanReceipt[]>;
+  getMerchantExpenseAccountUsage(
+    companyId: string,
+    merchant: string,
+    limit?: number
+  ): Promise<MerchantExpenseAccountUsage>;
   updateReceipt(id: string, companyId: string, data: Partial<InsertReceipt>): Promise<Receipt>;
   updateReceiptIfUnposted(
     id: string,
@@ -565,8 +613,15 @@ export interface IStorage {
   createTransactionClassification(
     classification: InsertTransactionClassification
   ): Promise<TransactionClassification>;
+  createTransactionClassifications(
+    classifications: InsertTransactionClassification[]
+  ): Promise<TransactionClassification[]>;
   getTransactionClassification(id: string): Promise<TransactionClassification | undefined>;
   getTransactionClassificationsByCompanyId(companyId: string): Promise<TransactionClassification[]>;
+  getRecentAcceptedClassificationExamples(
+    companyId: string,
+    limit?: number
+  ): Promise<AcceptedClassificationExample[]>;
   updateTransactionClassification(
     id: string,
     companyId: string,

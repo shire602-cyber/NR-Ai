@@ -32,7 +32,7 @@ export function focusPageHeading() {
 export function useGettingStartedState(m: DashboardModel) {
   const companyId = m.selectedCompanyId;
   const qc = useQueryClient();
-  const js = qc.getQueryState(["/api/companies", companyId, "journal"]);
+  const js = qc.getQueryState(["/api/companies", companyId, "journal", "has-entries"]);
   const journalPending =
     Boolean(companyId) && js?.status === "pending" && js.fetchStatus !== "idle";
   const activity = companyActivity(m, journalPending);

@@ -10,10 +10,11 @@
 import fs from "node:fs";
 import path from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
-import { loadLocale, t, useI18n } from "../../client/src/lib/i18n";
+import { loadLocale, loadNamespaces, t, useI18n } from "../../client/src/lib/i18n";
 import {
   fieldLabel,
   localizeApiError,
+  SERVER_ERROR_NAMESPACES,
   serverErrorCopy,
 } from "../../client/src/lib/validation-messages";
 
@@ -285,6 +286,8 @@ describe("[G3] the lookup", () => {
   beforeAll(async () => {
     await loadLocale("en");
     await loadLocale("ar");
+    await loadNamespaces("en", SERVER_ERROR_NAMESPACES);
+    await loadNamespaces("ar", SERVER_ERROR_NAMESPACES);
   });
 
   it.each([

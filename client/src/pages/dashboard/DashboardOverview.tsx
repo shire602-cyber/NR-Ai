@@ -1,9 +1,7 @@
-import { useMemo } from "react";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Money } from "@/components/ui/money";
 import { CashBalance } from "@/components/ui/cash-balance";
-import { receivableCounts } from "./receivableCounts";
 import { formatMessage } from "@/lib/i18n";
 import { Link } from "wouter";
 import { formatDate } from "@/lib/format";
@@ -22,7 +20,7 @@ export function DashboardOverview({ m }: { m: DashboardModel }) {
     locale,
     stats,
     statsLoading,
-    recentInvoices,
+    invoiceSummary,
     invoicesLoading,
     sparks,
     profit,
@@ -30,19 +28,17 @@ export function DashboardOverview({ m }: { m: DashboardModel }) {
     setPeriodChoice,
   } = m;
   const tt = t as Record<string, string>;
-  const counts = useMemo(
-    () => receivableCounts(recentInvoices, stats?.asOf),
-    [recentInvoices, stats?.asOf]
-  );
+  const counts = {
+    open: invoiceSummary?.openCount ?? 0,
+    overdue: invoiceSummary?.overdueCount ?? 0,
+  };
   const vsPrior = tt["dashboard.vsPriorPeriod"];
 
   return (
     <>
       {!invoicesLoading &&
         (() => {
-          const draftCount = (recentInvoices ?? []).filter(
-            (invoice: any) => invoice.status === "draft"
-          ).length;
+          const draftCount = invoiceSummary?.draftCount ?? 0;
           if (draftCount === 0 || (stats?.revenue ?? 0) > 0) return null;
           return (
             <Alert
@@ -173,12 +169,14 @@ export function DashboardOverview({ m }: { m: DashboardModel }) {
             label={tt["dashboard.kpiReceivables"]}
             value={<Money amount={stats?.outstanding ?? 0} data-testid="text-outstanding" />}
             hint={
-              counts.open === 0
-                ? tt["dashboard.receivablesHintNone"]
-                : formatMessage(tt["dashboard.receivablesHint"], {
-                    open: counts.open,
-                    overdue: counts.overdue,
-                  })
+              !invoiceSummary
+                ? undefined
+                : counts.open === 0
+                  ? tt["dashboard.receivablesHintNone"]
+                  : formatMessage(tt["dashboard.receivablesHint"], {
+                      open: counts.open,
+                      overdue: counts.overdue,
+                    })
             }
             href={stats?.links.outstanding}
             testId="tile-receivables"

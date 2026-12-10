@@ -6,6 +6,7 @@ import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { loadLocale } from "../../client/src/lib/i18n";
+import { trialBalanceQueryKey } from "../../client/src/lib/trialBalanceQuery";
 import { BooksStatusStrip } from "../../client/src/components/reports/BooksStatusStrip";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -26,7 +27,7 @@ async function render(tb: unknown, lock: unknown) {
       queries: { retry: false, staleTime: Infinity, queryFn: () => new Promise(() => {}) },
     },
   });
-  client.setQueryData(["/api/companies/c1/reports/trial-balance"], tb);
+  client.setQueryData(trialBalanceQueryKey("c1", ""), tb);
   client.setQueryData(["/api/companies/c1/period-lock"], lock);
   const container = document.createElement("div");
   document.body.appendChild(container);
