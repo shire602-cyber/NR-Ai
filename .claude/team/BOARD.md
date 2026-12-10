@@ -710,15 +710,15 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - T-1064 | train 15 PR #1375 (Fable approved) | P1 | reporting | LAUNCH BLOCKER: Reports 'Revenue by customer' includes VAT and ignores credit notes, so it disagrees with the P&L | client/src/pages/reports/hooks/useReportsDerivedReports.ts | - | by: gemini | fable
 - T-1065 | train 15 PR #1374 (d6779dc68) | P1 | frontend | LAUNCH BLOCKER: public copy says e-invoices are sent live through an accredited provider; neutralise it (sandbox only today) | client/src/locales | - | by: gemini | -
 - T-1066 | train 15 PR #1380 (Fable approved) | P1 | tax | LAUNCH BLOCKER (owner 2026-12-10: launch on the A-Cube sandbox): customers must see clearly, in both languages, that a sandbox e-invoice is a test and not legally sent | e-invoice screens (list from T-1065) | T-1065 | by: gemini | fable
-- T-1067 | fixing PR #1382 | P0 | ledger | LAUNCH BLOCKER: payroll audit (7 possible bugs: foreign-currency final settlement, partial-month unpaid leave, reconciled payment reversal, gratuity 2036 ties, approver access) | server/services/payroll/ | - | by: builder | fable
+- T-1067 | train 16 PR #1382 (94417a3d0, Fable approved) | P0 | ledger | LAUNCH BLOCKER: payroll audit (7 possible bugs: foreign-currency final settlement, partial-month unpaid leave, reconciled payment reversal, gratuity 2036 ties, approver access) | server/services/payroll/ | - | by: builder | fable
 - T-1068 | fixing (local only) | P0 | platform | LAUNCH: harden account recovery (details with the chief, not here) | server/routes/auth.routes.ts | - | by: builder | fable
 - T-1069 | fixing PR #1384 | P0 | tax | LAUNCH BLOCKER: VAT audit (settlement refusal, pre-registration bills, group returns) | server/tax | - | by: builder | fable
 - T-1070 | train 15 PR #1377 (81c6bfc90, Fable approved) | P0 | platform | LAUNCH BLOCKER: subscription billing audit (checkout lockout, VAT on our invoices, unpaid access, late payment, multi-company, storage) | server/services/stripe.service.ts | - | by: pc2 | fable
 - T-1071 | train 16 pc2/t1071-banking-launch (f7441df7c, Fable approved; watch close-month-end.test.ts in CI) | P0 | ledger | LAUNCH BLOCKER: banking audit (dropped import rows, transfers, reconciliation statement, linked drafts, excluded lines) | server/services/bank-* | - | by: pc2 | fable
 - T-1072 | train 16 pc2/t1072-invoicing-launch (48158d4bb, Fable approved) | P0 | ledger | LAUNCH BLOCKER: invoicing audit (receive payment credit, settlement vs 2055, credit note fields, API currency, CN numbers) | server/routes/sales-receipts.routes.ts | - | by: pc2 | fable
-- T-1073 | building | P0 | ledger | LAUNCH: purchases audit (stocked supplier credits, bill void with debit notes, receipt to bill, reconciled receipt revise) | server/routes/bill-pay.routes.ts | - | by: pc2 | fable
-- T-1074 | B in train 16 pc2/t1074b-close-and-approval (b2a13fc2a, Fable approved); A (imports) fixing | P0 | ledger | LAUNCH: imports and close audit (dropped rows, partial imports, fiscal year, approval limit) | server/services/migration-import | - | by: pc2 | fable
-- T-1075 | building | P0 | platform | LAUNCH: tidy report subscriptions when access ends (details with the chief) | server/services/report-delivery | - | by: pc2 | fable
+- T-1073 | train 16 (640412493, Fable approved) | P0 | ledger | LAUNCH: purchases audit (stocked supplier credits, bill void with debit notes, receipt to bill, reconciled receipt revise) | server/routes/bill-pay.routes.ts | - | by: pc2 | fable
+- T-1074 | train 16: A a64bcb262, B b2a13fc2a, Fable approved | P0 | ledger | LAUNCH: imports and close audit (dropped rows, partial imports, fiscal year, approval limit) | server/services/migration-import | - | by: pc2 | fable
+- T-1075 | train 16 (550c23282, Fable approved) | P0 | platform | LAUNCH: tidy report subscriptions when access ends (details with the chief) | server/services/report-delivery | - | by: pc2 | fable
 - T-1076 | train 16 pc2/t1076-client-switch-reset (e0ee8ab6f, Fable approved) | P0 | firm | LAUNCH: clear one client's data on four firm screens when the client changes | client/src/pages/firm | - | by: pc2 (gemini) | fable
 - T-1077 | train 16 pc2/t1077-refresh-after-saving (b13779b72) | P1 | frontend | LAUNCH: refresh Dashboard and Reports after invoices and payments | client/src/pages/Invoices.tsx | - | by: pc2 (gemini) | -
 - T-1078 | train 16 pc2/t1078-asset-disposal (01310cd25, Fable approved) | P0 | ledger | LAUNCH: disposing of an asset imported with an opening balance posts old depreciation twice; also 5% VAT default for unregistered companies | server/services/fixed-assets/index.ts | - | by: pc2 | fable
@@ -733,6 +733,7 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - T-1087 | ready | P1 | ledger | LAUNCH if approved by Mon 14 Dec noon: imported opening balance on a foreign-currency bank blocks its reconciliation | server/services/migration-import | T-1071 | by: pc2 | fable
 - T-1088 | building | P0 | tax | LAUNCH BLOCKER: on sandbox the app tells users to appoint A-Cube in the real EmaraTax; hide it | client/src/components/einvoice/AcubeConnectCard.tsx | - | by: gemini | fable
 - T-1089 | ready | P1 | firm | firm VAT page: draft row or evidence file carries to another period after switching | VatWorkspace.tsx:1099 | - | by: pc2 | fable
+- T-1090 | building | P1 | platform | zero-pay employee blocks the whole WPS file; leave out with a warning | server/services/payroll/wps.ts | T-1067 | by: builder | fable
 
 ## PR pipeline
 
@@ -3219,3 +3220,4 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - 2026-12-10 | E-INVOICING: production has no A-Cube credentials (A-Cube session, names only); set up per company by an operator (sealed Railway variable). Advice: launch with ONE test company, owner does it after Tuesday's release; steps in the A-Cube session's message
 - 2026-12-10 | Train 14/15 e2e: 360px e-invoice label check raced the new JS layout switch; test fixed on train/15 (82c591bce). Train 16 built locally (f26529672), adding #1385. T-1069 waits for Fable's settlement rule
 - 2026-12-10 | RELEASE NOTE: invoices with a whole-total discount or reverse charge can't be recurring yet; old templates without their discounts unchanged (read-only finder query on Mac, not run). E-invoicing: helper ready; owner asked which test company
+- 2026-12-10 | Trains 14/15 first full CI: unit (8 tests), customer-links e2e 404, sandbox label e2e; one builder fixing all on train/15
