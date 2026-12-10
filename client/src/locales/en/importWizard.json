@@ -150,5 +150,19 @@
   "importWizard.showDetails": "Show details",
   "importWizard.showAllErrors": "Show all errors ({count})",
   "importWizard.glossArAp": "A/R is money customers owe you. A/P is money you owe suppliers.",
-  "importWizard.glossFx": "Realised FX is the gain or loss when a foreign-currency amount is settled at a different rate from the one it was booked at."
+  "importWizard.glossFx": "Realised FX is the gain or loss when a foreign-currency amount is settled at a different rate from the one it was booked at.",
+  "importWizard.tbFxHint": "Bank account held in a foreign currency? Add a Currency column and the balance in that currency in Foreign Debit or Foreign Credit (on the same side as the debit or credit). Without them the account is posted in the company currency only and cannot be reconciled against a foreign statement later. A Currency column that only repeats the company currency changes nothing.",
+  "importWizard.issue.INVALID_FOREIGN_AMOUNT": "The foreign amount must be written like 1,234.50 (at most 2 decimals) in the column that matches its side",
+  "importWizard.issue.FOREIGN_CURRENCY_REQUIRED": "A foreign amount needs its Currency (for example USD)",
+  "importWizard.issue.FOREIGN_SIDE_MISMATCH": "The foreign amount must be on the same side (debit or credit) as the company-currency amount",
+  "importWizard.issue.V_FOREIGN_SIDE_MISMATCH": "The foreign amount must be on the same side (debit or credit) as the company-currency amount",
+  "importWizard.issue.V_FOREIGN_AMOUNT_REQUIRED": "A currency other than the company currency needs its amount in Foreign Debit or Foreign Credit; it is never worked out from a rate",
+  "importWizard.issue.V_FOREIGN_NOT_BANK": "A foreign-currency amount can only be given for a bank or cash account",
+  "importWizard.issue.V_FOREIGN_CURRENCY_MISMATCH": "The currency differs from the bank account linked to this ledger account",
+  "importWizard.issue.V_FOREIGN_CURRENCY_DISAGREE": "The rows of one account must all have the same currency",
+  "importWizard.issue.V_FOREIGN_ACCOUNT_SIDE_MISMATCH": "The rows of this account add up to a foreign balance on a different side than the company-currency balance",
+  "importWizard.issue.V_FOREIGN_RATE_OUT_OF_RANGE": "The company-currency and foreign amounts give a rate the ledger cannot store; check both amounts",
+  "importWizard.issue.V_FOREIGN_AMOUNT_ON_BASE": "The currency is the company currency, so the foreign amount must equal the debit or credit; clear the foreign columns or change the currency",
+  "importWizard.issue.V_FOREIGN_AMOUNT_MISSING_FOR_BANK": "This ledger account is linked to a foreign-currency bank account and has a balance: add the currency and the foreign amount, or it can never be reconciled",
+  "importWizard.issue.V_BANK_CURRENCY_UNKNOWN": "These bank accounts are posted in the company currency only. If any is held in another currency, add the Currency and Foreign Debit / Foreign Credit columns: it cannot be reconciled later without them"
 }

@@ -319,6 +319,14 @@ export default function ImportWizard() {
                 <p className="text-xs text-muted-foreground">{t["importWizard.glossFx"]}</p>
               </div>
             )}
+            {kind === "trial_balance" && (
+              <p
+                className="text-sm text-muted-foreground md:col-span-2"
+                data-testid="text-import-tb-fx-hint"
+              >
+                {t["importWizard.tbFxHint"]}
+              </p>
+            )}
             {needsCutOver(kind) && (
               <div className="space-y-2">
                 <Label htmlFor="cut-over">{t["importWizard.cutOver"]}</Label>

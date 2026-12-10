@@ -50,7 +50,12 @@ export const FIELD_ALIASES: Record<ImportKind, FieldAliases> = {
     // T-1087: optional, for a bank account held in a foreign currency. A plain "Currency" column
     // that only repeats the company currency changes nothing.
     currency: ["currency", "currencycode", "accountcurrency", "bankcurrency", "foreigncurrency"],
-    foreignDebit: ["foreigndebit", "debitforeign", "debitinforeigncurrency", "foreigncurrencydebit"],
+    foreignDebit: [
+      "foreigndebit",
+      "debitforeign",
+      "debitinforeigncurrency",
+      "foreigncurrencydebit",
+    ],
     foreignCredit: [
       "foreigncredit",
       "creditforeign",
