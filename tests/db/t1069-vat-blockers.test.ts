@@ -199,6 +199,100 @@ describe("T-1069 finding 2: bill approved before VAT registration", () => {
   });
 });
 
+// T-1091: a bill that mixes reverse-charge lines with ordinary supplier-VAT lines, posted while
+// the company was not VAT registered, must not claim supplier VAT in Box 9 once the registration
+// date moves back: the posting left that VAT in the expense, so recoverable base is stored as 0.
+describe("T-1091: mixed reverse-charge and supplier-VAT bill posted before registration", () => {
+  async function unregistered() {
+    return h.createTenant({
+      companyColumns: {
+        trn_vat_number: null,
+        tax_registration_type: "Non-registered",
+        emirate: "dubai",
+        vat_filing_frequency: "Quarterly",
+        vat_period_start_month: 1,
+      },
+    });
+  }
+  async function postBill(t: Tenant, number: string, lines: Array<Record<string, unknown>>) {
+    const bill = await t.as.post(`${base(t)}/bills`, {
+      vendor_name: "Supplier LLC",
+      vendor_trn: "100000000000029",
+      bill_number: number,
+      bill_date: "2026-02-10",
+      due_date: "2026-12-31",
+      line_items: lines,
+    });
+    expect(bill.status, bill.text).toBe(200);
+    expect((await t.as.post(`/api/bills/${bill.body.id}/approve`, {})).status).toBe(200);
+    return bill.body.id as string;
+  }
+  async function register(t: Tenant) {
+    await h.sql(
+      `UPDATE companies SET tax_registration_type = 'Registered', trn_vat_number = '100000000000003' WHERE id = $1`,
+      [t.company.id]
+    );
+  }
+  async function boxes(t: Tenant) {
+    const r = await t.as.get(`${base(t)}/vat/compute?from=2026-01-01&to=2026-03-31&detail=true`);
+    expect(r.status, r.text).toBe(200);
+    return r.body.boxes as Record<string, number>;
+  }
+  const std = { description: "Supplies", quantity: 1, unit_price: 400, vat_rate: 5 };
+  const rc = {
+    description: "Foreign ads",
+    quantity: 1,
+    unit_price: 2000,
+    vat_rate: 5,
+    vat_supply_type: "reverse_charge",
+  };
+
+  async function stored(id: string) {
+    const r = await h.sql<{ b: string | null }>(
+      `SELECT recoverable_vat_base::text AS b FROM vendor_bills WHERE id = $1`,
+      [id]
+    );
+    return r[0].b;
+  }
+  const pick = (b: Record<string, number>) => ({
+    box3: b.box3ReverseChargeVat,
+    box9: b.box9ExpensesVat,
+    box10: b.box10ReverseChargeVat,
+    box13: b.box13RecoverableTax,
+  });
+
+  it("mixed bill: stores recoverable base 0 and Box 9 claims nothing the ledger did not post", async () => {
+    const t = await unregistered();
+    const id = await postBill(t, "B-MIX-1", [std, rc]);
+    expect(await glBalance(t, "1050")).toBe(0);
+    expect(await glBalance(t, "2020")).toBe(0);
+    // Base: null, so VAT 201 read the 100% bill percentage and claimed 20 in Box 9.
+    expect(await stored(id)).toBe("0.00");
+    await register(t);
+    expect(pick(await boxes(t))).toEqual({ box3: 100, box9: 0, box10: 0, box13: 0 });
+  });
+
+  it("the same lines as two separate bills give the reference figures", async () => {
+    const t = await unregistered();
+    const stdId = await postBill(t, "B-STD-1", [std]);
+    const rcId = await postBill(t, "B-RC-1", [rc]);
+    expect(await stored(stdId)).toBe("0.00");
+    // Reverse-charge-only bills keep their own path: base stays null, Box 3 and 10 net to zero.
+    expect(await stored(rcId)).toBeNull();
+    await register(t);
+    expect(pick(await boxes(t))).toEqual({ box3: 100, box9: 0, box10: 100, box13: 100 });
+  });
+
+  it("a mixed bill posted while registered is unchanged: null base, 1050 and 2020 posted", async () => {
+    const t = await vatTenant();
+    const id = await postBill(t, "B-MIX-2", [std, rc]);
+    expect(await stored(id)).toBeNull();
+    expect(await glBalance(t, "1050")).toBe(120);
+    expect(await glBalance(t, "2020")).toBe(-100);
+    expect(pick(await boxes(t))).toEqual({ box3: 100, box9: 20, box10: 100, box13: 120 });
+  });
+});
+
 async function vatGroup() {
   const col = {
     emirate: "dubai",
