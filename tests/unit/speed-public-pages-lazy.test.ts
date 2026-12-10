@@ -73,6 +73,64 @@ describe("PhaseSite lazy secondary pages", () => {
     expect(loads).toEqual({ forms: 0, launch: 0, pricing: 0 });
   });
 
+  it("shows a placeholder and starts loading pricing before the lazy body mounts", async () => {
+    window.history.replaceState(null, "", "/en/pricing");
+    const { default: PhaseSite } =
+      await import("../../client/src/components/marketing/phase/PhaseSite");
+    act(() => root.render(createElement(PhaseSite)));
+    expect(container.querySelector('[aria-busy="true"]')).not.toBeNull();
+    // The module factory runs asynchronously, so wait for the import the render started.
+    await vi.waitFor(() => expect(loads.pricing).toBeGreaterThan(0), { timeout: 5000 });
+    await vi.waitFor(
+      () => {
+        if (!container.querySelector('[data-testid="pricing-main-plans"]')) {
+          throw new Error('waiting for [data-testid="pricing-main-plans"]');
+        }
+      },
+      { timeout: 20000 }
+    );
+  });
+
+  it("stops the hash observer after user input", async () => {
+    const scrolled: Element[] = [];
+    const original = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = function (this: HTMLElement) {
+      scrolled.push(this);
+    };
+    const lateTarget = document.createElement("div");
+    lateTarget.id = "no-such-target";
+    try {
+      await renderAt("/en/pricing#no-such-target", '[data-testid="section-pricing"]');
+      window.dispatchEvent(new Event("wheel"));
+      document.body.appendChild(lateTarget);
+      await new Promise((r) => setTimeout(r, 50));
+      expect(scrolled).not.toContain(lateTarget);
+    } finally {
+      lateTarget.remove();
+      HTMLElement.prototype.scrollIntoView = original;
+    }
+  });
+
+  it("stops the hash observer after 3000 ms", async () => {
+    const scrolled: Element[] = [];
+    const original = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = function (this: HTMLElement) {
+      scrolled.push(this);
+    };
+    const lateTarget = document.createElement("div");
+    lateTarget.id = "no-such-target";
+    try {
+      await renderAt("/en/pricing#no-such-target", '[data-testid="section-pricing"]');
+      await new Promise((r) => setTimeout(r, 3500));
+      document.body.appendChild(lateTarget);
+      await new Promise((r) => setTimeout(r, 50));
+      expect(scrolled).not.toContain(lateTarget);
+    } finally {
+      lateTarget.remove();
+      HTMLElement.prototype.scrollIntoView = original;
+    }
+  }, 15000);
+
   it("loads the pricing module when visiting the pricing page", async () => {
     await renderAt("/en/pricing", '[data-testid="pricing-main-plans"]');
     expect(loads.pricing).toBeGreaterThan(0);

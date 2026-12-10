@@ -4,6 +4,7 @@ import {
   useEffect,
   useLayoutEffect,
   useRef,
+  useState,
   type ComponentProps,
   type ComponentType,
 } from "react";
@@ -86,26 +87,43 @@ const CompareAll = lazyPage<Omit<CompareProps, "vendor">>("marketing-compare-all
 const CompareMigration = lazyPage<CompareProps>("marketing-compare-migration", () =>
   import("./pages/ComparePage").then((m) => ({ default: m.CompareMigration }))
 );
+const loadForms = () => import("./Forms");
+const loadLaunchPages = () => import("./LaunchPages");
+const loadPricing = () => import("./pages/PricingPage");
+
+function preloadForPath(path: string) {
+  const localPath = canonicalMarketingPath(
+    path.replace(/^\/(?:en|ar)(?=\/|$)/, "").replace(/\/+$/, "")
+  );
+  if (localPath === "/pricing") {
+    void loadPricing().catch(() => undefined);
+  } else if (launchPagePath(localPath)) {
+    void loadLaunchPages().catch(() => undefined);
+  } else if (localPath === "/book-demo" || /^\/tools\/[^/]+$/.test(localPath)) {
+    void loadForms().catch(() => undefined);
+  }
+}
+
 const DemoRequest = lazyPage<DemoRequestProps>(
   "marketing-demo-request",
-  () => import("./Forms").then((m) => ({ default: m.DemoRequest })),
+  () => loadForms().then((m) => ({ default: m.DemoRequest })),
   FormUnavailable
 );
 const FreeTool = lazyPage<FreeToolProps>(
   "marketing-free-tool",
-  () => import("./Forms").then((m) => ({ default: m.FreeTool })),
+  () => loadForms().then((m) => ({ default: m.FreeTool })),
   FormUnavailable
 );
 const LaunchPages = lazyPage<LaunchPagesProps>("marketing-launch-pages", () =>
-  import("./LaunchPages").then((m) => ({ default: m.LaunchPages }))
+  loadLaunchPages().then((m) => ({ default: m.LaunchPages }))
 );
 const PricingLead = lazyPage<PricingLeadProps>(
   "marketing-pricing-lead",
-  () => import("./pages/PricingPage").then((m) => ({ default: m.PricingLead })),
+  () => loadPricing().then((m) => ({ default: m.PricingLead })),
   LeadUnavailable
 );
 const PricingPage = lazyPage<PricingPageProps>("marketing-pricing", () =>
-  import("./pages/PricingPage").then((m) => ({ default: m.PricingPage }))
+  loadPricing().then((m) => ({ default: m.PricingPage }))
 );
 
 function EditorialUnavailable({ locale }: { locale: SiteLocale }) {
@@ -143,12 +161,21 @@ function LeadUnavailable({ fallback }: { fallback: string }) {
   return <p className="phase-lead">{fallback}</p>;
 }
 
+// Placeholders hold height while a lazy section loads so the footer does not move.
+function SectionPlaceholder({ className }: { className: string }) {
+  return <div aria-busy="true" className={className} />;
+}
+
 const demo = demoTitle;
 const pricing: Bilingual = [metaText("en", "hxNavPricing"), metaText("ar", "hxNavPricing")];
 
 export default function PhaseSite() {
   const [location] = useLocation();
   const path = location.split(/[?#]/, 1)[0] || "/";
+  useState(() => {
+    preloadForPath(path);
+    return true;
+  });
   const previousPath = useRef(path);
   const main = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
@@ -172,11 +199,23 @@ export default function PhaseSite() {
       return true;
     };
     if (scrollToTarget() || typeof MutationObserver === "undefined") return;
+    const inputEvents = ["wheel", "touchstart", "keydown", "pointerdown"] as const;
+    const stop = () => {
+      observer.disconnect();
+      window.clearTimeout(timer);
+      for (const event of inputEvents) {
+        window.removeEventListener(event, stop);
+      }
+    };
     const observer = new MutationObserver(() => {
-      if (scrollToTarget()) observer.disconnect();
+      if (scrollToTarget()) stop();
     });
+    const timer = window.setTimeout(stop, 3000);
+    for (const event of inputEvents) {
+      window.addEventListener(event, stop, { once: true, passive: true });
+    }
     observer.observe(document.body, { childList: true, subtree: true });
-    return () => observer.disconnect();
+    return stop;
   }, [path]);
   useLightPublicTheme();
   const preference = useI18n((state) => state.locale);
@@ -372,7 +411,9 @@ export default function PhaseSite() {
                   </div>
                 )}
                 {launchPage && (
-                  <Suspense fallback={null}>
+                  <Suspense
+                    fallback={<SectionPlaceholder className="min-h-[40rem] md:min-h-[48rem]" />}
+                  >
                     <LaunchPages path={launchPage} base={base} tr={tr} locale={locale} />
                   </Suspense>
                 )}
@@ -382,12 +423,16 @@ export default function PhaseSite() {
                   </Suspense>
                 )}
                 {tool && (
-                  <Suspense fallback={null}>
+                  <Suspense
+                    fallback={<SectionPlaceholder className="min-h-[32rem] md:min-h-[40rem]" />}
+                  >
                     <FreeTool key={tool.slug} slug={tool.slug} tr={tr} locale={locale} />
                   </Suspense>
                 )}
                 {booking && (
-                  <Suspense fallback={null}>
+                  <Suspense
+                    fallback={<SectionPlaceholder className="min-h-[32rem] md:min-h-[40rem]" />}
+                  >
                     <DemoRequest tr={tr} />
                   </Suspense>
                 )}
@@ -418,7 +463,9 @@ export default function PhaseSite() {
               )}
             </Suspense>
             {plans && (
-              <Suspense fallback={null}>
+              <Suspense
+                fallback={<SectionPlaceholder className="min-h-[80rem] md:min-h-[90rem]" />}
+              >
                 <PricingPage base={base} locale={locale} tr={tr} />
               </Suspense>
             )}
