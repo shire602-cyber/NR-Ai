@@ -723,6 +723,7 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - T-1077 | building | P1 | frontend | LAUNCH: refresh Dashboard and Reports after invoices and payments | client/src/pages/Invoices.tsx | - | by: pc2 (gemini) | -
 - T-1078 | building | P0 | ledger | LAUNCH: disposing of an asset imported with an opening balance posts old depreciation twice; also 5% VAT default for unregistered companies | server/services/fixed-assets/index.ts | - | by: pc2 | fable
 - T-1079 | ready | P1 | tax | LAUNCH: hide the qualifying free zone switch where off; warn where on | client corporate tax settings | - | by: pc2 (gemini) | fable
+- T-1080 | ready | P0 | ledger | LAUNCH: 'Make recurring' drops discounts, stock links, cost centre and margin scheme, so repeat invoices overbill | client/src/pages/RecurringInvoices.tsx | T-1063 (same file) | by: pc2 | fable
 
 ## PR pipeline
 
