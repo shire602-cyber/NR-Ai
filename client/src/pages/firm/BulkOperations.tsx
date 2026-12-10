@@ -4,7 +4,7 @@ import { summariseVatQueue } from "@shared/vat-queue-totals";
 import { T } from "@/components/layout/T";
 import { useTranslation, translateNow, formatMessage } from "@/lib/i18n";
 import { PageHeader } from "@/components/ui/page-header";
-import { useState, useCallback } from "react";
+import { useState, useCallback, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   Upload,
@@ -41,7 +41,6 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
-import type { Company } from "@shared/schema";
 import { LoadErrorState } from "@/components/ui/load-error-state";
 import { StaleDataNotice } from "@/components/ui/stale-data-notice";
 import { queryReadState } from "@/lib/queryReadState";
@@ -49,9 +48,10 @@ import { countReadyToFile } from "./bulkVatQueueCounts";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
-interface ClientWithStats extends Company {
-  invoiceCount: number;
-  outstandingAr: number | null;
+interface ClientNameRow {
+  id: string;
+  name: string;
+  createdAt: string;
 }
 
 interface OcrFileItem {
@@ -122,6 +122,11 @@ interface PeriodCloseStatus {
 
 function formatAed(n: number) {
   return formatAedText(n);
+}
+
+function createdAtMs(value: string): number {
+  const ms = new Date(value).getTime();
+  return Number.isFinite(ms) ? ms : 0;
 }
 
 function fileToBase64(file: File): Promise<string> {
@@ -205,7 +210,7 @@ function CheckItem({ ok, label }: { ok: boolean; label: string }) {
 
 // ─── Tab 1: Batch OCR ─────────────────────────────────────────────────────────
 
-function BatchOCRTab({ clients }: { clients: ClientWithStats[] }) {
+function BatchOCRTab({ clients }: { clients: ClientNameRow[] }) {
   const { t } = useTranslation();
   const { toast } = useToast();
   const [items, setItems] = useState<OcrFileItem[]>([]);
@@ -454,7 +459,7 @@ function BatchOCRTab({ clients }: { clients: ClientWithStats[] }) {
 
 // ─── Tab 2: VAT Filing Queue ──────────────────────────────────────────────────
 
-function VatQueueTab({ clients: _clients }: { clients: ClientWithStats[] }) {
+function VatQueueTab({ clients: _clients }: { clients: ClientNameRow[] }) {
   const { t } = useTranslation();
   const { toast } = useToast();
   const [queue, setQueue] = useState<VatQueueEntry[]>([]);
@@ -662,7 +667,7 @@ function VatQueueTab({ clients: _clients }: { clients: ClientWithStats[] }) {
 
 // ─── Tab 3: Period Close ──────────────────────────────────────────────────────
 
-function PeriodCloseTab({ clients }: { clients: ClientWithStats[] }) {
+function PeriodCloseTab({ clients }: { clients: ClientNameRow[] }) {
   const { t } = useTranslation();
   const { toast } = useToast();
   const [period, setPeriod] = useState(() => {
@@ -917,10 +922,16 @@ function PeriodCloseTab({ clients }: { clients: ClientWithStats[] }) {
 
 export default function BulkOperations() {
   const { t } = useTranslation();
-  const clientsQuery = useQuery<ClientWithStats[]>({
-    queryKey: ["/api/firm/clients"],
+  const clientsQuery = useQuery<ClientNameRow[]>({
+    queryKey: ["/api/firm/clients", "names"],
+    queryFn: ({ signal }) =>
+      apiRequest("GET", "/api/firm/clients?view=names", undefined, undefined, { signal }),
   });
   const clientsState = queryReadState(clientsQuery);
+  const clients = useMemo(() => {
+    const rows = clientsQuery.data ?? [];
+    return [...rows].sort((a, b) => createdAtMs(b.createdAt) - createdAtMs(a.createdAt));
+  }, [clientsQuery.data]);
 
   if (clientsState === "pending") {
     return (
@@ -943,7 +954,6 @@ export default function BulkOperations() {
       </div>
     );
   }
-  const clients = clientsQuery.data ?? [];
 
   return (
     <div className="space-y-6">
