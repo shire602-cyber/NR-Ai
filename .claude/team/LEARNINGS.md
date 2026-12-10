@@ -247,3 +247,4 @@ practical, non-obvious things that rules don't say.
 - 2026-12-10: An equivalence test against frozen SQL doesn't stop two live forms of a rule drifting; pin live form to live form.
 - 2026-12-10: einvoice_documents.updated_at is now also the poll clock: don't add housekeeping writes through upsertEInvoiceDocument to in-flight rows.
 - 2026-12-10: wouter keeps a page mounted when only :id changes; a page with drafts, files or saves needs key={id} or a reset.
+- 2026-12-10: a module imported by server/storage must not import a service that imports storage (audit, email, sockets): the built bundle fails to start while tsc and vitest pass. Run scripts/run-guards.mjs (import cycles) after every train merge.
