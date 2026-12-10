@@ -43,6 +43,7 @@ import { convert as fxConvert } from "./fx/rates";
 import { ctLedgerPreview } from "./corporate-tax/ledger-preview";
 import { isCtFunctionalCurrencyAed } from "./corporate-tax/repository";
 import type { CashFlowForecast } from "../../shared/schema";
+import { localDateOnOrAfterSql, localDateOnOrBeforeSql } from "../reporting/settlement";
 
 const db: Queryable = pool as unknown as Queryable;
 
@@ -776,7 +777,7 @@ export async function getCashFlowHistory(
        JOIN journal_entries je ON je.id = jl.entry_id
        JOIN accounts a ON a.id = jl.account_id
       WHERE je.company_id = $1 AND je.status = 'posted'
-        AND ${ENTRY_LOCAL_DATE_SQL} >= $2::date AND ${ENTRY_LOCAL_DATE_SQL} <= $3::date
+        AND ${localDateOnOrAfterSql("je.date", "$2::date")} AND ${localDateOnOrBeforeSql("je.date", "$3::date")}
         AND ${NOT_CLOSING_SQL} AND a.type IN ('income', 'expense')
       GROUP BY 1`,
     [companyId, first, monthEnd(today)]

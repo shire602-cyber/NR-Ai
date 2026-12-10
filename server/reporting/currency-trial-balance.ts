@@ -11,14 +11,9 @@
  * lines); the base totals across every currency always do.
  */
 import { pool } from "../db";
-import {
-  ENTRY_LOCAL_DATE_SQL,
-  NOT_CLOSING_SQL,
-  aed,
-  reportCurrencyOf,
-  type Queryable,
-} from "./ledger-query";
+import { NOT_CLOSING_SQL, aed, reportCurrencyOf, type Queryable } from "./ledger-query";
 import type { IsoDate } from "./dates";
+import { localDateOnOrAfterSql, localDateOnOrBeforeSql } from "./settlement";
 
 export interface CurrencyTrialBalanceRow {
   accountId: string;
@@ -71,9 +66,9 @@ export async function trialBalanceByCurrency(
       WHERE je.company_id = $1
         AND je.status = 'posted'
         AND ${NOT_CLOSING_SQL}
-        AND ${ENTRY_LOCAL_DATE_SQL} <= $3::date
+        AND ${localDateOnOrBeforeSql("je.date", "$3::date")}
         AND ($2::date IS NULL OR a.type IN ('asset', 'liability', 'equity')
-             OR ${ENTRY_LOCAL_DATE_SQL} >= $2::date)
+             OR ${localDateOnOrAfterSql("je.date", "$2::date")})
       GROUP BY jl.account_id, a.code, a.name_en, a.type, cur
       ORDER BY cur, a.code`,
     [args.companyId, from, args.to, base]
@@ -163,7 +158,7 @@ export async function accountBalanceInCurrency(
         AND jl.account_id = $2
         AND je.status = 'posted'
         AND ${NOT_CLOSING_SQL}
-        AND ${ENTRY_LOCAL_DATE_SQL} <= $3::date`,
+        AND ${localDateOnOrBeforeSql("je.date", "$3::date")}`,
     [args.companyId, args.accountId, args.to, cur, base]
   );
   return Number(rows[0]?.fils ?? 0);

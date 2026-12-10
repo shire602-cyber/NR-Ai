@@ -24,6 +24,7 @@ import {
   type Queryable,
 } from "./ledger-query";
 import type { IsoDate } from "./dates";
+import { localDateBeforeSql, localDateOnOrAfterSql, localDateOnOrBeforeSql } from "./settlement";
 
 /** Rows returned in `allEntries` (feeds the client CSV / PDF export). */
 export const ACCOUNT_LEDGER_ALL_ENTRIES_CAP = 50_000;
@@ -103,8 +104,8 @@ const FILTER_SQL = `je.company_id = $1
         AND jl.account_id = $2
         AND je.status = 'posted'
         AND ($5::boolean OR ${NOT_CLOSING_SQL})`;
-const IN_RANGE_SQL = `($3::date IS NULL OR ${ENTRY_LOCAL_DATE_SQL} >= $3::date)
-        AND ($4::date IS NULL OR ${ENTRY_LOCAL_DATE_SQL} <= $4::date)`;
+const IN_RANGE_SQL = `($3::date IS NULL OR ${localDateOnOrAfterSql("je.date", "$3::date")})
+        AND ($4::date IS NULL OR ${localDateOnOrBeforeSql("je.date", "$4::date")})`;
 const SEARCH_SQL = `($6::text IS NULL
           OR je.entry_number ILIKE $6::text
           OR je.memo ILIKE $6::text
@@ -205,7 +206,7 @@ export async function accountLedger(
          FROM journal_lines jl
          JOIN journal_entries je ON je.id = jl.entry_id
         WHERE ${FILTER_SQL}
-          AND ${ENTRY_LOCAL_DATE_SQL} < $3::date
+          AND ${localDateBeforeSql("je.date", "$3::date")}
           AND $4::date IS NULL AND $6::text IS NULL`,
       [companyId, accountId, from, null, includeClosing, null]
     );
