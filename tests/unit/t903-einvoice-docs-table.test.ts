@@ -18,7 +18,7 @@ import {
   setFixtures,
   unmountPage,
 } from "./helpers/form-harness";
-import { loadLocale } from "../../client/src/lib/i18n";
+import { loadLocale, useI18n } from "../../client/src/lib/i18n";
 import { formatDate } from "../../client/src/lib/format-date";
 import { permissionsForRole, type CompanyRole } from "../../shared/permissions";
 
@@ -66,6 +66,7 @@ beforeAll(async () => {
 beforeEach(() => resetHarness());
 afterEach(async () => {
   await unmountPage();
+  useI18n.setState({ locale: "en" });
 });
 
 const access = (role: CompanyRole) => ({
@@ -148,7 +149,7 @@ const acceptedDoc = {
   invoiceId: "9a7b6c5d-4e3f-4a2b-8c1d-0e9f8a7b6c5d",
   invoiceNumber: null,
   status: "accepted",
-  attempts: 0,
+  attempts: 1,
   nextRetryAt: null,
   lastError: null,
   xmlHash: "ff00ee11",
@@ -173,8 +174,13 @@ async function renderEinv(
   await flush(5);
 }
 
-async function openDocumentsTable() {
-  await renderEinv();
+async function openDocumentsTable(
+  docs: unknown[] = [failedDoc, queuedDoc, acceptedDoc],
+  locale: "en" | "ar" = "en"
+) {
+  await loadLocale(locale);
+  useI18n.setState({ locale });
+  await renderEinv(docs);
   await click(document.querySelector('[data-testid="einvoicing-attention-view"]'));
   const panel = document.querySelector('[role="tabpanel"][data-state="active"]');
   expect(panel).not.toBeNull();
@@ -214,8 +220,11 @@ describe("T-903 e-invoice documents table", () => {
     expect(queuedRow.textContent).toContain(expectedRetryDate);
     expect(queuedRow.textContent).not.toContain("Next retry: —");
 
-    expect(acceptedRow.textContent).not.toContain("Attempts");
+    expect(acceptedRow.textContent).toContain("Attempts");
+    expect(acceptedRow.textContent).toContain("1");
     expect(acceptedRow.textContent).not.toContain("Next retry");
+    expect(acceptedRow.textContent).not.toContain("Scheduled send");
+    expect(acceptedRow.textContent).not.toContain("Next attempt");
   });
 
   it("keeps technical details collapsed by default and reveals hash without scheme", async () => {
@@ -265,5 +274,123 @@ describe("T-903 e-invoice documents table", () => {
     expect(queuedRow.textContent).toContain("INV-2026-002");
     expect(queuedRow.textContent).not.toContain("7d6e5f4a-3b2c-4d1e-8f0a-9b8c7d6e5f4a");
     expect(acceptedRow.textContent).toContain("9a7b6c5d-4e3f-4a2b-8c1d-0e9f8a7b6c5d");
+  });
+
+  it("labels queued rows by attempts count in EN (Scheduled send, Next retry, Next attempt)", async () => {
+    const queuedFirstSend = {
+      ...queuedDoc,
+      id: "doc-queued-0",
+      invoiceNumber: "INV-2026-003",
+      attempts: 0,
+    };
+    const queuedUndefinedAttempts = {
+      ...queuedDoc,
+      id: "doc-queued-undef",
+      invoiceNumber: "INV-2026-004",
+      attempts: undefined,
+    };
+    const queuedNullAttempts = {
+      ...queuedDoc,
+      id: "doc-queued-null",
+      invoiceNumber: "INV-2026-005",
+      attempts: null,
+    };
+
+    const table = await openDocumentsTable(
+      [failedDoc, queuedFirstSend, queuedDoc, queuedUndefinedAttempts, queuedNullAttempts],
+      "en"
+    );
+    const rows = [...table.querySelectorAll("tbody tr")];
+    expect(rows).toHaveLength(5);
+    const [failedRow, firstSendRow, retryRow, undefRow, nullRow] = rows;
+    const expectedDate = formatDate("2027-01-15T10:01:00.000Z", "en");
+
+    expect(failedRow.textContent).toContain("Next retry: —");
+    expect(failedRow.textContent).not.toContain("Scheduled send");
+    expect(failedRow.textContent).not.toContain("Next attempt");
+
+    expect(firstSendRow.textContent).toContain("Scheduled send");
+    expect(firstSendRow.textContent).toContain(expectedDate);
+    expect(firstSendRow.textContent).not.toContain("Next retry");
+    expect(firstSendRow.textContent).not.toContain("Next attempt");
+    expect(firstSendRow.textContent).not.toContain("Attempts");
+
+    expect(retryRow.textContent).toContain("Attempts");
+    expect(retryRow.textContent).toContain("3");
+    expect(retryRow.textContent).toContain("Next retry");
+    expect(retryRow.textContent).toContain(expectedDate);
+    expect(retryRow.textContent).not.toContain("Scheduled send");
+    expect(retryRow.textContent).not.toContain("Next attempt");
+
+    expect(undefRow.textContent).toContain("Next attempt");
+    expect(undefRow.textContent).toContain(expectedDate);
+    expect(undefRow.textContent).not.toContain("Next retry");
+    expect(undefRow.textContent).not.toContain("Scheduled send");
+    expect(undefRow.textContent).not.toContain("Attempts");
+
+    expect(nullRow.textContent).toContain("Next attempt");
+    expect(nullRow.textContent).toContain(expectedDate);
+    expect(nullRow.textContent).not.toContain("Next retry");
+    expect(nullRow.textContent).not.toContain("Scheduled send");
+    expect(nullRow.textContent).not.toContain("Attempts");
+  });
+
+  it("labels queued rows by attempts count in AR", async () => {
+    const queuedFirstSend = {
+      ...queuedDoc,
+      id: "doc-queued-0",
+      invoiceNumber: "INV-2026-003",
+      attempts: 0,
+    };
+    const queuedUndefinedAttempts = {
+      ...queuedDoc,
+      id: "doc-queued-undef",
+      invoiceNumber: "INV-2026-004",
+      attempts: undefined,
+    };
+    const queuedNullAttempts = {
+      ...queuedDoc,
+      id: "doc-queued-null",
+      invoiceNumber: "INV-2026-005",
+      attempts: null,
+    };
+
+    const table = await openDocumentsTable(
+      [failedDoc, queuedFirstSend, queuedDoc, queuedUndefinedAttempts, queuedNullAttempts],
+      "ar"
+    );
+    const rows = [...table.querySelectorAll("tbody tr")];
+    expect(rows).toHaveLength(5);
+    const [failedRow, firstSendRow, retryRow, undefRow, nullRow] = rows;
+    const expectedDate = formatDate("2027-01-15T10:01:00.000Z", "ar");
+
+    expect(failedRow.textContent).toContain("المحاولة التالية: —");
+    expect(failedRow.textContent).not.toContain("الإرسال المجدول");
+    expect(failedRow.textContent).not.toContain("الإرسال التالي");
+
+    expect(firstSendRow.textContent).toContain("الإرسال المجدول");
+    expect(firstSendRow.textContent).toContain(expectedDate);
+    expect(firstSendRow.textContent).not.toContain("المحاولة التالية");
+    expect(firstSendRow.textContent).not.toContain("الإرسال التالي");
+    expect(firstSendRow.textContent).not.toContain("المحاولات");
+
+    expect(retryRow.textContent).toContain("المحاولات");
+    expect(retryRow.textContent).toContain("3");
+    expect(retryRow.textContent).toContain("المحاولة التالية");
+    expect(retryRow.textContent).toContain(expectedDate);
+    expect(retryRow.textContent).not.toContain("الإرسال المجدول");
+    expect(retryRow.textContent).not.toContain("الإرسال التالي");
+
+    expect(undefRow.textContent).toContain("الإرسال التالي");
+    expect(undefRow.textContent).toContain(expectedDate);
+    expect(undefRow.textContent).not.toContain("المحاولة التالية");
+    expect(undefRow.textContent).not.toContain("الإرسال المجدول");
+    expect(undefRow.textContent).not.toContain("المحاولات");
+
+    expect(nullRow.textContent).toContain("الإرسال التالي");
+    expect(nullRow.textContent).toContain(expectedDate);
+    expect(nullRow.textContent).not.toContain("المحاولة التالية");
+    expect(nullRow.textContent).not.toContain("الإرسال المجدول");
+    expect(nullRow.textContent).not.toContain("المحاولات");
   });
 });
