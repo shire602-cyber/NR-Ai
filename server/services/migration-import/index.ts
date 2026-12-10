@@ -62,6 +62,7 @@ import {
   parseImportCsv,
   parseImportDateDetailed,
   moneySide,
+  scientificHint,
   REQUIRED_FIELDS,
   splitCodeAndName,
   type ImportKind,
@@ -176,6 +177,10 @@ export async function getImportJob(companyId: string, jobId: string): Promise<Im
 
 const clean = (v: unknown) => (typeof v === "string" ? v.trim() : "");
 
+/** "Total", "Grand total", "Totals:" only; "Total Energies" is a name. */
+const isTotalLabel = (v: unknown) => /^(grand\s+)?totals?:?$/i.test(clean(v));
+const TOTAL_ROW_MESSAGE = "This looks like a total row from the report; delete it from the file";
+
 function normaliseRows(
   kind: ImportKind,
   system: SourceSystem,
@@ -231,7 +236,9 @@ function normaliseRows(
           debitFils = b > 0 ? b : 0;
           creditFils = b < 0 ? -b : 0;
         }
-        if (/^total/i.test(split.code) || /^total/i.test(split.name)) {
+        // A report footer has no code of its own, or its code cell reads "Total ..."; an account
+        // that has a code and a name such as "Total Energies" is a real account.
+        if (/^total/i.test(split.code) || (!split.code && /^total/i.test(split.name))) {
           skippedTotals.push({
             row,
             label: split.code || split.name,
@@ -253,7 +260,8 @@ function normaliseRows(
           invalid = true;
           err(
             "INVALID_AMOUNT",
-            "Debit/credit must be amounts with at most 2 decimals, written like 1,234.50 (no European 1.234,50)"
+            "Debit/credit must be amounts with at most 2 decimals, written like 1,234.50 (no European 1.234,50)" +
+              scientificHint(`${r.debit ?? ""} ${r.credit ?? ""} ${r.balance ?? ""}`)
           );
         }
         if (
@@ -283,6 +291,17 @@ function normaliseRows(
       case "customers":
       case "vendors": {
         const name = clean(r.name);
+        if (
+          isTotalLabel(name) &&
+          !clean(r.email) &&
+          !clean(r.phone) &&
+          !clean(r.trn) &&
+          !clean(r.address) &&
+          !clean(r.iban)
+        ) {
+          err("TOTAL_ROW", TOTAL_ROW_MESSAGE);
+          return;
+        }
         if (!name) {
           err("NAME_REQUIRED", "Name is required");
           return;
@@ -306,14 +325,20 @@ function normaliseRows(
       }
       case "items": {
         const name = clean(r.name);
+        if (isTotalLabel(name) && !clean(r.sku)) {
+          err("TOTAL_ROW", TOTAL_ROW_MESSAGE);
+          return;
+        }
         if (!name) {
           err("NAME_REQUIRED", "Item name is required");
           return;
         }
         const sale = moneyToFils(r.salePrice);
         const cost = moneyToFils(r.costPrice);
-        if (r.salePrice && sale === null) err("INVALID_AMOUNT", "Sales price is not an amount");
-        if (r.costPrice && cost === null) err("INVALID_AMOUNT", "Cost is not an amount");
+        if (r.salePrice && sale === null)
+          err("INVALID_AMOUNT", "Sales price is not an amount" + scientificHint(r.salePrice));
+        if (r.costPrice && cost === null)
+          err("INVALID_AMOUNT", "Cost is not an amount" + scientificHint(r.costPrice));
         if ((sale ?? 0) < 0 || (cost ?? 0) < 0)
           warn("NEGATIVE_PRICE", "A negative price or cost is imported as 0");
         const service = /service|non-?inventory/i.test(clean(r.type));
@@ -330,6 +355,10 @@ function normaliseRows(
       case "open_invoices":
       case "open_bills": {
         const number = clean(r.number);
+        if (isTotalLabel(number) || (!number && isTotalLabel(r.contactName))) {
+          err("TOTAL_ROW", TOTAL_ROW_MESSAGE);
+          return;
+        }
         const parsedDate = parseImportDateDetailed(r.date, system);
         const parsedDue = r.dueDate
           ? parseImportDateDetailed(r.dueDate, system)
@@ -361,9 +390,13 @@ function normaliseRows(
         if (!date) err("INVALID_DATE", `Unrecognised date "${clean(r.date)}"`);
         if (r.dueDate && !dueDate) warn("INVALID_DUE_DATE", "Due date not recognised; left blank");
         if (!clean(r.contactName)) err("CONTACT_REQUIRED", "Customer / vendor name is required");
-        if (total === null || total <= 0) err("INVALID_TOTAL", "Total must be a positive amount");
+        if (total === null || total <= 0)
+          err("INVALID_TOTAL", "Total must be a positive amount" + scientificHint(r.total));
         if (dueRaw && due === null) {
-          err("INVALID_AMOUNT", `Amount due "${dueRaw}" is not a valid amount (use 1,234.50)`);
+          err(
+            "INVALID_AMOUNT",
+            `Amount due "${dueRaw}" is not a valid amount (use 1,234.50)${scientificHint(dueRaw)}`
+          );
           return;
         }
         if (due === null || due <= 0) {
@@ -440,6 +473,50 @@ export interface PreviewInput {
   arApMode?: "balance" | "documents" | null;
 }
 
+/** Open documents post in one transaction; ~6,000 of them exhaust the database's locks. */
+export const MAX_OPEN_DOCUMENT_ROWS = 2000;
+
+const AMOUNT_FIELDS = [
+  "debit",
+  "credit",
+  "balance",
+  "total",
+  "amountDue",
+  "salePrice",
+  "costPrice",
+];
+
+/**
+ * "1.000" is read as 1.00 (a decimal point). In files that use the dot as a thousands separator
+ * that is a thousandfold error, so the user is told which cells were read that way.
+ */
+function threeDecimalWarning(
+  parsed: { records: Array<Record<string, string>> },
+  issues: ImportIssue[]
+) {
+  const hits: Array<{ row: number; raw: string }> = [];
+  parsed.records.forEach((rec, i) => {
+    for (const f of AMOUNT_FIELDS) {
+      const raw = clean(rec[f]);
+      if (/^[\D]*\d{1,3}\.000[\D]*$/.test(raw) && moneyToFils(raw) !== null) {
+        hits.push({ row: i + 1, raw });
+        break;
+      }
+    }
+  });
+  if (!hits.length) return;
+  const eg = hits
+    .slice(0, 3)
+    .map((h) => `row ${h.row}: "${h.raw}"`)
+    .join(", ");
+  issues.push({
+    row: null,
+    level: "warning",
+    code: "THREE_DECIMAL_AMOUNTS",
+    message: `${hits.length} amount(s) are written with three decimals (${eg}) and were read as 1.00 style values with a decimal point. If your file uses the dot as a thousands separator (1.000 = one thousand), correct the file before importing`,
+  });
+}
+
 export async function previewImport(input: PreviewInput): Promise<ImportJobView> {
   const parsed = parseImportCsv(input.kind, input.csv);
   const issues: ImportIssue[] = [];
@@ -460,9 +537,22 @@ export async function previewImport(input: PreviewInput): Promise<ImportJobView>
       message: `No column found for "${f}". Headers seen: ${parsed.headers.join(", ")}`,
     });
   }
-  const rows = missing.length
-    ? []
-    : normaliseRows(input.kind, input.sourceSystem, parsed.records, issues);
+  const tooLarge =
+    (input.kind === "open_invoices" || input.kind === "open_bills") &&
+    parsed.records.length > MAX_OPEN_DOCUMENT_ROWS;
+  if (tooLarge) {
+    issues.push({
+      row: null,
+      level: "error",
+      code: "FILE_TOO_LARGE",
+      message: `The file has ${parsed.records.length} rows; at most ${MAX_OPEN_DOCUMENT_ROWS} open documents can be imported at once (they post together, all or nothing). Split the file into smaller files and import them one after another, before the opening trial balance.`,
+    });
+  }
+  const rows =
+    missing.length || tooLarge
+      ? []
+      : normaliseRows(input.kind, input.sourceSystem, parsed.records, issues);
+  threeDecimalWarning(parsed, issues);
   if (
     !missing.length &&
     (input.kind === "open_invoices" || input.kind === "open_bills") &&
@@ -1323,7 +1413,8 @@ export async function commitImport(
     return view(done[0]);
   } catch (err) {
     await pq(
-      `UPDATE import_jobs SET status = 'failed', result = $3 WHERE id = $1 AND company_id = $2`,
+      `UPDATE import_jobs SET status = 'failed', result = $3
+        WHERE id = $1 AND company_id = $2 AND status <> 'committed'`,
       [jobId, companyId, JSON.stringify({ error: (err as Error).message })]
     );
     throw err;
@@ -1622,6 +1713,55 @@ async function contactIdFor(companyId: string, name: string): Promise<string> {
   return c.id;
 }
 
+/**
+ * First step of the open-document transaction (T-1074A): serialise every open-document commit of
+ * the company on one advisory lock, then repeat the duplicate-number check on this transaction. A
+ * second commit of the same job (or of another file with the same numbers) that validated before
+ * the first finished is refused here instead of posting every document twice.
+ */
+export async function assertOpenDocumentNumbersFree(
+  tx: LedgerTx,
+  companyId: string,
+  kind: "open_invoices" | "open_bills",
+  rows: Array<{ number?: unknown }>
+): Promise<void> {
+  await txRows(tx, `SELECT pg_advisory_xact_lock(hashtext('import-open-docs'), hashtext($1))`, [
+    companyId,
+  ]);
+  const taken = new Set(
+    (kind === "open_invoices"
+      ? await txRows<{ n: string }>(tx, `SELECT number AS n FROM invoices WHERE company_id = $1`, [
+          companyId,
+        ])
+      : await txRows<{ n: string }>(
+          tx,
+          `SELECT COALESCE(origin_ref, bill_number) AS n FROM vendor_bills
+            WHERE company_id = $1 AND NOT (status = 'void' AND origin = 'import')`,
+          [companyId]
+        )
+    ).map((x) => String(x.n))
+  );
+  const issues: ImportIssue[] = [];
+  rows.forEach((r, i) => {
+    if (taken.has(String(r.number))) {
+      issues.push({
+        row: i + 1,
+        level: "error",
+        code: "V_DUPLICATE_NUMBER",
+        message: `Document ${r.number} already exists`,
+      });
+    }
+  });
+  if (issues.length) {
+    throw new DomainError(
+      "IMPORT_HAS_ERRORS",
+      422,
+      { issues },
+      "Some of these documents were imported meanwhile; validate the file again"
+    );
+  }
+}
+
 async function commitOpenInvoices(
   companyId: string,
   cutOver: string,
@@ -1643,6 +1783,7 @@ async function commitOpenInvoices(
     }
   }
   return withLedgerTx(async (tx) => {
+    await assertOpenDocumentNumbersFree(tx, companyId, "open_invoices", rows);
     let created = 0;
     let totalFils = 0;
     for (const r of rows) {
@@ -1790,6 +1931,7 @@ async function commitOpenBills(
     vendorIds.set(key, vendorId);
   }
   return withLedgerTx(async (tx) => {
+    await assertOpenDocumentNumbersFree(tx, companyId, "open_bills", rows);
     let created = 0;
     let totalFils = 0;
     for (const r of rows) {

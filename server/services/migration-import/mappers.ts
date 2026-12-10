@@ -185,31 +185,57 @@ export function moneySide(raw: string | undefined | null): "dr" | "cr" | null {
   return m ? (m[1].toLowerCase() as "dr" | "cr") : null;
 }
 
+const DASHES = /^[-\u2010-\u2015\u2212]$/;
+/** Currency names and symbols that may sit around an amount. Nothing else is stripped. */
+const CURRENCY_WORDS =
+  /(?<![A-Za-z])(?:aed|dhs?|dirhams?|usd|eur|gbp|sar|inr)\b\.?|[$\u20ac\u00a3]|\u062f\.\u0625|\u062f\u0631\u0647\u0645/gi;
+const SIDE_MARKER = /(?<![A-Za-z])(?:dr|cr)\.?(?![A-Za-z])/gi;
+
+/** True for "1.5E+06" style text, which Excel writes for long numbers. */
+export const looksScientific = (raw: unknown): boolean =>
+  /\d\s*e\s*[+-]?\s*\d/i.test(String(raw ?? ""));
+
+/** Hint appended to an invalid-amount message when the text looks like scientific notation. */
+export const scientificHint = (raw: unknown): string =>
+  looksScientific(raw)
+    ? ` ("${String(raw).trim()}" looks like scientific notation: in Excel, format the column as a number with 2 decimals, then save the file again)`
+    : "";
+
 /**
- * "1,234.50", "(1,234.50)", "AED 1234.5", "-12", "١٬٢٣٤٫٥٠" -> fils (integer). null when blank or
- * not safely readable: a digit inside letters ("12abc3"), commas that are not thousands groups
- * ("1,5", European "1.000,00"), or more precision than fils. A Dr/Cr marker is not read here
- * (see moneySide).
+ * "1,234.50", "(1,234.50)", "AED 1234.5", "Dhs. 10", "-12", "١٬٢٣٤٫٥٠" -> fils (integer); a lone
+ * dash (Excel's accounting zero, also "AED -") is 0. null when blank or not safely readable:
+ * anything other than digits, separators, one sign, brackets, spaces, apostrophes, currency
+ * names or symbols and a Dr/Cr marker ("1.5E+3", "1/2", "100%", "12abc3"), a minus inside
+ * brackets, commas that are not thousands groups ("1,5", European "1.000,00"), or more
+ * precision than fils. A Dr/Cr marker is not read here (see moneySide).
  */
 export function moneyToFils(raw: string | undefined | null): number | null {
   if (raw == null) return null;
   let s = asciiDigits(String(raw)).trim();
-  if (!s || s === "-") return null;
+  if (!s) return null;
+  if (/\d\s*[A-Za-z]+\s*\d/.test(s)) return null;
+  s = s
+    .replace(CURRENCY_WORDS, "")
+    .replace(SIDE_MARKER, "")
+    .replace(/[\s\u00a0\u2009'\u2019]/g, "");
+  if (!s) return null;
+  if (DASHES.test(s)) return 0;
   let neg = false;
   if (/^\(.*\)$/.test(s)) {
     neg = true;
     s = s.slice(1, -1);
   }
-  if (/\d\s*[A-Za-z]+\s*\d/.test(s)) return null;
-  s = s.replace(/[A-Za-z\s]/g, "").replace(/[^\d.,-]/g, "");
+  s = s.replace(/^[\u2212\u2013\u2014]/, "-");
+  if (!/^[+-]?[\d,]*\.?\d*$/.test(s) || !/\d/.test(s)) return null;
+  if (neg && /^[+-]/.test(s)) return null; // "(-100)" is ambiguous
   if (s.includes(",")) {
-    if (!/^-?\d{1,3}(,\d{3})+(\.\d+)?$/.test(s)) return null;
+    if (!/^[+-]?\d{1,3}(,\d{3})+(\.\d+)?$/.test(s)) return null;
     s = s.replace(/,/g, "");
   }
   if (s.startsWith("-")) {
     neg = !neg;
     s = s.slice(1);
-  }
+  } else if (s.startsWith("+")) s = s.slice(1);
   if (!/^\d+(\.\d+)?$/.test(s)) return null;
   const [whole, frac = ""] = s.split(".");
   if (frac.length > 2 && /[1-9]/.test(frac.slice(2))) return null; // more precision than fils

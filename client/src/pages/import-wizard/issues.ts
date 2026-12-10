@@ -21,6 +21,8 @@ const FIX_STEPS: Record<string, string[]> = {
     "INVALID_TOTAL",
     "DUE_EXCEEDS_TOTAL",
     "INVALID_CURRENCY",
+    "TOTAL_ROW",
+    "FILE_TOO_LARGE",
     "INVALID_EXCHANGE_RATE",
     "V_DUPLICATE_CODE",
     "V_DUPLICATE_NUMBER",
