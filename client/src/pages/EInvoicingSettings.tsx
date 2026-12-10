@@ -631,7 +631,10 @@ function CompanyEInvoicingSettings({
                       />
                     </div>
                     <div className="text-sm md:col-span-3">
-                      {!view.scope.band && !view.scope.goLiveDate && !view.scope.mandatory ? (
+                      {view.scope.scope !== "none" &&
+                      !view.scope.band &&
+                      !view.scope.goLiveDate &&
+                      !view.scope.mandatory ? (
                         <p className="text-muted-foreground" data-testid="einvoice-band-prompt">
                           {canEdit ? s.bandPromptEdit : s.bandPromptReadOnly}
                         </p>

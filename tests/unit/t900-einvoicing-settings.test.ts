@@ -554,6 +554,62 @@ describe("T-900 e-invoicing settings scope and provider cards", { timeout: 30_00
     expect(scopeCard!.textContent).not.toContain("غير إلزامي بعد");
   });
 
+  it("does not ask for a turnover band when the e-invoicing scope is none (EN)", async () => {
+    const outOfScope = {
+      ...settingsView(),
+      scope: {
+        scope: "none",
+        band: null,
+        suggestedBand: null,
+        bandSource: null,
+        goLiveDate: null,
+        appointAspBy: null,
+        mandatory: false,
+        daysToGoLive: null,
+      },
+    };
+    settingsResponse = () => Promise.resolve(json(outOfScope));
+
+    await renderSettings("[data-testid='provider-register-link']", "en");
+
+    const { scopeCard } = findScopeCard("en");
+    expect(scopeCard).toBeDefined();
+    expect(scopeCard!.querySelector("[data-testid='einvoice-band-prompt']")).toBeNull();
+    expect(scopeCard!.textContent).toContain("Go-live: —");
+    expect(scopeCard!.textContent).toContain("Appoint an ASP by: —");
+    expect(scopeCard!.textContent).toContain("Days to go-live: —");
+    expect(scopeCard!.textContent).toContain("Not yet mandatory");
+    expect(scopeCard!.textContent).not.toContain("Mandatory now");
+  });
+
+  it("does not ask for a turnover band when the e-invoicing scope is none (AR)", async () => {
+    const outOfScope = {
+      ...settingsView(),
+      scope: {
+        scope: "none",
+        band: null,
+        suggestedBand: null,
+        bandSource: null,
+        goLiveDate: null,
+        appointAspBy: null,
+        mandatory: false,
+        daysToGoLive: null,
+      },
+    };
+    settingsResponse = () => Promise.resolve(json(outOfScope));
+
+    await renderSettings("[data-testid='provider-register-link']", "ar");
+
+    const { scopeCard } = findScopeCard("ar");
+    expect(scopeCard).toBeDefined();
+    expect(scopeCard!.querySelector("[data-testid='einvoice-band-prompt']")).toBeNull();
+    expect(scopeCard!.textContent).toContain("موعد التطبيق: —");
+    expect(scopeCard!.textContent).toContain("تعيين مزود الخدمة قبل: —");
+    expect(scopeCard!.textContent).toContain("الأيام المتبقية: —");
+    expect(scopeCard!.textContent).toContain("غير إلزامي بعد");
+    expect(scopeCard!.textContent).not.toContain("إلزامي الآن");
+  });
+
   it("hides the band prompt and renders no 'none' wording while loading or after a failed read", async () => {
     settingsResponse = () => new Promise<Response>(() => {});
     await mountSettings("en");
