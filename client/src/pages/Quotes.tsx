@@ -952,7 +952,7 @@ export default function Quotes() {
           return (
             <Suspense fallback={null}>
               <SendQuoteDialog
-                key={`${quoteToSend.id}:${defaultEmail ?? ""}`}
+                key={quoteToSend.id}
                 quote={quoteToSend}
                 companyId={selectedCompanyId}
                 defaultEmail={defaultEmail}
