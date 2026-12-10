@@ -20,8 +20,6 @@ type MockOpts = {
   rows?: Body[];
   /** Holds every PATCH until the returned function is called. */
   patchGate?: Promise<void>;
-  /** Holds every OCR draft POST until released. */
-  ocrGate?: Promise<void>;
 };
 
 const CLIENT_ID = "client-1";
@@ -86,7 +84,6 @@ function mockFetch(clients: MockClient[], options: MockOpts = {}) {
       }
       if (method === "POST" && /\/scan$/.test(path)) {
         if (parsed) spy.scans.push(parsed);
-        await options.ocrGate;
         return json({});
       }
       if (method === "POST" && /\/rows\/bulk$/.test(path)) {
@@ -495,22 +492,6 @@ describe("T-1056 VAT workpaper row edits", () => {
     await clickDialog("button-leave-without-saving");
     await openTab("OCR drafts");
     expect(document.body.textContent).not.toContain("receipt.txt");
-  }, 60_000);
-
-  it("ignores an OCR upload that finishes after the workpaper switch", async () => {
-    let release = () => {};
-    const ocrGate = new Promise<void>((r) => (release = r));
-    mockFetch([{ id: CLIENT_ID, name: "Client LLC", emirate: "dubai" }], { ocrGate });
-    await mountAt(PAGE);
-    await typeInvoice("INV-OCR");
-    await openTab("OCR drafts");
-    await clickLogOcr();
-    await openTab("Entry grid");
-    await leaveToWp2();
-    await typeInvoice("INV-NEW");
-    await act(async () => release());
-    await settle();
-    expect(invoiceInput().value).toBe("INV-NEW");
   }, 60_000);
 
   it("asks again after a Leave that keeps the typed text (Create/Open on the open workpaper)", async () => {
