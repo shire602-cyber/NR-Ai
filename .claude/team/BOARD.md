@@ -3198,3 +3198,4 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - 2026-12-10 | AFTER LAUNCH: A-Cube needs_link recovery; never re-POST, split 'not found' from 'lookup failed' in lookupAcubeSubmission first
 - 2026-12-10 | AFTER LAUNCH (T-1064): Revenue by customer counts imported opening invoices; 'top customer share' still includes VAT; report sheets say AED for other base currencies
 - 2026-12-10 | OWNER ASKED: extra companies covered up to plan limit? failed payment = 7 days then read-only? (T-1070). T-1070 and T-1072 with Fable
+- 2026-12-10 | RELEASE CHECKLIST (T-1070): STRIPE_TAX_RATE_VAT set on production; webhook sends checkout.session.async_payment_succeeded and async_payment_failed; one test-mode checkout passes (new Stripe call only mocked) BEFORE release. After launch: charge upgrades immediately; missed checkout event
