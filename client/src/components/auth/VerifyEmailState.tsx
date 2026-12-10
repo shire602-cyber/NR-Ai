@@ -11,7 +11,7 @@ import { planNameKey } from "@/components/marketing/plans";
 import type { BillingCycle, PaidPlanId } from "@shared/plans";
 import { AuthAlert, AuthState } from "./AuthBlocks";
 
-type VerifyState = "working" | "done" | "failed";
+type VerifyState = "working" | "done" | "failed" | "signin";
 
 /** The plan and cycle chosen at sign-up, handed back by POST /api/auth/verify-email. */
 export interface VerifiedChoice {
@@ -41,7 +41,10 @@ function useEmailVerificationLink(): { state: VerifyState; choice: VerifiedChoic
           const body = (await r.json().catch(() => null)) as { chosenPlan?: VerifiedChoice } | null;
           setChoice(body?.chosenPlan ?? null);
         }
-        setState(r.ok ? "done" : "failed");
+        if (r.ok) return setState("done");
+        // The link is only redeemed in a session of the account it was sent to.
+        const failure = (await r.json().catch(() => null)) as { code?: string } | null;
+        setState(failure?.code === "VERIFY_SIGN_IN_REQUIRED" ? "signin" : "failed");
       })
       .catch(() => setState("failed"));
   }, []);
@@ -131,6 +134,28 @@ export function VerifyEmailState() {
           <Button asChild className="h-11">
             <Link href={signedIn ? "/dashboard" : "/login"}>
               {signedIn ? t["marketing.authOpenDashboard"] : t["marketing.authSignIn"]}
+            </Link>
+          </Button>
+        }
+      />
+    );
+  }
+
+  if (state === "signin") {
+    const back = `/verify-email${window.location.search}`;
+    return (
+      <AuthState
+        icon={MailX}
+        testId="text-verify-email"
+        title={t["marketing.authVerifySignInFirstTitle"]}
+        body={t["marketing.authVerifySignInFirstBody"]}
+        actions={
+          <Button asChild className="h-11">
+            <Link
+              href={`/login?next=${encodeURIComponent(back)}`}
+              data-testid="button-verify-sign-in"
+            >
+              {t["marketing.authVerifySignInFirstAction"]}
             </Link>
           </Button>
         }

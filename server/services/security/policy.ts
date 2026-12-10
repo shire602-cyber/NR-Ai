@@ -33,6 +33,7 @@ import { firmMfaRequirement, policyCoversFirmStaff, policyCoversRole } from "./f
 export { policyCoversRole } from "./firm-company-mfa";
 import { COMPANY_MFA_POLICIES, type CompanyMfaPolicy } from "../../../shared/schema";
 import { emailVerificationConfig, mfaStepUpWindowMs } from "./config";
+import { hasEmailProvider } from "../email.service";
 
 const log = createLogger("security-policy");
 
@@ -143,9 +144,11 @@ export const VERIFIED_EMAIL_RULES: readonly PathRule[] = [
 
 /**
  * T-1068: credentials that outlive a password reset or an OAuth link are not offered to an account
- * whose mailbox is unproven, with no grace period. Like the list above this does nothing while
- * gating is off (flag off, or no email provider to send the link), so a deployment that cannot
- * verify addresses never locks new users out. MFA enrolment has the same gate in its route.
+ * whose mailbox is unproven, with no grace period. The only condition besides the verified flag is
+ * that an email provider is configured (so the link can be sent): EMAIL_VERIFICATION_ENFORCE does
+ * not switch this off. Nothing else is stricter. MFA enrolment has the same gate in its route.
+ * A user who must enrol MFA by company policy can still verify first: /auth/* (resend and
+ * verify-email included) is exempt from the MFA policy.
  */
 export const VERIFIED_NOW_EMAIL_RULES: readonly PathRule[] = [
   rule("POST", "companies/*/api-keys"),
@@ -154,12 +157,12 @@ export const VERIFIED_NOW_EMAIL_RULES: readonly PathRule[] = [
 
 /** The 403 body when an unverified account asks for a credential that needs a proven mailbox, else null. */
 export function emailVerifiedNowBody(user: { emailVerified: boolean; createdAt: Date | string }) {
+  if (user.emailVerified || !hasEmailProvider()) return null;
   const state = emailVerificationState(user);
-  if (!state.enforced || state.verified) return null;
   return {
     ...emailVerificationRequiredBody(state),
     message:
-      "Verify your email address first. We sent you a link; you can request a new one in Security settings.",
+      "Verify your email address first. Request a verification link in Security settings, then try again.",
     code: "EMAIL_VERIFICATION_REQUIRED_FIRST",
   };
 }

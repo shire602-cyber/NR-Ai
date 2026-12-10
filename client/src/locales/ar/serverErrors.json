@@ -1,4 +1,5 @@
 {
+  "serverErrors.JSON_REQUIRED": "يجب إرسال طلبات تسجيل الدخول بصيغة JSON. أعد تحميل الصفحة وحاول مرة أخرى.",
   "serverErrors.OUT_OF_SCOPE_ACCOUNT_INVALID": "لدى هذه الشركة حساب بالرمز 4035، وهو رمز محجوز للمبيعات خارج النطاق. غيّر رمز ذلك الحساب ليصبح بالإمكان ترحيل المبيعات خارج النطاق.",
   "serverErrors.AI_GL_ENTRY_NOT_LIVE": "تم عكس القيد المحاسبي لهذا البند أو إلغاؤه، لذلك لم يُستخدم. راجع البند مرة أخرى.",
   "serverErrors.PENSION_PAYMENT_EXISTS": "تم دفع مساهمات التقاعد لهذه الدفعة بالفعل. اعكس تلك الدفعات قبل إلغاء اعتماد الدفعة.",
@@ -315,7 +316,7 @@
   "serverErrors.EMAIL_SOURCE_EXISTS_OTHER_STAFF": "قام زميل بربط عنوان المرسل هذا بهذا العميل بالفعل.",
   "serverErrors.EMAIL_SOURCE_PAUSED": "عنوان المرسل هذا مرتبط بهذا العميل لكنه متوقف مؤقتًا. استأنف الربط الحالي بدلًا من ذلك.",
   "serverErrors.EMAIL_VERIFICATION_REQUIRED": "تحقق من بريدك الإلكتروني لإصدار المستندات أو دعوة الآخرين. أرسلنا إليك رابطًا.",
-  "serverErrors.EMAIL_VERIFICATION_REQUIRED_FIRST": "تحقق من بريدك الإلكتروني أولًا. أرسلنا إليك رابطًا، ويمكنك طلب رابط جديد من إعدادات الأمان.",
+  "serverErrors.EMAIL_VERIFICATION_REQUIRED_FIRST": "تحقق من بريدك الإلكتروني أولًا. اطلب رابط التحقق من إعدادات الأمان ثم حاول مرة أخرى.",
   "serverErrors.EMIRATE_MISSING": "تحتاج الصفوف المعتمدة بالنسبة الأساسية إلى إمارة قبل إنشاء الإقرار.",
   "serverErrors.EMIRATE_NOT_SET": "حدّد إمارة شركتك في إعدادات الشركة قبل إنشاء إقرار ضريبة القيمة المضافة.",
   "serverErrors.EMIRATE_REQUIRED": "اختر الإمارة لهذا التصحيح.",
@@ -416,6 +417,7 @@
   "serverErrors.INVALID_ACCOUNT_ID": "الحساب المحدد غير صالح.",
   "serverErrors.INVALID_ACTION": "هذا الإجراء غير معروف.",
   "serverErrors.INVALID_BANK_TRANSACTION": "حركة البنك هذه غير صالحة. راجع تاريخها ومبلغها ووصفها.",
+  "serverErrors.VERIFY_SIGN_IN_REQUIRED": "سجّل الدخول إلى الحساب الذي أُرسل إليه هذا الرابط، ثم افتح الرابط مرة أخرى لإكمال التحقق.",
   "serverErrors.issue.enter_a_quantity_greater_than_zero_with_up_to_four_decimal_places": "أدخل كمية أكبر من صفر وبحد أقصى أربع منازل عشرية.",
   "serverErrors.INVALID_BILL_QUANTITY": "أدخل كمية أكبر من صفر وبحد أقصى أربع منازل عشرية.",
   "serverErrors.LEGACY_BILL_IN_FILED_RETURN": "سجّل التصحيح كتسوية في فترة ضريبية مفتوحة، أو استشر محاسبك. لا يمكن تعديل هذه الفاتورة لأنها مدرجة في إقرار ضريبة القيمة المضافة سبق تقديمه.",

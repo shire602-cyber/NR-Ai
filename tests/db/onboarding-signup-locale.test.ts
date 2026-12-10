@@ -4,6 +4,7 @@
  */
 import { randomBytes } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
+import { withOAuthState } from "./oauth-state-cookie";
 import { useHarness } from "./harness";
 
 const oauth = vi.hoisted(() => ({ nextPath: "/dashboard", profile: null as null | object }));
@@ -83,7 +84,10 @@ describe("onboarding OAuth signup locale", () => {
       name: "Social Person",
       claims: {},
     };
-    const res = await h.anon.get("/api/auth/oauth/google/callback?state=s&code=c");
+    const res = await h.anon.get(
+      "/api/auth/oauth/google/callback?state=s&code=c",
+      await withOAuthState("google")
+    );
     const rows = await h.sql<{ locale: string; base_currency: string; company_type: string }>(
       `SELECT c.locale, c.base_currency, c.company_type FROM companies c
          JOIN company_users cu ON cu.company_id = c.id JOIN users u ON u.id = cu.user_id

@@ -1,14 +1,43 @@
 /**
- * T-1068: when the owner of a never-verified email proves the mailbox by a reset link, whatever was
- * set up on the row beforehand is removed (same cleanup as the OAuth link). A verified account keeps
- * everything on a password reset: a reset never bypasses MFA.
+ * T-1068: when the owner of a never-verified email proves the mailbox by a reset link, the shared
+ * cleanup runs: new password and sessions, pending invitations, reversible suspension of keys,
+ * webhooks and report subscriptions, mismatched OAuth identities. MFA and memberships are kept
+ * (the memberships to review are recorded). A verified account is untouched. Credentials that
+ * outlive a reset wait for a proven mailbox whenever an email provider is configured.
  */
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { generateSync } from "otplib";
+import type { OutgoingEmail } from "../../server/outbox";
 import { useHarness } from "./harness";
 import { FAKE_PASSWORD } from "../fixtures/credentials/fake-credentials";
 
 const h = useHarness();
+type T = Awaited<ReturnType<typeof h.createTenant>>;
+const sent: OutgoingEmail[] = [];
+const ENV_KEYS = ["RESEND_API_KEY", "EMAIL_VERIFICATION_ENFORCE"] as const;
+const savedEnv: Record<string, string | undefined> = {};
+
+beforeEach(async () => {
+  for (const k of ENV_KEYS) savedEnv[k] = process.env[k];
+  sent.length = 0;
+  const { setEmailTransportOverride } = await import("../../server/outbox");
+  setEmailTransportOverride({
+    name: "test",
+    send: async (m) => {
+      sent.push(m);
+      return { providerMessageId: `t1068-${sent.length}` };
+    },
+  });
+});
+
+afterEach(async () => {
+  for (const k of ENV_KEYS) {
+    if (savedEnv[k] === undefined) delete process.env[k];
+    else process.env[k] = savedEnv[k];
+  }
+  const { setEmailTransportOverride } = await import("../../server/outbox");
+  setEmailTransportOverride(null);
+});
 
 async function resetToken(email: string): Promise<string> {
   const forgot = await h.anon.post("/api/auth/forgot-password", { email });
@@ -16,27 +45,67 @@ async function resetToken(email: string): Promise<string> {
   return new URL(forgot.body.devResetUrl).searchParams.get("token")!;
 }
 
-async function plant(t: Awaited<ReturnType<typeof h.createTenant>>) {
-  const key = await t.as.post(`/api/companies/${t.company.id}/api-keys`, {
-    name: "Planted",
-    scopes: ["read:accounts"],
-  });
-  expect(key.status, key.text).toBe(201);
+async function enrolMfa(t: T) {
   const enrol = await t.as.post("/api/auth/mfa/enroll", {});
   expect(enrol.status, enrol.text).toBe(200);
   const confirmed = await t.as.post("/api/auth/mfa/enroll/confirm", {
     code: generateSync({ secret: enrol.body.secret }),
   });
   expect(confirmed.status, confirmed.text).toBe(200);
+}
+
+/** Everything a pre-registered row could have set up. */
+async function plant(t: T) {
+  const key = await t.as.post(`/api/companies/${t.company.id}/api-keys`, {
+    name: "Planted",
+    scopes: ["read:accounts"],
+  });
+  expect(key.status, key.text).toBe(201);
+  await enrolMfa(t);
   await h.sql(
     `INSERT INTO webhook_endpoints (company_id, url, secret, events, is_active, created_by)
      VALUES ($1, 'https://example.test/hook', 'x', '*', true, $2)`,
     [t.company.id, t.user.id]
   );
   await h.sql(
+    `INSERT INTO company_report_delivery_subscriptions (company_id, subscription_id, enabled, created_by)
+     VALUES ($1, 'planted-sub', true, $2)`,
+    [t.company.id, t.user.id]
+  );
+  await h.sql(
     `INSERT INTO company_invitations (company_id, email, role, token_hash, invited_by, status, expires_at)
      VALUES ($1, 'planted@harness.test', 'employee', $2, $3, 'pending', now() + interval '7 days')`,
     [t.company.id, `hash-${t.user.id}`, t.user.id]
+  );
+  await h.sql(
+    `INSERT INTO invitations (email, company_id, token, invited_by, status, expires_at)
+     VALUES ('planted-admin@harness.test', $1, $2, $3, 'pending', now() + interval '7 days')`,
+    [t.company.id, `admin-tok-${t.user.id}`, t.user.id]
+  );
+  const [contact] = await h.sql(
+    `INSERT INTO customer_contacts (company_id, name) VALUES ($1, 'Planted contact') RETURNING id`,
+    [t.company.id]
+  );
+  await h.sql(
+    `INSERT INTO customer_portal_invitations (company_id, contact_id, email, token_hash, status, expires_at, invited_by)
+     VALUES ($1, $2, 'planted-portal@harness.test', $3, 'pending', now() + interval '7 days', $4)`,
+    [t.company.id, contact.id, `portal-${t.user.id}`, t.user.id]
+  );
+  const [firm] = await h.sql(
+    `INSERT INTO firms (name, slug) VALUES ('Planted firm', $1) RETURNING id`,
+    [`planted-${t.user.id}`]
+  );
+  await h.sql(
+    `INSERT INTO firm_member_invitations (firm_id, invitee_email, role, status, invited_by, expires_at)
+     VALUES ($1, 'planted-firm@harness.test', 'staff', 'invited', $2, now() + interval '7 days')`,
+    [firm.id, t.user.id]
+  );
+  // A mailbox that is not this account's, and one that is.
+  await h.sql(
+    `INSERT INTO auth_identities (user_id, provider, issuer, provider_subject, provider_email, provider_email_verified)
+     VALUES ($1, 'google', 'https://accounts.google.com', $2, 'someone-else@harness.test', true),
+            ($1, 'microsoft', 'https://login.microsoftonline.com/x/v2.0', $3, $4, true)`,
+    [t.user.id, `foreign-${t.user.id}`, `own-${t.user.id}`, t.email]
   );
   const guest = await h.createTenant({ name: "Planted Guest" });
   await h.sql(`INSERT INTO company_users (company_id, user_id, role) VALUES ($1, $2, 'owner')`, [
@@ -49,11 +118,15 @@ async function plant(t: Awaited<ReturnType<typeof h.createTenant>>) {
      VALUES ($1, $2, 'owner', $3, $4, 'accepted', now() + interval '7 days', now(), $5)`,
     [t.company.id, guest.email, `hash-acc-${t.user.id}`, t.user.id, guest.user.id]
   );
+  await h.sql(`INSERT INTO email_verification_tokens (user_id, email, token_hash, expires_at)
+               VALUES ('${t.user.id}', '${t.email}', 'ev-${t.user.id}', now() + interval '1 hour')`);
   return { guest };
 }
 
+const count = async (q: string, p: unknown[]) => (await h.sql(q, p)).length;
+
 describe("T-1068 password reset on an unverified account", () => {
-  it("removes MFA, API keys, webhooks, invitations, granted memberships and sessions", async () => {
+  it("suspends, revokes and records; keeps MFA, memberships and the owner's data", async () => {
     const t = await h.createTenant({ name: "Recovery Unverified" });
     const login = await h.anon.post("/api/auth/login", { email: t.email, password: t.password });
     expect(login.status).toBe(200);
@@ -68,49 +141,98 @@ describe("T-1068 password reset on an unverified account", () => {
 
     expect((await h.client(token).get("/api/auth/me")).status).toBe(401);
     expect((await h.anon.post("/api/auth/refresh", { refreshToken })).status).toBe(401);
-    const [u] = await h.sql(
-      `SELECT mfa_enabled, mfa_secret_enc, mfa_pending_secret_enc, email_verified FROM users WHERE id = $1`,
-      [t.user.id]
+    expect(
+      await count(`SELECT 1 FROM email_verification_tokens WHERE user_id = $1`, [t.user.id])
+    ).toBe(0);
+    expect(await count(`SELECT 1 FROM password_reset_tokens WHERE user_id = $1`, [t.user.id])).toBe(
+      0
     );
-    expect(u).toEqual({
-      mfa_enabled: false,
-      mfa_secret_enc: null,
-      mfa_pending_secret_enc: null,
-      email_verified: true,
-    });
+    const [u] = await h.sql(`SELECT mfa_enabled, email_verified FROM users WHERE id = $1`, [
+      t.user.id,
+    ]);
+    expect(u).toEqual({ mfa_enabled: true, email_verified: true });
     expect(
-      await h.sql(`SELECT 1 FROM user_mfa_recovery_codes WHERE user_id = $1`, [t.user.id])
-    ).toHaveLength(0);
+      await count(`SELECT 1 FROM user_mfa_recovery_codes WHERE user_id = $1`, [t.user.id])
+    ).toBeGreaterThan(0);
+
+    // Suspended, not revoked: the owner can switch them back on.
     expect(
-      await h.sql(`SELECT 1 FROM api_keys WHERE created_by = $1 AND revoked_at IS NULL`, [
-        t.user.id,
-      ])
-    ).toHaveLength(0);
+      await h.sql(`SELECT is_active, revoked_at FROM api_keys WHERE created_by = $1`, [t.user.id])
+    ).toEqual([{ is_active: false, revoked_at: null }]);
     expect(
-      await h.sql(`SELECT 1 FROM webhook_endpoints WHERE created_by = $1 AND is_active`, [
-        t.user.id,
-      ])
-    ).toHaveLength(0);
+      await h.sql(`SELECT is_active FROM webhook_endpoints WHERE created_by = $1`, [t.user.id])
+    ).toEqual([{ is_active: false }]);
     expect(
       await h.sql(
+        `SELECT enabled FROM company_report_delivery_subscriptions WHERE created_by = $1`,
+        [t.user.id]
+      )
+    ).toEqual([{ enabled: false }]);
+
+    // Every kind of invitation the account sent is revoked.
+    expect(
+      await count(
         `SELECT 1 FROM company_invitations WHERE invited_by = $1 AND status = 'pending'`,
         [t.user.id]
       )
-    ).toHaveLength(0);
-    // The membership the account granted is gone; the owner's own membership and company stay.
+    ).toBe(0);
     expect(
-      await h.sql(`SELECT 1 FROM company_users WHERE company_id = $1 AND user_id = $2`, [
+      await count(`SELECT 1 FROM invitations WHERE invited_by = $1 AND status = 'pending'`, [
+        t.user.id,
+      ])
+    ).toBe(0);
+    expect(
+      await count(
+        `SELECT 1 FROM customer_portal_invitations WHERE invited_by = $1 AND status = 'pending'`,
+        [t.user.id]
+      )
+    ).toBe(0);
+    expect(
+      await count(
+        `SELECT 1 FROM firm_member_invitations WHERE invited_by = $1 AND status = 'invited'`,
+        [t.user.id]
+      )
+    ).toBe(0);
+
+    // Only the identity whose provider email differs from the account's is removed.
+    expect(
+      await h.sql(`SELECT provider FROM auth_identities WHERE user_id = $1`, [t.user.id])
+    ).toEqual([{ provider: "microsoft" }]);
+
+    // Memberships stay and are named for review; the owner's company stays.
+    expect(
+      await count(`SELECT 1 FROM company_users WHERE company_id = $1 AND user_id = $2`, [
         t.company.id,
         guest.user.id,
       ])
-    ).toHaveLength(0);
+    ).toBe(1);
     expect(
-      await h.sql(`SELECT 1 FROM company_users WHERE company_id = $1 AND user_id = $2`, [
+      await count(`SELECT 1 FROM company_users WHERE company_id = $1 AND user_id = $2`, [
         t.company.id,
         t.user.id,
       ])
-    ).toHaveLength(1);
-    expect(await h.sql(`SELECT 1 FROM companies WHERE id = $1`, [t.company.id])).toHaveLength(1);
+    ).toBe(1);
+    expect(await count(`SELECT 1 FROM companies WHERE id = $1`, [t.company.id])).toBe(1);
+    const [event] = await h.sql(
+      `SELECT details FROM audit_logs WHERE action = 'auth.reset_unverified_account' AND resource_id = $1`,
+      [t.user.id]
+    );
+    expect(JSON.parse(event.details).membershipsToReview).toEqual([
+      { companyId: t.company.id, userId: guest.user.id, role: "owner" },
+    ]);
+    const perCompany = await h.sql(
+      `SELECT action FROM audit_logs WHERE company_id = $1 AND action IN
+         ('api_key.suspend','webhook.suspend','report_delivery.suspend','invitation.revoke','team.membership_review')`,
+      [t.company.id]
+    );
+    const actions = new Set(perCompany.map((r) => r.action));
+    expect([...actions].sort()).toEqual([
+      "api_key.suspend",
+      "invitation.revoke",
+      "report_delivery.suspend",
+      "team.membership_review",
+      "webhook.suspend",
+    ]);
     const relogin = await h.anon.post("/api/auth/login", {
       email: t.email,
       password: FAKE_PASSWORD,
@@ -118,7 +240,30 @@ describe("T-1068 password reset on an unverified account", () => {
     expect(relogin.status, relogin.text).toBe(200);
   });
 
-  it("keeps MFA, keys and memberships when the account was already verified", async () => {
+  it("changes nothing but the credentials of a genuine unverified customer", async () => {
+    const t = await h.createTenant({ name: "Genuine Invited" });
+    await enrolMfa(t);
+    const snapshot = async () => ({
+      members: await h.sql(
+        `SELECT company_id, user_id, role FROM company_users ORDER BY company_id, user_id`
+      ),
+      companies: await h.sql(`SELECT id, name FROM companies WHERE id = $1`, [t.company.id]),
+      user: await h.sql(
+        `SELECT name, email, is_admin, user_type, mfa_enabled, mfa_secret_enc FROM users WHERE id = $1`,
+        [t.user.id]
+      ),
+      codes: await count(`SELECT 1 FROM user_mfa_recovery_codes WHERE user_id = $1`, [t.user.id]),
+    });
+    const before = await snapshot();
+    const reset = await h.anon.post("/api/auth/reset-password", {
+      token: await resetToken(t.email),
+      password: FAKE_PASSWORD,
+    });
+    expect(reset.status, reset.text).toBe(200);
+    expect(await snapshot()).toEqual(before);
+  });
+
+  it("keeps everything when the account was already verified", async () => {
     const t = await h.createTenant({ name: "Recovery Verified", emailVerified: true });
     const { guest } = await plant(t);
     const reset = await h.anon.post("/api/auth/reset-password", {
@@ -126,30 +271,35 @@ describe("T-1068 password reset on an unverified account", () => {
       password: FAKE_PASSWORD,
     });
     expect(reset.status, reset.text).toBe(200);
-    const [u] = await h.sql(`SELECT mfa_enabled FROM users WHERE id = $1`, [t.user.id]);
-    expect(u.mfa_enabled).toBe(true);
+    expect(await h.sql(`SELECT mfa_enabled FROM users WHERE id = $1`, [t.user.id])).toEqual([
+      { mfa_enabled: true },
+    ]);
     expect(
-      await h.sql(`SELECT 1 FROM api_keys WHERE created_by = $1 AND revoked_at IS NULL`, [
-        t.user.id,
-      ])
-    ).toHaveLength(1);
+      await h.sql(`SELECT is_active FROM api_keys WHERE created_by = $1`, [t.user.id])
+    ).toEqual([{ is_active: true }]);
     expect(
-      await h.sql(`SELECT 1 FROM webhook_endpoints WHERE created_by = $1 AND is_active`, [
-        t.user.id,
-      ])
-    ).toHaveLength(1);
+      await h.sql(`SELECT is_active FROM webhook_endpoints WHERE created_by = $1`, [t.user.id])
+    ).toEqual([{ is_active: true }]);
     expect(
-      await h.sql(`SELECT 1 FROM company_users WHERE company_id = $1 AND user_id = $2`, [
+      await count(
+        `SELECT 1 FROM company_invitations WHERE invited_by = $1 AND status = 'pending'`,
+        [t.user.id]
+      )
+    ).toBe(1);
+    expect(await count(`SELECT 1 FROM auth_identities WHERE user_id = $1`, [t.user.id])).toBe(2);
+    expect(
+      await count(`SELECT 1 FROM company_users WHERE company_id = $1 AND user_id = $2`, [
         t.company.id,
         guest.user.id,
       ])
-    ).toHaveLength(1);
-    // MFA is still demanded at sign-in after the reset.
+    ).toBe(1);
+    // Resetting a password never bypasses MFA: sign-in still asks for the second factor.
     const relogin = await h.anon.post("/api/auth/login", {
       email: t.email,
       password: FAKE_PASSWORD,
     });
     expect(relogin.body.token ?? null).toBeNull();
+    expect(relogin.body.mfaRequired ?? relogin.body.mfaToken).toBeTruthy();
   });
 });
 
@@ -157,43 +307,121 @@ describe("T-1068 credentials wait for a proven mailbox", () => {
   const keyBody = { name: "Gate", scopes: ["read:accounts"] };
   const hook = { url: "https://example.test/gate", events: "*" };
 
-  it("refuses API keys, webhooks and MFA on an unverified account while gating is on", async () => {
-    const prior = { key: process.env.RESEND_API_KEY, flag: process.env.EMAIL_VERIFICATION_ENFORCE };
+  it("refuses MFA, API keys and webhooks while unverified, even with the enforcement flag off", async () => {
     process.env.RESEND_API_KEY = "re_test_t1068";
-    delete process.env.EMAIL_VERIFICATION_ENFORCE;
-    try {
-      const t = await h.createTenant({ name: "Gate Unverified" });
-      const key = await t.as.post(`/api/companies/${t.company.id}/api-keys`, keyBody);
-      expect(key.status).toBe(403);
-      expect(key.body.code).toBe("EMAIL_VERIFICATION_REQUIRED_FIRST");
-      const web = await t.as.post(`/api/companies/${t.company.id}/webhooks`, hook);
-      expect(web.status).toBe(403);
-      expect(web.body.code).toBe("EMAIL_VERIFICATION_REQUIRED_FIRST");
-      const mfa = await t.as.post("/api/auth/mfa/enroll", {});
-      expect(mfa.status).toBe(403);
-      expect(mfa.body.code).toBe("EMAIL_VERIFICATION_REQUIRED_FIRST");
-
-      const ok = await h.createTenant({ name: "Gate Verified", emailVerified: true });
-      expect((await ok.as.post(`/api/companies/${ok.company.id}/api-keys`, keyBody)).status).toBe(
-        201
-      );
-      expect((await ok.as.post("/api/auth/mfa/enroll", {})).status).toBe(200);
-
-      // Flag off: the owner runs without enforcement, so nobody is locked out.
-      process.env.EMAIL_VERIFICATION_ENFORCE = "false";
-      const off = await h.createTenant({ name: "Gate Off" });
-      expect((await off.as.post(`/api/companies/${off.company.id}/api-keys`, keyBody)).status).toBe(
-        201
-      );
-      expect((await off.as.post("/api/auth/mfa/enroll", {})).status).toBe(200);
-    } finally {
-      for (const [name, v] of [
-        ["RESEND_API_KEY", prior.key],
-        ["EMAIL_VERIFICATION_ENFORCE", prior.flag],
-      ] as const) {
-        if (v === undefined) delete process.env[name];
-        else process.env[name] = v;
-      }
+    process.env.EMAIL_VERIFICATION_ENFORCE = "false";
+    const t = await h.createTenant({ name: "Gate Unverified" });
+    for (const r of [
+      await t.as.post(`/api/companies/${t.company.id}/api-keys`, keyBody),
+      await t.as.post(`/api/companies/${t.company.id}/webhooks`, hook),
+      await t.as.post("/api/auth/mfa/enroll", {}),
+    ]) {
+      expect(r.status, r.text).toBe(403);
+      expect(r.body.code).toBe("EMAIL_VERIFICATION_REQUIRED_FIRST");
     }
+    // Nothing else got stricter: an ordinary read and an invite inside the grace period still work.
+    expect((await t.as.get("/api/auth/me")).status).toBe(200);
+
+    const ok = await h.createTenant({ name: "Gate Verified", emailVerified: true });
+    expect((await ok.as.post(`/api/companies/${ok.company.id}/api-keys`, keyBody)).status).toBe(
+      201
+    );
+    expect((await ok.as.post("/api/auth/mfa/enroll", {})).status).toBe(200);
+  });
+
+  it("does nothing when no email provider is configured", async () => {
+    delete process.env.RESEND_API_KEY;
+    const off = await h.createTenant({ name: "Gate No Provider" });
+    expect((await off.as.post(`/api/companies/${off.company.id}/api-keys`, keyBody)).status).toBe(
+      201
+    );
+    expect((await off.as.post("/api/auth/mfa/enroll", {})).status).toBe(200);
+  });
+
+  it("a user covered by a mandatory MFA policy can still verify, then enrol", async () => {
+    process.env.RESEND_API_KEY = "re_test_t1068";
+    const t = await h.createTenant({ name: "Gate Mandatory" });
+    const { setCompanyMfaPolicy } = await import("../../server/services/security/policy");
+    await setCompanyMfaPolicy(t.company.id, "all", t.user.id);
+    expect((await t.as.post("/api/auth/mfa/enroll", {})).body.code).toBe(
+      "EMAIL_VERIFICATION_REQUIRED_FIRST"
+    );
+    // Resend works for an account that was never sent a link, and the link verifies it.
+    const resend = await t.as.post("/api/auth/verify-email/resend", {});
+    expect(resend.status, resend.text).toBe(200);
+    const mail = sent.findLast(
+      (m) => m.to === t.email && /verify-email\?token=/.test(m.html ?? "")
+    );
+    const token = /verify-email\?token=([0-9a-f]{64})/.exec(mail?.html ?? "")![1];
+    expect((await t.as.post("/api/auth/verify-email", { token })).status).toBe(200);
+    await enrolMfa(t);
+  });
+});
+
+describe("T-1068 the verification link is used only in that user's session", () => {
+  it("asks others to sign in first and leaves the link usable", async () => {
+    process.env.RESEND_API_KEY = "re_test_t1068";
+    const t = await h.createTenant({ name: "Verify Session" });
+    const other = await h.createTenant({ name: "Verify Other" });
+    expect((await t.as.post("/api/auth/verify-email/resend", {})).status).toBe(200);
+    const mail = sent.findLast(
+      (m) => m.to === t.email && /verify-email\?token=/.test(m.html ?? "")
+    );
+    const token = /verify-email\?token=([0-9a-f]{64})/.exec(mail?.html ?? "")![1];
+
+    const anon = await h.anon.post("/api/auth/verify-email", { token });
+    expect(anon.status).toBe(401);
+    expect(anon.body.code).toBe("VERIFY_SIGN_IN_REQUIRED");
+    const wrong = await other.as.post("/api/auth/verify-email", { token });
+    expect(wrong.status).toBe(401);
+    expect(wrong.body.code).toBe("VERIFY_SIGN_IN_REQUIRED");
+    expect(await h.sql(`SELECT email_verified FROM users WHERE id = $1`, [t.user.id])).toEqual([
+      { email_verified: false },
+    ]);
+
+    expect((await t.as.post("/api/auth/verify-email", { token })).status).toBe(200);
+    expect(await h.sql(`SELECT email_verified FROM users WHERE id = $1`, [t.user.id])).toEqual([
+      { email_verified: true },
+    ]);
+    expect((await h.anon.post("/api/auth/verify-email", { token: "f".repeat(64) })).body.code).toBe(
+      "VERIFICATION_TOKEN_INVALID"
+    );
+  });
+});
+
+describe("T-1068 small fixes", () => {
+  it("sign-in accepts JSON only", async () => {
+    const t = await h.createTenant({ name: "Json Login" });
+    const form = await h.anon.post("/api/auth/login", undefined, {
+      raw: `email=${encodeURIComponent(t.email)}&password=${encodeURIComponent(t.password)}`,
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    });
+    expect(form.status).toBe(415);
+    expect(form.body.code).toBe("JSON_REQUIRED");
+    expect(
+      (await h.anon.post("/api/auth/login", { email: t.email, password: t.password })).status
+    ).toBe(200);
+  });
+
+  it("an admin resend cannot revive a revoked invitation", async () => {
+    const admin = await h.createTenant({ isAdmin: true, name: "Resend Admin" });
+    const [revoked] = await h.sql(
+      `INSERT INTO invitations (email, token, invited_by, status, expires_at)
+       VALUES ('revoked@harness.test', $1, $2, 'revoked', now() + interval '1 day') RETURNING id`,
+      [`rev-${admin.user.id}`, admin.user.id]
+    );
+    const [pending] = await h.sql(
+      `INSERT INTO invitations (email, token, invited_by, status, expires_at)
+       VALUES ('pending@harness.test', $1, $2, 'pending', now() + interval '1 day') RETURNING id`,
+      [`pen-${admin.user.id}`, admin.user.id]
+    );
+    const refused = await admin.as.post(`/api/admin/invitations/${revoked.id}/resend`, {});
+    expect(refused.status, refused.text).toBe(409);
+    expect(await h.sql(`SELECT status FROM invitations WHERE id = $1`, [revoked.id])).toEqual([
+      { status: "revoked" },
+    ]);
+    expect((await admin.as.post(`/api/admin/invitations/${pending.id}/resend`, {})).status).toBe(
+      200
+    );
   });
 });
