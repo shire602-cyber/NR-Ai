@@ -692,6 +692,8 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - T-1050 | building (builder, PC1) | P2 | tax | E-invoice cancel holds the invoice row lock during the provider call (up to 20-60s): claim+commit, call, then record under the same claim; second concurrent cancel 409; stale claim after the lease must check provider status before retrying unless cancel is proven idempotent. Do NOT touch submit/lookup/dispatch locks (deliberate revocation ordering). DB tests: concurrent cancel, timeout, failed record step, invoice write not blocked | server/services/einvoice/workflow.ts cancelAndPersist, tests/db/einvoice-cancel-concurrency.test.ts | - | by: builder | fable
 - T-1051 | building (gemini, PC2) | P2 | platform | Object deletion queue holds a DB transaction across up to 100 storage deletes: short claim (next_attempt_at as the lease), delete outside, finish per row; counters/backoff identical, no migration | server/services/object-deletion-queue.ts, tests/db/s8-residuals.test.ts | - | by: gemini
 
+- T-1052 | ready | P1 | reporting | SPEED: each dashboard visit loads every invoice (?all=true) and every journal entry to show a few rows and counts; serve recent rows and counts from the server, settlement-rule figures identical (dashboard-01) | client/src/pages/dashboard/useCustomerDashboardModel.tsx, server/services/dashboard-stats.service.ts | #1342 #1335 | by: builder | fable
+
 ## PR pipeline
 
 <!-- PRs adopted as merge-ready or waiting on CI: #n | department | status | note -->
@@ -3114,3 +3116,4 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - 2026-12-10 | T-1044 checked: submit lock deliberate, no double-send; T-1050 (cancel) and T-1051 (deletion queue) added
 - 2026-12-10 | Owner: Mac to 17 agents. Sent 7 more: firm-07, payroll-assets-07, react-render-04/06, jobs-07/08, middleware-08, T-1048, T-1051
 - 2026-12-10 | T-1042 #1335 -> fable_review (figures equivalent; no end-to-end speedup measured at 20k lines; wider than the brief)
+- 2026-12-10 | PC2: 17 builders running. HOLD #1325 (wrong entry named in void/reverse history) and #1326 (client menu shows switched-off features) until fixed. #1319 vs Train 12: firmOps.json, keep both sides. T-1052 added
