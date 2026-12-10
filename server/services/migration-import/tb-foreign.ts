@@ -105,6 +105,15 @@ export function foreignPlans(
   return plans;
 }
 
+/** Dirham spellings people type in a Currency column; they all mean AED. */
+const AED_WORDS = new Set(["DHS", "DH", "\u062f.\u0625", "\u062f\u0625"]);
+
+/** Currency cell -> upper-case text, with the common dirham spellings read as AED. */
+export function normaliseCurrencyCell(raw: string): string {
+  const s = raw.trim().toUpperCase();
+  return AED_WORDS.has(s.replace(/\.+$/, "")) || AED_WORDS.has(s) ? "AED" : s;
+}
+
 /** Currencies of the bank accounts linked to each GL account (tenant scoped). */
 export async function linkedBankCurrencies(companyId: string): Promise<Map<string, string[]>> {
   const { rows } = await pq<{ gl_account_id: string; currency: string | null }>(
@@ -152,6 +161,15 @@ export function checkTbForeign(
       return;
     }
     const acct = accounts.get(code);
+    const banks = acct ? (linked.get(acct.id) ?? []).map((c) => c || base) : [];
+    if (!foreign && acct && !isCashOrBank(acct) && !banks.length) {
+      err(
+        row,
+        "FOREIGN_NOT_BANK",
+        `Account ${code} is not a bank or cash account: if its debit and credit are already in ${base}, clear the Currency cell`
+      );
+      return;
+    }
     if (!foreign) {
       err(
         row,
@@ -168,7 +186,6 @@ export function checkTbForeign(
       );
     }
     if (!acct) return; // unknown account: reported elsewhere
-    const banks = linked.get(acct.id) ?? [];
     if (!isCashOrBank(acct) && !banks.length) {
       err(
         row,
@@ -197,6 +214,7 @@ export function checkTbForeign(
       continue;
     }
     if (foreign.length === 1) {
+      if (a.foreignNet === 0) continue; // a missing amount is reported on its row
       if (a.baseNet === 0 ? a.foreignNet !== 0 : sign(a.foreignNet) !== sign(a.baseNet)) {
         err(
           a.firstRow,
@@ -213,8 +231,8 @@ export function checkTbForeign(
       continue;
     }
     if (!acct || a.baseNet === 0) continue;
-    const banks = linked.get(acct.id) ?? [];
-    if (banks.some((c) => c && c !== base)) {
+    const banks = (linked.get(acct.id) ?? []).map((c) => c || base);
+    if (banks.some((c) => c !== base)) {
       err(
         a.firstRow,
         "FOREIGN_AMOUNT_MISSING_FOR_BANK",

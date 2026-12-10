@@ -157,7 +157,7 @@
   "importWizard.issue.FOREIGN_SIDE_MISMATCH": "يجب أن يكون المبلغ الأجنبي في الجهة نفسها (مدين أو دائن) لمبلغ عملة الشركة",
   "importWizard.issue.V_FOREIGN_SIDE_MISMATCH": "يجب أن يكون المبلغ الأجنبي في الجهة نفسها (مدين أو دائن) لمبلغ عملة الشركة",
   "importWizard.issue.V_FOREIGN_AMOUNT_REQUIRED": "العملة المختلفة عن عملة الشركة تحتاج مبلغها في المدين الأجنبي أو الدائن الأجنبي؛ ولا يُحسب أبداً من سعر صرف",
-  "importWizard.issue.V_FOREIGN_NOT_BANK": "لا يمكن إدخال مبلغ بعملة أجنبية إلا لحساب بنكي أو نقدي",
+  "importWizard.issue.V_FOREIGN_NOT_BANK": "لا يمكن إدخال مبلغ بعملة أجنبية إلا لحساب بنكي أو نقدي؛ وإذا كانت المبالغ بعملة الشركة أصلاً فامسح خلية العملة",
   "importWizard.issue.V_FOREIGN_CURRENCY_MISMATCH": "العملة تختلف عن الحساب البنكي المرتبط بهذا الحساب في دليل الحسابات",
   "importWizard.issue.V_FOREIGN_CURRENCY_DISAGREE": "يجب أن تكون عملة جميع صفوف الحساب الواحد نفسها",
   "importWizard.issue.V_FOREIGN_ACCOUNT_SIDE_MISMATCH": "مجموع صفوف هذا الحساب يعطي رصيداً أجنبياً في جهة مختلفة عن رصيد عملة الشركة",

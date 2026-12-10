@@ -401,3 +401,46 @@ describe("T-1087 fix for a company that already imported the balance in AED only
     ).toBe(200);
   });
 });
+
+describe("T-1087 follow-ups", () => {
+  it.each(["DHS", "Dhs", "DH", "د.إ", "Dhs."])(
+    "reads %s in the Currency column as AED",
+    async (w) => {
+      const t = await h.createTenant({ name: "TbDhs" });
+      await chart(t);
+      const v = await preview(
+        t,
+        `${HEAD}1025,USD Current,100.00,,${w},,\n3999,Capital,,100.00,${w},,\n`
+      );
+      expect(errors(v)).toEqual([]);
+    }
+  );
+
+  it("on a non-bank account only asks to clear the currency, not for a foreign amount", async () => {
+    const t = await h.createTenant({ name: "TbNotBankMsg" });
+    await chart(t);
+    const v = await preview(t, `${HEAD}1090,Prepaid,100.00,,USD,,\n3999,Capital,,100.00,,,\n`);
+    expect(errors(v)).toEqual(["V_FOREIGN_NOT_BANK"]);
+    const msg = v.issues.find((i) => i.code === "V_FOREIGN_NOT_BANK")!.message;
+    expect(msg).toContain("clear the Currency cell");
+    expect(msg).not.toContain("Foreign Debit");
+  });
+
+  it("treats an empty currency on a linked bank account as the company currency", async () => {
+    const t = await h.createTenant({ name: "TbEmptyBankCur" });
+    const c = await chart(t);
+    await h.sql(
+      `INSERT INTO bank_accounts (company_id, name_en, bank_name, currency, gl_account_id)
+       VALUES ($1, 'Blank cur', 'FAB', '', $2)`,
+      [t.company.id, c.usd]
+    );
+    expect(
+      errors(await preview(t, `${HEAD}1025,USD Current,100.00,,,,\n3999,Capital,,100.00,,,\n`))
+    ).toEqual([]);
+    expect(
+      errors(
+        await preview(t, `${HEAD}1025,USD Current,100.00,,USD,27.23,\n3999,Capital,,100.00,,,\n`)
+      )
+    ).toContain("V_FOREIGN_CURRENCY_MISMATCH");
+  });
+});

@@ -73,6 +73,7 @@ import {
   checkTbForeign,
   foreignPlans,
   linkedBankCurrencies,
+  normaliseCurrencyCell,
   type TbForeignRow,
 } from "./tb-foreign";
 
@@ -195,7 +196,7 @@ function readForeignColumns(
   code: string,
   err: (code: string, message: string) => void
 ): { currency?: string; foreignFils?: number } {
-  const cur = clean(r.currency).toUpperCase();
+  const cur = normaliseCurrencyCell(clean(r.currency));
   const rawD = clean(r.foreignDebit);
   const rawC = clean(r.foreignCredit);
   const rawA = clean(r.foreignAmount);

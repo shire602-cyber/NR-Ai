@@ -157,7 +157,7 @@
   "importWizard.issue.FOREIGN_SIDE_MISMATCH": "The foreign amount must be on the same side (debit or credit) as the company-currency amount",
   "importWizard.issue.V_FOREIGN_SIDE_MISMATCH": "The foreign amount must be on the same side (debit or credit) as the company-currency amount",
   "importWizard.issue.V_FOREIGN_AMOUNT_REQUIRED": "A currency other than the company currency needs its amount in Foreign Debit or Foreign Credit; it is never worked out from a rate",
-  "importWizard.issue.V_FOREIGN_NOT_BANK": "A foreign-currency amount can only be given for a bank or cash account",
+  "importWizard.issue.V_FOREIGN_NOT_BANK": "A foreign-currency amount can only be given for a bank or cash account; if the amounts are already in the company currency, clear the Currency cell",
   "importWizard.issue.V_FOREIGN_CURRENCY_MISMATCH": "The currency differs from the bank account linked to this ledger account",
   "importWizard.issue.V_FOREIGN_CURRENCY_DISAGREE": "The rows of one account must all have the same currency",
   "importWizard.issue.V_FOREIGN_ACCOUNT_SIDE_MISMATCH": "The rows of this account add up to a foreign balance on a different side than the company-currency balance",
