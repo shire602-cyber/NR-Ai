@@ -60,9 +60,9 @@ describe("T-1073 bill void / revise with a live debit note", () => {
     expect(r.body.code).toBe("DEBIT_NOTE_ON_BILL");
     expect(await balance(t, "2010")).toBe(ap);
 
-    expect((await t.as.post(`${base(t)}/debit-notes/${note.id}/void`, { reason: "x" })).status).toBe(
-      200
-    );
+    expect(
+      (await t.as.post(`${base(t)}/debit-notes/${note.id}/void`, { reason: "x" })).status
+    ).toBe(200);
     const ok = await t.as.post(`/api/bills/${bill.id}/void`, { reason: "Duplicate" });
     expect(ok.status, ok.text).toBe(200);
     expect(await balance(t, "2010")).toBe(0);
