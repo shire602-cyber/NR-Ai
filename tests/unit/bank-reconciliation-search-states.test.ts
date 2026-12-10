@@ -77,6 +77,7 @@ const report = {
 };
 
 // T-732: the page reads one filtered page of lines; its cache key carries the filters.
+const REPORT_KEY = ["/api/companies", "c-1", "bank-statements", "report", "all"];
 const PAGE_PREFIX = ["/api/companies", "c-1", "bank-statements", "transactions", "page"];
 const PAGE_KEY = (all = false) => [
   "/api/companies",
@@ -1218,9 +1219,9 @@ describe("bank reconciliation statement (T-875)", () => {
     { id: "a-2", nameEn: "Dollar", bankName: "ADCB", currency: "USD", isActive: true },
   ];
   const statementTitle = async (locale: "en" | "ar") => {
-    const { translateNow } = await import("../../client/src/lib/i18n");
-    void locale;
-    return translateNow("banking.statement.title");
+    return ((locale === "en" ? enBanking : arBanking) as Record<string, string>)[
+      "banking.statement.title"
+    ]!;
   };
 
   for (const locale of ["en", "ar"] as const) {
@@ -1287,5 +1288,91 @@ describe("bank reconciliation statement (T-875)", () => {
     const text = document.querySelector('[role="dialog"]')!.textContent ?? "";
     expect(text).toContain("— Dollar");
     expect(text).not.toContain("— Operating");
+  }, 60_000);
+
+  it("keeps the open statement when accounts change, and never reopens it after its account leaves", async () => {
+    bankAccounts = [accounts[0]!];
+    const client = await mountPage("en");
+    const accountsKey = ["/api/companies", "c-1", "bank-accounts"];
+    await openStatement();
+    expect(document.querySelector('[role="dialog"]')!.textContent).toContain("— Operating");
+    // A second account arriving no longer leaves "exactly one": the dialog must stay.
+    await act(async () => client.setQueryData(accountsKey, accounts));
+    await flush(4);
+    expect(document.querySelector('[role="dialog"]')!.textContent).toContain("— Operating");
+    // Its account leaves the list: closed, and it stays closed when the account returns.
+    await act(async () => client.setQueryData(accountsKey, [accounts[1]]));
+    await flush(4);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    await act(async () => client.setQueryData(accountsKey, accounts));
+    await flush(4);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+  }, 60_000);
+});
+
+describe("bank reconciliation header summary states", () => {
+  const retry = async (id: string) => {
+    await act(async () => byTestId(id)!.querySelector<HTMLButtonElement>("button")!.click());
+    await flush();
+  };
+  const refresh = async (client: Awaited<ReturnType<typeof mountPage>>) => {
+    await act(async () => {
+      void client.refetchQueries({ queryKey: REPORT_KEY, exact: true });
+    });
+    await flush();
+  };
+
+  it("shows the loading skeleton, then aborts the held request when it is cancelled", async () => {
+    let signal!: AbortSignal;
+    reportReply = (init) => {
+      signal = init!.signal!;
+      return new Promise<Response>(() => {});
+    };
+    const client = await mountPage("en");
+    expect(byTestId("bank-summary-loading")).not.toBeNull();
+    expect(signal.aborted).toBe(false);
+    await act(async () => client.cancelQueries({ queryKey: REPORT_KEY, exact: true }));
+    expect(signal.aborted).toBe(true);
+  }, 60_000);
+
+  it("offers retry after a failed first load, then keeps figures through a failed refresh", async () => {
+    reportReply = () => json({ message: "boom" }, 404);
+    const client = await mountPage("en", failRefreshesAtOnce);
+    expect(byTestId("error-bank-summary")).not.toBeNull();
+    expect(byTestId("bank-summary-loading")).toBeNull();
+
+    reportReply = () => json(report);
+    await retry("error-bank-summary");
+    expect(byTestId("error-bank-summary")).toBeNull();
+    expect(pageText()).toContain("1,234");
+
+    reportReply = () => json({ message: "boom" }, 500);
+    await refresh(client);
+    expect(byTestId("report-refresh-error")!.textContent).toContain(
+      (enBanking as Record<string, string>)["banking.common.refreshFailed"]
+    );
+    expect(pageText()).toContain("1,234");
+
+    reportReply = () => json(report);
+    await retry("report-refresh-error");
+    expect(byTestId("report-refresh-error")).toBeNull();
+
+    await act(async () => onlineManager.setOnline(false));
+    await refresh(client);
+    expect(byTestId("report-refresh-paused")!.textContent).toContain(
+      (enBanking as Record<string, string>)["banking.query.pausedCached"]
+    );
+    expect(pageText()).toContain("1,234");
+  }, 60_000);
+
+  it("says so when the first load is paused with nothing cached", async () => {
+    await mountPage("en", (client) => {
+      client.setQueryData(["/api/companies"], [{ id: "c-1", name: "Oasis" }]);
+      client.setQueryData(["/api/companies", "c-1", "bank-accounts"], []);
+      onlineManager.setOnline(false);
+    });
+    expect(byTestId("bank-summary-paused")!.textContent).toContain(
+      (enBanking as Record<string, string>)["banking.query.paused"]
+    );
   }, 60_000);
 });

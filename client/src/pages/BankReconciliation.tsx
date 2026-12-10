@@ -542,6 +542,11 @@ function CompanyBankReconciliation({ company }: { company: ReturnType<typeof use
     : bankAccounts?.length === 1
       ? bankAccounts[0]
       : undefined;
+  // The open dialog follows its own account id, not the page selection; a vanished account closes it.
+  const openStatementAccount = statementAccountId
+    ? bankAccounts?.find((a) => a.id === statementAccountId)
+    : undefined;
+  if (statementAccountId && bankAccounts && !openStatementAccount) setStatementAccountId(null);
   const closeStatement = () => {
     setStatementAccountId(null);
     // The dialog opened from a menu that has already closed: hand focus back to its trigger.
@@ -1103,6 +1108,31 @@ function CompanyBankReconciliation({ company }: { company: ReturnType<typeof use
             <Skeleton key={i} className="h-24 w-full" />
           ))}
         </div>
+      ) : reportData === undefined && reportFetchStatus === "paused" ? (
+        <p
+          role="status"
+          className="text-small text-muted-foreground"
+          data-testid="bank-summary-paused"
+        >
+          {t["banking.query.paused"]}
+        </p>
+      ) : null}
+      {/* A paused or failed refresh keeps the last loaded figures, with a notice. */}
+      {reportData !== undefined && reportFetchStatus === "paused" ? (
+        <p
+          role="status"
+          className="text-center text-small text-muted-foreground"
+          data-testid="report-refresh-paused"
+        >
+          {t["banking.query.pausedCached"]}
+        </p>
+      ) : reportData !== undefined && reportError ? (
+        <ErrorState
+          compact
+          testId="report-refresh-error"
+          description={t["banking.common.refreshFailed"]}
+          onRetry={() => void refetchReport()}
+        />
       ) : null}
       {stats.total > 0 && (
         <div className="mobile-keep-cols grid grid-cols-2 gap-4 lg:grid-cols-4">
@@ -2244,11 +2274,11 @@ function CompanyBankReconciliation({ company }: { company: ReturnType<typeof use
       </Dialog>
 
       {/* ── Reconciliation statement (T-875): the shared Bank accounts dialog, one account ── */}
-      {statementAccount && statementAccountId === statementAccount.id && companyId && (
+      {openStatementAccount && companyId && (
         <StatementDialog
-          key={statementAccount.id}
+          key={openStatementAccount.id}
           companyId={companyId}
-          account={statementAccount}
+          account={openStatementAccount}
           onClose={closeStatement}
         />
       )}
