@@ -113,14 +113,40 @@ export async function getAppointment(
   return row ?? null;
 }
 
+/** The document a queued send was pinned to when it was enqueued (environment and provider). */
+export interface SandboxSendPin {
+  provider?: string | null;
+  environment?: string | null;
+}
+
+/**
+ * T-1082: true when a send may skip the appointment requirement because it provably goes to
+ * A-Cube's sandbox: the current provider is A-Cube, sandbox, and sandboxEndpoint is proven, and
+ * any pinned (already queued) document was also an A-Cube sandbox document. Omitting `pinned`
+ * means there is no document yet (a new enqueue). Fail closed everywhere else.
+ */
+export function sandboxSendExempt(
+  provider: { name: string; environment: string; sandboxEndpoint?: boolean },
+  pinned?: SandboxSendPin | null
+): boolean {
+  if (provider.name !== "acube") return false;
+  if (provider.environment !== "sandbox" || provider.sandboxEndpoint !== true) return false;
+  if (pinned === undefined) return true;
+  return pinned !== null && pinned.provider === "acube" && pinned.environment === "sandbox";
+}
+
 export async function submissionAppointmentGate(
   companyId: string,
   provider: string,
-  conn: Pick<typeof db, "select">
+  conn: Pick<typeof db, "select">,
+  options: { sandbox?: boolean } = {}
 ) {
   const partner = eInvoicePartner(provider);
   if (!partner.requiresAppointment) return null;
-  return appointmentGate(await getAppointment(companyId, provider, conn, "share"), partner);
+  const appointment = await getAppointment(companyId, provider, conn, "share");
+  // T-1082: a sandbox send waives missing, awaiting, or outdated appointments. Revoked still blocks.
+  if (options.sandbox === true && !appointment?.revokedAt) return null;
+  return appointmentGate(appointment, partner);
 }
 
 /** Record acceptance of the current terms. Accepting a newer terms version keeps
