@@ -3091,7 +3091,7 @@ export default function Invoices() {
                         : undefined
                     }
                   >
-                    <Table>
+                    <Table className="[&_td]:px-3 [&_th]:px-3">
                       <TableHeader>
                         <TableRow>
                           <TableHead>{t.invoiceNumber}</TableHead>
@@ -3117,12 +3117,12 @@ export default function Invoices() {
                                 {invoice.number}
                               </span>
                             </TableCell>
-                            <TableCell
-                              data-truncate=""
-                              title={invoice.customerName}
-                              className="w-full [&[data-truncate]]:max-w-0"
-                            >
-                              <span dir="auto" translate="no">
+                            <TableCell title={invoice.customerName} className="w-full min-w-[9rem]">
+                              <span
+                                dir="auto"
+                                translate="no"
+                                className="line-clamp-2 whitespace-normal break-words"
+                              >
                                 {invoice.customerName}
                               </span>
                             </TableCell>
