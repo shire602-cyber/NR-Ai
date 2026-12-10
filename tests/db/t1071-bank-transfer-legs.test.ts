@@ -5,7 +5,7 @@
  * account must not treat the entry as cleared because the OTHER account's line matched it.
  */
 import { describe, expect, it } from "vitest";
-import { accountByCode, postJournalEntry, useHarness, type Tenant } from "./harness";
+import { postJournalEntry, useHarness, type Tenant } from "./harness";
 
 const h = useHarness();
 const base = (t: Tenant) => `/api/companies/${t.company.id}`;
@@ -87,6 +87,5 @@ describe("T-1071 bank transfer legs", () => {
     expect(active).toHaveLength(2);
     const st = await statement(t, b.id, "0.00");
     expect(st.body.depositsInTransit).toEqual([]);
-    void accountByCode;
   });
 });
