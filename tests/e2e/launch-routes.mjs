@@ -198,6 +198,7 @@ export const PARAM_ROUTES = {
   "/admin/clients/:id/documents": "company",
   "/admin/clients/:id/tasks": "company",
   "/firm/clients/:companyId": "company",
+  "/firm/clients/:companyId/vat-workpaper": "company",
 };
 
 /**
