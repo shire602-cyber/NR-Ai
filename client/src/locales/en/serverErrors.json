@@ -112,6 +112,8 @@
   "serverErrors.BILL_CAPTURE_FAILED": "We could not read this bill. Enter its details manually.",
   "serverErrors.BILL_DATE_REQUIRED": "Enter the bill date.",
   "serverErrors.BILL_HAS_PAYMENTS": "This bill has payments. Void or reverse the payments first.",
+  "serverErrors.RECEIPT_HAS_BILL": "This receipt already has a bill. Approve that bill instead of posting the receipt.",
+  "serverErrors.RECEIPT_VAT_NOT_REPRESENTABLE": "This receipt's VAT does not match a 5% or nil VAT bill. Post the receipt instead.",
   "serverErrors.BILL_LINE_NOT_FOUND": "The bill line could not be found.",
   "serverErrors.BILL_LOCKED": "Open this bill to review it. It is already posted and locked. Contact support if you need help making a correction.",
   "serverErrors.DEBIT_NOTE_MIXED_BILL_VAT": "Ask your accountant to record this correction. The bill includes both supplier VAT and reverse charge. Contact support if you need help.",

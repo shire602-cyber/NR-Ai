@@ -2845,9 +2845,11 @@ function inboundDraftArgs(
 export async function createDraftFromParsedInbound(
   companyId: string,
   actorId: string,
-  doc: InboundBillInput
+  doc: InboundBillInput,
+  /** Runs in the bill's transaction after the draft is written; throwing rolls the bill back. */
+  onCreated?: CreateBillArgs["onCreated"]
 ): Promise<BillWriteResult> {
-  return createBill(inboundDraftArgs(companyId, actorId, doc));
+  return createBill({ ...inboundDraftArgs(companyId, actorId, doc), onCreated });
 }
 
 /**
