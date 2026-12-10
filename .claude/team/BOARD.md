@@ -731,6 +731,7 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - T-1085 | later | P2 | platform | AFTER LAUNCH: run CI databases on Postgres 17 like production | .github/workflows/ci.yml | - | by: builder | -
 - T-1086 | later | P2 | frontend | AFTER LAUNCH: a save still running when the user moves to another record can send them back to the list and lose the new draft (add mounted check) | Quotes, PurchaseOrders, BillPay, RecurringInvoices, Invoices | - | by: gemini | fable
 - T-1087 | ready | P1 | ledger | LAUNCH if approved by Mon 14 Dec noon: imported opening balance on a foreign-currency bank blocks its reconciliation | server/services/migration-import | T-1071 | by: pc2 | fable
+- T-1088 | building | P0 | tax | LAUNCH BLOCKER: on sandbox the app tells users to appoint A-Cube in the real EmaraTax; hide it | client/src/components/einvoice/AcubeConnectCard.tsx | - | by: gemini | fable
 
 ## PR pipeline
 
@@ -3214,3 +3215,4 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - 2026-12-10 | TAX ADVISER (owner): (1) which account takes the difference when a filed VAT return has pre-registration, tourist refund, import or voluntary-disclosure adjustments, and should pre-registration claims be journals; (2) group-level partial exemption. App refuses both until answered. After launch: reverse-charge bills before registration (needs migration), VAT group effective date
 - 2026-12-10 | Train 14: 2 firm tests failed (names view now returns createdAt); fixed on train/15 (517798051). Train 15 (#1383) contains all of Train 14 and will be merged for both
 - 2026-12-10 | OWNER/A-Cube session: T-1082 alone isn't enough to send: production needs A-Cube sandbox credentials and an active sandbox legal entity per company (unchecked)
+- 2026-12-10 | E-INVOICING: production has no A-Cube credentials (A-Cube session, names only); set up per company by an operator (sealed Railway variable). Advice: launch with ONE test company, owner does it after Tuesday's release; steps in the A-Cube session's message
