@@ -30,34 +30,7 @@ import { waitForRouteText } from "./lib/route-readiness.mjs";
 import { isIgnorableRequestFailure } from "./lib/request-failure.mjs";
 import { findBankFeedMention } from "./lib/bank-feed-claims.mjs";
 import { dubaiToday } from "../helpers/dates.mjs";
-
-// Wait until the page has settled instead of sleeping a fixed time: network quiet (when networkMs
-// is set), no busy or loading regions, and content rendered. maxMs is the old fixed wait and the
-// upper bound, so a page that never settles is checked after the same delay as before.
-async function settlePage(page, { networkMs = 0, maxMs }) {
-  const deadline = Date.now() + maxMs;
-  const left = () => Math.max(1, deadline - Date.now());
-  if (networkMs > 0) {
-    await page
-      .waitForLoadState("networkidle", { timeout: Math.min(networkMs, left()) })
-      .catch(() => {});
-  }
-  await page
-    .waitForFunction(
-      () => {
-        const content = document.querySelector("main") ?? document.body;
-        return (
-          content.innerText.trim() !== "" &&
-          document.querySelector(
-            '[aria-busy="true"], [data-testid*="skeleton"], [data-testid$="-loading"]'
-          ) === null
-        );
-      },
-      undefined,
-      { timeout: left(), polling: 100 }
-    )
-    .catch(() => {});
-}
+import { settlePage } from "./lib/settle-page.mjs";
 
 const BASE = process.env.BASE_URL || "http://127.0.0.1:5000";
 const PUBLIC_ONLY = process.env.CUSTOMER_E2E_PUBLIC_ONLY === "true";

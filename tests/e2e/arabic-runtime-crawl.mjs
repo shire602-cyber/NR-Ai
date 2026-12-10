@@ -60,61 +60,7 @@ import {
 } from "./launch-routes.mjs";
 import { classifyLines } from "./lib/latin-text.mjs";
 import { dubaiToday } from "../helpers/dates.mjs";
-
-// Wait until the page has settled instead of sleeping a fixed time: network quiet (when networkMs
-// is set), no busy or loading regions, and content rendered. maxMs is the old fixed wait and the
-// upper bound, so a page that never settles is checked after the same delay as before.
-async function settlePage(page, { networkMs = 0, maxMs }) {
-  const deadline = Date.now() + maxMs;
-  const left = () => Math.max(1, deadline - Date.now());
-  if (networkMs > 0) {
-    await page
-      .waitForLoadState("networkidle", { timeout: Math.min(networkMs, left()) })
-      .catch(() => {});
-  }
-  await page
-    .waitForFunction(
-      () => {
-        const content = document.querySelector("main") ?? document.body;
-        return (
-          content.innerText.trim() !== "" &&
-          document.querySelector(
-            '[aria-busy="true"], [data-testid*="skeleton"], [data-testid$="-loading"]'
-          ) === null
-        );
-      },
-      undefined,
-      { timeout: left(), polling: 100 }
-    )
-    .catch(() => {});
-}
-
-async function finishExpressOnboarding(page) {
-  const express = page.locator('[data-testid="onboarding-express"]');
-  // The redirect to /onboarding can land after a fixed wait on a cold build.
-  await express.waitFor({ timeout: 10000 }).catch(() => undefined);
-  if (!(await express.count())) return;
-  await express.click();
-  // WP-B: onboarding is three screens; skip the starting point, then look around.
-  const skip = page.locator('[data-testid="onboarding-skip"]');
-  await skip.waitFor({ timeout: 10000 }).catch(() => undefined);
-  if (await skip.count()) await skip.click();
-  const explore = page.locator('[data-testid="onboarding-task-explore"]');
-  await explore.waitFor({ timeout: 10000 }).catch(() => undefined);
-  if (await explore.count()) {
-    await Promise.all([
-      page
-        .waitForResponse(
-          (res) =>
-            res.request().method() === "POST" &&
-            /\/onboarding\/complete$/.test(new URL(res.url()).pathname),
-          { timeout: 15000 }
-        )
-        .catch(() => undefined),
-      explore.click(),
-    ]);
-  }
-}
+import { finishExpressOnboarding, settlePage } from "./lib/settle-page.mjs";
 
 const BASE = (process.env.BASE_URL || "http://127.0.0.1:5000").replace(/\/$/, "");
 // Fable N1: browse in UAE time so a business date formatted as a browser-zone instant (a 30 Sep
