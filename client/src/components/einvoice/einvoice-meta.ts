@@ -290,11 +290,26 @@ export function deliveryOutcomeLabel(
     environment?: string | null;
   }
 ) {
-  if (options.confirmationUnavailable) return t["einvoicing.deliveryUnconfirmed"];
+  const sentInSandbox =
+    options.environment === "sandbox" &&
+    status !== "not_applicable" &&
+    status !== "draft" &&
+    status !== "validated";
+  if (options.confirmationUnavailable) {
+    return trackOutcomeLabel(
+      t,
+      "einvoicing.deliveryUnconfirmed",
+      sentInSandbox,
+      options.environment
+    );
+  }
   return trackOutcomeLabel(
     t,
     deliveryLabelKey(status, options.queuedForSubmission, options.acknowledgement),
-    status === "delivered" || status === "rejected" || status === "delivery_failed",
+    status === "delivered" ||
+      status === "rejected" ||
+      status === "delivery_failed" ||
+      sentInSandbox,
     options.environment
   );
 }

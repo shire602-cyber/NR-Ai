@@ -7,6 +7,7 @@ import { useState } from "react";
 import { FileCode } from "lucide-react";
 import { StatusBadge, type StatusTone } from "@/components/ui/status-badge";
 import { formatMessage, useTranslation } from "@/lib/i18n";
+import { qualifyEInvoiceOutcome } from "@/lib/einvoice-outcome";
 import { formatDate } from "@/lib/format-date";
 import {
   DELIVERY_TONE,
@@ -84,15 +85,26 @@ export function EInvoiceListCell({
     : acknowledgement === "received"
       ? "info"
       : DELIVERY_TONE[delivery];
+  const sentInSandbox =
+    doc?.environment === "sandbox" && delivery !== "draft" && delivery !== "validated";
   const reportingText =
     showPills && pill && deadline
-      ? formatMessage(t[reportByMessageKey(pill, true)], {
-          date: formatDate(deadline, locale),
-        })
+      ? sentInSandbox
+        ? qualifyEInvoiceOutcome(
+            formatMessage(t[reportByMessageKey(pill, true)], {
+              date: formatDate(deadline, locale),
+            }),
+            doc?.environment,
+            t["einvoicing.sandbox"],
+            t["einvoicing.environmentUnknown"]
+          )
+        : formatMessage(t[reportByMessageKey(pill, true)], {
+            date: formatDate(deadline, locale),
+          })
       : trackOutcomeLabel(
           t,
           reportingLabelKey(reporting, confirmationUnavailable, obligationKnown),
-          reportingOutcomeConfirmed(reporting, confirmationUnavailable),
+          reportingOutcomeConfirmed(reporting, confirmationUnavailable) || sentInSandbox,
           doc?.environment
         );
   const reportingUnknown = reportingObligationUnknown(reporting, obligationKnown);
@@ -112,7 +124,7 @@ export function EInvoiceListCell({
       : trackOutcomeLabel(
           t,
           `einvoicing.ftaChip_${reporting}`,
-          reportingOutcomeConfirmed(reporting, false),
+          reportingOutcomeConfirmed(reporting, false) || sentInSandbox,
           doc?.environment
         );
 
