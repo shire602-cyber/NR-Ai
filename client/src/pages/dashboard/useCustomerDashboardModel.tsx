@@ -42,20 +42,10 @@ export function useCustomerDashboardModel() {
     enabled: !!selectedCompanyId,
   });
 
-  const { data: expenseData, isLoading: expenseLoading } = useQuery<any[]>({
-    queryKey: ["/api/companies", selectedCompanyId, "dashboard/expense-breakdown", periodQuery],
-    queryFn: () =>
-      apiRequest(
-        "GET",
-        `/api/companies/${selectedCompanyId}/dashboard/expense-breakdown${periodQuery}`
-      ),
-    enabled: !!selectedCompanyId,
-  });
-
-  const { data: monthlyTrends, isLoading: trendsLoading } = useQuery<any[]>({
-    queryKey: ["/api/companies", selectedCompanyId, "dashboard/monthly-trends"],
-    enabled: !!selectedCompanyId,
-  });
+  const expenseData = stats?.topExpenseCategories;
+  const expenseLoading = statsLoading;
+  const monthlyTrends = stats?.monthlyTrends;
+  const trendsLoading = statsLoading;
 
   const complianceQuery = useQuery<any>({
     queryKey: ["/api/companies", selectedCompanyId, "compliance/overview"],

@@ -321,7 +321,7 @@ export default function Subscription() {
     checkoutAvailable,
     chosenPlan,
     activationRequestedAt,
-  } = useSubscription();
+  } = useSubscription({ includeUsage: true });
   const online = useIsOnline();
   const { choose, activate } = usePlanChoiceActions();
   // STEP4: /subscription?choose=<plan>&cycle=<cycle> (a signed-in visitor who followed a plan link).

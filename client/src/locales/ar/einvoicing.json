@@ -314,8 +314,6 @@
   "einvoicing.publishedOnPeppol": "منشور على شبكة Peppol",
   "einvoicing.legalName": "الاسم في إمارات تاكس",
   "einvoicing.lastSync": "آخر مزامنة",
-  "einvoicing.goLive": "تاريخ التطبيق الخاص بك (تأكد منه لمنشأتك)",
-  "einvoicing.goLiveUnset": "اختر شريحة إيراداتك أدناه",
   "einvoicing.accreditation": "رقم اعتماد A-Cube",
   "einvoicing.registerLabel": "السجل الرسمي",
   "einvoicing.registerLink": "عرض في سجل وزارة المالية",

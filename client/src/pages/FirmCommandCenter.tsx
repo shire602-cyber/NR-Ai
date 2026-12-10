@@ -3,11 +3,10 @@ import type * as React from "react";
  * Phase 6: Firm-Wide Command Center
  *
  * Executive dashboard for firm owners with key metrics, client health table,
- * alerts feed, period comparison, and batch ops.
+ * alerts feed, service plan, and batch ops.
  */
 import { resolveCommandCentreTab } from "@/components/firm/commandCentreTabs";
 import { FirmDeadlinesCard } from "@/components/firm/FirmDeadlines";
-import { FirmHealthTable } from "@/components/firm/FirmHealthTable";
 import { Disclosure } from "@/components/ui/disclosure";
 import { PracticeNav } from "@/components/firm/PracticeNav";
 import { LoadErrorState } from "@/components/ui/load-error-state";
@@ -16,21 +15,18 @@ import { PausedReadNotice } from "@/components/ui/paused-read-notice";
 import { Skeleton } from "@/components/ui/skeleton";
 import { hasReadData, queryReadState } from "@/lib/queryReadState";
 import { loadErrorMessage } from "@/lib/loadError";
+import { lazyWithReload } from "@/lib/lazyWithReload";
 import { matchesSearchText } from "@shared/arabic-text";
-import { PracticePlanTab } from "@/pages/firm/PracticePlanTab";
 import { StatCard } from "@/components/ui/stat-card";
-import { chartTheme, ChartTooltipContent, formatAxisCompact } from "@/components/ui/chart-theme";
 import { T } from "@/components/layout/T";
 import { Money } from "@/components/ui/money";
 import { PageHeader } from "@/components/ui/page-header";
 import { formatMessage, useTranslation, translateNow } from "@/lib/i18n";
-import { useMemo, useState } from "react";
+import { Suspense, useMemo, useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useLocation, useSearch } from "wouter";
 import {
-  ArrowDownRight,
   ArrowRight,
-  ArrowUpRight,
   CheckCircle2,
   DollarSign,
   Mail,
@@ -44,16 +40,6 @@ import {
   Loader2,
   Activity,
 } from "lucide-react";
-import {
-  BarChart,
-  Bar,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  Tooltip as RechartsTooltip,
-  ResponsiveContainer,
-  Legend,
-} from "recharts";
 
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -94,11 +80,19 @@ import {
   type FirmEInvoicingValue,
 } from "@/components/einvoice/FirmEInvoicingCell";
 
+const PracticePlanTab = lazyWithReload(
+  () => import("@/pages/firm/PracticePlanTab").then((m) => ({ default: m.PracticePlanTab })),
+  "firm-practice-plan"
+);
+const FirmHealthTable = lazyWithReload(
+  () => import("@/components/firm/FirmHealthTable").then((m) => ({ default: m.FirmHealthTable })),
+  "firm-health-table"
+);
+
 // ─── Types (mirror server) ──────────────────────────────────────────────
 
 type Severity = "critical" | "warning" | "info";
 type RankBy = "health" | "revenue" | "overdue" | "compliance";
-type Granularity = "month" | "quarter";
 
 interface DashboardSummary {
   totalClients: number;
@@ -147,24 +141,6 @@ interface FirmAlertRow {
   isRead: boolean;
   createdAt: string;
   resolvedAt: string | null;
-}
-
-interface ComparisonSide {
-  start: string;
-  end: string;
-  /** GL revenue (AED); null when no client's figure is known. */
-  revenue: number | null;
-  /** Clients left out of revenue because they have no rate to AED. */
-  revenueUnknownCount: number;
-  receipts: number;
-  invoices: number;
-}
-
-interface ComparisonResponse {
-  granularity: Granularity;
-  current: ComparisonSide;
-  previous: ComparisonSide;
-  deltas: { revenuePct: number | null; receiptsPct: number; invoicesPct: number };
 }
 
 // ─── Helpers ────────────────────────────────────────────────────────────
@@ -261,7 +237,6 @@ export default function FirmCommandCenter() {
 
   const [search, setSearch] = useState("");
   const [rankBy, setRankBy] = useState<RankBy>("health");
-  const [granularity, setGranularity] = useState<Granularity>("month");
   const [selectedClients, setSelectedClients] = useState<Set<string>>(new Set());
   const [severityFilter, setSeverityFilter] = useState<Severity | "all">("all");
 
@@ -287,6 +262,7 @@ export default function FirmCommandCenter() {
 
   const alertsQuery = useQuery<FirmAlertRow[]>({
     queryKey: ["/api/firm/command-center/alerts", severityFilter],
+    enabled: activeTab === "alerts",
     queryFn: ({ signal }) => {
       const url =
         severityFilter === "all"
@@ -294,18 +270,6 @@ export default function FirmCommandCenter() {
           : `/api/firm/command-center/alerts?severity=${severityFilter}`;
       return apiRequest("GET", url, undefined, undefined, { signal });
     },
-  });
-
-  const comparisonQuery = useQuery<ComparisonResponse>({
-    queryKey: ["/api/firm/command-center/metrics/comparison", granularity],
-    queryFn: ({ signal }) =>
-      apiRequest(
-        "GET",
-        `/api/firm/command-center/metrics/comparison?granularity=${granularity}`,
-        undefined,
-        undefined,
-        { signal }
-      ),
   });
 
   // ─── Mutations ─────────────────────────────────────────────────────
@@ -414,9 +378,7 @@ export default function FirmCommandCenter() {
   const healthState = queryReadState(healthQuery);
   const alertsState = queryReadState(alertsQuery);
   const alertsPaused = alertsQuery.fetchStatus === "paused";
-  const comparisonState = queryReadState(comparisonQuery);
   const alerts = hasReadData(alertsState) ? (alertsQuery.data ?? []) : [];
-  const comparison = hasReadData(comparisonState) ? comparisonQuery.data : undefined;
   const summary = dashboardQuery.data?.summary;
   const allClients = useMemo(
     () => (hasReadData(healthState) ? (healthQuery.data ?? []) : []),
@@ -456,25 +418,6 @@ export default function FirmCommandCenter() {
 
   const selectedIds = Array.from(selectedClients);
   const selectedCount = selectedIds.length;
-
-  const comparisonChartData = useMemo(() => {
-    const c = comparison;
-    if (!c) return [];
-    return [
-      {
-        name: t["firmOps.periodPrevious"],
-        revenue: c.previous.revenue ?? undefined,
-        invoices: c.previous.invoices,
-        receipts: c.previous.receipts,
-      },
-      {
-        name: t["firmOps.periodCurrent"],
-        revenue: c.current.revenue ?? undefined,
-        invoices: c.current.invoices,
-        receipts: c.current.receipts,
-      },
-    ];
-  }, [comparison, t]);
 
   // ─── Render ────────────────────────────────────────────────────────
   if (dashboardState === "error") {
@@ -599,9 +542,6 @@ export default function FirmCommandCenter() {
             </TabsTrigger>
             <TabsTrigger value="alerts">
               <T k="pages.alerts" />
-            </TabsTrigger>
-            <TabsTrigger value="comparison">
-              <T k="pages.periodComparison" />
             </TabsTrigger>
             <TabsTrigger value="plan" data-testid="command-center-tab-plan">
               {t["firmOps.tabPlan"]}
@@ -865,7 +805,11 @@ export default function FirmCommandCenter() {
             onOpenChange={(open) => open && setChecksOpened(true)}
             data-testid="firm-client-checks"
           >
-            {checksOpened && <FirmHealthTable />}
+            {checksOpened && (
+              <Suspense fallback={<Skeleton className="h-48 w-full" />}>
+                <FirmHealthTable />
+              </Suspense>
+            )}
           </Disclosure>
         </TabsContent>
 
@@ -976,118 +920,11 @@ export default function FirmCommandCenter() {
           </Card>
         </TabsContent>
 
-        {/* ─── Period comparison tab ─── */}
-        <TabsContent value="comparison" className="space-y-4">
-          <Card>
-            <CardHeader>
-              <div className="flex items-center justify-between">
-                <CardTitle>
-                  <T k="pages.periodComparison" />
-                </CardTitle>
-                <Select value={granularity} onValueChange={(v) => setGranularity(v as Granularity)}>
-                  <SelectTrigger
-                    className="w-[160px]"
-                    aria-label={t["firmOps.ariaGranularity"]}
-                    data-testid="select-granularity"
-                  >
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="month">
-                      <T k="pages.monthOverMonth" />
-                    </SelectItem>
-                    <SelectItem value="quarter">
-                      <T k="pages.quarterOverQuarter" />
-                    </SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-            </CardHeader>
-            <CardContent>
-              {comparisonState === "stale" && (
-                <div className="mb-3">
-                  <StaleDataNotice
-                    onRetry={() => void comparisonQuery.refetch()}
-                    testId="comparison-stale"
-                  />
-                </div>
-              )}
-              {comparisonState === "pending" && (
-                <Skeleton className="h-24 w-full" data-testid="comparison-loading" />
-              )}
-              {comparisonState === "error" && (
-                <LoadErrorState
-                  compact
-                  error={comparisonQuery.error}
-                  onRetry={() => void comparisonQuery.refetch()}
-                  testId="comparison-error"
-                />
-              )}
-              {comparison && (
-                <div className="grid grid-cols-3 gap-4 mb-6">
-                  <DeltaCard
-                    label={t["firmCommandCenter.revenueExVat"]}
-                    value={comparison.deltas.revenuePct}
-                  />
-                  <DeltaCard
-                    label={t["shell.nav.receipts"]}
-                    value={comparison.deltas.receiptsPct}
-                  />
-                  <DeltaCard
-                    label={t["shell.nav.invoices"]}
-                    value={comparison.deltas.invoicesPct}
-                  />
-                </div>
-              )}
-              {comparison && (
-                <p className="mb-3 text-small text-muted-foreground" data-testid="revenue-basis">
-                  {t["firmCommandCenter.revenueBasis"]}
-                  {Math.max(
-                    comparison.current.revenueUnknownCount,
-                    comparison.previous.revenueUnknownCount
-                  ) > 0
-                    ? ` ${formatMessage(t["firmAr.partialNote"], {
-                        count: Math.max(
-                          comparison.current.revenueUnknownCount,
-                          comparison.previous.revenueUnknownCount
-                        ),
-                      })}`
-                    : ""}
-                </p>
-              )}
-              {comparison && (
-                <ResponsiveContainer width="100%" height={300}>
-                  <BarChart data={comparisonChartData}>
-                    <CartesianGrid {...chartTheme.grid} />
-                    <XAxis dataKey="name" {...chartTheme.xAxis} />
-                    <YAxis {...chartTheme.yAxis} tickFormatter={formatAxisCompact} />
-                    <RechartsTooltip {...chartTheme.tooltip} content={<ChartTooltipContent />} />
-                    <Legend />
-                    <Bar
-                      dataKey="revenue"
-                      {...chartTheme.bar("brand")}
-                      name={t["firmOps.chartRevenue"]}
-                    />
-                    <Bar
-                      dataKey="invoices"
-                      {...chartTheme.bar("slate")}
-                      name={t["firmOps.chartInvoices"]}
-                    />
-                    <Bar
-                      dataKey="receipts"
-                      {...chartTheme.bar("ochre")}
-                      name={t["firmOps.chartReceipts"]}
-                    />
-                  </BarChart>
-                </ResponsiveContainer>
-              )}
-            </CardContent>
-          </Card>
-        </TabsContent>
-
         {/* ─── Service plan tab (matrix, planner, VAT workspace; moved off /firm/clients) ─── */}
         <TabsContent value="plan">
-          <PracticePlanTab />
+          <Suspense fallback={<Skeleton className="h-48 w-full" />}>
+            <PracticePlanTab />
+          </Suspense>
         </TabsContent>
       </Tabs>
     </div>
@@ -1095,37 +932,6 @@ export default function FirmCommandCenter() {
 }
 
 // ─── Helpers ────────────────────────────────────────────────────────────
-
-function DeltaCard({ label, value }: { label: string; value: number | null }) {
-  if (value === null) {
-    // Unknown (no rate on either side): no percentage rather than a made-up 0%.
-    return (
-      <Card>
-        <CardContent className="pt-6">
-          <div className="text-sm text-muted-foreground">{label}</div>
-          <div className="text-2xl font-bold text-muted-foreground">—</div>
-        </CardContent>
-      </Card>
-    );
-  }
-  const positive = value >= 0;
-  return (
-    <Card>
-      <CardContent className="pt-6">
-        <div className="text-sm text-muted-foreground">{label}</div>
-        <div
-          className={`text-2xl font-bold flex items-center gap-1 ${
-            positive ? "text-success" : "text-destructive"
-          }`}
-        >
-          {positive ? <ArrowUpRight className="w-5 h-5" /> : <ArrowDownRight className="w-5 h-5" />}
-          {value > 0 ? "+" : ""}
-          {value}%
-        </div>
-      </CardContent>
-    </Card>
-  );
-}
 
 function BatchActionButton({
   label,

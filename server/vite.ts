@@ -280,6 +280,21 @@ export function renderFirmDocument(opts: {
   return page;
 }
 
+function collectBrotliFiles(dir: string, out = new Set<string>()): Set<string> {
+  let entries: fs.Dirent[];
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return out;
+  }
+  for (const entry of entries) {
+    const fullPath = path.resolve(dir, entry.name);
+    if (entry.name.endsWith(".br")) out.add(fullPath);
+    if (entry.isDirectory()) collectBrotliFiles(fullPath, out);
+  }
+  return out;
+}
+
 /**
  * Serve `name.js.br` / `name.css.br` (written at build time by scripts/precompress-assets.mjs,
  * brotli quality 11) to browsers that accept brotli. They are about 15% smaller than the stream the
@@ -288,6 +303,7 @@ export function renderFirmDocument(opts: {
  */
 export function precompressedAssets(assetsDir: string) {
   const root = path.resolve(assetsDir);
+  const brFiles = collectBrotliFiles(root);
   return (req: Request, res: Response, next: NextFunction) => {
     if (req.method !== "GET" && req.method !== "HEAD") return next();
     const ext = path.extname(req.path);
@@ -299,7 +315,7 @@ export function precompressedAssets(assetsDir: string) {
     } catch {
       return next();
     }
-    if (!file.startsWith(root + path.sep) || !fs.existsSync(`${file}.br`)) return next();
+    if (!file.startsWith(root + path.sep) || !brFiles.has(`${file}.br`)) return next();
     res.setHeader("Content-Encoding", "br");
     res.setHeader("Vary", "Accept-Encoding");
     res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
@@ -324,6 +340,14 @@ function loadMarketingDocument(distPath: string) {
       html.replace("</head>", `    ${css}\n  </head>`),
       scripts.filter((file) => !html.includes(`href="/${file}"`))
     );
+  } catch {
+    return null;
+  }
+}
+
+function loadAppDocument(indexPath: string): string | null {
+  try {
+    return markNoindex(fs.readFileSync(indexPath, "utf-8"));
   } catch {
     return null;
   }
@@ -394,6 +418,8 @@ export function serveStatic(app: Express, distPath = path.resolve(projectRoot, "
   // SPA fallback — index.html is the entry document; must NEVER be cached
   // by the CDN or it pins users to a stale bundle hash forever.
   const firmDocument = loadFirmDocument(distPath);
+  const indexPath = path.resolve(distPath, "index.html");
+  const appDocument = loadAppDocument(indexPath);
   app.use("*", (req, res) => {
     for (const [k, v] of Object.entries(NO_STORE_HEADERS)) res.setHeader(k, v);
     // Everything reaching this fallback is an app, auth or portal document, never a marketing page.
@@ -419,14 +445,17 @@ export function serveStatic(app: Express, distPath = path.resolve(projectRoot, "
         );
       return;
     }
-    const indexPath = path.resolve(distPath, "index.html");
-    let appDocument: string;
+    if (appDocument !== null) {
+      setDocumentStatus(req, res).type("html").send(appDocument);
+      return;
+    }
+    let fallbackDocument: string;
     try {
-      appDocument = markNoindex(fs.readFileSync(indexPath, "utf-8"));
+      fallbackDocument = markNoindex(fs.readFileSync(indexPath, "utf-8"));
     } catch {
       setDocumentStatus(req, res).sendFile(indexPath);
       return;
     }
-    setDocumentStatus(req, res).type("html").send(appDocument);
+    setDocumentStatus(req, res).type("html").send(fallbackDocument);
   });
 }

@@ -11,18 +11,22 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useSessionActions } from "@/hooks/useSessionActions";
+import { routeIsDisabled, useDisabledFeatures } from "@/hooks/useDisabledFeatures";
 import { useState, useCallback } from "react";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { useTranslation } from "@/lib/i18n";
 import { useNavGroups } from "@/components/layout/useNavGroups";
 import {
+  CLIENT_PORTAL_COMPLIANCE_ITEMS,
+  CLIENT_PORTAL_DOCUMENT_ITEMS,
+  SETTINGS_GROUP,
   itemIsActive,
   splitNavItems,
+  type ClientPortalItem,
   type NavGroup,
   type NavSubItem,
 } from "@/components/layout/nav-config";
-import { isCustomerOnlyRoute } from "@/lib/route-config";
 
 interface NavItem {
   label: string;
@@ -49,6 +53,7 @@ interface MoreRow {
   icon: LucideIcon;
   testId?: string;
   matches?: string[];
+  exactMatch?: boolean;
 }
 
 interface MoreSection {
@@ -124,6 +129,56 @@ function buildMoreSections(
   return { core, specialist };
 }
 
+function clientItemToMoreRow(item: ClientPortalItem, label: (key: string) => string): MoreRow {
+  return {
+    key: item.url,
+    label: label(item.titleKey),
+    href: item.url,
+    icon: item.icon,
+    testId: `mobile-more-${item.titleKey}`,
+    exactMatch: true,
+  };
+}
+
+function buildClientMoreSections(
+  complianceHeading: string,
+  label: (key: string) => string,
+  disabled: readonly string[]
+): MoreSection[] {
+  const sections: MoreSection[] = [
+    {
+      key: "documents",
+      heading: label("shell.sidebarDocuments"),
+      rows: CLIENT_PORTAL_DOCUMENT_ITEMS.map((item) => clientItemToMoreRow(item, label)),
+    },
+    {
+      key: "compliance",
+      heading: complianceHeading,
+      rows: CLIENT_PORTAL_COMPLIANCE_ITEMS.map((item) => clientItemToMoreRow(item, label)),
+    },
+    {
+      key: "workspace",
+      heading: label("shell.sidebarWorkspace"),
+      rows: [
+        {
+          key: SETTINGS_GROUP.key,
+          label: label(SETTINGS_GROUP.titleKey),
+          href: SETTINGS_GROUP.url!,
+          icon: SETTINGS_GROUP.icon,
+          testId: `mobile-more-${SETTINGS_GROUP.key}`,
+          exactMatch: true,
+        },
+      ],
+    },
+  ];
+  return sections
+    .map((section) => ({
+      ...section,
+      rows: section.rows.filter((row) => !routeIsDisabled(row.href, disabled)),
+    }))
+    .filter((section) => section.rows.length > 0);
+}
+
 /**
  * Mobile Bottom Navigation Bar
  *
@@ -142,15 +197,16 @@ function MobileNavBar() {
   const [specialistOpen, setSpecialistOpen] = useState(false);
   const { t } = useTranslation();
   const { allGroups, userType } = useNavGroups();
+  const disabled = useDisabledFeatures();
+  const fullLocation = location + window.location.search;
   const label = (key: string) => (t as Record<string, string>)[key] ?? key;
-  // Client-portal users only see the shared (non customer-only) destinations.
-  const groups =
+  const { core, specialist } =
     userType === "client"
-      ? allGroups
-          .filter((g) => !g.url || !isCustomerOnlyRoute(g.url))
-          .map((g) => ({ ...g, items: g.items.filter((i) => !isCustomerOnlyRoute(i.url)) }))
-      : allGroups;
-  const { core, specialist } = buildMoreSections(groups, label);
+      ? {
+          core: buildClientMoreSections(t.compliance ?? "Compliance", label, disabled),
+          specialist: [] as MoreSection[],
+        }
+      : buildMoreSections(allGroups, label);
   const specialistHasActive = specialist.some((section) =>
     section.rows.some((row) => itemIsActive(location, { url: row.href, matches: row.matches }))
   );
@@ -174,7 +230,9 @@ function MobileNavBar() {
 
   const renderMoreRow = (row: MoreRow) => {
     const Icon = row.icon;
-    const active = itemIsActive(location, { url: row.href, matches: row.matches });
+    const active = row.exactMatch
+      ? fullLocation === row.href || fullLocation.startsWith(row.href + "/")
+      : itemIsActive(location, { url: row.href, matches: row.matches });
     return (
       <li key={row.key}>
         <button

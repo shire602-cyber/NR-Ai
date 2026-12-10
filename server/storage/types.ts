@@ -197,6 +197,14 @@ export interface SplitReceiptAtomicArgs {
   parts: Array<Partial<InsertReceipt>>;
 }
 
+export type ReceiptSummary = Omit<Receipt, "imageData" | "rawText" | "lines"> & {
+  hasImage: boolean;
+};
+
+export type ReceiptDetail = Omit<Receipt, "imageData"> & {
+  hasImage: boolean;
+};
+
 export type InvoiceSummary = Pick<
   Invoice,
   | "id"
@@ -442,6 +450,8 @@ export interface IStorage {
       }
   >;
   getReceiptsByCompanyId(companyId: string): Promise<Receipt[]>;
+  listReceiptSummariesByCompanyId(companyId: string): Promise<ReceiptSummary[]>;
+  getReceiptDetailForCompany(companyId: string, id: string): Promise<ReceiptDetail | undefined>;
   updateReceipt(id: string, companyId: string, data: Partial<InsertReceipt>): Promise<Receipt>;
   updateReceiptIfUnposted(
     id: string,

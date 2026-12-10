@@ -25,14 +25,28 @@ export const COMPANY = {
 };
 
 type Fixtures = Record<string, unknown>;
+type GetHandler = (
+  url: string,
+  options?: { signal?: AbortSignal; onResponseHeaders?: (headers: Headers) => void }
+) => unknown | Promise<unknown>;
 const state: {
   fixtures: Fixtures;
   calls: Array<{ method: string; url: string; body: unknown }>;
   responses: Record<string, unknown>;
-} = { fixtures: {}, calls: [], responses: {} };
+  headers: Record<string, Record<string, string>>;
+  getHandler: GetHandler | null;
+} = { fixtures: {}, calls: [], responses: {}, headers: {}, getHandler: null };
 
 export function setFixtures(f: Fixtures) {
   state.fixtures = f;
+}
+/** Response headers delivered to `options.onResponseHeaders` for GET `apiRequest` calls. */
+export function setResponseHeaders(h: Record<string, Record<string, string>>) {
+  state.headers = h;
+}
+/** Custom handler for GET `apiRequest` calls (e.g. cursor-paged endpoints and error injection). */
+export function setGetHandler(handler: GetHandler | null) {
+  state.getHandler = handler;
 }
 /** The body a non-GET `apiRequest` to `url` answers with (merged over the default draft row). */
 export function setResponse(url: string, body: unknown) {
@@ -46,6 +60,8 @@ export function resetHarness() {
   state.calls = [];
   state.fixtures = {};
   state.responses = {};
+  state.headers = {};
+  state.getHandler = null;
 }
 
 function keyToPath(key: readonly unknown[]): string {
@@ -64,9 +80,27 @@ function lookup(path: string): unknown {
 }
 
 export function formHarnessQueryClientMock() {
-  const apiRequest = async (method: string, url: string, body?: unknown) => {
+  const apiRequest = async (
+    method: string,
+    url: string,
+    body?: unknown,
+    _extraHeaders?: Record<string, string>,
+    options?: {
+      queueWhenOffline?: boolean;
+      keepalive?: boolean;
+      signal?: AbortSignal;
+      onResponseHeaders?: (headers: Headers) => void;
+    }
+  ) => {
     state.calls.push({ method, url, body });
-    if (method === "GET") return lookup(url);
+    if (method === "GET") {
+      if (state.getHandler) {
+        return await state.getHandler(url, options);
+      }
+      const hdrs = state.headers[url] ?? state.headers[url.split("?")[0]];
+      options?.onResponseHeaders?.(new Headers(hdrs));
+      return lookup(url);
+    }
     return { id: "new-id", status: "draft", number: "X-1", ...(state.responses[url] as object) };
   };
   const qc = new QueryClient({

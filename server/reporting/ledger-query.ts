@@ -10,6 +10,7 @@ import { pool } from "../db";
 import { DomainError } from "../errors";
 import { baseCurrencyOf } from "../ledger/currency";
 import { addDays, type IsoDate } from "./dates";
+import { localDateOnOrAfterSql, localDateOnOrBeforeSql } from "./settlement";
 
 const POOL_READS = Symbol("pool reads");
 
@@ -198,8 +199,8 @@ export async function accountTotals(
        JOIN journal_entries je ON je.id = jl.entry_id
       WHERE je.company_id = $1
         AND je.status = 'posted'
-        AND ($2::date IS NULL OR ${ENTRY_LOCAL_DATE_SQL} >= $2::date)
-        AND ($3::date IS NULL OR ${ENTRY_LOCAL_DATE_SQL} <= $3::date)
+        AND ($2::date IS NULL OR ${localDateOnOrAfterSql("je.date", "$2::date")})
+        AND ($3::date IS NULL OR ${localDateOnOrBeforeSql("je.date", "$3::date")})
         AND ($4::boolean OR ${NOT_CLOSING_SQL})
         ${opts.opening === "exclude" ? `AND NOT ${OPENING_ENTRY_SQL}` : opts.opening === "only" ? `AND ${OPENING_ENTRY_SQL}` : ""}
       GROUP BY jl.account_id`,
@@ -240,8 +241,8 @@ export async function accountTotalsByBucket(
        JOIN journal_entries je ON je.id = jl.entry_id
       WHERE je.company_id = $1
         AND je.status = 'posted'
-        AND ${ENTRY_LOCAL_DATE_SQL} >= $2::date
-        AND ${ENTRY_LOCAL_DATE_SQL} <= $3::date
+        AND ${localDateOnOrAfterSql("je.date", "$2::date")}
+        AND ${localDateOnOrBeforeSql("je.date", "$3::date")}
         AND ($4::boolean OR ${NOT_CLOSING_SQL})
         ${opts.opening === "exclude" ? `AND NOT ${OPENING_ENTRY_SQL}` : opts.opening === "only" ? `AND ${OPENING_ENTRY_SQL}` : ""}
       GROUP BY 1, jl.account_id`,

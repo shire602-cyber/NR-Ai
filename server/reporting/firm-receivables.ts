@@ -17,11 +17,12 @@ import { uaeToday } from "./dates";
 import {
   documentAmountBaseFilsSql,
   localDateSql,
+  localDateOnOrAfterSql,
   localDateOnOrBeforeSql,
   receivableOpenSql,
   receivableStatusSql,
 } from "./settlement";
-import { ENTRY_LOCAL_DATE_SQL, NOT_CLOSING_SQL, type Queryable } from "./ledger-query";
+import { NOT_CLOSING_SQL, type Queryable } from "./ledger-query";
 import { plSection } from "./classify";
 
 export interface CompanyReceivables {
@@ -120,8 +121,8 @@ export async function revenueByCompany(
       WHERE je.company_id = ANY($1::uuid[])
         AND je.status = 'posted'
         AND a.type = 'income'
-        AND ($2::date IS NULL OR ${ENTRY_LOCAL_DATE_SQL} >= $2::date)
-        AND ($3::date IS NULL OR ${ENTRY_LOCAL_DATE_SQL} <= $3::date)
+        AND ($2::date IS NULL OR ${localDateOnOrAfterSql("je.date", "$2::date")})
+        AND ($3::date IS NULL OR ${localDateOnOrBeforeSql("je.date", "$3::date")})
         AND ${NOT_CLOSING_SQL}
       GROUP BY je.company_id, co.base_currency, a.id, a.code, a.sub_type`,
     [companyIds, range.from ?? null, range.to ?? null]

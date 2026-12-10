@@ -57,7 +57,7 @@ import {
 import { zUuid } from "../../shared/validators/primitives";
 import { isNraFirmRole } from "../../shared/access";
 import { normalizeCompanyRole, roleHasPermission, type Permission } from "../../shared/permissions";
-import { ENTRY_LOCAL_DATE_SQL, NOT_CLOSING_SQL, readRange } from "../reporting";
+import { NOT_CLOSING_SQL, readRange } from "../reporting";
 import type { CorporateTaxReturn } from "../../shared/schema";
 import {
   accrueCtReturn,
@@ -92,13 +92,15 @@ import {
   upsertCtProfile,
   withLegacyWorkpaperNames,
 } from "../services/corporate-tax";
+import { localDateOnOrAfterSql, localDateOnOrBeforeSql } from "../reporting/settlement";
 
 /** Posted, non-closing journal entries in [from, to] (UAE dates). */
 async function countPeriodEntries(companyId: string, from: string, to: string): Promise<number> {
   const r = await pool.query(
     `SELECT COUNT(*)::int AS n FROM journal_entries je
       WHERE je.company_id = $1 AND je.status = 'posted' AND ${NOT_CLOSING_SQL}
-        AND ${ENTRY_LOCAL_DATE_SQL} BETWEEN $2::date AND $3::date`,
+        AND ${localDateOnOrAfterSql("je.date", "$2::date")}
+        AND ${localDateOnOrBeforeSql("je.date", "$3::date")}`,
     [companyId, from, to]
   );
   return Number(r.rows[0]?.n) || 0;

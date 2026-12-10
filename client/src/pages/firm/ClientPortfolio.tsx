@@ -1295,7 +1295,9 @@ export default function ClientPortfolio() {
               disabled={!form.name.trim() || createMutation.isPending}
               data-testid="button-create-client"
             >
-              {createMutation.isPending ? "Creating..." : t["clientPortfolio.createClient"]}
+              {createMutation.isPending
+                ? t["firmOps.creatingClient"]
+                : t["clientPortfolio.createClient"]}
             </Button>
           </DialogFooter>
         </DialogContent>

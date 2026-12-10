@@ -10,11 +10,10 @@ import { cn } from "@/lib/utils";
  */
 const PRACTICE_LINKS = [
   { href: "/firm/command-center", labelKey: "firmOps.navCommandCentre" },
-  { href: "/firm/value-ops", labelKey: "firmOps.navValueProgrammes" },
   { href: "/firm/analytics", labelKey: "firmOps.navAnalytics" },
   { href: "/firm/pipeline", labelKey: "firmOps.navPipeline" },
+  { href: "/firm/value-ops", labelKey: "firmOps.navValueProgrammes" },
   { href: "/firm/einvoicing-appointments", labelKey: "firmOps.navEInvoicing" },
-  { href: "/firm/bulk", labelKey: "shell.nav.bulkTools" },
 ] as const;
 
 export function PracticeNav() {

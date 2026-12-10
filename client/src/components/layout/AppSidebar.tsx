@@ -1,17 +1,5 @@
 import { useState, useEffect, useRef, type ReactNode } from "react";
-import {
-  LayoutDashboard,
-  BarChart3,
-  ChevronDown,
-  Languages,
-  FolderArchive,
-  FileStack,
-  CalendarDays,
-  ListTodo,
-  ClipboardList,
-  Lock,
-} from "lucide-react";
-import type { LucideIcon } from "lucide-react";
+import { LayoutDashboard, ChevronDown, Languages, Lock } from "lucide-react";
 import { Link, useLocation } from "wouter";
 import {
   Sidebar,
@@ -38,39 +26,20 @@ import { featureForRoute } from "@/lib/plan-routes";
 import { TrialSidebarPill } from "@/components/TrialBanner";
 import {
   ALL_NAV_GROUPS,
+  CLIENT_PORTAL_COMPLIANCE_ITEMS,
+  CLIENT_PORTAL_DOCUMENT_ITEMS,
+  CLIENT_PORTAL_HOME_ITEM,
+  CLIENT_PORTAL_INSIGHTS_ITEM,
   getGroupForRoute,
   groupIsActive,
   itemIsActive,
   splitNavItems,
+  type ClientPortalItem,
   type NavGroup,
   type NavSubItem,
 } from "@/components/layout/nav-config";
 import { useNavGroups } from "@/components/layout/useNavGroups";
 import { useEdgeFadeY } from "@/components/ui/use-scroll-fade";
-
-// ─── Types ───────────────────────────────────────────────────────────────────
-
-interface ClientPortalItem {
-  titleKey: string;
-  icon: LucideIcon;
-  url: string;
-}
-
-// ─── Nav data ────────────────────────────────────────────────────────────────
-
-// Client portal flat items (no collapsible — spec: "don't change this")
-const CLIENT_PORTAL_DOCUMENT_ITEMS: ClientPortalItem[] = [
-  { titleKey: "documentVault", icon: FolderArchive, url: "/document-vault" },
-];
-
-const CLIENT_PORTAL_COMPLIANCE_ITEMS: ClientPortalItem[] = [
-  { titleKey: "vatFiling", icon: ClipboardList, url: "/vat-filing" },
-  { titleKey: "corporateTax", icon: FileStack, url: "/corporate-tax" },
-  { titleKey: "complianceCalendar", icon: CalendarDays, url: "/compliance-calendar" },
-  { titleKey: "taxReturnArchive", icon: FileStack, url: "/tax-return-archive" },
-  // The task centre became the calendar's List view (WP-D); /task-center only redirects.
-  { titleKey: "taskCenter", icon: ListTodo, url: "/compliance-calendar?view=list" },
-];
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -228,6 +197,17 @@ export function AppSidebar() {
 
   // ── Renderers ──────────────────────────────────────────────────────────────
 
+  const renderLock = (url: string, testIdSuffix: string, pushEnd = true) =>
+    lockedRoute(url) ? (
+      <span
+        className={cn(pushEnd && "ms-auto", "shrink-0 text-sidebar-muted")}
+        data-testid={`nav-lock-${testIdSuffix}`}
+      >
+        <Lock className="h-3.5 w-3.5" aria-hidden />
+        <span className="sr-only">{t["components.planLockedNavLabel"]}</span>
+      </span>
+    ) : null;
+
   const renderNavItem = (group: NavGroup) => (item: NavSubItem) => {
     const isActive = itemIsActive(location, item);
     const label = item.title ?? (t as Record<string, string>)[item.titleKey] ?? item.titleKey;
@@ -257,15 +237,7 @@ export function AppSidebar() {
                 </span>
               ) : null}
             </span>
-            {lockedRoute(item.url) ? (
-              <span
-                className="shrink-0 text-sidebar-muted"
-                data-testid={`nav-lock-${item.testId ?? item.titleKey}`}
-              >
-                <Lock className="h-3.5 w-3.5" aria-hidden />
-                <span className="sr-only">{t["components.planLockedNavLabel"]}</span>
-              </span>
-            ) : null}
+            {renderLock(item.url, item.testId ?? item.titleKey, false)}
           </Link>
         </SidebarMenuSubButton>
       </SidebarMenuSubItem>
@@ -297,6 +269,7 @@ export function AppSidebar() {
             <span className="min-w-0 truncate" title={groupTitle}>
               {groupTitle}
             </span>
+            {renderLock(groupUrl, `group-${group.key}`)}
           </SidebarMenuButton>
         </SidebarMenuItem>
       );
@@ -368,6 +341,7 @@ export function AppSidebar() {
           >
             <Icon className="w-4 h-4" aria-hidden />
             <span title={label}>{label}</span>
+            {renderLock(item.url, item.titleKey)}
           </Link>
         </SidebarMenuButton>
       </SidebarMenuItem>
@@ -407,22 +381,7 @@ export function AppSidebar() {
               {t["shell.sidebarWorkspace"]}
             </div>
             <SidebarMenu className="px-1.5">
-              <SidebarMenuItem>
-                <SidebarMenuButton
-                  isActive={location === "/dashboard"}
-                  asChild
-                  data-testid="link-dashboard"
-                >
-                  <Link
-                    href="/dashboard"
-                    aria-current={location === "/dashboard" ? "page" : undefined}
-                    onClick={closeMobileNav}
-                  >
-                    <LayoutDashboard className="w-4 h-4" aria-hidden />
-                    <span>{t.dashboard}</span>
-                  </Link>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
+              {renderClientPortalItem(CLIENT_PORTAL_HOME_ITEM)}
             </SidebarMenu>
 
             <div className="px-3 pb-2 pt-4 text-caption font-medium text-sidebar-muted">
@@ -443,22 +402,7 @@ export function AppSidebar() {
               {t["shell.sidebarInsights"]}
             </div>
             <SidebarMenu className="px-1.5">
-              <SidebarMenuItem>
-                <SidebarMenuButton
-                  isActive={location === "/reports"}
-                  asChild
-                  data-testid="link-reports"
-                >
-                  <Link
-                    href="/reports"
-                    aria-current={location === "/reports" ? "page" : undefined}
-                    onClick={closeMobileNav}
-                  >
-                    <BarChart3 className="w-4 h-4" aria-hidden />
-                    <span>{t.reports}</span>
-                  </Link>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
+              {renderClientPortalItem(CLIENT_PORTAL_INSIGHTS_ITEM)}
             </SidebarMenu>
           </>
         )}
@@ -482,6 +426,7 @@ export function AppSidebar() {
                   >
                     <LayoutDashboard className="w-4 h-4" aria-hidden />
                     <span>{t.dashboard}</span>
+                    {renderLock("/dashboard", "dashboard")}
                   </Link>
                 </SidebarMenuButton>
               </SidebarMenuItem>

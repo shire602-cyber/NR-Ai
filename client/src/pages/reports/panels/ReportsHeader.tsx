@@ -59,6 +59,7 @@ export default function ReportsHeader() {
   const {
     activeReportViewerOption,
     activeReportWorkspaceTab,
+    advancedAccess,
     backToReportsHref,
     balanceSheet,
     balanceSheetAsOf,
@@ -108,7 +109,7 @@ export default function ReportsHeader() {
   return (
     <>
       <PageHeader
-        eyebrow="Insights"
+        eyebrow={t["analytics.modeInsights"]}
         title={t["analytics.modeReports"]}
         description={
           (t as any).financialReportsSubtitle ??
@@ -359,7 +360,24 @@ export default function ReportsHeader() {
         </section>
       ) : null}
       {activeReportWorkspaceTab !== "reports" ? (
-        <>
+        activeReportWorkspaceTab === "delivery" &&
+        advancedAccess?.known === true &&
+        advancedAccess.allowed === false ? (
+          <div className="flex items-center">
+            <Button
+              asChild
+              size="sm"
+              variant="ghost"
+              className="h-7 gap-1.5 px-2 text-xs font-medium text-muted-foreground hover:text-foreground"
+              data-testid="button-delivery-back-to-reports"
+            >
+              <Link href="/reports" onClick={() => setReportWorkspaceTab("reports")}>
+                <ArrowLeft className="h-3.5 w-3.5 rtl:-scale-x-100" aria-hidden />
+                <T k="reportCenter.backToReports" />
+              </Link>
+            </Button>
+          </div>
+        ) : (
           <div className="sticky top-0 z-10 -mx-1 bg-background/95 px-1 py-2 backdrop-blur-sm supports-[backdrop-filter]:bg-background/80">
             <Tabs
               value={activeReportWorkspaceTab}
@@ -379,7 +397,7 @@ export default function ReportsHeader() {
               </TabsList>
             </Tabs>
           </div>
-        </>
+        )
       ) : null}
     </>
   );

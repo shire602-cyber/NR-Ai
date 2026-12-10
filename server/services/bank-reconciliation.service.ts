@@ -76,7 +76,11 @@ import type {
   ReverseInvoicePaymentInput,
   ReverseInvoicePaymentService,
 } from "./invoice-payment.service";
-import { PAYMENT_REVERSAL_METHOD, receivableOpenSql } from "../reporting/settlement";
+import {
+  PAYMENT_REVERSAL_METHOD,
+  localDateOnOrBeforeSql,
+  receivableOpenSql,
+} from "../reporting/settlement";
 
 const log = createLogger("bank-reconciliation");
 
@@ -3669,7 +3673,7 @@ export async function buildReconciliationStatement(input: {
   let glBalanceFils: number;
   let debitExpr = "ROUND(jl.debit * 100)";
   let creditExpr = "ROUND(jl.credit * 100)";
-  const dateClause = "((je.date + interval '4 hours')::date) <= $3::date";
+  const dateClause = localDateOnOrBeforeSql("je.date", "$3::date");
   // T-563: FX revaluation, its next-day reversal and undo post base-only lines (no foreign tags)
   // on the foreign bank GL by design; they never touch the account-currency balance, so the
   // foreign check, net and item query skip them (assertGlFitsCurrency exempts them too).

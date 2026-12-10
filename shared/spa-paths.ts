@@ -143,6 +143,7 @@ export const SPA_PATHS = [
   "/firm/command-center",
   "/firm/value-ops",
   "/firm/health",
+  "/firm/clients/:companyId/vat-workpaper",
   "/firm/clients/:companyId",
   "/firm/clients",
   "/firm/practice",

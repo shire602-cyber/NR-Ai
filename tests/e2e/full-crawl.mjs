@@ -288,7 +288,10 @@ async function main() {
   }
 
   // ── 3. Route crawl ─────────────────────────────────────────────────────────
-  const routes = clientId ? [...ROUTES, `/firm/clients/${clientId}`] : [...ROUTES];
+  // T-966: the VAT workpaper page is its own firm route per client.
+  const routes = clientId
+    ? [...ROUTES, `/firm/clients/${clientId}`, `/firm/clients/${clientId}/vat-workpaper`]
+    : [...ROUTES];
   for (const route of routes) {
     routeErrors = [];
     apiFailures = [];
