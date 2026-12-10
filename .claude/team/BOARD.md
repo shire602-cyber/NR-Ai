@@ -3231,3 +3231,4 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - 2026-12-10 | Train 16 at 14248ed94: all launch fixes in, CI running; ci.yml gained only ACUBE_ENV=production on the customer-links test server
 - 2026-12-10 | v17 migration rehearsal PASSED in CI (17.12, all 184 incl. 0183/0184, synthetic data; run 48540980681; #1387 closed unmerged). Release needs only 0183+0184. Train 16 at 14248ed94 won't boot: import cycle from T-1068, being fixed
 - 2026-12-10 | Train 16 boot failure fixed (dd90c41a5); CI rerunning
+- 2026-12-10 | Train 16 dd90c41a5 CI: DB shards 2,3,4 failed: lock-order test fixed locally (1c698300a), T-555 pre-registration warning lost by T-1069 (real, builder), C6 group partial-exemption test out of date (builder). Push once after review
