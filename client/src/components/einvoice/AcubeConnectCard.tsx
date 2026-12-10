@@ -24,6 +24,8 @@ import { formatMessage, useTranslation } from "@/lib/i18n";
 import { formatDate } from "@/lib/format-date";
 import { cn } from "@/lib/utils";
 import { FiveCorners, Ltr, MandateTimeline, ProviderFacts, ScopeNotes } from "./ProviderCardParts";
+import { AppointmentNotice } from "./AppointmentNotice";
+import { appointmentMode } from "./appointment-environment";
 import { STEP_ICON, stepIconClass, type StepState } from "./provider-card-steps";
 
 export interface AcubeConnectionView {
@@ -109,6 +111,8 @@ export function AcubeConnectCard({ companyId }: { companyId: string }) {
   });
 
   const v = view.data;
+  // T-1088: no EmaraTax appointment steps unless the connection is production.
+  const mode = appointmentMode(v?.environment);
   const le = v?.legalEntity?.legalEntityId ? v.legalEntity : null;
   const statusLabel = !v?.configured
     ? t["einvoicing.acubeNotConnected"]
@@ -177,188 +181,195 @@ export function AcubeConnectCard({ companyId }: { companyId: string }) {
               className="divide-hairline rounded-lg border border-border"
               data-testid="acube-steps"
             >
-              {v.steps.map((step, i) => {
-                const Icon = STEP_ICON[step.state];
-                return (
-                  <li
-                    key={step.key}
-                    className="flex gap-3 p-4"
-                    data-testid={`acube-step-${step.key}`}
-                    data-state={step.state}
-                  >
-                    <Icon aria-hidden className={stepIconClass(step.state)} />
-                    <div className="min-w-0 flex-1 space-y-2">
-                      <div className="flex flex-wrap items-baseline justify-between gap-2">
-                        <p className="text-small font-medium text-foreground">
-                          {i + 1}. {stepCopy[step.key].title}
-                        </p>
-                        <span className="text-caption text-muted-foreground">
-                          {t[`einvoicing.stepState_${step.state}`]}
-                        </span>
-                      </div>
-                      <p className="text-small text-muted-foreground">{stepCopy[step.key].body}</p>
-
-                      {step.key === "reserve" && !le && (
-                        <div className="space-y-3 pt-1">
-                          <p className="text-small text-foreground">
-                            {t["einvoicing.tinLabel"]}{" "}
-                            <span className="font-medium">
-                              {v.tin ? <Ltr>{v.tin}</Ltr> : t["einvoicing.tinMissing"]}
-                            </span>
+              {v.steps
+                .filter((step) => step.key !== "approve" || mode === "production")
+                .map((step, i) => {
+                  const Icon = STEP_ICON[step.state];
+                  return (
+                    <li
+                      key={step.key}
+                      className="flex gap-3 p-4"
+                      data-testid={`acube-step-${step.key}`}
+                      data-state={step.state}
+                    >
+                      <Icon aria-hidden className={stepIconClass(step.state)} />
+                      <div className="min-w-0 flex-1 space-y-2">
+                        <div className="flex flex-wrap items-baseline justify-between gap-2">
+                          <p className="text-small font-medium text-foreground">
+                            {i + 1}. {stepCopy[step.key].title}
                           </p>
-                          <fieldset className="space-y-2">
-                            <legend className="text-small font-medium text-foreground">
-                              {t["einvoicing.approverQuestion"]}
-                            </legend>
-                            <div className="flex flex-wrap gap-4">
-                              {(["me", "someone_else"] as const).map((opt) => (
-                                <label
-                                  key={opt}
-                                  className="inline-flex min-h-9 items-center gap-2 text-small"
-                                >
-                                  <input
-                                    type="radio"
-                                    name={`acube-approver-${companyId}`}
-                                    value={opt}
-                                    checked={approver === opt}
-                                    onChange={() => setApprover(opt)}
-                                    className="h-4 w-4 accent-[hsl(var(--primary))]"
-                                  />
-                                  {t[`einvoicing.approver_${opt}`]}
-                                </label>
-                              ))}
-                            </div>
-                            {approver === "someone_else" && (
-                              <div className="max-w-sm space-y-1.5">
-                                <Label htmlFor={`acube-approver-email-${companyId}`}>
-                                  {t["einvoicing.approverEmail"]}
-                                </Label>
-                                <Input
-                                  id={`acube-approver-email-${companyId}`}
-                                  type="email"
-                                  dir="ltr"
-                                  value={approverEmail}
-                                  onChange={(e) => setApproverEmail(e.target.value)}
-                                  autoComplete="email"
-                                />
-                                <p className="text-caption text-muted-foreground">
-                                  {t["einvoicing.approverEmailHelp"]}
-                                </p>
-                              </div>
-                            )}
-                          </fieldset>
-                          <Button
-                            onClick={() => reserve.mutate()}
-                            {...setupGate}
-                            disabled={
-                              setupGate.disabled ||
-                              reserve.isPending ||
-                              !v.tin ||
-                              (approver === "someone_else" && !approverEmail.includes("@"))
-                            }
-                            data-testid="acube-reserve"
-                          >
-                            {reserve.isPending && (
-                              <Loader2 aria-hidden className="h-4 w-4 motion-safe:animate-spin" />
-                            )}
-                            {t["einvoicing.connectAcube"]}
-                          </Button>
+                          <span className="text-caption text-muted-foreground">
+                            {t[`einvoicing.stepState_${step.state}`]}
+                          </span>
                         </div>
-                      )}
+                        <p className="text-small text-muted-foreground">
+                          {stepCopy[step.key].body}
+                        </p>
 
-                      {step.key === "approve" && le && le.status !== "active" && (
-                        <div className="space-y-2 pt-1">
-                          <ol className="list-decimal space-y-1 ps-5 text-small text-foreground">
-                            <li>{t["einvoicing.emaraStep1"]}</li>
-                            <li>{t["einvoicing.emaraStep2"]}</li>
-                            <li>
-                              {t["einvoicing.emaraStep3"]}{" "}
+                        {step.key === "reserve" && !le && (
+                          <div className="space-y-3 pt-1">
+                            <p className="text-small text-foreground">
+                              {t["einvoicing.tinLabel"]}{" "}
                               <span className="font-medium">
-                                <Ltr>{v.emaraTaxListing}</Ltr>
+                                {v.tin ? <Ltr>{v.tin}</Ltr> : t["einvoicing.tinMissing"]}
                               </span>
-                            </li>
-                            <li>{t["einvoicing.emaraStep4"]}</li>
-                          </ol>
-                          {le.approver === "someone_else" && le.approverEmail && (
-                            <p className="text-caption text-muted-foreground">
-                              {formatMessage(t["einvoicing.approverPending"], {
-                                email: le.approverEmail,
-                              })}
                             </p>
-                          )}
-                          {le.reservationExpiresAt && (
-                            <p className="text-caption text-muted-foreground">
-                              {formatMessage(t["einvoicing.reservationExpires"], {
-                                date: formatDate(le.reservationExpiresAt, locale),
-                              })}
-                            </p>
-                          )}
-                          {le.status === "inactive" && (
-                            <p className="text-small text-danger-subtle-foreground">
-                              {t["einvoicing.delinkedBody"]}
-                            </p>
-                          )}
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() => sync.mutate()}
-                            {...setupGate}
-                            disabled={setupGate.disabled || sync.isPending}
-                            data-testid="acube-sync"
-                          >
-                            <RefreshCw
-                              aria-hidden
-                              className={cn(
-                                "h-3.5 w-3.5",
-                                sync.isPending && "motion-safe:animate-spin"
+                            {mode === "production" && (
+                              <fieldset className="space-y-2">
+                                <legend className="text-small font-medium text-foreground">
+                                  {t["einvoicing.approverQuestion"]}
+                                </legend>
+                                <div className="flex flex-wrap gap-4">
+                                  {(["me", "someone_else"] as const).map((opt) => (
+                                    <label
+                                      key={opt}
+                                      className="inline-flex min-h-9 items-center gap-2 text-small"
+                                    >
+                                      <input
+                                        type="radio"
+                                        name={`acube-approver-${companyId}`}
+                                        value={opt}
+                                        checked={approver === opt}
+                                        onChange={() => setApprover(opt)}
+                                        className="h-4 w-4 accent-[hsl(var(--primary))]"
+                                      />
+                                      {t[`einvoicing.approver_${opt}`]}
+                                    </label>
+                                  ))}
+                                </div>
+                                {approver === "someone_else" && (
+                                  <div className="max-w-sm space-y-1.5">
+                                    <Label htmlFor={`acube-approver-email-${companyId}`}>
+                                      {t["einvoicing.approverEmail"]}
+                                    </Label>
+                                    <Input
+                                      id={`acube-approver-email-${companyId}`}
+                                      type="email"
+                                      dir="ltr"
+                                      value={approverEmail}
+                                      onChange={(e) => setApproverEmail(e.target.value)}
+                                      autoComplete="email"
+                                    />
+                                    <p className="text-caption text-muted-foreground">
+                                      {t["einvoicing.approverEmailHelp"]}
+                                    </p>
+                                  </div>
+                                )}
+                              </fieldset>
+                            )}
+                            <Button
+                              onClick={() => reserve.mutate()}
+                              {...setupGate}
+                              disabled={
+                                setupGate.disabled ||
+                                reserve.isPending ||
+                                !v.tin ||
+                                (approver === "someone_else" && !approverEmail.includes("@"))
+                              }
+                              data-testid="acube-reserve"
+                            >
+                              {reserve.isPending && (
+                                <Loader2 aria-hidden className="h-4 w-4 motion-safe:animate-spin" />
                               )}
-                            />
-                            {t["einvoicing.checkStatus"]}
-                          </Button>
-                        </div>
-                      )}
+                              {t["einvoicing.connectAcube"]}
+                            </Button>
+                          </div>
+                        )}
 
-                      {step.key === "synced" && le?.status === "active" && (
-                        <dl
-                          className="grid gap-x-6 gap-y-2 pt-1 text-small sm:grid-cols-2"
-                          data-testid="acube-connected"
-                        >
-                          <div>
-                            <dt className="text-caption text-muted-foreground">
-                              {t["einvoicing.peppolAddress"]}
-                            </dt>
-                            <dd className="font-medium text-foreground">
-                              <Ltr>{le.peppolAddress}</Ltr>
-                            </dd>
-                            <dd className="text-caption text-success-subtle-foreground">
-                              {t["einvoicing.publishedOnPeppol"]}
-                            </dd>
+                        {step.key === "approve" && le && le.status !== "active" && (
+                          <div className="space-y-2 pt-1">
+                            <ol className="list-decimal space-y-1 ps-5 text-small text-foreground">
+                              <li>{t["einvoicing.emaraStep1"]}</li>
+                              <li>{t["einvoicing.emaraStep2"]}</li>
+                              <li>
+                                {t["einvoicing.emaraStep3"]}{" "}
+                                <span className="font-medium">
+                                  <Ltr>{v.emaraTaxListing}</Ltr>
+                                </span>
+                              </li>
+                              <li>{t["einvoicing.emaraStep4"]}</li>
+                            </ol>
+                            {le.approver === "someone_else" && le.approverEmail && (
+                              <p className="text-caption text-muted-foreground">
+                                {formatMessage(t["einvoicing.approverPending"], {
+                                  email: le.approverEmail,
+                                })}
+                              </p>
+                            )}
+                            {le.reservationExpiresAt && (
+                              <p className="text-caption text-muted-foreground">
+                                {formatMessage(t["einvoicing.reservationExpires"], {
+                                  date: formatDate(le.reservationExpiresAt, locale),
+                                })}
+                              </p>
+                            )}
+                            {le.status === "inactive" && (
+                              <p className="text-small text-danger-subtle-foreground">
+                                {t["einvoicing.delinkedBody"]}
+                              </p>
+                            )}
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => sync.mutate()}
+                              {...setupGate}
+                              disabled={setupGate.disabled || sync.isPending}
+                              data-testid="acube-sync"
+                            >
+                              <RefreshCw
+                                aria-hidden
+                                className={cn(
+                                  "h-3.5 w-3.5",
+                                  sync.isPending && "motion-safe:animate-spin"
+                                )}
+                              />
+                              {t["einvoicing.checkStatus"]}
+                            </Button>
                           </div>
-                          <div>
-                            <dt className="text-caption text-muted-foreground">
-                              {t["einvoicing.legalName"]}
-                            </dt>
-                            <dd className="font-medium text-foreground" dir="auto">
-                              {(locale === "ar" ? le.nameAr : le.nameEn) ?? le.nameEn ?? "—"}
-                            </dd>
-                          </div>
-                          {le.lastSyncAt && (
+                        )}
+
+                        {step.key === "synced" && le?.status === "active" && (
+                          <dl
+                            className="grid gap-x-6 gap-y-2 pt-1 text-small sm:grid-cols-2"
+                            data-testid="acube-connected"
+                          >
                             <div>
                               <dt className="text-caption text-muted-foreground">
-                                {t["einvoicing.lastSync"]}
+                                {t["einvoicing.peppolAddress"]}
                               </dt>
-                              <dd className="text-foreground">
-                                {formatDate(le.lastSyncAt, locale)}
+                              <dd className="font-medium text-foreground">
+                                <Ltr>{le.peppolAddress}</Ltr>
+                              </dd>
+                              <dd className="text-caption text-success-subtle-foreground">
+                                {t["einvoicing.publishedOnPeppol"]}
                               </dd>
                             </div>
-                          )}
-                        </dl>
-                      )}
-                    </div>
-                  </li>
-                );
-              })}
+                            <div>
+                              <dt className="text-caption text-muted-foreground">
+                                {t["einvoicing.legalName"]}
+                              </dt>
+                              <dd className="font-medium text-foreground" dir="auto">
+                                {(locale === "ar" ? le.nameAr : le.nameEn) ?? le.nameEn ?? "—"}
+                              </dd>
+                            </div>
+                            {le.lastSyncAt && (
+                              <div>
+                                <dt className="text-caption text-muted-foreground">
+                                  {t["einvoicing.lastSync"]}
+                                </dt>
+                                <dd className="text-foreground">
+                                  {formatDate(le.lastSyncAt, locale)}
+                                </dd>
+                              </div>
+                            )}
+                          </dl>
+                        )}
+                      </div>
+                    </li>
+                  );
+                })}
             </ol>
+            <AppointmentNotice mode={mode} partner="A-Cube" testId="acube-appoint-notice" />
             {err && (
               <p className="text-small text-danger-subtle-foreground" role="alert">
                 {err.body?.code && t[`einvoicing.err_${err.body.code}`]

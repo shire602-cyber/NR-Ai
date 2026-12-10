@@ -293,6 +293,8 @@ const APPROVER = {
   approverName: "Khalid Al Mansoori",
   expiresAt: "2026-12-02T00:00:00Z",
   completedAt: null,
+  // T-1088: the steps appear only for a production connection.
+  environment: "production",
   partner: {
     displayName: "A-Cube",
     legalName: "Platform ACube Technologies LLC",

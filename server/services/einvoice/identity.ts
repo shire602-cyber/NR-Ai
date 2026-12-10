@@ -500,6 +500,8 @@ export async function publicApproverView(link: EInvoiceApproverLink) {
     approverName: link.approverName,
     expiresAt: new Date(link.expiresAt).toISOString(),
     completedAt: link.completedAt ? new Date(link.completedAt).toISOString() : null,
+    // T-1088: read-only; the page shows EmaraTax steps only for a production connection.
+    environment: m ? m.environment(process.env) : null,
     partner: m
       ? {
           displayName: m.displayName,
