@@ -88,7 +88,7 @@ async function openExportMenu() {
       dateRange: {},
       handleExportExcel: () => {},
       handleExportGoogleSheets: () => {},
-      hasFocusedReportSelection: false,
+      hasFocusedReportSelection: true,
       hasReportWorkflowContextFilters: false,
       isExporting: false,
       reportViewerGroups: [],
