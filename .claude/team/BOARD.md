@@ -725,6 +725,7 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - T-1079 | ready | P1 | tax | LAUNCH: hide the qualifying free zone switch where off; warn where on | client corporate tax settings | - | by: pc2 (gemini) | fable
 - T-1080 | ready | P0 | ledger | LAUNCH: 'Make recurring' drops discounts, stock links, cost centre and margin scheme, so repeat invoices overbill | client/src/pages/RecurringInvoices.tsx | T-1063 (same file) | by: pc2 | fable
 - T-1081 | building | P0 | platform | RELEASE: migration rehearsal script can't start (no FRONTEND_URL); same in self-hosting compose | docs/release/rehearsal | - | by: pc2 | -
+- T-1082 | building | P0 | tax | LAUNCH: A-Cube sandbox sends always get 409 EINVOICE_APPOINTMENT_REQUIRED; waive only for explicit sandbox | server/services/einvoice-appointment.service.ts | - | by: A-Cube session | fable
 
 ## PR pipeline
 
@@ -3193,3 +3194,4 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - 2026-12-10 | All 12 PC1 Gemini launch audits done; T-1073 to T-1077 sent to PC2. E-invoice findings are after launch (sandbox)
 - 2026-12-10 | AFTER LAUNCH (PC2 audit): online invoice payments (keep INVOICE_PAYMENTS_ENABLED off), account deletion, archived companies. Owner to confirm flags INVOICE_PAYMENTS_ENABLED, FIRM_EXTERNAL_PRACTICES, FIRM_SELF_SIGNUP are off
 - 2026-12-10 | PC2 launch audit complete (17 areas). Owner to settle: non-AED base currency at launch; tax adviser and legal checks; restore test; rehearsal of 0160-0182 on a production copy
+- 2026-12-10 | AFTER LAUNCH: A-Cube needs_link recovery; never re-POST, split 'not found' from 'lookup failed' in lookupAcubeSubmission first
