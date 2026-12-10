@@ -28,6 +28,7 @@ import {
   postJournal,
   transitionRow,
   withLedgerTx,
+  type LedgerTx,
 } from "../ledger";
 import {
   BILL_PAYMENT_JE_SOURCE,
@@ -127,6 +128,27 @@ async function loadBill(req: Request) {
   const ok = await storage.hasCompanyAccess(req.user!.id, bill.company_id);
   if (!ok) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
   return bill;
+}
+
+/**
+ * T-1073: a live (not voided) supplier debit note on the bill already reversed part of its
+ * expense, VAT and A/P. Voiding or revising the bill under it would reverse the same amounts a
+ * second time, so the note is voided first. Runs under the bill's row lock.
+ */
+async function assertNoLiveDebitNotes(tx: LedgerTx, billId: string, companyId: string) {
+  const notes = await txRows(
+    tx,
+    `SELECT 1 FROM vendor_debit_notes WHERE bill_id = $1 AND company_id = $2 AND status <> 'void' LIMIT 1`,
+    [billId, companyId]
+  );
+  if (notes.length) {
+    throw new DomainError(
+      "DEBIT_NOTE_ON_BILL",
+      409,
+      undefined,
+      "This bill has a supplier debit note. Void the debit note first"
+    );
+  }
 }
 
 async function assertCompanyAccess(req: Request, companyId: string) {
@@ -559,6 +581,7 @@ export function registerBillPayRoutes(app: Express) {
             undefined,
             "Void the bill's payments first"
           );
+        await assertNoLiveDebitNotes(tx, bill.id, bill.company_id);
         // Lock old movements' products and the new lines' products together, before the reversal.
         const prepared = await prepareBillRevision(bill.company_id, locked, changes, tx);
         const reversals = await reverseBillJournal(tx, locked, actor.id, {
@@ -652,6 +675,7 @@ export function registerBillPayRoutes(app: Express) {
             "Void the bill's payments first"
           );
         }
+        await assertNoLiveDebitNotes(tx, bill.id, bill.company_id);
         const reversals = await reverseBillJournal(tx, locked, actor.id, { void: true, reason });
         const row = await transitionRow(
           tx,

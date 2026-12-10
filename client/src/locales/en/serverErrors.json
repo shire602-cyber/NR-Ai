@@ -231,6 +231,7 @@
   "serverErrors.DEBIT_NOTE_EXCEEDS_ASSET": "The debit note credits more than the carrying amount of the asset on the bill.",
   "serverErrors.DEBIT_NOTE_BILL_NOT_POSTED": "A debit note cannot be issued against a bill that is not approved or has been voided.",
   "serverErrors.DEBIT_NOTE_EXCEEDS_BILL": "The debit notes on this bill would total more than the bill itself.",
+  "serverErrors.DEBIT_NOTE_ON_BILL": "This bill has a supplier debit note. Void the debit note first, then void or revise the bill.",
   "serverErrors.DEBIT_NOTE_QUANTITY_EXCEEDS_BILLED": "You are returning more units than this bill still has to return. Lower the quantity.",
   "serverErrors.DEBIT_NOTE_NOT_FOUND": "The debit note could not be found.",
   "serverErrors.DEBIT_NOTE_VOID": "This debit note has been voided.",
