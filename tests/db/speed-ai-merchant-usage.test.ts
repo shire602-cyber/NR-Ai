@@ -19,11 +19,11 @@ async function expenseAccount(companyId: string, code: string, name: string): Pr
   return rows[0].id as string;
 }
 
-async function entry(companyId: string, number: string): Promise<string> {
+async function entry(companyId: string, userId: string, number: string): Promise<string> {
   const rows = await h.sql(
-    `INSERT INTO journal_entries (company_id, entry_number, date, status, source)
-     VALUES ($1, $2, $3, 'posted', 'receipt') RETURNING id`,
-    [companyId, number, dubaiIso(new Date())]
+    `INSERT INTO journal_entries (company_id, entry_number, date, status, source, created_by)
+     VALUES ($1, $2, $3, 'posted', 'receipt', $4) RETURNING id`,
+    [companyId, number, dubaiIso(new Date()), userId]
   );
   return rows[0].id as string;
 }
@@ -35,10 +35,15 @@ async function line(entryId: string, accountId: string) {
   );
 }
 
-async function receipt(companyId: string, merchant: string | null, entryId: string | null) {
+async function receipt(
+  companyId: string,
+  userId: string,
+  merchant: string | null,
+  entryId: string | null
+) {
   await h.sql(
-    `INSERT INTO receipts (company_id, merchant, amount, journal_entry_id) VALUES ($1, $2, 100, $3)`,
-    [companyId, merchant, entryId]
+    `INSERT INTO receipts (company_id, uploaded_by, merchant, amount, journal_entry_id) VALUES ($1, $2, $3, 100, $4)`,
+    [companyId, userId, merchant, entryId]
   );
 }
 
@@ -54,28 +59,28 @@ describe("SP-AI smart-suggest merchant usage aggregate", () => {
     const otherCompanyExpense = await expenseAccount(b.company.id, "9101", "Other utilities");
 
     // Shared entry: two receipts point at it, so its lines count once.
-    const shared = await entry(a.company.id, "A-1");
+    const shared = await entry(a.company.id, a.user.id, "A-1");
     await line(shared, utilities);
     await line(shared, utilities);
     await line(shared, travel);
     await line(shared, travel);
-    const second = await entry(a.company.id, "A-2");
+    const second = await entry(a.company.id, a.user.id, "A-2");
     await line(second, utilities);
     await line(second, office);
-    const unrelated = await entry(a.company.id, "A-3");
+    const unrelated = await entry(a.company.id, a.user.id, "A-3");
     for (let i = 0; i < 5; i++) await line(unrelated, marketing);
 
-    await receipt(a.company.id, "DEWA", shared);
-    await receipt(a.company.id, "Dewa", shared);
-    await receipt(a.company.id, "dewa", second);
-    await receipt(a.company.id, "DEWA", null); // no journal entry: not counted
-    await receipt(a.company.id, "Careem", unrelated); // other merchant
-    await receipt(a.company.id, null, unrelated); // null merchant never matches
+    await receipt(a.company.id, a.user.id, "DEWA", shared);
+    await receipt(a.company.id, a.user.id, "Dewa", shared);
+    await receipt(a.company.id, a.user.id, "dewa", second);
+    await receipt(a.company.id, a.user.id, "DEWA", null); // no journal entry: not counted
+    await receipt(a.company.id, a.user.id, "Careem", unrelated); // other merchant
+    await receipt(a.company.id, a.user.id, null, unrelated); // null merchant never matches
 
     // Another company with the same merchant and an account of its own.
-    const otherEntry = await entry(b.company.id, "B-1");
+    const otherEntry = await entry(b.company.id, b.user.id, "B-1");
     for (let i = 0; i < 5; i++) await line(otherEntry, otherCompanyExpense);
-    await receipt(b.company.id, "DEWA", otherEntry);
+    await receipt(b.company.id, b.user.id, "DEWA", otherEntry);
 
     const usageA = await storage.getMerchantExpenseAccountUsage(a.company.id, "dewa");
     expect(usageA.receiptCount).toBe(3);
