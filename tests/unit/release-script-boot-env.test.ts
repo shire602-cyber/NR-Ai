@@ -16,6 +16,7 @@ const SECRETS = {
   SESSION_SECRET: "a".repeat(64),
   JWT_SECRET: "b".repeat(64),
   NODE_ENV: "production",
+  CAPTCHA_DISABLED_ACK: "true",
 };
 
 describe("production boot environment of the release scripts", () => {

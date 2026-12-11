@@ -27,28 +27,6 @@ describe("Environment Validation", () => {
     expect(env.NODE_ENV).toBe("test");
   });
 
-  it.each(["production", "development"] as const)(
-    "warns about missing CAPTCHA only in production (%s)",
-    async (environment) => {
-      process.env.NODE_ENV = environment;
-      delete process.env.TURNSTILE_SECRET_KEY;
-      process.env.FRONTEND_URL = "https://app.example.com";
-      process.env.REDIS_URL = "redis://localhost:6379";
-      const warning = vi.spyOn(process.stderr, "write").mockReturnValue(true);
-      try {
-        const { validateEnv } = await import("../../server/config/env");
-        validateEnv();
-        expect(
-          warning.mock.calls.some(([message]) =>
-            String(message).includes("TURNSTILE_SECRET_KEY is unset")
-          )
-        ).toBe(environment === "production");
-      } finally {
-        warning.mockRestore();
-      }
-    }
-  );
-
   describe("production boot requirements", () => {
     const base = () => {
       process.env.DATABASE_URL = "postgresql://user:pass@host:5432/db";
@@ -59,6 +37,11 @@ describe("Environment Validation", () => {
       delete process.env.UPSTASH_REDIS_REST_URL;
       delete process.env.UPSTASH_REDIS_REST_TOKEN;
       delete process.env.VERCEL;
+      // CAPTCHA and Stripe have their own cases below; the other cases acknowledge a CAPTCHA-less boot.
+      process.env.CAPTCHA_DISABLED_ACK = "true";
+      delete process.env.STRIPE_SECRET_KEY;
+      delete process.env.STRIPE_WEBHOOK_SECRET;
+      delete process.env.INVOICE_PAYMENTS_ENABLED;
     };
     const run = async (scope?: "server" | "migrate") => {
       const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
@@ -162,6 +145,75 @@ describe("Environment Validation", () => {
       const r = await run("migrate");
       expect(r.exited).toBe(true);
       expect(r.output).toContain("DATABASE_URL");
+    });
+
+    describe("R4-04 CAPTCHA and Stripe webhook requirements", () => {
+      const prod = () => {
+        base();
+        process.env.NODE_ENV = "production";
+        process.env.FRONTEND_URL = "https://app.example.com";
+        process.env.REDIS_URL = "redis://localhost:6379";
+        delete process.env.CAPTCHA_DISABLED_ACK;
+        delete process.env.TURNSTILE_SECRET_KEY;
+        delete process.env.TURNSTILE_SITE_KEY;
+      };
+
+      it("refuses to boot in production without Turnstile keys or the ACK", async () => {
+        prod();
+        const r = await run();
+        expect(r.exited).toBe(true);
+        expect(r.output).toContain("TURNSTILE_SECRET_KEY");
+        expect(r.output).toContain("TURNSTILE_SITE_KEY");
+      });
+
+      it("refuses to boot with only the secret key", async () => {
+        prod();
+        process.env.TURNSTILE_SECRET_KEY = "secret";
+        const r = await run();
+        expect(r.exited).toBe(true);
+        expect(r.output).toContain("TURNSTILE_SITE_KEY");
+        expect(r.output).not.toContain("TURNSTILE_SECRET_KEY:");
+      });
+
+      it("boots with both Turnstile keys", async () => {
+        prod();
+        process.env.TURNSTILE_SECRET_KEY = "secret";
+        process.env.TURNSTILE_SITE_KEY = "site";
+        expect((await run()).exited).toBe(false);
+      });
+
+      it("boots with CAPTCHA_DISABLED_ACK=true and logs a loud warning", async () => {
+        prod();
+        process.env.CAPTCHA_DISABLED_ACK = "true";
+        const r = await run();
+        expect(r.exited).toBe(false);
+        expect(r.output).toContain("CAPTCHA_DISABLED_ACK=true");
+        expect(r.output).toContain("WITHOUT bot protection");
+      });
+
+      it("does not require Turnstile in development", async () => {
+        prod();
+        process.env.NODE_ENV = "development";
+        expect((await run()).exited).toBe(false);
+      });
+
+      it("requires STRIPE_WEBHOOK_SECRET when STRIPE_SECRET_KEY is set", async () => {
+        prod();
+        process.env.CAPTCHA_DISABLED_ACK = "true";
+        process.env.STRIPE_SECRET_KEY = "sk_live_x";
+        const r = await run();
+        expect(r.exited).toBe(true);
+        expect(r.output).toContain("STRIPE_WEBHOOK_SECRET");
+        vi.resetModules();
+        process.env.STRIPE_WEBHOOK_SECRET = "whsec_x";
+        expect((await run()).exited).toBe(false);
+      });
+
+      it("does not require a webhook secret when Stripe is not configured", async () => {
+        prod();
+        process.env.CAPTCHA_DISABLED_ACK = "true";
+        expect((await run()).exited).toBe(false);
+      });
     });
 
     it("does not require them in development", async () => {

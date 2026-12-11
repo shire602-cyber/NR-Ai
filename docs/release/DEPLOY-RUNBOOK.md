@@ -777,10 +777,13 @@ named a UAE public-holiday source. The PR description must say so, so "394 fixed
 hours remain. Otherwise checkout starts a paid subscription immediately. A qualifying referral
 still discounts the first paid invoice even if the trial has expired.
 
-**Production registration.** Set `TURNSTILE_SECRET_KEY` and the corresponding public
-`TURNSTILE_SITE_KEY` in the deployment environment before opening signup. When the secret is
-missing, the server starts with a warning and registration and password reset accept requests
-without a CAPTCHA.
+**Production registration (R4-04).** Production refuses to boot unless `TURNSTILE_SECRET_KEY` and
+`TURNSTILE_SITE_KEY` are both set; CAPTCHA verification fails closed (a missing token, a rejected
+token or an unreachable verifier refuses signup, password reset and the public enquiry forms).
+Self-hosted/on-prem installs that cannot use Turnstile must set `CAPTCHA_DISABLED_ACK=true`; the
+server then boots with a loud `WITHOUT bot protection` warning. Production with `STRIPE_SECRET_KEY`
+set also refuses to boot without `STRIPE_WEBHOOK_SECRET` (and, when `INVOICE_PAYMENTS_ENABLED` is
+on, a webhook secret for invoice payments). CI and rehearsal boots set `CAPTCHA_DISABLED_ACK=true`.
 
 ### 9a. Migration 0117 and the e-invoice provider switch
 
