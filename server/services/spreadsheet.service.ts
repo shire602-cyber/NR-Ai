@@ -1,5 +1,6 @@
 import ExcelJS from "exceljs";
 import { parse as parseCsv } from "csv-parse/sync";
+import { assertSafeXlsxZip } from "../utils/zip-guard";
 
 export type SpreadsheetCell = string | number | boolean | Date | null;
 export type SpreadsheetRow = Record<string, SpreadsheetCell>;
@@ -51,6 +52,7 @@ function parseCsvBuffer(buffer: Buffer): ParsedSpreadsheet {
 }
 
 async function parseXlsxBuffer(buffer: Buffer): Promise<ParsedSpreadsheet> {
+  assertSafeXlsxZip(buffer);
   const workbook = new ExcelJS.Workbook();
   await workbook.xlsx.load(buffer as unknown as ArrayBuffer);
 
