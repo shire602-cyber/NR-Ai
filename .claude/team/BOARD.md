@@ -3289,3 +3289,4 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - 2026-12-11 | RELEASE READY: #1388 31/31 green on 58d869fdb, staging on it. Second patch candidate 89b11126250d4b80787baa8e45d6bbdea3a96a2e, third patch 775c6270a testing (both Mac local)
 - 2026-12-11 | Third patch candidate a050a73e6b79bece579241ab909781cb0e5849f5 (Mac local, no migration, prepayments left out)
 - 2026-12-11 | Owner moving to a new PC. Mac pushed five backup branches (t1083, t1085, t1093, t1096, t1103); the rest is in a verified bundle on the Mac, not for the public repo; owner asked about a private one
+- 2026-12-11 | Second patch 89b111262 browser suites pass (20 of 21, phone sweep unchanged). Mac next: read-only dead-end audit of the launch version
