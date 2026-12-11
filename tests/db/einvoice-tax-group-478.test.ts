@@ -54,6 +54,11 @@ describe("#478 tax-group membership evidence", () => {
     const inv = { einvoiceBuyerContactId: null, contactId: buyer, date: "2027-05-01" };
     expect(resolve(inv)).toMatchObject({ sameGroup: true, verified: true, groupTrn: GROUP });
     expect(resolve({ ...inv, date: "2029-01-01" })).toBeNull();
+    // Issue date rules: supply 2028-12-28 invoiced 2029-01-05 is mandatory; supply 2026-12-29 invoiced 2027-01-03 is excluded.
+    expect(resolve({ ...inv, date: "2029-01-05", supplyDate: "2028-12-28" } as never)).toBeNull();
+    expect(
+      resolve({ ...inv, date: "2027-01-03", supplyDate: "2026-12-29" } as never)
+    ).not.toBeNull();
 
     // Ending keeps the row and stops covering later days.
     const ended = await t.as.post(`${base(t)}/${member.body.id}/end`, {

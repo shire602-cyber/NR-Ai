@@ -152,12 +152,21 @@ describe("production reporting path uses the evidence", () => {
     expect(t("2029-01-01").reportingRequired).toBe(true);
   });
 
-  it("the supply date decides when it is earlier than the issue date", () => {
-    const inv = { ...invoice("2027-01-02"), supplyDate: new Date("2026-12-31T08:00:00Z") };
-    expect(
-      projectInvoiceTracks(inv, null, company, now, undefined, undefined, resolver)
-        .reportingRequired
-    ).toBe(true);
+  it("the invoice issue date decides, not the supply date", () => {
+    const t = (date: string, supply: string) =>
+      projectInvoiceTracks(
+        { ...invoice(date), supplyDate: new Date(`${supply}T08:00:00Z`) },
+        null,
+        company,
+        new Date("2029-02-01T08:00:00Z"),
+        undefined,
+        undefined,
+        resolver
+      ).reportingRequired;
+    // Supplied inside the window but invoiced after it: mandatory.
+    expect(t("2029-01-05", "2028-12-28")).toBe(true);
+    // Supplied before the window but invoiced inside it, within the group: excluded.
+    expect(t("2027-01-03", "2026-12-29")).toBe(false);
   });
 
   it("the write path (issued XML) applies the same decision", () => {

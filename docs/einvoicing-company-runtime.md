@@ -74,8 +74,8 @@ resubmit action to validate and queue it under the original invoice number.
 
 Ministerial Decision 197 of 2026 Art 2 excludes supplies between members of the same registered
 VAT tax group from e-invoice reporting for 24 months from 1 January 2027. Muhasib implements the
-window as transaction days 2027-01-01 through 2028-12-31 inclusive (the earlier of supply and issue
-date). Evidence lives in `einvoice_tax_group_memberships` (migration 0185): one row for the seller
+window as invoice issue dates 2027-01-01 through 2028-12-31 inclusive (owner decision: the supply
+date plays no part; an invoice with no issue date yet uses today in Asia/Dubai). Evidence lives in `einvoice_tax_group_memberships` (migration 0185): one row for the seller
 company (no contact) and one per buyer contact, each with the group TRN, an inclusive effective
 range and a required evidence reference; rows are created and ended (never deleted) by users with
 `settings.company`, each audited. `server/services/einvoice/tax-group.ts` turns the rows into

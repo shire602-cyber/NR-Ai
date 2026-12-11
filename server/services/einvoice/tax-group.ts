@@ -9,8 +9,8 @@
  *
  * Evidence is effective-dated rows in `einvoice_tax_group_memberships`: the seller company (no
  * contact) and the buyer contact must each hold a row for the same group TRN that covers the
- * transaction day. The day is the earlier of the supply and issue dates, the same day the report-by
- * estimate uses. Fail closed: no rows, an outside-the-window day, a different group, or evidence
+ * transaction day. The day is the invoice ISSUE date (owner decision; the supply date plays no part).
+ * An invoice with no issue date yet (draft, preflight) uses the day it would be issued: today in Asia/Dubai. Fail closed: no rows, an outside-the-window day, a different group, or evidence
  * without a valid group TRN and an evidence reference leave reporting mandatory.
  */
 import { and, asc, eq, isNull } from "drizzle-orm";
@@ -20,7 +20,7 @@ import {
   type EInvoiceTaxGroupMembership,
 } from "../../../shared/schema";
 import { isValidUaeTrn, normaliseTrnDigits } from "../../../shared/uae-trn";
-import { reportingTransactionDay } from "./tracks";
+import { calendarDateKey, uaeToday } from "../../../shared/uae-date";
 
 /** First transaction day excluded (MD 197/2026: 24 months from 1 January 2027). */
 export const INTRA_GROUP_EXCLUSION_FROM = "2027-01-01";
@@ -76,7 +76,6 @@ export function intraGroupEvidence(
 
 type DatedInvoice = {
   date?: Date | string | null;
-  supplyDate?: Date | string | null;
   einvoiceBuyerContactId?: string | null;
   contactId?: string | null;
 };
@@ -102,7 +101,7 @@ export function resolverFor(rows: readonly MembershipRow[]): IntraGroupResolver 
   if (rows.length === 0) return () => null;
   return (invoice, issueDate) => {
     if (!invoice) return null;
-    const day = reportingTransactionDay(issueDate ?? invoice.date, invoice.supplyDate);
+    const day = calendarDateKey(issueDate ?? invoice.date) || uaeToday();
     return intraGroupEvidence(rows, invoice.einvoiceBuyerContactId ?? invoice.contactId, day);
   };
 }
