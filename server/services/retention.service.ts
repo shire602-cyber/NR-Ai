@@ -1,7 +1,5 @@
-import { RETENTION_YEARS, computeRetentionExpiry } from "@shared/retention";
-
-// FTA-mandated retention period for financial records (5 years): defined in shared/retention.ts.
-export { RETENTION_YEARS, computeRetentionExpiry };
+// FTA-mandated retention period for financial records (5 years).
+export const RETENTION_YEARS = 5;
 
 export class RetentionViolationError extends Error {
   readonly status = 409;
@@ -16,6 +14,12 @@ export class RetentionViolationError extends Error {
     this.name = "RetentionViolationError";
     this.retentionExpiresAt = retentionExpiresAt;
   }
+}
+
+export function computeRetentionExpiry(createdAt: Date | string): Date {
+  const d = new Date(createdAt);
+  d.setFullYear(d.getFullYear() + RETENTION_YEARS);
+  return d;
 }
 
 export function isWithinRetention(record: {

@@ -1,4 +1,4 @@
-/** FTA-mandated retention period for financial records (5 years); shared by server and client. */
+/** Client copy of the FTA 5-year retention rule in server/services/retention.service.ts (kept equal by tests/unit/t1119-receipt-delete-hidden.test.ts). */
 export const RETENTION_YEARS = 5;
 
 export function computeRetentionExpiry(createdAt: Date | string): Date {
