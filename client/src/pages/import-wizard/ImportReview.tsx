@@ -199,6 +199,14 @@ export default function ImportReview({
         {job.status === "validated" && !errors.length && (
           <p className="text-sm font-medium" data-testid="text-import-next-commit">
             {t["importWizard.readyToCommit"]}
+            {job.kind === "trial_balance" && (
+              <>
+                {" "}
+                <span data-testid="text-import-opening-final">
+                  {t["importWizard.openingCommitNote"]}
+                </span>
+              </>
+            )}
           </p>
         )}
         <div className="flex flex-wrap gap-2">

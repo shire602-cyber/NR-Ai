@@ -362,7 +362,7 @@
   "serverErrors.FIRM_READ_ONLY": "Your firm role is read-only.",
   "serverErrors.FISCAL_YEAR_ALREADY_CLOSED": "This fiscal year is already closed.",
   "serverErrors.FISCAL_YEAR_END_REQUIRED": "Set the fiscal year end date first.",
-  "serverErrors.FISCAL_YEAR_HARD_CLOSED": "This fiscal year is hard-closed. Only your firm or an administrator can reopen it.",
+  "serverErrors.FISCAL_YEAR_HARD_CLOSED": "This fiscal year is hard-closed. To reopen it, contact support.",
   "serverErrors.FISCAL_YEAR_NOT_CLOSED": "This fiscal year has not been closed.",
   "serverErrors.FISCAL_YEAR_START_LOCKED": "The fiscal year start month cannot be changed while a fiscal year is closed. Reopen the closed year first (Month-end close, then Reopen), then change it.",
   "serverErrors.FIXED_ASSET_NOT_FOUND": "The fixed asset could not be found.",

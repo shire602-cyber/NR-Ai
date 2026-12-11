@@ -61,6 +61,8 @@
   "purchases.receiptReasonRequired": "Enter the reason for the revision",
   "purchases.poUpgradeDescription": "Create and track purchase orders to your suppliers. Manage procurement workflows and match POs to invoices.",
   "purchases.claimApproveHint": "Add optional notes and approve this expense claim.",
+  "purchases.claimPaidPostsNote": "Marking as paid posts the payment to your books and can't be undone in the app yet, so check the details first.",
+  "purchases.claimApprovePostsNote": "Final approval posts the expense and any recoverable VAT to your books and can't be undone in the app yet, so check the claim first.",
   "purchases.claimRejectHint": "Please provide a reason for rejecting this expense claim.",
   "purchases.claimApprove": "Approve",
   "purchases.claimReject": "Reject",

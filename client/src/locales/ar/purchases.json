@@ -61,6 +61,8 @@
   "purchases.receiptReasonRequired": "أدخل سبب التعديل",
   "purchases.poUpgradeDescription": "أنشئ أوامر الشراء الموجهة إلى مورديك وتابعها. أدر مسارات المشتريات وطابق أوامر الشراء مع الفواتير.",
   "purchases.claimApproveHint": "أضف ملاحظات اختيارية ووافق على مطالبة المصروفات هذه.",
+  "purchases.claimPaidPostsNote": "يرحّل تسجيل السداد الدفعة إلى دفاترك ولا يمكن التراجع عنه في التطبيق حاليًا، لذا راجع التفاصيل أولًا.",
+  "purchases.claimApprovePostsNote": "الاعتماد النهائي للمطالبة يرحّل المصروف وأي ضريبة قابلة للاسترداد إلى دفاترك، ولا يمكن التراجع عنه في التطبيق حاليًا، لذا راجع المطالبة أولًا.",
   "purchases.claimRejectHint": "يرجى ذكر سبب رفض مطالبة المصروفات هذه.",
   "purchases.claimApprove": "موافقة",
   "purchases.claimReject": "رفض",

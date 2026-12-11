@@ -23,7 +23,7 @@
   "monthEnd.periodLockedToast": "Locked through {date}.",
   "monthEnd.unlock": "Unlock",
   "monthEnd.unlockTitle": "Unlock period",
-  "monthEnd.unlockBody": "Re-opens transactions on or before {date}. The reason is audit-logged. A hard-closed year can only be reopened by your firm or an administrator.",
+  "monthEnd.unlockBody": "Re-opens transactions on or before {date}. The reason is audit-logged. A hard-closed year can only be reopened by contacting support.",
   "monthEnd.unlocked": "Period unlocked",
   "monthEnd.periodLabel": "Period:",
   "monthEnd.itemsCompleteFor": "{done}/{total} items complete for {period}",

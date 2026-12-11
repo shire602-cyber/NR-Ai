@@ -110,8 +110,6 @@
   "assistant.automation_paymentReminders_body": "كل ساعة، يرسل التذكيرات التي أعددتها إلى العملاء ذوي الفواتير المتأخرة.",
   "assistant.automation_recurringInvoices_title": "الفواتير المتكررة",
   "assistant.automation_recurringInvoices_body": "يوميًا، ينشئ الفواتير المستحقة من قوالبك المتكررة.",
-  "assistant.automation_recurringBills_title": "فواتير الموردين المتكررة",
-  "assistant.automation_recurringBills_body": "يوميًا، ينشئ فواتير الموردين من قوالبك المتكررة.",
   "assistant.automation_recurringJournals_title": "القيود المتكررة",
   "assistant.automation_recurringJournals_body": "يوميًا، يرحّل القيود المستحقة من قوالبك المتكررة.",
   "assistant.automation_reportDeliveries_title": "إرسال التقارير",

@@ -33,7 +33,6 @@ const AUTOMATION_LINKS: Record<string, string> = {
   categorise: "/assistant?tab=review",
   paymentReminders: "/payment-chasing",
   recurringInvoices: "/recurring-invoices",
-  recurringBills: "/bill-pay",
   recurringJournals: "/journal",
   reportDeliveries: "/reports",
   anomalyChecks: "/assistant?tab=review",
@@ -41,6 +40,9 @@ const AUTOMATION_LINKS: Record<string, string> = {
 };
 
 /** Automations grouped under "Assistant"; everything else sits under "Bookkeeping schedules". */
+/** Shown nowhere: the job runs but no recurring-bill templates can be created in the app (T-1119). */
+const HIDDEN_AUTOMATION_KEYS = new Set(["recurringBills"]);
+
 const ASSISTANT_AUTOMATION_KEYS = new Set(["categorise", "anomalyChecks"]);
 
 interface AutomationGroup {
@@ -178,7 +180,7 @@ export default function AutomationsPanel() {
     );
   }
 
-  const rows = list.data?.automations ?? [];
+  const rows = (list.data?.automations ?? []).filter((row) => !HIDDEN_AUTOMATION_KEYS.has(row.key));
   const allGroups: AutomationGroup[] = [
     {
       id: "assistant",

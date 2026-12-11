@@ -148,7 +148,7 @@ async function mountPanel(r: CompanyRole) {
       )
     );
   });
-  for (let i = 0; i < 100 && !byId("button-generate-return-from-workpaper"); i++) {
+  for (let i = 0; i < 100 && !byId("link-workpaper-create-return"); i++) {
     await act(async () => new Promise((r2) => setTimeout(r2, 50)));
   }
   await settle();
@@ -170,13 +170,6 @@ describe("T-176: a viewer keeps the generic role reason", () => {
     await mountPage("viewer");
     expect(byId("button-create-return")!.disabled).toBe(true);
     expect(byId("button-create-return")!.title).toMatch(/role does not allow/i);
-  });
-
-  it("viewer: workpaper Generate return keeps the generic reason", async () => {
-    await mountPanel("viewer");
-    const button = byId("button-generate-return-from-workpaper")!;
-    expect(button.disabled).toBe(true);
-    expect(button.title).toMatch(/role does not allow/i);
   });
 });
 
@@ -208,17 +201,13 @@ describe("T-176: VAT filing Generate controls", () => {
 });
 
 describe("T-176: VAT workpaper Generate return control", () => {
-  it.each(NO_TAX_SUBMIT)("%s: disabled with the reason", async (r) => {
-    await mountPanel(r);
-    const button = byId("button-generate-return-from-workpaper")!;
-    expect(button.disabled).toBe(true);
-    expect(button.title).toMatch(/permission to submit tax returns/i);
-  });
-
-  it.each(WITH_TAX_SUBMIT)("%s: not blocked by the role gate", async (r) => {
-    await mountPanel(r);
-    const button = byId("button-generate-return-from-workpaper")!;
-    expect(button.getAttribute("data-permission-denied")).toBeNull();
-    expect(button.title).toBe("");
-  });
+  // T-1119: the workpaper no longer offers Generate (it always failed); it links to Returns.
+  it.each([...NO_TAX_SUBMIT, ...WITH_TAX_SUBMIT])(
+    "%s: no Generate button, link to Returns",
+    async (r) => {
+      await mountPanel(r);
+      expect(byId("button-generate-return-from-workpaper")).toBeNull();
+      expect(byId("link-workpaper-create-return")).not.toBeNull();
+    }
+  );
 });
