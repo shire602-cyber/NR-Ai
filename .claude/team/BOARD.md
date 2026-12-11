@@ -3298,3 +3298,4 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - 2026-12-11 | MERGED Train 19 (#1391) into integration, 6ac46138a, 15 checks green; #1388 retesting
 - 2026-12-11 | #1388 retest on 6ac46138a: 30 of 31; one unit test (activity-logs-states, checks for the error before the page has finished loading) failed, rerun started; same test passed on the Train 19 PR
 - 2026-12-11 | #1388 rerun passed on 6ac46138a; release ready, waiting for the owner's word. After launch: make activity-logs-states wait for the error state
+- 2026-12-11 | Mac patches now carry Train 19: first 6304a669f (with T-1120 asset import; importWizard.js joins the bundle baselines), second 4386f8a05, third 4b73c234e. DB and unit runs show no real failure; first-patch browser rerun in progress
