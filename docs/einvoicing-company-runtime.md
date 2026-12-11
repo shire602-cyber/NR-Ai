@@ -69,3 +69,18 @@ and the original audit records its environment. The saved XML, refusal history a
 agree with that record and the company's active A-Cube connection. Verification records the
 connection and leaves the refusal in place. After correcting the invoice, use the separate
 resubmit action to validate and queue it under the original invoice number.
+
+## Registered VAT tax group (intra-group supplies, #478)
+
+Ministerial Decision 197 of 2026 Art 2 excludes supplies between members of the same registered
+VAT tax group from e-invoice reporting for 24 months from 1 January 2027. Muhasib implements the
+window as transaction days 2027-01-01 through 2028-12-31 inclusive (the earlier of supply and issue
+date). Evidence lives in `einvoice_tax_group_memberships` (migration 0185): one row for the seller
+company (no contact) and one per buyer contact, each with the group TRN, an inclusive effective
+range and a required evidence reference; rows are created and ended (never deleted) by users with
+`settings.company`, each audited. `server/services/einvoice/tax-group.ts` turns the rows into
+`reportingRequired({ intraGroup })`, used by the status view, the compliance pills, the document
+list, preflight and submission. The outcome is recorded as `reportingRequired: false` (and
+`reportingExclusion` on preflight). Delivery is unchanged, so voluntary e-invoicing still works.
+Fail closed: no matching evidence, a different group, or a day outside the window leaves reporting
+mandatory. A per-transaction exclusion flag is not implemented.

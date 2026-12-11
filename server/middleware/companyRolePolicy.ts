@@ -156,6 +156,8 @@ export const POLICY_RULES: readonly PolicyRule[] = [
   r("MUT", "companies/*/einvoicing/identity", "settings.company"),
   r("MUT", "companies/*/einvoicing/acube/**", "settings.company"),
   r("MUT", "companies/*/einvoicing/partner/**", "settings.company"),
+  // #478: registered VAT tax-group evidence lifts the reporting obligation, so it is an admin act.
+  r("*", "companies/*/einvoicing/tax-group/**", "settings.company"),
   r("MUT", "companies/*/einvoicing/lifecycle/**", "settings.company"),
   r("MUT", "companies/*/einvoicing/exchange/**", "settings.company"),
   // T-398: the dead-letter list is the operator view whose requeue action needs settings.company.

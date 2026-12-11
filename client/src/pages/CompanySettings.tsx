@@ -46,6 +46,7 @@ import type { Company } from "@shared/schema";
 import { companyPreferencesSchema } from "@shared/schema-values";
 import { Building2, Save, Upload } from "lucide-react";
 import { CompanyTaxIdentityCard } from "@/components/einvoice/CompanyTaxIdentityCard";
+import { TaxGroupCard } from "@/components/einvoice/TaxGroupCard";
 import type { IdentityGroup } from "@/components/einvoice/TaxIdentityFields";
 
 const CURRENCY_OPTIONS = [
@@ -1141,6 +1142,9 @@ export default function CompanySettings() {
             groups={COMPANY_SETTINGS_TAX_IDENTITY_GROUPS}
           />
         )}
+
+        {/* #478: registered VAT tax group evidence (intra-group supplies need no e-invoice report). */}
+        {companyId && <TaxGroupCard companyId={companyId} />}
 
         {/* W3-D: WPS / MOL settings live in Payroll > WPS. */}
         {companyId && (
