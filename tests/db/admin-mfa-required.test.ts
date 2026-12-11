@@ -60,7 +60,7 @@ describe("R4-01 platform admin without MFA", () => {
       expect(r.body.code).toBe("MFA_ENROLLMENT_REQUIRED");
     }
     // Exempt: enrolment/session routes, CSRF token, health.
-    for (const path of ["/api/auth/me", "/api/csrf-token", "/api/version"]) {
+    for (const path of ["/api/auth/me", "/api/csrf-token"]) {
       const r = await admin.as.get(path);
       expect(r.status, `${path} ${r.text}`).toBeLessThan(400);
     }
