@@ -2,7 +2,7 @@
  * X6d: "Ask Najma Al Raeda" handoff. Opens a dialog that shows exactly what will be sent (topic,
  * period and key figures), lets the customer add a note, and stores the request in-app through
  * POST /api/companies/:id/najma-handoff. No email provider is connected for this, so the success
- * state says the request is saved in Ticked and shows the firm contact (Sara, the support mailbox).
+ * state says the request is saved but not sent, and shows the firm contact (Sara, the support mailbox).
  */
 import { MARKETING_BRAND } from "@shared/marketing-brand";
 import { useState } from "react";

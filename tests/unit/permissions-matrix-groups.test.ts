@@ -14,7 +14,7 @@ beforeAll(async () => {
 
 describe("PermissionsMatrixDialog grouping (T-974)", () => {
   for (const locale of ["en", "ar"] as const) {
-    it(`shows every permission once under four headings (${locale})`, () => {
+    it(`shows every listed permission once under four headings (${locale})`, () => {
       useI18n.getState().setLocale(locale);
       const container = document.createElement("div");
       document.body.append(container);
@@ -26,7 +26,8 @@ describe("PermissionsMatrixDialog grouping (T-974)", () => {
       const headings = rows.filter((r) => r.children.length === 1);
       const permissionRows = rows.filter((r) => r.children.length > 1);
       expect(headings).toHaveLength(4);
-      expect(permissionRows).toHaveLength(PERMISSIONS.length);
+      // company.delete has no route (T-1119), so the matrix hides it.
+      expect(permissionRows).toHaveLength(PERMISSIONS.length - 1);
       act(() => root.unmount());
       container.remove();
       document.body.innerHTML = "";

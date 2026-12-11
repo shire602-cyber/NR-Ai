@@ -1,4 +1,5 @@
 import { WhenPriced } from "@/components/billing/PricesUnavailable";
+import { MARKETING_BRAND } from "@shared/marketing-brand";
 import { PageHeader } from "@/components/ui/page-header";
 import { PlanCard } from "@/components/marketing/PlanCard";
 import { Segmented } from "@/components/marketing/Segmented";
@@ -675,6 +676,15 @@ export default function Subscription() {
                 />
               ) : null}
               <p className="text-muted-foreground">{t["pages.subscriptionUnlimitedUsersNote"]}</p>
+              {paidPlan ? (
+                <p className="text-muted-foreground" data-testid="text-cancel-plan">
+                  {subscription?.hasStripeCustomer
+                    ? t["pages.subscriptionCancelStripe"]
+                    : formatMessage(t["pages.subscriptionCancelEmail"], {
+                        email: MARKETING_BRAND.supportEmail,
+                      })}
+                </p>
+              ) : null}
               {subscription?.hasStripeCustomer ? (
                 <Button
                   variant="outline"

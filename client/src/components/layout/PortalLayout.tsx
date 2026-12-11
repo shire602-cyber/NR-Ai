@@ -6,7 +6,6 @@ import {
   FileText,
   FolderOpen,
   BarChart2,
-  MessageSquare,
   LogOut,
   Building2,
   Languages,
@@ -51,7 +50,6 @@ const NAV_ITEMS = [
   { labelKey: "shell.portalInvoices", href: "/client-portal/invoices", icon: FileText },
   { labelKey: "shell.portalDocuments", href: "/client-portal/documents", icon: FolderOpen },
   { labelKey: "shell.portalStatements", href: "/client-portal/statements", icon: BarChart2 },
-  { labelKey: "shell.portalMessages", href: "/client-portal/messages", icon: MessageSquare },
 ];
 
 interface PortalAccountRow {
