@@ -142,16 +142,25 @@ describe("R20-15: CI gates", () => {
   it("a cancelled PR run never waits for a runner, and a skipped check cannot pass main", () => {
     expect(ci).not.toContain("if: ${{ always() }}");
     const guard = "!cancelled() || github.base_ref == 'main' || github.ref == 'refs/heads/main'";
-    expect(ci.split(guard)).toHaveLength(3);
+    expect(ci.split(guard)).toHaveLength(5);
   });
 
-  it("browser jobs run on pushes, trains, releases and every PR into main, not on other PRs", () => {
-    const full =
-      "github.event_name == 'push' || github.base_ref == 'main' || startsWith(github.head_ref, 'train/') || startsWith(github.head_ref, 'release/')";
+  it("browser jobs run on every pull request", () => {
     const blocks = ci.split(/^ {2}(?=[a-z0-9-]+:$)/m);
     const e2e = blocks.filter((b) => /^e2e[a-z-]*:/.test(b));
-    expect(e2e).toHaveLength(5);
-    for (const block of e2e) expect(block).toContain(full);
+    expect(e2e).toHaveLength(7);
+    for (const block of e2e) expect(block).not.toContain("github.head_ref");
+  });
+
+  it("unit shards are merged and held to the coverage ratchet", () => {
+    const blocks = ci.split(/^ {2}(?=[a-z0-9-]+:$)/m);
+    const block = (id: string) => blocks.find((b) => b.startsWith(`${id}:`)) ?? "";
+    expect(block("unit-coverage")).toContain("--merge-reports=.vitest-reports");
+    // Only a partial shard run may switch the thresholds off.
+    for (const b of blocks) {
+      if (!b.startsWith("unit-shard:")) expect(b).not.toContain("--coverage.thresholds");
+    }
+    expect(block("verify")).toContain("needs: [gate, unit-shard, unit-coverage, build]");
   });
 
   it("perf and bundle baselines are committed", () => {

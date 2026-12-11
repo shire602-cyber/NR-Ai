@@ -26,9 +26,6 @@ The owner does not merge, push or release. Every agent finishes its own commits 
 - Merge it yourself once every CI check is green and the council review of the diff passes:
   `gh pr merge N --merge --match-head-commit <sha>`. Never merge with a red or pending check, and
   never ask the owner to merge.
-- The `Browser E2E` checks are skipped on ordinary PRs, and a skipped one does not hold a merge. They
-  run on `train/*` and `release/*` PRs, PRs into `main`, and the test branch after each batch of
-  merges; a red browser run on the test branch must be fixed before a release.
 - Red CI, a conflict or review comments are yours to fix: merge the base into your branch, fix,
   push, wait for green, merge. No force-push, rebase or `reset --hard`.
 - Releasing (test branch into `main`, which deploys) is also done by agents, never the owner, after
