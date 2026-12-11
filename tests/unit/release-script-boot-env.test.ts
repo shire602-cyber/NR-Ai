@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fixtureSecret } from "../helpers/test-secrets";
 
 // Source inspection is used on purpose: the scripts only run against disposable databases and
 // Docker, so the test reads the environment each one hands the production server and runs the
@@ -13,8 +14,8 @@ const compose = read("docker-compose.prod.yml");
 
 const SECRETS = {
   DATABASE_URL: "postgres://u:p@127.0.0.1:5432/scratch",
-  SESSION_SECRET: "Xk3vQ9mLp2Rt7WzYb5NcJ8HdFa4GsUe6Ti1OoVq0AxZw",
-  JWT_SECRET: "Pd8Ht2LmQz6VbN1xKc9RyWe4JfUs7GoA3iTq5ZhXn0Mv",
+  SESSION_SECRET: fixtureSecret("session"),
+  JWT_SECRET: fixtureSecret("jwt"),
   NODE_ENV: "production",
   CAPTCHA_DISABLED_ACK: "true",
 };

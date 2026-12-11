@@ -1,4 +1,9 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { fixtureSecret } from "../helpers/test-secrets";
+
+const SESSION_FIXTURE = fixtureSecret("session");
+const JWT_FIXTURE = fixtureSecret("jwt");
+const TOKEN_FIXTURE = fixtureSecret("token");
 
 describe("Environment Validation", () => {
   const originalEnv = process.env;
@@ -30,8 +35,8 @@ describe("Environment Validation", () => {
   describe("production boot requirements", () => {
     const base = () => {
       process.env.DATABASE_URL = "postgresql://user:pass@host:5432/db";
-      process.env.SESSION_SECRET = "Xk3vQ9mLp2Rt7WzYb5NcJ8HdFa4GsUe6Ti1OoVq0AxZw";
-      process.env.JWT_SECRET = "Pd8Ht2LmQz6VbN1xKc9RyWe4JfUs7GoA3iTq5ZhXn0Mv";
+      process.env.SESSION_SECRET = SESSION_FIXTURE;
+      process.env.JWT_SECRET = JWT_FIXTURE;
       delete process.env.FRONTEND_URL;
       delete process.env.REDIS_URL;
       delete process.env.UPSTASH_REDIS_REST_URL;
@@ -72,9 +77,9 @@ describe("Environment Validation", () => {
       const r = await run();
       expect(r.exited).toBe(false);
       expect(r.output.match(/TOKEN_ENCRYPTION_KEY is unset/g)).toHaveLength(1);
-      expect(r.output).not.toContain("Xk3vQ9mLp2Rt7WzYb5NcJ8HdFa4GsUe6Ti1OoVq0AxZw");
+      expect(r.output).not.toContain(SESSION_FIXTURE);
 
-      process.env.TOKEN_ENCRYPTION_KEY = "Zm4Qw9Er2Ty7Ui1Op6As3Df8Gh5Jk0Lx9Cv2Bn7Mq4Rt";
+      process.env.TOKEN_ENCRYPTION_KEY = TOKEN_FIXTURE;
       vi.resetModules();
       const configured = await run();
       expect(configured.output).not.toContain("TOKEN_ENCRYPTION_KEY");
@@ -101,7 +106,7 @@ describe("Environment Validation", () => {
         process.env.REDIS_URL = "redis://localhost:6379";
         delete process.env.TOKEN_ENCRYPTION_KEY;
       };
-      const strongT = "Zm4Qw9Er2Ty7Ui1Op6As3Df8Gh5Jk0Lx9Cv2Bn7Mq4Rt";
+      const strongT = TOKEN_FIXTURE;
 
       it("accepts strong distinct secrets", async () => {
         prod();
@@ -114,19 +119,22 @@ describe("Environment Validation", () => {
         ["SESSION_SECRET", "your-session-secret-at-least-32-characters-long"],
         ["JWT_SECRET", "your-jwt-secret-at-least-32-characters-long-different-from-session"],
         ["TOKEN_ENCRYPTION_KEY", "your-token-encryption-key-at-least-32-characters-long"],
-        ["SESSION_SECRET", "prefix-Xk3vQ9mLp2-your-session-secret-suffix-Rt7WzYb5"],
+        [
+          "SESSION_SECRET",
+          `prefix-${fixtureSecret("p1", 10)}-your-session-secret-suffix-${fixtureSecret("p2", 8)}`,
+        ],
         ["SESSION_SECRET", "a".repeat(40)],
         ["JWT_SECRET", "abababababababababababababababab"],
         ["JWT_SECRET", "abcabcabcabcabcabcabcabcabcabcabc"],
         ["SESSION_SECRET", "abcdefghi".repeat(5)],
         ["TOKEN_ENCRYPTION_KEY", "k".repeat(40)],
-        ["SESSION_SECRET", "Xk3vQ9mLp2Rt7WzYb5NcJ8Hd-changeme-Gs"],
-        ["JWT_SECRET", "Password1234Xk3vQ9mLp2Rt7WzYb5NcJ8Hd"],
-        ["SESSION_SECRET", "Xk3vQ9mLp2Rt7WzYb5-QWERTY-NcJ8Hd"],
-        ["JWT_SECRET", "Xk3vQ9mLp2Rt7WzYb5NcJ8HdFa-Example-Gs"],
-        ["TOKEN_ENCRYPTION_KEY", "Xk3vQ9mLp2Rt7WzYb5Nc-DEFAULT-Hd4Gs"],
-        ["SESSION_SECRET", "x9Kq2LmZp4".repeat(5)],
-        ["JWT_SECRET", "Xk3vQ9mLp2Rt7WzY".repeat(3)],
+        ["SESSION_SECRET", `${fixtureSecret("w1", 24)}-changeme-Gs`],
+        ["JWT_SECRET", `Password1234${fixtureSecret("w2", 24)}`],
+        ["SESSION_SECRET", `${fixtureSecret("w3", 18)}-QWERTY-${fixtureSecret("w4", 6)}`],
+        ["JWT_SECRET", `${fixtureSecret("w5", 26)}-Example-Gs`],
+        ["TOKEN_ENCRYPTION_KEY", `${fixtureSecret("w6", 20)}-DEFAULT-Hd4Gs`],
+        ["SESSION_SECRET", fixtureSecret("r10", 10).repeat(5)],
+        ["JWT_SECRET", fixtureSecret("r16", 16).repeat(3)],
       ])("refuses weak %s (%s) without echoing it", async (name, value) => {
         prod();
         process.env[name] = value;
