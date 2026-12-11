@@ -8,7 +8,11 @@
  *   - OAuth identities whose provider email differs from the account's email;
  *   - API keys, webhook endpoints and report subscriptions the user created are suspended
  *     (`is_active` / `enabled` = false, `revoked_at` left null) so they can be switched back on;
- *   - MFA enrolment and company memberships are KEPT; memberships granted through invitations the
+ *   - MFA enrolment (secret, pending secret, recovery codes) is REMOVED: on a never-verified row it
+ *     can only have been set up by whoever registered the address first, and keeping it would lock
+ *     the real owner out of the account they just recovered. A verified account's reset never
+ *     reaches this module, so it never loses a second factor this way;
+ *   - company memberships are KEPT; memberships granted through invitations the
  *     user sent are listed for review in the security event and the per-company audit rows.
  * The caller's transaction must already hold the users row lock. Sockets and audit rows follow
  * the commit (`afterUnverifiedScrub` in unverified-account-recovery.ts). This module imports only
@@ -42,8 +46,8 @@ export interface UnverifiedScrubResult {
   reportSubscriptionsSuspended: number;
   invitationsRevoked: number;
   identitiesRemoved: number;
-  /** The account had MFA enrolled and it was left in place. */
-  mfaKept: boolean;
+  /** The account had MFA enrolled (or pending) and it was removed. */
+  mfaCleared: boolean;
   membershipsToReview: MembershipToReview[];
   audit: ScrubAuditEntry[];
 }
@@ -54,7 +58,7 @@ export const NOTHING_SCRUBBED: UnverifiedScrubResult = {
   reportSubscriptionsSuspended: 0,
   invitationsRevoked: 0,
   identitiesRemoved: 0,
-  mfaKept: false,
+  mfaCleared: false,
   membershipsToReview: [],
   audit: [],
 };
@@ -142,7 +146,17 @@ export async function scrubUnverifiedAccount(
          RETURNING ai.id`
   );
 
-  const [mfa] = await rows(sql`SELECT mfa_enabled FROM users WHERE id = ${userId}`);
+  const [mfa] = await rows(
+    sql`WITH prev AS (
+          SELECT id, (mfa_enabled OR mfa_pending_secret_enc IS NOT NULL) AS had FROM users WHERE id = ${userId}
+        ), cleared AS (
+          UPDATE users SET mfa_enabled = false, mfa_secret_enc = NULL, mfa_pending_secret_enc = NULL,
+                 mfa_enrolled_at = NULL, mfa_last_used_step = NULL
+           WHERE id = ${userId}
+        )
+        SELECT had FROM prev`
+  );
+  await tx.execute(sql`DELETE FROM user_mfa_recovery_codes WHERE user_id = ${userId}`);
   const members = await rows(
     sql`SELECT DISTINCT cu.company_id, cu.user_id, cu.role
           FROM company_users cu
@@ -171,7 +185,7 @@ export async function scrubUnverifiedAccount(
     reportSubscriptionsSuspended: subs.length,
     invitationsRevoked: adminInv.length + teamInv.length + portalInv.length + firmInv.length,
     identitiesRemoved: identities.length,
-    mfaKept: String(mfa?.mfa_enabled) === "true",
+    mfaCleared: String(mfa?.had) === "true",
     membershipsToReview,
     audit,
   };

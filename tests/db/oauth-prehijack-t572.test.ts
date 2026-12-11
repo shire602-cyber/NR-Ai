@@ -97,7 +97,7 @@ describe("T-572 OAuth linking cannot be pre-hijacked", () => {
     const login = await h.anon.post("/api/auth/login", { email: t.email, password: t.password });
     expect(login.status, login.text).toBe(200);
   });
-  it("T-572: API keys are suspended, invitations revoked and both token kinds dead after the link; MFA is kept", async () => {
+  it("T-572: API keys are suspended, invitations revoked and both token kinds dead after the link; MFA is removed", async () => {
     const t = await h.createTenant({ name: "Prehijack Full" });
     const login = await h.anon.post("/api/auth/login", { email: t.email, password: t.password });
     expect(login.status).toBe(200);
@@ -134,12 +134,13 @@ describe("T-572 OAuth linking cannot be pre-hijacked", () => {
       `SELECT mfa_enabled, mfa_secret_enc, mfa_pending_secret_enc FROM users WHERE id = $1`,
       [t.user.id]
     );
-    // T-1068: enrolled MFA is kept (a reset or link never removes a second factor).
-    expect(u.mfa_enabled).toBe(true);
-    expect(u.mfa_secret_enc).not.toBeNull();
+    // A2: the unverified row's enrolled MFA was the squatter's; it is removed so it cannot lock the owner out.
+    expect(u.mfa_enabled).toBe(false);
+    expect(u.mfa_secret_enc).toBeNull();
+    expect(u.mfa_pending_secret_enc).toBeNull();
     expect(
       await h.sql(`SELECT 1 FROM user_mfa_recovery_codes WHERE user_id = $1`, [t.user.id])
-    ).not.toHaveLength(0);
+    ).toHaveLength(0);
     // Keys are suspended reversibly: inactive, not revoked.
     expect(
       await h.sql(`SELECT is_active, revoked_at FROM api_keys WHERE created_by = $1`, [t.user.id])

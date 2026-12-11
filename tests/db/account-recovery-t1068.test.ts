@@ -1,7 +1,8 @@
 /**
  * T-1068: when the owner of a never-verified email proves the mailbox by a reset link, the shared
  * cleanup runs: new password and sessions, pending invitations, reversible suspension of keys,
- * webhooks and report subscriptions, mismatched OAuth identities. MFA and memberships are kept
+ * webhooks and report subscriptions, mismatched OAuth identities and MFA enrolment (A2: an attacker's
+ * second factor must not lock the real owner out). Memberships are kept
  * (the memberships to review are recorded). A verified account is untouched. Credentials that
  * outlive a reset wait for a proven mailbox whenever an email provider is configured.
  */
@@ -126,7 +127,7 @@ async function seed(t: T) {
 const count = async (q: string, p: unknown[]) => (await h.sql(q, p)).length;
 
 describe("T-1068 password reset on an unverified account", () => {
-  it("suspends, revokes and records; keeps MFA, memberships and the owner's data", async () => {
+  it("suspends, revokes and records; removes MFA, keeps memberships and the owner's data", async () => {
     const t = await h.createTenant({ name: "Recovery Unverified" });
     const login = await h.anon.post("/api/auth/login", { email: t.email, password: t.password });
     expect(login.status).toBe(200);
@@ -147,13 +148,26 @@ describe("T-1068 password reset on an unverified account", () => {
     expect(await count(`SELECT 1 FROM password_reset_tokens WHERE user_id = $1`, [t.user.id])).toBe(
       0
     );
-    const [u] = await h.sql(`SELECT mfa_enabled, email_verified FROM users WHERE id = $1`, [
-      t.user.id,
-    ]);
-    expect(u).toEqual({ mfa_enabled: true, email_verified: true });
+    const [u] = await h.sql(
+      `SELECT mfa_enabled, mfa_secret_enc, mfa_pending_secret_enc, email_verified FROM users WHERE id = $1`,
+      [t.user.id]
+    );
+    expect(u).toEqual({
+      mfa_enabled: false,
+      mfa_secret_enc: null,
+      mfa_pending_secret_enc: null,
+      email_verified: true,
+    });
     expect(
       await count(`SELECT 1 FROM user_mfa_recovery_codes WHERE user_id = $1`, [t.user.id])
-    ).toBeGreaterThan(0);
+    ).toBe(0);
+    // The real owner signs in with the new password and is not asked for the attacker's code.
+    const ownerLogin = await h.anon.post("/api/auth/login", {
+      email: t.email,
+      password: FAKE_PASSWORD,
+    });
+    expect(ownerLogin.status, ownerLogin.text).toBe(200);
+    expect(ownerLogin.body.token, ownerLogin.text).toBeTruthy();
 
     // Suspended, not revoked: the owner can switch them back on.
     expect(
@@ -217,7 +231,7 @@ describe("T-1068 password reset on an unverified account", () => {
       `SELECT details FROM audit_logs WHERE action = 'auth.reset_unverified_account' AND resource_id = $1`,
       [t.user.id]
     );
-    expect(JSON.parse(event.details).mfaKept).toBe(true);
+    expect(JSON.parse(event.details).mfaCleared).toBe(true);
     expect(JSON.parse(event.details).membershipsToReview).toEqual([
       { companyId: t.company.id, userId: guest.user.id, role: "owner" },
     ]);
@@ -241,7 +255,7 @@ describe("T-1068 password reset on an unverified account", () => {
     expect(relogin.status, relogin.text).toBe(200);
   });
 
-  it("changes nothing but the credentials of a genuine unverified customer", async () => {
+  it("changes nothing but the credentials and MFA enrolment of a genuine unverified customer", async () => {
     const t = await h.createTenant({ name: "Genuine Invited" });
     await enrolMfa(t);
     const snapshot = async () => ({
@@ -249,11 +263,9 @@ describe("T-1068 password reset on an unverified account", () => {
         `SELECT company_id, user_id, role FROM company_users ORDER BY company_id, user_id`
       ),
       companies: await h.sql(`SELECT id, name FROM companies WHERE id = $1`, [t.company.id]),
-      user: await h.sql(
-        `SELECT name, email, is_admin, user_type, mfa_enabled, mfa_secret_enc FROM users WHERE id = $1`,
-        [t.user.id]
-      ),
-      codes: await count(`SELECT 1 FROM user_mfa_recovery_codes WHERE user_id = $1`, [t.user.id]),
+      user: await h.sql(`SELECT name, email, is_admin, user_type FROM users WHERE id = $1`, [
+        t.user.id,
+      ]),
     });
     const before = await snapshot();
     const reset = await h.anon.post("/api/auth/reset-password", {
@@ -262,6 +274,10 @@ describe("T-1068 password reset on an unverified account", () => {
     });
     expect(reset.status, reset.text).toBe(200);
     expect(await snapshot()).toEqual(before);
+    // The one deliberate loss: the owner re-enrols MFA after recovering the account.
+    expect(await h.sql(`SELECT mfa_enabled FROM users WHERE id = $1`, [t.user.id])).toEqual([
+      { mfa_enabled: false },
+    ]);
   });
 
   it("keeps everything when the account was already verified", async () => {
