@@ -158,6 +158,27 @@ describe("R20-15: CI gates", () => {
     }
   });
 
+  it("merged code gets the full CI unless the release PR is testing that commit", () => {
+    const merged = read(".github/workflows/merged-code.yml");
+    const integration = "claude/eloquent-maxwell-kjxxjc";
+    const on = ci.slice(ci.indexOf("\non:"), ci.indexOf("\nconcurrency:"));
+    expect(on).toMatch(/^ {2}workflow_call:$/m);
+    // One full run per merge: ci.yml leaves integration pushes to merged-code.yml, and still runs on PRs.
+    const [push, pr] = [...on.matchAll(/^ {4}branches: (.*)$/gm)].map((m) => m[1]);
+    expect(push).not.toContain(integration);
+    expect(push).toContain("main");
+    expect(pr).toContain(integration);
+    expect(pr).toContain("main");
+    expect(merged).toContain(`branches: [${integration}]`);
+    expect(merged).toContain(
+      "if: ${{ !cancelled() && needs.cover.outputs.covered != 'true' }}\n    uses: ./.github/workflows/ci.yml"
+    );
+    // A skipped check counts as passing, so none here may share a name with a CI job.
+    const names = (file: string) => [...file.matchAll(/^ {4}name: (.*)$/gm)].map((m) => m[1]);
+    expect(names(merged)).toHaveLength(4);
+    expect(names(merged).filter((n) => names(ci).includes(n))).toEqual([]);
+  });
+
   it("unit shards are merged and held to the coverage ratchet", () => {
     const blocks = ci.split(/^ {2}(?=[a-z0-9-]+:$)/m);
     const block = (id: string) => blocks.find((b) => b.startsWith(`${id}:`)) ?? "";

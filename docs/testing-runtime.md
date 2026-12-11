@@ -203,6 +203,9 @@ BASE_URL=http://localhost:<port> CORS_ORIGIN=http://localhost:<port> node dist/i
   for any persistence, posting, tenancy, or concurrency regression; name tests after issue ids.
   CI runs it as six `vitest --shard=i/6` jobs (`db-shard`, each with its own Postgres) plus `db-rehearsal`;
   the `db` job aggregates them under the required check name.
+- After a merge to the integration branch, `merged-code.yml` runs the typecheck and lint only while the release PR's
+  CI is testing the same commit; otherwise it runs the full CI. If several merges land close together, each one
+  cancels the release PR's previous run, so only the newest commit gets the full tests.
   `tests/db/route-matrix.test.ts` is the cross-tenant route matrix; known gaps live as per-issue
   files in `tests/db/route-matrix-allow/` (the directory is absent when there are no gaps).
 - `npm run check` ends with `scripts/run-guards.mjs`: `check-raw-body.mjs` (raw `req.body` in
