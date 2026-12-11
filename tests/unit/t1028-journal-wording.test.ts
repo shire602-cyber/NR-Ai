@@ -90,6 +90,9 @@ describe("T-1028 journal reverse vs void wording", () => {
       "original entry date"
     );
     expect(voidDesc, 'EN voidDescription must mention "cancels"').toContain("cancels");
+    expect(voidDesc, "EN voidDescription must say the entry stays in the ledger").toContain(
+      "stays in the ledger"
+    );
 
     expect(entryReversed, 'EN thisEntryReversed must mention "stays posted"').toContain(
       "stays posted"
@@ -105,6 +108,9 @@ describe("T-1028 journal reverse vs void wording", () => {
       "original entry date"
     );
     expect(entryVoided, 'EN thisEntryVoided must mention "cancelled"').toContain("cancelled");
+    expect(entryVoided, "EN thisEntryVoided must say the entry stays in the ledger").toContain(
+      "stays in the ledger"
+    );
   });
 
   it("uses fathatan before alif in all AR journal.json values", () => {
