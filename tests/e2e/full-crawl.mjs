@@ -119,6 +119,9 @@ const NOT_FOUND = (t) =>
   /not found/i.test(t) && t.trim().length < 300 && !/no [a-z ]*found/i.test(t);
 
 /** A mounted workspace can show its header while its records are still loading. */
+// RTL smoke routes that must also have zero English text lines in Arabic mode.
+const ENGLISH_CHECKED_RTL_ROUTES = new Set(["/vat-bad-debt-relief"]);
+
 async function renderedMainText(page) {
   await page.waitForFunction(
     () => {
