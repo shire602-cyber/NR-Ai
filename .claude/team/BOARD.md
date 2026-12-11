@@ -3305,3 +3305,4 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - 2026-12-11 | Pre-launch security recheck of the held fixes: no launch hold
 - 2026-12-11 | Upgrade rehearsal to 6ac46138a passed. Patches: first 980b7ac35, second 70ec8b9e0, third 85c5e4d1c, T-1123 07862047e (Fable approved), all local. Mac next: read-only security audit of the launch code
 - 2026-12-11 | Train 20 planned before the release (Mac building locally); #1388 will retest after it
+- 2026-12-11 | #1392 (faster CI, includes #1366) merged into integration by another session at 19:19; CI only, reviewed after the fact, #1388 all green on 2c23f17bb
