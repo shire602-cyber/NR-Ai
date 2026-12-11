@@ -23,6 +23,12 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import {
   Table,
   TableBody,
   TableCell,
@@ -50,7 +56,7 @@ import { apiUrl } from "@/lib/api";
 import { failedDownloadMessage } from "@/lib/validation-messages";
 import { getAuthHeaders } from "@/lib/auth";
 import { VatLoadFailed, VatRefreshNotice, VatWaiting } from "@/components/vat/VatQueryNotice";
-import VatReturnControls from "@/components/vat/VatReturnControls";
+import VatReturnControls, { downloadVatReturnCsv } from "@/components/vat/VatReturnControls";
 import VatFilingActions from "@/components/vat/VatFilingActions";
 import { summariseVatReturns, vatChecklist, vatFilingStage } from "@/lib/vat-filing-stage";
 import { effectiveNetVatDeclared, vatReturnTableRows } from "@shared/vat-effective-returns";
@@ -63,6 +69,7 @@ import { StatCard } from "@/components/ui/stat-card";
 import {
   FileText,
   Download,
+  ChevronDown,
   CheckCircle2,
   Clock,
   AlertTriangle,
@@ -717,6 +724,64 @@ function CompanyVatFiling({ workspace }: { workspace: ReturnType<typeof useDefau
         description: error?.message || translateNow("toasts.couldNotExportVat201Workbook"),
       });
     }
+  };
+
+  const handleExportCsv = async (vatReturn: VATReturn) => {
+    try {
+      await downloadVatReturnCsv(vatReturn.id);
+    } catch (error) {
+      toast({
+        title: t["statements.exportFailed"],
+        description: error instanceof Error ? error.message : undefined,
+        variant: "destructive",
+      });
+    }
+  };
+
+  const renderExportMenu = (vatReturn: VATReturn, mobile = false) => {
+    const prefix = mobile ? "mobile-" : "";
+    return (
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button
+            size="sm"
+            variant="outline"
+            className={mobile ? "col-span-2" : undefined}
+            data-testid={`${prefix}button-vat-export-${vatReturn.id}`}
+          >
+            <Download aria-hidden />
+            {t["compliance.vatExportMenu"]}
+            <ChevronDown aria-hidden />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          <DropdownMenuItem
+            onSelect={() => void handleExportPDF(vatReturn)}
+            title={t["compliance.vatFilingDownloadPdf"]}
+            data-testid={`${prefix}button-export-pdf-${vatReturn.id}`}
+          >
+            <FileText aria-hidden />
+            PDF
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            onSelect={() => void handleExportExcel(vatReturn)}
+            title={t["compliance.vatFilingDownloadExcel"]}
+            data-testid={`${prefix}button-export-vat201-excel-${vatReturn.id}`}
+          >
+            <FileSpreadsheet aria-hidden />
+            XLSX
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            onSelect={() => void handleExportCsv(vatReturn)}
+            title={t["compliance.vatExportCsv"]}
+            data-testid={`${prefix}button-export-emaratax-csv-${vatReturn.id}`}
+          >
+            <Download aria-hidden />
+            {t["compliance.vatExportCsv"]}
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    );
   };
 
   // No active company: the profile and returns queries are disabled, so the company list says
@@ -1400,7 +1465,7 @@ function CompanyVatFiling({ workspace }: { workspace: ReturnType<typeof useDefau
                                 data-testid={`mobile-button-edit-vat-${vatReturn.id}`}
                               >
                                 <Edit3 className="w-4 h-4 me-1" />
-                                {t["compliance.vatEdit"]}
+                                {t["compliance.vatNotes"]}
                               </Button>
                             )}
                             {companyId && (
@@ -1412,20 +1477,7 @@ function CompanyVatFiling({ workspace }: { workspace: ReturnType<typeof useDefau
                                 />
                               </div>
                             )}
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              onClick={() => handleExportPDF(vatReturn)}
-                            >
-                              PDF
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              onClick={() => void handleExportExcel(vatReturn)}
-                            >
-                              XLSX
-                            </Button>
+                            {renderExportMenu(vatReturn, true)}
                           </div>
                         </CardContent>
                       </Card>
@@ -1501,7 +1553,7 @@ function CompanyVatFiling({ workspace }: { workspace: ReturnType<typeof useDefau
                                     data-testid={`button-edit-${vatReturn.id}`}
                                   >
                                     <Edit3 className="w-4 h-4 me-1" />
-                                    {locale === "ar" ? "تحرير" : "Edit"}
+                                    {t["compliance.vatNotes"]}
                                   </Button>
                                 )}
                                 {companyId && (
@@ -1511,24 +1563,7 @@ function CompanyVatFiling({ workspace }: { workspace: ReturnType<typeof useDefau
                                     size="sm"
                                   />
                                 )}
-                                <Button
-                                  size="sm"
-                                  variant="ghost"
-                                  onClick={() => handleExportPDF(vatReturn)}
-                                  title={t["compliance.vatFilingDownloadPdf"]}
-                                  data-testid={`button-export-pdf-${vatReturn.id}`}
-                                >
-                                  <Download className="w-4 h-4" />
-                                </Button>
-                                <Button
-                                  size="sm"
-                                  variant="outline"
-                                  onClick={() => void handleExportExcel(vatReturn)}
-                                  title={t["compliance.vatFilingDownloadExcel"]}
-                                  data-testid={`button-export-vat201-excel-${vatReturn.id}`}
-                                >
-                                  XLSX
-                                </Button>
+                                {renderExportMenu(vatReturn)}
                               </div>
                             </TableCell>
                           </TableRow>

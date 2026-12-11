@@ -72,6 +72,24 @@ export interface VatReturnControlsProps {
   onChanged?: () => void;
 }
 
+// eslint-disable-next-line react-refresh/only-export-components
+export async function downloadVatReturnCsv(vatReturnId: string): Promise<void> {
+  const res = await fetch(apiUrl(`/api/vat-returns/${vatReturnId}/export?format=csv`), {
+    headers: getAuthHeaders(),
+    credentials: "include",
+  });
+  if (!res.ok) {
+    throw new Error(`VAT 201 CSV export failed (${res.status})`);
+  }
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `vat201-${vatReturnId.slice(0, 8)}-fta.csv`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
 export default function VatReturnControls({
   companyId,
   vatReturn,
@@ -124,21 +142,11 @@ export default function VatReturnControls({
   });
 
   const downloadCsv = async () => {
-    const res = await fetch(apiUrl(`/api/vat-returns/${vatReturn.id}/export?format=csv`), {
-      headers: getAuthHeaders(),
-      credentials: "include",
-    });
-    if (!res.ok) {
+    try {
+      await downloadVatReturnCsv(vatReturn.id);
+    } catch {
       toast({ variant: "destructive", title: c.failed });
-      return;
     }
-    const blob = await res.blob();
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `vat201-${vatReturn.id.slice(0, 8)}-fta.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
   };
 
   const canReady = vatReturn.status === "draft" || vatReturn.status === "pending_review";
