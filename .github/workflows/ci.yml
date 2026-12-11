@@ -100,7 +100,7 @@ jobs:
           name: poppler
 
       - name: Install poppler-utils (pdftotext for PDF content tests)
-        run: sudo apt-get update && sudo apt-get install -y poppler-utils
+        run: bash scripts/ci/retry.sh sh -c 'sudo apt-get update && sudo apt-get install -y poppler-utils'
 
       - name: Install dependencies
         run: npm ci --prefer-offline --no-audit
@@ -288,7 +288,7 @@ jobs:
           name: poppler
 
       - name: Install poppler-utils (pdftotext for PDF content tests)
-        run: sudo apt-get update && sudo apt-get install -y poppler-utils
+        run: bash scripts/ci/retry.sh sh -c 'sudo apt-get update && sudo apt-get install -y poppler-utils'
 
       - name: Install dependencies
         run: npm ci --prefer-offline --no-audit
@@ -339,7 +339,7 @@ jobs:
           name: poppler
 
       - name: Install poppler-utils (pdftotext for PDF content tests)
-        run: sudo apt-get update && sudo apt-get install -y poppler-utils
+        run: bash scripts/ci/retry.sh sh -c 'sudo apt-get update && sudo apt-get install -y poppler-utils'
 
       - name: Install dependencies
         run: npm ci --prefer-offline --no-audit
@@ -873,7 +873,8 @@ jobs:
       - name: Customer links, e-invoice client and dialog chunk retry flows
         run: >-
           bash scripts/ci/run-parallel.sh
-          "einvoice=BASE_URL=http://127.0.0.1:5003 npm run e2e:einvoice-client"
+          "einvoice-en=BASE_URL=http://127.0.0.1:5003 E2E_LANGS=en npm run e2e:einvoice-client"
+          "einvoice-ar=BASE_URL=http://127.0.0.1:5003 E2E_LANGS=ar npm run e2e:einvoice-client"
           'links=BASE_URL=http://127.0.0.1:5004 DATABASE_URL=${DATABASE_URL}_links npm run e2e:customer-links; a=$?; BASE_URL=http://127.0.0.1:5000 npm run e2e:dialog-retry && exit $a'
 
       - name: Server log on failure
