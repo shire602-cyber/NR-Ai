@@ -3308,3 +3308,4 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - 2026-12-11 | #1392 (faster CI, includes #1366) merged into integration by another session at 19:19; CI only, reviewed after the fact, #1388 all green on 2c23f17bb
 - 2026-12-11 | Launch security audit: no blocker found; a live test of roles, takeover and replayed webhooks still running. Train 20 scope closed
 - 2026-12-11 | Roles, account takeover and Stripe replay tests: no blocker found
+- 2026-12-11 | Train 20: all but one piece built and Fable approved, Mac testing them together
