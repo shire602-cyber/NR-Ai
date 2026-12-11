@@ -3291,3 +3291,4 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - 2026-12-11 | Owner moving to a new PC. Mac pushed five backup branches (t1083, t1085, t1093, t1096, t1103); the rest is in a verified bundle on the Mac, not for the public repo; owner asked about a private one
 - 2026-12-11 | Second patch 89b111262 browser suites pass (20 of 21, phone sweep unchanged). Mac next: read-only dead-end audit of the launch version
 - 2026-12-11 | T-1119 Train 19 (Mac, wording and hiding only): bundle products, end employment before settlement, opening balances with fixed assets. Proper fixes T-1120 (opening balances, first patch), T-1121 (settlement after leaving), T-1122 (bundle components)
+- 2026-12-11 | T-1119 also hides portal messages (nobody sees them) and fixes other misleading copy. Mac checking a refused payment that may still post a write-off reinstatement (ledger; Train 19 if real). T-1123: staff inbox for portal messages
