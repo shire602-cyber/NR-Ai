@@ -3285,3 +3285,4 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - 2026-12-11 | T-1117 LAUNCH FIX (Mac): a save pressed while offline is held by React Query and sent on reconnect with whatever record is then open. Fix: mutations networkMode always. Train 18; release held for it
 - 2026-12-11 | Train 18 pushed at 6ea3ac0f6 (T-1117, Fable approved), CI running; release held until it merges
 - 2026-12-11 | MERGED Train 18 (#1390) into integration, 58d869fdb, 15 checks green. Release hold lifted; #1388 retesting. Supplier prepayments screen waits for the tax adviser
+- 2026-12-11 | First patch now b0096166b (with Train 18, Mac local). T-1118 audit: no wrong-record saves online; fixes local 00d96e081, joining the second patch
