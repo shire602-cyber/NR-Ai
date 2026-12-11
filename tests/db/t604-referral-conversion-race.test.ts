@@ -19,8 +19,8 @@ it("T-604: parallel recordReferralConversion bumps the counters once and creates
 
   const inv = `in_t604_${randomUUID().replace(/-/g, "").slice(0, 12)}`;
   await h.sql(
-    `INSERT INTO billing_documents (company_id, kind, number, stripe_invoice_id, status, paid_at, total_fils)
-     VALUES ($1, 'invoice', $2, $3, 'paid', '2099-01-01 00:00:00'::timestamp, 1000)`,
+    `INSERT INTO billing_documents (company_id, kind, number, stripe_invoice_id, plan_id, status, paid_at, total_fils)
+     VALUES ($1, 'invoice', $2, $3, 'starter', 'paid', '2099-01-01 00:00:00'::timestamp, 1000)`,
     [referee.company.id, `MUH-T604-${inv}`, inv]
   );
 
