@@ -732,6 +732,8 @@ jobs:
           # All three viewports take 22 minutes in CI; phone (android) and desktop cover the
           # layouts, run all three locally.
           E2E_VIEWPORTS: android,desktop
+          # All four passes (two viewports, two languages) at once.
+          E2E_PASS_CONCURRENCY: "4"
         run: npm run e2e:books-pages
 
       - name: Server log on failure
