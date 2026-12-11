@@ -9,6 +9,7 @@ import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { EmptyState } from "@/components/ui/empty-state";
 import { DatePicker } from "@/components/ui/date-picker";
 import { useMutation, useQuery } from "@tanstack/react-query";
+import { useLocation } from "wouter";
 import { LoadErrorState } from "@/components/ui/load-error-state";
 import { Archive, Edit, Plus, Trash2, UserX } from "lucide-react";
 import { RowActions } from "@/components/ui/row-actions";
@@ -622,6 +623,7 @@ export function EmployeesTab({ companyId }: { companyId: string }) {
   const { gate } = useCompanyPermission();
   const { tx } = useHr();
   const { toast } = useToast();
+  const [, navigate] = useLocation();
   const key = [`/api/companies/${companyId}/employees`];
   const {
     data: employees = [],
@@ -1042,6 +1044,26 @@ export function EmployeesTab({ companyId }: { companyId: string }) {
             <DialogDescription>{tx("hr.terminateHint")}</DialogDescription>
           </DialogHeader>
           <div className="space-y-3">
+            <div
+              role="alert"
+              data-testid="terminate-settlement-warning"
+              className="space-y-2 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-100"
+            >
+              <p className="font-semibold">{tx("hr.terminateSettlementWarningTitle")}</p>
+              <p className="text-xs leading-relaxed">{tx("hr.terminateSettlementWarning")}</p>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                data-testid="button-open-settlement"
+                onClick={() => {
+                  setTerminating(null);
+                  navigate("/payroll?tab=settlement");
+                }}
+              >
+                {tx("hr.terminateOpenSettlement")}
+              </Button>
+            </div>
             <div className="space-y-1">
               <Label htmlFor="term-date">{tx("hr.terminationDate")}</Label>
               <DatePicker

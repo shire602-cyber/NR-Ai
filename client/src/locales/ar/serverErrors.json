@@ -362,7 +362,7 @@
   "serverErrors.FIRM_READ_ONLY": "دورك في المكتب للقراءة فقط.",
   "serverErrors.FISCAL_YEAR_ALREADY_CLOSED": "هذه السنة المالية مقفلة بالفعل.",
   "serverErrors.FISCAL_YEAR_END_REQUIRED": "حدّد تاريخ نهاية السنة المالية أولًا.",
-  "serverErrors.FISCAL_YEAR_HARD_CLOSED": "هذه السنة المالية مقفلة نهائيًا. لا يمكن إعادة فتحها إلا من مكتبك المحاسبي أو المسؤول.",
+  "serverErrors.FISCAL_YEAR_HARD_CLOSED": "هذه السنة المالية مقفلة نهائيًا. لإعادة فتحها تواصل مع الدعم.",
   "serverErrors.FISCAL_YEAR_NOT_CLOSED": "لم تُقفل هذه السنة المالية.",
   "serverErrors.FISCAL_YEAR_START_LOCKED": "لا يمكن تغيير شهر بداية السنة المالية أثناء وجود سنة مالية مقفلة. أعد فتح السنة المقفلة أولًا (إقفال نهاية الشهر ثم إعادة الفتح)، ثم غيّر الشهر.",
   "serverErrors.FIXED_ASSET_NOT_FOUND": "تعذّر العثور على الأصل الثابت.",

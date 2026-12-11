@@ -33,6 +33,7 @@ const PERMISSION_LABELS: Record<Permission, Bilingual> = {
   "payroll.approve": { en: "Approve payroll", ar: "اعتماد الرواتب" },
   "tax.submit": { en: "Submit tax returns", ar: "تقديم الإقرارات الضريبية" },
   "settings.company": { en: "Company settings", ar: "إعدادات الشركة" },
+  // Listed in the type but no route deletes a company, so the matrix does not show it.
   "company.delete": { en: "Delete the company", ar: "حذف الشركة" },
   "team.manage": { en: "Manage team members", ar: "إدارة أعضاء الفريق" },
   "billing.manage": { en: "Manage billing", ar: "إدارة الفوترة" },
@@ -71,7 +72,7 @@ const PERMISSION_GROUPS: { heading: Bilingual; permissions: Permission[] }[] = [
   },
   {
     heading: { en: "Company and team", ar: "الشركة والفريق" },
-    permissions: ["settings.company", "team.manage", "billing.manage", "company.delete"],
+    permissions: ["settings.company", "team.manage", "billing.manage"],
   },
   {
     heading: { en: "Data and backups", ar: "البيانات والنسخ الاحتياطي" },

@@ -177,6 +177,9 @@ function normalizeEmirateValue(value: string | null | undefined) {
   return vatEmirates.some((emirate) => emirate.value === normalized) ? normalized : "dubai";
 }
 
+/** Statuses the server treats as prepared or reviewed (normalizeWorkpaperStatus). */
+const READY_FOR_RETURN = new Set(["prepared", "reviewed", "in_review", "ready", "generated"]);
+
 export default function VatWorkpaperPanel({
   companyId,
   canGenerateVatReturn,
@@ -236,6 +239,9 @@ export default function VatWorkpaperPanel({
   );
   // Default to the first workpaper whenever nothing (or a stale id) is picked.
   const selectedWorkpaperId = resolveSelectedId(pickedWorkpaperId, workpapers);
+  // The server only generates a return from a prepared or reviewed workpaper (T-1119).
+  const selectedStatus = workpapers.find((w) => w.id === selectedWorkpaperId)?.status;
+  const readyForReturn = READY_FOR_RETURN.has(selectedStatus ?? "");
 
   const detailQuery = useQuery<VatWorkpaperDetail>({
     queryKey: ["/api/companies", companyId, "vat-workpapers", selectedWorkpaperId],
@@ -643,7 +649,14 @@ export default function VatWorkpaperPanel({
               <Download className="w-4 h-4 me-2" />
               {exporting ? t["components.vwExporting"] : t["components.vwExport"]}
             </Button>
-            {canGenerateVatReturn ? (
+            {canGenerateVatReturn && !readyForReturn ? (
+              <Button asChild variant="outline" data-testid="link-workpaper-create-return">
+                <Link href="/vat-filing">
+                  <Check className="w-4 h-4 me-2" />
+                  <T k="components.vwCreateFromReturns" />
+                </Link>
+              </Button>
+            ) : canGenerateVatReturn ? (
               <Button
                 {...generateGate}
                 onClick={() => generateReturnMutation.mutate()}

@@ -11,7 +11,6 @@ import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Skeleton } from "@/components/ui/skeleton";
-import { StatusBadge, type StatusTone } from "@/components/ui/status-badge";
 import { useToast } from "@/hooks/use-toast";
 import type { UserFeedback } from "@shared/schema";
 
@@ -24,13 +23,6 @@ const TYPE_LABEL: Record<string, string> = {
   improvement: "settingsPages.feedbackTypeImprovement",
   praise: "settingsPages.feedbackTypePraise",
   other: "settingsPages.feedbackTypeOther",
-};
-
-const STATUS: Record<string, { key: string; tone: StatusTone }> = {
-  new: { key: "settingsPages.feedbackStatusNew", tone: "neutral" },
-  reviewed: { key: "settingsPages.feedbackStatusReviewed", tone: "info" },
-  in_progress: { key: "settingsPages.feedbackStatusInProgress", tone: "info" },
-  resolved: { key: "settingsPages.feedbackStatusResolved", tone: "success" },
 };
 
 const MIN_MESSAGE = 10;
@@ -158,7 +150,6 @@ export default function Feedback() {
         ) : (
           <ul className="divide-y divide-border border-t">
             {history.data.map((item) => {
-              const status = STATUS[item.status] ?? STATUS.new;
               return (
                 <li
                   key={item.id}
@@ -169,7 +160,6 @@ export default function Feedback() {
                     <p className="font-medium text-foreground">
                       {item.title || t[TYPE_LABEL[item.feedbackType] ?? TYPE_LABEL.other]}
                     </p>
-                    <StatusBadge tone={status.tone}>{t[status.key]}</StatusBadge>
                   </div>
                   <p className="text-caption text-muted-foreground">
                     {t[TYPE_LABEL[item.feedbackType] ?? TYPE_LABEL.other]} ·{" "}
@@ -178,16 +168,6 @@ export default function Feedback() {
                   <p className="line-clamp-3 text-small text-foreground" dir="auto">
                     {item.message}
                   </p>
-                  {item.responseMessage && (
-                    <div className="mt-2 border-s-2 border-border ps-3">
-                      <p className="text-caption font-medium text-muted-foreground">
-                        {t["settingsPages.feedbackReply"]}
-                      </p>
-                      <p className="text-small text-foreground" dir="auto">
-                        {item.responseMessage}
-                      </p>
-                    </div>
-                  )}
                 </li>
               );
             })}

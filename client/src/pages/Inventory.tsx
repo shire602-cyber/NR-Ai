@@ -959,24 +959,37 @@ export default function Inventory() {
                   <FormField
                     control={productForm.control}
                     name="productType"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>{c.productType}</FormLabel>
-                        <Select onValueChange={field.onChange} value={field.value ?? "inventory"}>
-                          <FormControl>
-                            <SelectTrigger>
-                              <SelectValue />
-                            </SelectTrigger>
-                          </FormControl>
-                          <SelectContent>
-                            <SelectItem value="inventory">{c.typeInventory}</SelectItem>
-                            <SelectItem value="service">{c.typeService}</SelectItem>
-                            <SelectItem value="bundle">{c.typeBundle}</SelectItem>
-                          </SelectContent>
-                        </Select>
-                        <FormMessage />
-                      </FormItem>
-                    )}
+                    render={({ field }) => {
+                      const selectedProductType = field.value ?? editingProductType ?? "inventory";
+                      return (
+                        <FormItem>
+                          <FormLabel>{c.productType}</FormLabel>
+                          <Select
+                            onValueChange={(v) => {
+                              if (v) field.onChange(v);
+                            }}
+                            value={selectedProductType}
+                          >
+                            <FormControl>
+                              <SelectTrigger>
+                                <SelectValue />
+                              </SelectTrigger>
+                            </FormControl>
+                            <SelectContent>
+                              <SelectItem value="inventory">{c.typeInventory}</SelectItem>
+                              <SelectItem value="service">{c.typeService}</SelectItem>
+                              {editingProductType === "bundle" && (
+                                <SelectItem value="bundle">{c.typeBundle}</SelectItem>
+                              )}
+                            </SelectContent>
+                          </Select>
+                          {selectedProductType === "bundle" && (
+                            <FormDescription>{c.bundleStockNote}</FormDescription>
+                          )}
+                          <FormMessage />
+                        </FormItem>
+                      );
+                    }}
                   />
                   <div className="hidden sm:block" aria-hidden />
                   <FormField
@@ -1429,6 +1442,7 @@ const INVENTORY_COPY = {
     typeInventory: "Stock item",
     typeService: "Service (no stock)",
     typeBundle: "Bundle / kit",
+    bundleStockNote: "Stock and cost aren't tracked for bundles.",
     reorderPoint: "Reorder point",
     product: "Product",
     quantity: "Quantity",
@@ -1488,6 +1502,7 @@ const INVENTORY_COPY = {
     typeInventory: "صنف مخزني",
     typeService: "خدمة (بدون مخزون)",
     typeBundle: "حزمة / طقم",
+    bundleStockNote: "لا يتم تتبع المخزون ولا التكلفة للحزم.",
     reorderPoint: "حد إعادة الطلب",
     product: "المنتج",
     quantity: "الكمية",

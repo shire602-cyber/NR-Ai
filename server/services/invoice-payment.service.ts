@@ -139,6 +139,8 @@ export interface RecordPaymentInput {
   idempotencyReclass?: boolean;
   /** T-757: reason appended to the journal memo (the receipt notes hold the key). */
   journalNote?: string | null;
+  /** Internal: the caller runs the after-payment work (relief reversal, events) itself. */
+  deferAfterPayment?: boolean;
   /**
    * WQ1: run inside the caller's ledger transaction (one receipt over several invoices, a cash
    * sale). Reads see the caller's uncommitted rows; events fire after the caller commits.
@@ -164,7 +166,7 @@ export async function recordInvoicePayment(input: RecordPaymentInput) {
       .where(and(eq(invoices.id, input.invoiceId), eq(invoices.companyId, input.companyId)));
     return row as Invoice | undefined;
   };
-  let invoice = await loadInvoice();
+  const invoice = await loadInvoice();
   if (!invoice) throw new DomainError("INVOICE_NOT_FOUND", 404, undefined, "Invoice not found");
   if (!input.idempotencyKey) assertNotesNotKeyShaped(input.notes);
   // T-646: a repeat of a keyed request replays before any write-off reinstatement or state check
@@ -205,15 +207,29 @@ export async function recordInvoicePayment(input: RecordPaymentInput) {
     }));
     const wanted = toFils(input.amount, { rounding: "halfUp" });
     if (written > 0 && wanted > open) {
-      await reinstateWriteOffs({
-        companyId: input.companyId,
-        invoiceId: target.id,
-        date: paymentDay,
-        reason: "Bad debt recovered: payment received",
-        userId: input.createdBy,
-        neededFils: wanted,
-      });
-      invoice = (await storage.getInvoice(input.invoiceId, input.companyId)) ?? target;
+      // The reinstatement and the receipt commit or roll back together: a refused receipt
+      // (overpayment, bad account, no rate) must leave the write-off as it was (T-1122).
+      const settled: Awaited<ReturnType<typeof storage.recordInvoicePayment>> = await withLedgerTx(
+        async (tx) => {
+          await reinstateWriteOffs({
+            companyId: input.companyId,
+            invoiceId: target.id,
+            date: paymentDay,
+            reason: "Bad debt recovered: payment received",
+            userId: input.createdBy,
+            neededFils: wanted,
+            tx,
+          });
+          return (await recordInvoicePayment({
+            ...input,
+            tx,
+            deferAfterPayment: true,
+          })) as Awaited<ReturnType<typeof storage.recordInvoicePayment>>;
+        }
+      );
+      if ("idempotentReplay" in settled && settled.idempotentReplay) return settled;
+      const relief = await afterPaymentRecorded(input, settled, wanted);
+      return relief ? { ...settled, badDebtReliefReversal: relief } : settled;
     }
   }
   if (invoice.invoiceType === "credit_note") {
@@ -323,6 +339,7 @@ export async function recordInvoicePayment(input: RecordPaymentInput) {
   // was written, so no events fire.
   if ("idempotentReplay" in result && result.idempotentReplay) return result;
   const amountFils = toFils(input.amount, { rounding: "halfUp" });
+  if (input.tx && input.deferAfterPayment) return result;
   if (input.tx) {
     // WQ1: inside a caller's transaction the events wait for its commit. A new cash sale or an
     // open invoice has no bad-debt relief to reverse (relief needs a written-off, overdue debt);

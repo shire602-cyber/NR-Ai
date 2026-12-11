@@ -1,4 +1,5 @@
 import { DatePicker } from "@/components/ui/date-picker";
+import { canDeleteReceipt } from "@/lib/receipt-retention";
 import { useConfirm } from "@/components/ConfirmDialog";
 import { uaeToday } from "@shared/uae-date";
 import {
@@ -2703,16 +2704,20 @@ function CompanyReceipts({
                                 <T k="reportCenter.proof" />
                               </Link>
                             </DropdownMenuItem>
-                            <DropdownMenuSeparator />
-                            <DropdownMenuItem
-                              className="text-destructive focus:text-destructive"
-                              onSelect={() => handleDeleteReceipt(receipt)}
-                              disabled={deleteMutation.isPending}
-                              data-testid={`button-delete-receipt-${receipt.id}`}
-                            >
-                              <Trash2 aria-hidden />
-                              {t.delete}
-                            </DropdownMenuItem>
+                            {canDeleteReceipt(receipt) && (
+                              <>
+                                <DropdownMenuSeparator />
+                                <DropdownMenuItem
+                                  className="text-destructive focus:text-destructive"
+                                  onSelect={() => handleDeleteReceipt(receipt)}
+                                  disabled={deleteMutation.isPending}
+                                  data-testid={`button-delete-receipt-${receipt.id}`}
+                                >
+                                  <Trash2 aria-hidden />
+                                  {t.delete}
+                                </DropdownMenuItem>
+                              </>
+                            )}
                           </>
                         }
                       >

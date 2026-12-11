@@ -156,7 +156,7 @@ for (const locale of ["en", "ar"] as const) {
       expect(navs).toHaveLength(2);
       for (const nav of navs) {
         const anchors = [...nav.querySelectorAll("a")];
-        expect(anchors).toHaveLength(5);
+        expect(anchors).toHaveLength(4);
         for (const a of anchors) {
           expect(a.querySelector("a")).toBeNull(); // never nested
           expect(a.parentElement?.closest("a")).toBeNull();

@@ -395,6 +395,9 @@ function blankRowForm<T extends { status: string; sourceMethod: string }>(form: 
   } as T;
 }
 
+/** Statuses the server accepts for generating a return (normalizeWorkpaperStatus). */
+const FIRM_READY_FOR_RETURN = new Set(["prepared", "reviewed", "in_review", "ready", "generated"]);
+
 export function VatWorkspaceView({
   client,
   ops,
@@ -2195,21 +2198,32 @@ export function VatWorkspaceView({
                         <RefreshCw className="w-4 h-4 me-2" />
                         <T k="pages.recalculate" />
                       </Button>
-                      <Button
-                        size="sm"
-                        onClick={() => generateMutation.mutate()}
-                        title={canGenerateReturn ? undefined : noLinkPermission}
-                        data-testid="button-generate-return"
-                        disabled={
-                          readOnly ||
-                          !canGenerateReturn ||
-                          !selectedWorkpaperId ||
-                          generateMutation.isPending
-                        }
-                      >
-                        <FileText className="w-4 h-4 me-2" />
-                        <T k="pages.generateReturn" />
-                      </Button>
+                      {FIRM_READY_FOR_RETURN.has(
+                        detail?.workpaper.status ?? selectedSummary?.status ?? ""
+                      ) ? (
+                        <Button
+                          size="sm"
+                          onClick={() => generateMutation.mutate()}
+                          title={canGenerateReturn ? undefined : noLinkPermission}
+                          data-testid="button-generate-return"
+                          disabled={
+                            readOnly ||
+                            !canGenerateReturn ||
+                            !selectedWorkpaperId ||
+                            generateMutation.isPending
+                          }
+                        >
+                          <FileText className="w-4 h-4 me-2" />
+                          <T k="pages.generateReturn" />
+                        </Button>
+                      ) : (
+                        <p
+                          className="max-w-xs self-center text-xs text-muted-foreground"
+                          data-testid="text-create-return-from-returns"
+                        >
+                          <T k="components.vwFirmCreateReturn" />
+                        </p>
+                      )}
                     </div>
                   </div>
                   <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">

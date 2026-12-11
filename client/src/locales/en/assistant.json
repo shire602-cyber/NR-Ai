@@ -110,8 +110,6 @@
   "assistant.automation_paymentReminders_body": "Hourly, sends the reminders you set up to customers with overdue invoices.",
   "assistant.automation_recurringInvoices_title": "Recurring invoices",
   "assistant.automation_recurringInvoices_body": "Daily, creates the invoices your recurring templates are due for.",
-  "assistant.automation_recurringBills_title": "Recurring bills",
-  "assistant.automation_recurringBills_body": "Daily, creates supplier bills from your recurring bill templates.",
   "assistant.automation_recurringJournals_title": "Recurring journals",
   "assistant.automation_recurringJournals_body": "Daily, posts the journal entries your recurring templates are due for.",
   "assistant.automation_reportDeliveries_title": "Report deliveries",
