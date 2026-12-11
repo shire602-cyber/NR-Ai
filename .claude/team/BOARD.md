@@ -3297,3 +3297,4 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - 2026-12-11 | Train 19 pushed at f6cd11136 (T-1119, T-1122, both Fable approved), CI running
 - 2026-12-11 | MERGED Train 19 (#1391) into integration, 6ac46138a, 15 checks green; #1388 retesting
 - 2026-12-11 | #1388 retest on 6ac46138a: 30 of 31; one unit test (activity-logs-states, checks for the error before the page has finished loading) failed, rerun started; same test passed on the Train 19 PR
+- 2026-12-11 | #1388 rerun passed on 6ac46138a; release ready, waiting for the owner's word. After launch: make activity-logs-states wait for the error state
