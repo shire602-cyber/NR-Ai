@@ -70,7 +70,7 @@ export interface OcrReceipt {
   extractionConfidence?: number;
   /** True when extraction was not high-confidence/clean: never auto-post, always review. */
   needsReview?: boolean;
-  /** Why extraction needs a person (VAT_DERIVED, AMOUNT_MISMATCH); not persisted on the receipt row. */
+  /** Why extraction needs a person (VAT_DERIVED, AMOUNT_MISMATCH); saved on receipts.review_issues. */
   reviewIssues?: ValidationIssue[];
   /** True file facts captured by the upload guard. */
   contentSha256?: string | null;
@@ -208,6 +208,27 @@ export async function runAutopilot(
     : pickExpenseAccountForCategory(expenseAccounts, classification.category);
   const paymentAccountId = pickPaymentAccount(accounts);
 
+  // Input VAT needs a tax invoice, which carries the supplier's TRN. A VAT figure with no valid
+  // TRN may have been computed by the model rather than printed (an unregistered supplier's
+  // total), so it is never booked unattended. VAT-free receipts are unaffected. Callers that skip
+  // normalizeOcrJson (POST /api/ai/autopilot/process) are covered too.
+  // The company's own TRN (printed as the buyer on a B2B invoice) is not the supplier's.
+  const company = await storage.getCompany(companyId);
+  const supplierTrnUsable =
+    validateUaeTrn(ocr.supplierTrn ?? null).valid &&
+    !isOwnTrn(ocr.supplierTrn, company?.trnVatNumber ?? null);
+  const vatWithoutTrn = vatAmount > 0 && !supplierTrnUsable;
+  // Why this receipt needs a person, saved on the row so the review queue can show it. A VAT
+  // figure with no usable supplier TRN is recorded here too, even when extraction did not flag it.
+  const heldIssues: ValidationIssue[] = [...(ocr.reviewIssues ?? [])];
+  if (vatWithoutTrn && !heldIssues.some((i) => i.code === "VAT_NO_TRN")) {
+    heldIssues.push({
+      code: "VAT_NO_TRN",
+      severity: "warning",
+      message: vatWithoutTrnMessage(vatAmount),
+    });
+  }
+
   // Stage 3 — create the receipt row (always — never lose data).
   const receipt = await storage.createReceipt({
     companyId,
@@ -226,6 +247,7 @@ export async function runAutopilot(
     contentSha256: ocr.contentSha256 ?? null,
     fileMime: ocr.fileMime ?? null,
     fileSize: ocr.fileSize ?? null,
+    reviewIssues: heldIssues.length ? heldIssues : null,
     uploadedBy,
     posted: false,
     autoPosted: false,
@@ -266,16 +288,6 @@ export async function runAutopilot(
     typeof config.autopostThreshold === "number"
       ? config.autopostThreshold
       : DEFAULT_CLASSIFIER_CONFIG.autopostThreshold;
-  // Input VAT needs a tax invoice, which carries the supplier's TRN. A VAT figure with no valid
-  // TRN may have been computed by the model rather than printed (an unregistered supplier's
-  // total), so it is never booked unattended. VAT-free receipts are unaffected. Callers that skip
-  // normalizeOcrJson (POST /api/ai/autopilot/process) are covered too.
-  // The company's own TRN (printed as the buyer on a B2B invoice) is not the supplier's.
-  const company = await storage.getCompany(companyId);
-  const supplierTrnUsable =
-    validateUaeTrn(ocr.supplierTrn ?? null).valid &&
-    !isOwnTrn(ocr.supplierTrn, company?.trnVatNumber ?? null);
-  const vatWithoutTrn = vatAmount > 0 && !supplierTrnUsable;
   const shouldAutoPost =
     config.autopilotEnabled &&
     !vatWithoutTrn &&

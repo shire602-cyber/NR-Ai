@@ -62,6 +62,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { formatMessage, useTranslation, translateNow } from "@/lib/i18n";
+import { OCR_REVIEW_ISSUE_LABELS, ReceiptHeldReasons } from "@/pages/receipts/ReceiptHeldReasons";
 import {
   defaultPaymentAccountId,
   postablePaymentAccounts,
@@ -378,22 +379,6 @@ const CLASSIFIER_METHOD_LABELS: Record<string, string> = {
   keyword: "pageLabels.receiptCategoryKeyword",
   statistical: "pageLabels.receiptCategoryHistory",
   openai: "pageLabels.receiptCategoryAi",
-};
-
-const OCR_REVIEW_ISSUE_LABELS: Record<string, string> = {
-  MISSING_CONFIDENCE: "pageLabels.receiptIssueMissingConfidence",
-  CLASSIFIER_DISAGREEMENT: "pageLabels.receiptIssueClassifierDisagreement",
-  MISSING_AMOUNT: "pageLabels.receiptIssueMissingAmount",
-  AMOUNT_MISMATCH: "pageLabels.receiptIssueAmounts",
-  DATE_FORMAT: "pageLabels.receiptIssueDate",
-  DATE_FUTURE: "pageLabels.receiptIssueFutureDate",
-  DATE_ANCIENT: "pageLabels.receiptIssueOldDate",
-  DATE_MISSING: "pageLabels.receiptIssueMissingDate",
-  CURRENCY_INVALID: "pageLabels.receiptIssueCurrency",
-  TRN_INVALID: "pageLabels.receiptIssueTrn",
-  VAT_RATE_UNUSUAL: "pageLabels.receiptIssueVat",
-  VAT_DERIVED: "pageLabels.receiptIssueVatDerived",
-  VAT_NO_TRN: "pageLabels.receiptIssueVatNoTrn",
 };
 
 function receiptReviewNotes(data: ExtractedData, locale: string, t: Record<string, string>) {
@@ -2709,6 +2694,12 @@ function CompanyReceipts({
                             )}
                           </div>
                         </div>
+                        <ReceiptHeldReasons
+                          receiptId={receipt.id}
+                          issues={receipt.reviewIssues}
+                          locale={locale}
+                          t={t}
+                        />
                       </div>
                       <RowActions
                         maxInline={1}

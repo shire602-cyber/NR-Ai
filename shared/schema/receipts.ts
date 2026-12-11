@@ -71,6 +71,12 @@ export const receipts = pgTable(
     contentSha256: text("content_sha256"),
     fileMime: text("file_mime"),
     fileSize: integer("file_size"),
+    // Migration 0161: why intake/autopilot held this receipt for review (code, severity, message).
+    // Kept after the reviewer edits or approves it, as the record of why it was held.
+    reviewIssues:
+      jsonb("review_issues").$type<
+        Array<{ code: string; severity: "error" | "warning"; message: string }>
+      >(),
     uploadedBy: uuid("uploaded_by")
       .notNull()
       .references(() => users.id),
