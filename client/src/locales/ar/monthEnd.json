@@ -22,7 +22,7 @@
   "monthEnd.periodLockedToast": "مقفلة حتى {date}.",
   "monthEnd.unlock": "فتح القفل",
   "monthEnd.unlockTitle": "فتح قفل الفترة",
-  "monthEnd.unlockBody": "يعيد فتح المعاملات المؤرخة في {date} أو قبله. يُسجَّل السبب في سجل التدقيق. السنة المقفلة صارمًا لا يعيد فتحها إلا المكتب أو المسؤول.",
+  "monthEnd.unlockBody": "يعيد فتح المعاملات المؤرخة في {date} أو قبله. يُسجَّل السبب في سجل التدقيق. لإعادة فتح سنة مقفلة صارمًا تواصل مع الدعم.",
   "monthEnd.unlocked": "تم فتح قفل الفترة",
   "monthEnd.periodLabel": "الفترة:",
   "monthEnd.itemsCompleteFor": "اكتمل {done}/{total} من البنود لفترة {period}",

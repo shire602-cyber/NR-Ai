@@ -61,6 +61,7 @@
   "importWizard.committing": "Importing...",
   "importWizard.readyToValidate": "Next: validate the file against your books.",
   "importWizard.readyToCommit": "Validation passed. Review the rows above, then import the file.",
+  "importWizard.openingCommitNote": "Opening balances can't be undone or imported again; later corrections are made by journal entry.",
   "importWizard.noRows": "No data rows were found in this file. Check that it is the right export, that it has a header row and at least one data row, then choose it again.",
   "importWizard.fixCsv": "Fix the errors in your CSV file, then choose it again and run Preview. The file cannot be imported while errors remain.",
   "importWizard.fixNoUsableRows": "The file has data, but none of its rows can be imported. Check the amounts and required values, then choose it again and run Preview.",

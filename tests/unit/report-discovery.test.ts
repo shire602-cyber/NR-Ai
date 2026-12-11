@@ -671,9 +671,7 @@ describe("report discoverability", () => {
     expect(vatWorkpaperPanelSource).toContain('data-testid="input-vat-row-document-date"');
     expect(vatWorkpaperPanelSource).toContain('data-testid="input-vat-row-counterparty"');
     expect(vatWorkpaperPanelSource).toContain('data-testid="input-vat-row-invoice-number"');
-    expect(vatWorkpaperPanelSource).toContain(
-      'data-testid="button-generate-return-from-workpaper"'
-    );
+    expect(vatWorkpaperPanelSource).toContain('data-testid="link-workpaper-create-return"');
     expect(vatWorkpaperPanelSource).toContain(
       "data-testid={`button-delete-vat-workpaper-row-${row.id}`}"
     );

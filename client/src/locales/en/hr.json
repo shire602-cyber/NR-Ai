@@ -28,7 +28,7 @@
   "hr.moreActions": "More actions",
   "hr.endEmployment": "End employment",
   "hr.archiveConfirmTitle": "Archive this employee?",
-  "hr.archiveConfirmBody": "{name} will be archived and hidden from the active list. Payroll history is kept.",
+  "hr.archiveConfirmBody": "{name} will be archived and hidden from the active list. Payroll history is kept. Archived employees can't be viewed or restored yet.",
   "hr.deleteConfirmTitle": "Delete this employee?",
   "hr.deleteConfirmBody": "{name} will be deleted. Employees with payroll history cannot be deleted; end their employment or archive them instead.",
   "hr.terminate": "Terminate",

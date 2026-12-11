@@ -1606,6 +1606,14 @@ export default function ExpenseClaims() {
                 ? t["purchases.claimApproveHint"]
                 : t["purchases.claimRejectHint"]}
             </DialogDescription>
+            {reviewAction === "approve" && (
+              <p
+                className="text-small font-medium text-foreground"
+                data-testid="text-approve-posts"
+              >
+                {t["purchases.claimApprovePostsNote"]}
+              </p>
+            )}
           </DialogHeader>
 
           <Form {...reviewForm}>
@@ -1665,6 +1673,9 @@ export default function ExpenseClaims() {
             <DialogDescription>
               <T k="pages.recordThePaymentDetailsForThisApprovedExpenseCla" />
             </DialogDescription>
+            <p className="text-small font-medium text-foreground" data-testid="text-paid-posts">
+              {t["purchases.claimPaidPostsNote"]}
+            </p>
           </DialogHeader>
 
           <Form {...paymentForm}>

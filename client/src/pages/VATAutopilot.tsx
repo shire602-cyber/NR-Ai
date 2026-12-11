@@ -275,7 +275,7 @@ export function VatPeriodsPanel() {
   // T-700: saving the snapshot needs tax.submit; everyone else (and the read-only trial) previews.
   const previewOnly = readOnly || !can("tax.submit");
   const { t, locale } = useTranslation();
-  const { companyId, isLoading: companyLoading } = useDefaultCompany();
+  const { companyId, company, isLoading: companyLoading } = useDefaultCompany();
   const { toast } = useToast();
   const [adjustmentOpen, setAdjustmentOpen] = useState(false);
   const [adjustmentBox, setAdjustmentBox] = useState("");
@@ -491,7 +491,11 @@ export function VatPeriodsPanel() {
             </div>
           ) : (periodsQuery.data?.length ?? 0) === 0 ? (
             <p className="text-sm text-muted-foreground" data-testid="periods-empty">
-              <T k="compliance.autopilotNoPeriods" />
+              {company?.trnVatNumber ? (
+                <T k="compliance.autopilotNoPeriodsWithTrn" />
+              ) : (
+                <T k="compliance.autopilotNoPeriods" />
+              )}
             </p>
           ) : (
             <Table>
@@ -817,13 +821,6 @@ export function VatPeriodsPanel() {
             <DialogDescription>
               <T k="compliance.autopilotAdjustHint" />
             </DialogDescription>
-            <Link
-              href="/vat-filing?tab=returns"
-              className="text-sm underline"
-              data-testid="link-vat-return-adjustments"
-            >
-              {t["compliance.periodsOpenReturn"]}
-            </Link>
           </DialogHeader>
           <div className="space-y-3">
             <div>
