@@ -222,11 +222,11 @@ jobs:
             if [ "$r" != "success" ]; then echo "A required job did not succeed ($r)"; exit 1; fi
           done
 
-  # DB harness layout (CI-FAST): `db-shard` runs tests/db as 4 vitest shards, each with its own Postgres
+  # DB harness layout (CI-FAST): `db-shard` runs tests/db as 5 vitest shards, each with its own Postgres
   # service and migrated template; `db-rehearsal` runs the migration rehearsal and the UAE calendar step;
   # `db` aggregates them under the original required check name so branch protection is unchanged.
   db-shard:
-    name: DB harness shard ${{ matrix.shard }}/4
+    name: DB harness shard ${{ matrix.shard }}/5
     needs: gate
     # Pinned: Playwright has no Chromium build for ubuntu-latest (26.04) yet.
     runs-on: ${{ vars.CI_RUNNER && fromJSON(vars.CI_RUNNER) || 'ubuntu-24.04' }}
@@ -235,7 +235,7 @@ jobs:
       # One shard failing must not hide the others.
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5]
 
     services:
       postgres:
@@ -276,8 +276,8 @@ jobs:
       # per test file; the real app booted through registerRoutes (tests/db/README.md). Includes the
       # cross-tenant route matrix, concurrency, soak, golden books, migrations and the credit-note
       # consolidation regression. Files are split across shards by vitest --shard.
-      - name: npm run test:db (shard ${{ matrix.shard }}/4)
-        run: npm run test:db -- --shard=${{ matrix.shard }}/4
+      - name: npm run test:db (shard ${{ matrix.shard }}/5)
+        run: npm run test:db -- --shard=${{ matrix.shard }}/5
 
   db-rehearsal:
     name: DB harness · migration rehearsal and UAE calendar
@@ -397,7 +397,7 @@ jobs:
           echo "JWT_SECRET=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
 
       - name: Install Chromium
-        run: npx playwright-core install --with-deps chromium
+        uses: ./.github/actions/install-chromium
 
       - name: Run migrations
         run: npx tsx server/migrate.ts
@@ -544,7 +544,7 @@ jobs:
           echo "JWT_SECRET=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
 
       - name: Install Chromium
-        run: npx playwright-core install --with-deps chromium
+        uses: ./.github/actions/install-chromium
 
       - name: Run migrations
         run: npx tsx server/migrate.ts
@@ -673,7 +673,7 @@ jobs:
           echo "JWT_SECRET=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
 
       - name: Install Chromium
-        run: npx playwright-core install --with-deps chromium
+        uses: ./.github/actions/install-chromium
 
       - name: Run migrations
         run: npx tsx server/migrate.ts
@@ -775,7 +775,7 @@ jobs:
           echo "JWT_SECRET=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
 
       - name: Install Chromium
-        run: npx playwright-core install --with-deps chromium
+        uses: ./.github/actions/install-chromium
 
       - name: Run migrations
         run: npx tsx server/migrate.ts
@@ -950,7 +950,7 @@ jobs:
           echo "JWT_SECRET=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
 
       - name: Install Chromium
-        run: npx playwright-core install --with-deps chromium
+        uses: ./.github/actions/install-chromium
 
       - name: Run migrations
         run: npx tsx server/migrate.ts
@@ -1051,7 +1051,7 @@ jobs:
         run: npm run build
 
       - name: Install Chromium for provider flow
-        run: npx playwright-core install --with-deps chromium
+        uses: ./.github/actions/install-chromium
 
       - name: Bilingual e-invoicing provider browser flow
         env:
