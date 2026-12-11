@@ -4,6 +4,7 @@
  * Ministerial Decision 197/2026 window such a supply carries no mandatory e-invoice report;
  * voluntary e-invoicing stays available. Server: /api/companies/:id/einvoicing/tax-group.
  */
+import { uaeToday } from "@shared/uae-date";
 import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
@@ -89,10 +90,8 @@ export function TaxGroupCard({ companyId }: { companyId: string }) {
   const end = useMutation({
     mutationFn: (m: Membership) =>
       apiRequest("POST", `/api/companies/${companyId}/einvoicing/tax-group/${m.id}/end`, {
-        effectiveTo:
-          new Date().toISOString().slice(0, 10) < m.effectiveFrom
-            ? m.effectiveFrom
-            : new Date().toISOString().slice(0, 10),
+        // Today in Asia/Dubai, not the UTC day.
+        effectiveTo: uaeToday() < m.effectiveFrom ? m.effectiveFrom : uaeToday(),
       }),
     onSuccess: () => done(t["einvoicing.taxGroup.ended"]),
     onError: failed,
