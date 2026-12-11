@@ -120,6 +120,13 @@ describe("Environment Validation", () => {
         ["JWT_SECRET", "abcabcabcabcabcabcabcabcabcabcabc"],
         ["SESSION_SECRET", "abcdefghi".repeat(5)],
         ["TOKEN_ENCRYPTION_KEY", "k".repeat(40)],
+        ["SESSION_SECRET", "Xk3vQ9mLp2Rt7WzYb5NcJ8Hd-changeme-Gs"],
+        ["JWT_SECRET", "Password1234Xk3vQ9mLp2Rt7WzYb5NcJ8Hd"],
+        ["SESSION_SECRET", "Xk3vQ9mLp2Rt7WzYb5-QWERTY-NcJ8Hd"],
+        ["JWT_SECRET", "Xk3vQ9mLp2Rt7WzYb5NcJ8HdFa-Example-Gs"],
+        ["TOKEN_ENCRYPTION_KEY", "Xk3vQ9mLp2Rt7WzYb5Nc-DEFAULT-Hd4Gs"],
+        ["SESSION_SECRET", "x9Kq2LmZp4".repeat(5)],
+        ["JWT_SECRET", "Xk3vQ9mLp2Rt7WzY".repeat(3)],
       ])("refuses weak %s (%s) without echoing it", async (name, value) => {
         prod();
         process.env[name] = value;

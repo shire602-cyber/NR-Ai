@@ -227,11 +227,22 @@ const SECRET_PLACEHOLDER_FRAGMENTS: Record<string, string[]> = {
   TOKEN_ENCRYPTION_KEY: ["your-token-encryption-key", "at-least-32-characters"],
 };
 const MIN_DISTINCT_SECRET_CHARS = 10;
+/** Common weak words a production secret must not contain (case-insensitive). */
+const WEAK_SECRET_WORDS = [
+  "changeme",
+  "password",
+  "secret",
+  "example",
+  "placeholder",
+  "default",
+  "test1234",
+  "qwerty",
+];
 
 /**
  * Why a production secret is too weak, or null when acceptable. The value is never echoed.
  * Rules: not a .env.example placeholder, at least 10 distinct characters, not one short pattern
- * (up to 8 characters) repeated.
+ * (up to 16 characters) repeated, no common weak word (changeme, password, secret, ...).
  */
 export function describeWeakSecret(name: string, value: string): string | null {
   const lower = value.toLowerCase();
@@ -242,9 +253,11 @@ export function describeWeakSecret(name: string, value: string): string | null {
   if (new Set(value).size < MIN_DISTINCT_SECRET_CHARS) {
     return `has fewer than ${MIN_DISTINCT_SECRET_CHARS} distinct characters`;
   }
-  if (/^(.{1,8}?)\1+$/s.test(value)) {
+  if (/^(.{1,16}?)\1+$/s.test(value)) {
     return "is a short pattern repeated";
   }
+  const word = WEAK_SECRET_WORDS.find((w) => lower.includes(w));
+  if (word) return "contains a common weak word";
   return null;
 }
 
