@@ -139,6 +139,21 @@ describe("R20-15: CI gates", () => {
     expect(read("vitest.config.ts")).toContain("coverage-ratchet.json");
   });
 
+  it("a cancelled PR run never waits for a runner, and a skipped check cannot pass main", () => {
+    expect(ci).not.toContain("if: ${{ always() }}");
+    const guard = "!cancelled() || github.base_ref == 'main' || github.ref == 'refs/heads/main'";
+    expect(ci.split(guard)).toHaveLength(3);
+  });
+
+  it("browser jobs run on pushes, trains, releases and every PR into main, not on other PRs", () => {
+    const full =
+      "github.event_name == 'push' || github.base_ref == 'main' || startsWith(github.head_ref, 'train/') || startsWith(github.head_ref, 'release/')";
+    const blocks = ci.split(/^ {2}(?=[a-z0-9-]+:$)/m);
+    const e2e = blocks.filter((b) => /^e2e[a-z-]*:/.test(b));
+    expect(e2e).toHaveLength(5);
+    for (const block of e2e) expect(block).toContain(full);
+  });
+
   it("perf and bundle baselines are committed", () => {
     const perf = JSON.parse(read("scripts/qa/perf-baseline.json"));
     expect(Object.keys(perf.p95Ms)).toHaveLength(7);
