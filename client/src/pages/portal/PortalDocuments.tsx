@@ -11,12 +11,13 @@ import { PortalLoadNotice } from "@/components/portal/PortalLoadNotice";
 import { PageHeader } from "@/components/ui/page-header";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { DateText } from "@/components/documents/DateText";
-import { fetchPortalResource, portalQuery } from "@/lib/queryClient";
+import { assertOnlineForWrite, fetchPortalResource, portalQuery } from "@/lib/queryClient";
 import { portalRequestHeaders } from "@/lib/portal-state";
 import { withCsrfHeader } from "@/lib/csrf";
 
 /** W4-D (R16-09): real multipart upload; the server sniffs the bytes and stores them. */
 async function uploadDocument(file: File, supplier: string) {
+  assertOnlineForWrite();
   const form = new FormData();
   form.append("name", file.name.replace(/\.[^.]+$/, ""));
   form.append("category", "other");

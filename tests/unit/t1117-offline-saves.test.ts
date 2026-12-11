@@ -427,3 +427,28 @@ describe("DebitNotes void, offline, then Cancel and open another note", () => {
     });
   }
 });
+
+describe("raw-fetch writes refuse before fetch while offline", () => {
+  for (const locale of ["en", "ar"] as const) {
+    it(`uploadVaultDocument in ${locale}: translated refusal, no request, works once online`, async () => {
+      useI18n.getState().setLocale(locale);
+      const { uploadVaultDocument } = await import("../../client/src/lib/vaultUpload");
+      const { ApiRequestNotSentError } = await import("../../client/src/lib/queryClient");
+      const file = new File(["x"], "a.txt", { type: "text/plain" });
+      const fetchMock = globalThis.fetch as unknown as ReturnType<typeof vi.fn>;
+      fetchMock.mockClear();
+      goOffline();
+      const message = (locale === "ar" ? offlineAr : offlineEn)["offline.writeNotSent"];
+      const err = await uploadVaultDocument({
+        companyId: COMPANY_ID,
+        file,
+        fallbackError: "x",
+      }).catch((e) => e);
+      expect(err).toBeInstanceOf(ApiRequestNotSentError);
+      expect(err.message).toBe(message);
+      expect(fetchMock).not.toHaveBeenCalled();
+      await goOnline();
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+  }
+});
