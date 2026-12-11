@@ -112,11 +112,11 @@ function assetAccounts(message: string): string[] {
  * both locales, since the server's "no data rows" text would contradict the file.
  */
 export function issueText(issue: Issue, locale: Locale, t: Catalog, detectedRows = 0): string {
-  const accounts = ASSET_CODES.includes(issue.code) ? assetAccounts(issue.message) : [];
-  const assetCopy = t[`importWizard.issue.${issue.code}`];
-  if (accounts.length && assetCopy) {
+  if (ASSET_CODES.includes(issue.code) && t[`importWizard.issue.${issue.code}`]) {
+    const accounts = assetAccounts(issue.message);
     const wrap = locale === "ar" ? isolate : (v: string) => v;
-    return formatMessage(assetCopy, {
+    const key = `importWizard.issue.${issue.code}${accounts.length ? "" : "_plain"}`;
+    return formatMessage(t[key], {
       accounts: wrap(accounts.join(locale === "ar" ? "، " : ", ")),
       email: wrap(MARKETING_BRAND.supportEmail),
     });

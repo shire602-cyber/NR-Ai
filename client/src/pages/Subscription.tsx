@@ -678,11 +678,13 @@ export default function Subscription() {
               <p className="text-muted-foreground">{t["pages.subscriptionUnlimitedUsersNote"]}</p>
               {paidPlan ? (
                 <p className="text-muted-foreground" data-testid="text-cancel-plan">
-                  {subscription?.hasStripeCustomer
-                    ? t["pages.subscriptionCancelStripe"]
-                    : formatMessage(t["pages.subscriptionCancelEmail"], {
-                        email: MARKETING_BRAND.supportEmail,
-                      })}
+                  {!canManageBilling
+                    ? t["pages.subscriptionCancelOwner"]
+                    : subscription?.hasStripeCustomer
+                      ? t["pages.subscriptionCancelStripe"]
+                      : formatMessage(t["pages.subscriptionCancelEmail"], {
+                          email: MARKETING_BRAND.supportEmail,
+                        })}
                 </p>
               ) : null}
               {subscription?.hasStripeCustomer ? (

@@ -125,6 +125,7 @@
   "components.vwExport": "تصدير Excel",
   "components.vwExporting": "جارٍ التصدير…",
   "components.vwCreateFromReturns": "أنشئ الإقرار من تبويب الإقرارات.",
+  "components.vwFirmCreateReturn": "لإنشاء الإقرار، افتح دفاتر هذا العميل ثم انتقل إلى إقرار ضريبة القيمة المضافة، تبويب «الإقرارات».",
   "components.vwCreateOpen": "إنشاء أو فتح",
   "components.vwOpening": "جارٍ الفتح…",
   "components.vwGridHint": "أضف الصفوف هنا أو الصقها من Excel. تُحتسب الصفوف المعتمدة في إجماليات إقرار 201، وتنتظر الصفوف المسودة المراجعة.",

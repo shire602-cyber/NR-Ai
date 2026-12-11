@@ -395,6 +395,9 @@ function blankRowForm<T extends { status: string; sourceMethod: string }>(form: 
   } as T;
 }
 
+/** Statuses the server accepts for generating a return (normalizeWorkpaperStatus). */
+const FIRM_READY_FOR_RETURN = new Set(["prepared", "reviewed", "in_review", "ready", "generated"]);
+
 export function VatWorkspaceView({
   client,
   ops,
@@ -909,6 +912,28 @@ export function VatWorkspaceView({
     },
   });
 
+  const generateMutation = useMutation({
+    networkMode: "always",
+    mutationFn: () =>
+      apiRequest("POST", `/api/firm/vat-workpapers/${selectedWorkpaperId}/generate-return`),
+    onMutate: captureScope,
+    onSuccess: (_data, _vars, saved) => {
+      refreshSavedWorkpaper(saved);
+      toast({
+        title: translateNow("toasts.vatReturnGeneratedForReview"),
+        description: vx("No FTA submission was performed."),
+      });
+    },
+    onError: (e: any, _vars, saved) => {
+      refreshSavedWorkpaper(saved);
+      toast({
+        variant: "destructive",
+        title: vx("Could not generate VAT return"),
+        description: e?.message,
+      });
+    },
+  });
+
   // Never show a workpaper that belongs to another client, whatever the id in the URL said.
   const detail = detailQuery.data?.workpaper.companyId === client.id ? detailQuery.data : undefined;
   // T-760: a view-only client link keeps the workpaper readable; every write is refused by the server.
@@ -918,6 +943,8 @@ export function VatWorkspaceView({
     workpaperLinkCan(firmMembership?.role, detail?.accessLevel, permission);
   const readOnly = isWorkpaperReadOnly(detail?.accessLevel) || !linkCan("documents.write");
   const canPostRows = linkCan("ledger.post");
+  const canGenerateReturn = linkCan("tax.submit");
+  const noLinkPermission = translateNow("components.vwLinkLacksPermission");
   const rows = detail?.rows ?? [];
   const totals = detail?.totals ?? detail?.workpaper.totalsSnapshot ?? {};
   const draftRows = rows.filter((row) => row.status === "draft");
@@ -2171,12 +2198,32 @@ export function VatWorkspaceView({
                         <RefreshCw className="w-4 h-4 me-2" />
                         <T k="pages.recalculate" />
                       </Button>
-                      <p
-                        className="max-w-xs self-center text-xs text-muted-foreground"
-                        data-testid="text-create-return-from-returns"
-                      >
-                        <T k="components.vwCreateFromReturns" />
-                      </p>
+                      {FIRM_READY_FOR_RETURN.has(
+                        detail?.workpaper.status ?? selectedSummary?.status ?? ""
+                      ) ? (
+                        <Button
+                          size="sm"
+                          onClick={() => generateMutation.mutate()}
+                          title={canGenerateReturn ? undefined : noLinkPermission}
+                          data-testid="button-generate-return"
+                          disabled={
+                            readOnly ||
+                            !canGenerateReturn ||
+                            !selectedWorkpaperId ||
+                            generateMutation.isPending
+                          }
+                        >
+                          <FileText className="w-4 h-4 me-2" />
+                          <T k="pages.generateReturn" />
+                        </Button>
+                      ) : (
+                        <p
+                          className="max-w-xs self-center text-xs text-muted-foreground"
+                          data-testid="text-create-return-from-returns"
+                        >
+                          <T k="components.vwFirmCreateReturn" />
+                        </p>
+                      )}
                     </div>
                   </div>
                   <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">

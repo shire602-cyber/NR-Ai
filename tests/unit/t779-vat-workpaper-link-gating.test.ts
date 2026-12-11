@@ -169,13 +169,15 @@ describe("T-779 firm VAT workpaper control gating", () => {
     ["firm_owner", "view"],
     ["reviewer", "full"],
   ])(
-    "shows no Generate return button for %s on a %s link",
+    "shows no Generate return button (draft workpaper) for %s on a %s link",
     { timeout: 30_000 },
     async (role, level) => {
       const note = await mount(role as never, level as never);
       expect(document.body.querySelector('[data-testid="button-generate-return"]')).toBeNull();
       expect(note).not.toBeNull();
-      expect(note!.textContent).toBe("Create the return from the Returns tab.");
+      expect(note!.textContent).toBe(
+        "To create the return, open this client's books and go to VAT filing, Returns tab."
+      );
     }
   );
 });

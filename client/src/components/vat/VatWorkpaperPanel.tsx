@@ -11,7 +11,16 @@ import {
   formatDateRange,
 } from "@/lib/format-date";
 import { Link } from "wouter";
-import { AlertTriangle, BookOpen, Check, Download, Plus, RefreshCw, Trash2 } from "lucide-react";
+import {
+  AlertTriangle,
+  BookOpen,
+  Check,
+  Download,
+  Loader2,
+  Plus,
+  RefreshCw,
+  Trash2,
+} from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -36,6 +45,7 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import { T } from "@/components/layout/T";
 import { useToast } from "@/hooks/use-toast";
+import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { apiUrl } from "@/lib/api";
 import { failedDownloadMessage } from "@/lib/validation-messages";
 import { WorkpaperWarnings } from "@/components/vat/WorkpaperWarnings";
@@ -111,6 +121,7 @@ interface VatWorkpaperPanelProps {
   defaultPeriodStart: Date;
   defaultPeriodEnd: Date;
   defaultEmirate?: string | null;
+  onVatReturnGenerated?: () => void;
 }
 
 const STANDARD_VAT_CATEGORIES = new Set<VatRowCategory>([
@@ -166,16 +177,27 @@ function normalizeEmirateValue(value: string | null | undefined) {
   return vatEmirates.some((emirate) => emirate.value === normalized) ? normalized : "dubai";
 }
 
+/** Statuses the server treats as prepared or reviewed (normalizeWorkpaperStatus). */
+const READY_FOR_RETURN = new Set(["prepared", "reviewed", "in_review", "ready", "generated"]);
+
 export default function VatWorkpaperPanel({
   companyId,
   canGenerateVatReturn,
   defaultPeriodStart,
   defaultPeriodEnd,
   defaultEmirate,
+  onVatReturnGenerated,
 }: VatWorkpaperPanelProps) {
   const { t, locale } = useTranslation();
   const { confirm, confirmDialog } = useConfirm();
   const { toast } = useToast();
+  // T-176: generating a return from a workpaper is tax.submit work on the server (T-134).
+  const { gate, canRead } = useCompanyPermission();
+  const taxSubmitGate = gate("tax.submit");
+  const generateGate =
+    "disabled" in taxSubmitGate && !canRead("tax.submit") && canRead("documents.write")
+      ? { ...taxSubmitGate, title: t["components.vwGenerateNeedsTaxSubmit"] }
+      : taxSubmitGate;
   // B14: every label in the reader's language (category, emirate, status).
   const categoryLabel = (value: string) =>
     t[`components.vwCategory.${value}`] ?? vatRowCategoryLabel(value);
@@ -217,6 +239,9 @@ export default function VatWorkpaperPanel({
   );
   // Default to the first workpaper whenever nothing (or a stale id) is picked.
   const selectedWorkpaperId = resolveSelectedId(pickedWorkpaperId, workpapers);
+  // The server only generates a return from a prepared or reviewed workpaper (T-1119).
+  const selectedStatus = workpapers.find((w) => w.id === selectedWorkpaperId)?.status;
+  const readyForReturn = READY_FOR_RETURN.has(selectedStatus ?? "");
 
   const detailQuery = useQuery<VatWorkpaperDetail>({
     queryKey: ["/api/companies", companyId, "vat-workpapers", selectedWorkpaperId],
@@ -468,6 +493,29 @@ export default function VatWorkpaperPanel({
       }),
   });
 
+  const generateReturnMutation = useMutation({
+    mutationFn: () =>
+      apiRequest(
+        "POST",
+        `/api/companies/${companyId}/vat-workpapers/${selectedWorkpaperId}/generate-return`
+      ),
+    onSuccess: () => {
+      invalidateWorkpapers();
+      queryClient.invalidateQueries({ queryKey: ["/api/companies", companyId, "vat-returns"] });
+      onVatReturnGenerated?.();
+      toast({
+        title: translateNow("toasts.vatReturnGenerated"),
+        description: translateNow("toasts.theVat201DraftNowUsesApproved"),
+      });
+    },
+    onError: (error: any) =>
+      toast({
+        variant: "destructive",
+        title: translateNow("toasts.couldNotGenerateVatReturn"),
+        description: error?.message,
+      }),
+  });
+
   const [exporting, setExporting] = useState(false);
   const downloadWorkbook = async () => {
     if (!companyId || !selectedWorkpaperId) return;
@@ -601,12 +649,31 @@ export default function VatWorkpaperPanel({
               <Download className="w-4 h-4 me-2" />
               {exporting ? t["components.vwExporting"] : t["components.vwExport"]}
             </Button>
-            {canGenerateVatReturn ? (
+            {canGenerateVatReturn && !readyForReturn ? (
               <Button asChild variant="outline" data-testid="link-workpaper-create-return">
                 <Link href="/vat-filing">
                   <Check className="w-4 h-4 me-2" />
                   <T k="components.vwCreateFromReturns" />
                 </Link>
+              </Button>
+            ) : canGenerateVatReturn ? (
+              <Button
+                {...generateGate}
+                onClick={() => generateReturnMutation.mutate()}
+                disabled={
+                  readOnly ||
+                  "disabled" in generateGate ||
+                  !selectedWorkpaperId ||
+                  generateReturnMutation.isPending
+                }
+                data-testid="button-generate-return-from-workpaper"
+              >
+                {generateReturnMutation.isPending ? (
+                  <Loader2 className="w-4 h-4 me-2 animate-spin" />
+                ) : (
+                  <Check className="w-4 h-4 me-2" />
+                )}
+                <T k="components.vwGenerateReturn" />
               </Button>
             ) : (
               <Button asChild data-testid="link-workpaper-add-trn">

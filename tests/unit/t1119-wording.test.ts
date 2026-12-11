@@ -22,4 +22,17 @@ describe("[T-1119] fixed-asset opening balance wording", () => {
     expect(text).toContain("ولا يمكن استيراد الأصول من هذه الشاشة حاليًا");
     expect(text).toContain(MARKETING_BRAND.supportEmail);
   });
+  it("falls back to the same sentence without accounts, never the server text", () => {
+    const bare = {
+      row: null,
+      level: "error",
+      code: "V_PPE_WITHOUT_REGISTER",
+      message: "x",
+    } as never;
+    const en = issueText(bare, "en", enCat as never);
+    expect(en).toContain("can't import assets yet");
+    expect(en).not.toContain("accounts");
+    const ar = issueText(bare, "ar", arCat as never);
+    expect(ar).toContain("ولا يمكن استيراد الأصول من هذه الشاشة حاليًا");
+  });
 });

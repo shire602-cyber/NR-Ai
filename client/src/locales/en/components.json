@@ -125,6 +125,7 @@
   "components.vwExport": "Excel",
   "components.vwExporting": "Exporting…",
   "components.vwCreateFromReturns": "Create the return from the Returns tab.",
+  "components.vwFirmCreateReturn": "To create the return, open this client's books and go to VAT filing, Returns tab.",
   "components.vwCreateOpen": "Create or open",
   "components.vwOpening": "Opening…",
   "components.vwGridHint": "Add rows here or paste them from Excel. Approved rows count towards the VAT 201 totals; draft rows wait for review.",
