@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useLocation, useSearch } from "wouter";
-import { Plus, Trash2 } from "lucide-react";
+import { Info, Plus, Trash2 } from "lucide-react";
 import { LoadErrorState } from "@/components/ui/load-error-state";
 import { EditorShell } from "@/components/ui/editor-shell";
 import { Button } from "@/components/ui/button";
@@ -19,6 +19,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { PurchaseAccountOptions } from "@/components/accounts/PurchaseAccountOptions";
 import { SupplierPicker, type SupplierOption } from "@/components/bills/SupplierPicker";
 import { useDefaultCompany } from "@/hooks/useDefaultCompany";
@@ -61,6 +62,32 @@ const blankLine = (): DebitNoteDraftLine => ({
   productId: null,
   quantity: 1,
 });
+
+function RecordingInfo({
+  label,
+  details,
+  testId,
+}: {
+  label: string;
+  details: string;
+  testId: string;
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button
+          type="button"
+          aria-label={label}
+          data-testid={testId}
+          className="ms-1 inline-flex items-center align-middle rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <Info className="h-3.5 w-3.5" aria-hidden />
+        </button>
+      </TooltipTrigger>
+      <TooltipContent>{details}</TooltipContent>
+    </Tooltip>
+  );
+}
 
 export default function DebitNoteEditor() {
   const { t } = useTranslation();
@@ -229,14 +256,23 @@ export default function DebitNoteEditor() {
   const setLine = (i: number, patch: Partial<DebitNoteDraftLine>) =>
     setLines((ls) => ls.map((l, j) => (j === i ? { ...l, ...patch } : l)));
 
-  return (
+  const editor = (
     <EditorShell
       testId="debit-note-editor"
       backHref="/debit-notes"
       backLabel={t["purchases.debitNote.listTitle"]}
       eyebrow={t["purchases.eyebrow"]}
       title={t["purchases.debitNote.new"]}
-      description={t["purchases.debitNote.editorDesc"]}
+      description={
+        <>
+          {t["purchases.debitNote.editorDesc"]}
+          <RecordingInfo
+            label={t["purchases.debitNote.howRecorded"]}
+            details={t["purchases.debitNote.editorDescDetails"]}
+            testId="debit-note-how-recorded-editor"
+          />
+        </>
+      }
       footerSummary={
         <span className="flex flex-wrap items-baseline gap-x-2">
           <span>{t["purchases.debitNote.total"]}</span>
@@ -341,7 +377,14 @@ export default function DebitNoteEditor() {
                 ))}
               </SelectContent>
             </Select>
-            <p className="text-xs text-muted-foreground">{t["purchases.debitNote.billHint"]}</p>
+            <p className="text-xs text-muted-foreground">
+              {t["purchases.debitNote.billHint"]}
+              <RecordingInfo
+                label={t["purchases.debitNote.howRecorded"]}
+                details={t["purchases.debitNote.billHintDetails"]}
+                testId="debit-note-how-recorded-bill"
+              />
+            </p>
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="dn-date">{t["purchases.debitNote.date"]}</Label>
@@ -372,7 +415,16 @@ export default function DebitNoteEditor() {
 
       <FormSection
         title={t["purchases.debitNote.sectionLines"]}
-        description={t["purchases.debitNote.linesDesc"]}
+        description={
+          <>
+            {t["purchases.debitNote.linesDesc"]}
+            <RecordingInfo
+              label={t["purchases.debitNote.howRecorded"]}
+              details={t["purchases.debitNote.linesDescDetails"]}
+              testId="debit-note-how-recorded-lines"
+            />
+          </>
+        }
         actions={
           <Button
             type="button"
@@ -471,7 +523,14 @@ export default function DebitNoteEditor() {
             value: <Money amount={totals.total} currency={currency} />,
           }}
         />
-        <p className="text-xs text-muted-foreground">{t["purchases.debitNote.vatHint"]}</p>
+        <p className="text-xs text-muted-foreground">
+          {t["purchases.debitNote.vatHint"]}
+          <RecordingInfo
+            label={t["purchases.debitNote.howRecorded"]}
+            details={t["purchases.debitNote.vatHintDetails"]}
+            testId="debit-note-how-recorded-vat"
+          />
+        </p>
         {billId && bill && PAYABLE_BILL_STATUSES.includes(bill.status) && (
           <div className="flex items-center gap-2 text-sm">
             <Checkbox
@@ -492,4 +551,6 @@ export default function DebitNoteEditor() {
       </FormSection>
     </EditorShell>
   );
+
+  return <TooltipProvider>{editor}</TooltipProvider>;
 }

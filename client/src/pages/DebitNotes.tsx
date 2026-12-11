@@ -7,7 +7,7 @@
 import { Suspense, useMemo, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useLocation } from "wouter";
-import { Ban, Plus, Undo2 } from "lucide-react";
+import { Ban, Info, Plus, Undo2 } from "lucide-react";
 import { PageSkeleton } from "@/components/PageSkeleton";
 import { DocumentListTable } from "@/components/documents/DocumentListTable";
 import { DocumentSearchInput } from "@/components/documents/DocumentSearchInput";
@@ -45,6 +45,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { useDefaultCompany } from "@/hooks/useDefaultCompany";
 import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { useToast } from "@/hooks/use-toast";
@@ -86,6 +87,32 @@ export default function DebitNotes() {
   return <DebitNoteList />;
 }
 
+function RecordingInfo({
+  label,
+  details,
+  testId,
+}: {
+  label: string;
+  details: string;
+  testId: string;
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button
+          type="button"
+          aria-label={label}
+          data-testid={testId}
+          className="ms-1 inline-flex items-center align-middle rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <Info className="h-3.5 w-3.5" aria-hidden />
+        </button>
+      </TooltipTrigger>
+      <TooltipContent>{details}</TooltipContent>
+    </Tooltip>
+  );
+}
+
 function DebitNoteList() {
   const { t, locale } = useTranslation();
   const { companyId } = useDefaultCompany();
@@ -124,23 +151,34 @@ function DebitNoteList() {
 
   return (
     <div className="space-y-6">
-      <PageHeader
-        eyebrow={t["purchases.eyebrow"]}
-        title={t["purchases.debitNote.listTitle"]}
-        description={t["purchases.debitNote.listDesc"]}
-        backHref="/bill-pay"
-        backLabel={t["invoices.editor.backBills"]}
-        actions={
-          <Button
-            onClick={() => navigate("/debit-notes/new")}
-            {...gate("ledger.post")}
-            data-testid="button-new-debit-note"
-          >
-            <Plus className="h-4 w-4" aria-hidden />
-            {t["purchases.debitNote.new"]}
-          </Button>
-        }
-      />
+      <TooltipProvider>
+        <PageHeader
+          eyebrow={t["purchases.eyebrow"]}
+          title={t["purchases.debitNote.listTitle"]}
+          description={
+            <>
+              {t["purchases.debitNote.listDesc"]}
+              <RecordingInfo
+                label={t["purchases.debitNote.howRecorded"]}
+                details={t["purchases.debitNote.listDescDetails"]}
+                testId="debit-note-how-recorded-list"
+              />
+            </>
+          }
+          backHref="/bill-pay"
+          backLabel={t["invoices.editor.backBills"]}
+          actions={
+            <Button
+              onClick={() => navigate("/debit-notes/new")}
+              {...gate("ledger.post")}
+              data-testid="button-new-debit-note"
+            >
+              <Plus className="h-4 w-4" aria-hidden />
+              {t["purchases.debitNote.new"]}
+            </Button>
+          }
+        />
+      </TooltipProvider>
       <DocumentSearchInput
         value={search}
         onChange={setSearch}
