@@ -3296,3 +3296,4 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - 2026-12-11 | Relayed from the owner via the fix loop chat: merging and releasing stay on PC1 until after launch; CI moves to the new PC after that (CI_RUNNER stays unset; settle self-hosted runners on a public repo first); use Claude Code's /code-review on PRs
 - 2026-12-11 | Train 19 pushed at f6cd11136 (T-1119, T-1122, both Fable approved), CI running
 - 2026-12-11 | MERGED Train 19 (#1391) into integration, 6ac46138a, 15 checks green; #1388 retesting
+- 2026-12-11 | #1388 retest on 6ac46138a: 30 of 31; one unit test (activity-logs-states, checks for the error before the page has finished loading) failed, rerun started; same test passed on the Train 19 PR
