@@ -83,7 +83,7 @@ jobs:
           cache: npm
 
       - name: Install poppler-utils (pdftotext for PDF content tests)
-        run: sudo apt-get update && sudo apt-get install -y poppler-utils
+        run: (sudo apt-get update || echo "apt-get update had errors (e.g. an unrelated third-party source); installing from the refreshed Ubuntu lists") && sudo apt-get install -y poppler-utils
 
       - name: Install dependencies
         run: npm ci --prefer-offline --no-audit
@@ -267,7 +267,7 @@ jobs:
           cache: npm
 
       - name: Install poppler-utils (pdftotext for PDF content tests)
-        run: sudo apt-get update && sudo apt-get install -y poppler-utils
+        run: (sudo apt-get update || echo "apt-get update had errors (e.g. an unrelated third-party source); installing from the refreshed Ubuntu lists") && sudo apt-get install -y poppler-utils
 
       - name: Install dependencies
         run: npm ci --prefer-offline --no-audit
@@ -314,7 +314,7 @@ jobs:
           cache: npm
 
       - name: Install poppler-utils (pdftotext for PDF content tests)
-        run: sudo apt-get update && sudo apt-get install -y poppler-utils
+        run: (sudo apt-get update || echo "apt-get update had errors (e.g. an unrelated third-party source); installing from the refreshed Ubuntu lists") && sudo apt-get install -y poppler-utils
 
       - name: Install dependencies
         run: npm ci --prefer-offline --no-audit
