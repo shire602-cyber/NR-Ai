@@ -16,6 +16,7 @@ import { db } from "../../db";
 import { projectEInvoiceDocument } from "./status-view";
 import { einvoiceMandateApplies } from "./scope";
 import { isReportingObservation, type DeliveryStatus, type ReportingStatus } from "./tracks";
+import { loadIntraGroupResolver } from "./tax-group";
 import { projectInvoiceTracks, reportingBuyerContact, reportingInvoiceColumns } from "./reporting";
 
 export interface CompliancePill {
@@ -91,6 +92,7 @@ export async function listCompliancePills(
       )
     )
     .orderBy(desc(invoices.date));
+  const intraGroupResolver = await loadIntraGroupResolver(company.id);
   const items: CompliancePill[] = [];
   const documents: DocumentEvidence[] = [];
   for (const { invoice, doc, linkedBuyerTrn, endpointId, endpointScheme } of rows) {
@@ -101,7 +103,8 @@ export async function listCompliancePills(
       company,
       now,
       invoice.einvoiceBuyerContactId ? linkedBuyerTrn : invoice.customerTrn || linkedBuyerTrn,
-      { endpointId, endpointScheme }
+      { endpointId, endpointScheme },
+      intraGroupResolver
     );
     if (invoiceIds && doc) {
       const {

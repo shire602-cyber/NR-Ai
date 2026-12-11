@@ -60,7 +60,8 @@ import {
   nextRetryAt,
 } from "../einvoice-status";
 import { loadEInvoiceContext } from "./context";
-import { invoiceReportingDeadline, invoiceReportingRequired } from "./reporting";
+import { invoiceIntraGroup, invoiceReportingDeadline, invoiceReportingRequired } from "./reporting";
+import { loadIntraGroupResolver } from "./tax-group";
 import {
   frozenEInvoiceAmountsMatch,
   frozenEInvoiceDispatchIssue,
@@ -527,7 +528,15 @@ async function enqueueEInvoiceSubmissionInner(args: QueueArgs): Promise<QueueRes
     }
 
     const generated = { ...invoice, einvoiceXml: built.xml };
-    const currentRequirement = invoiceReportingRequired(generated, company, now);
+    const intraGroup = invoiceIntraGroup(await loadIntraGroupResolver(company.id, tx), generated);
+    const currentRequirement = invoiceReportingRequired(
+      generated,
+      company,
+      now,
+      generated.customerTrn,
+      undefined,
+      intraGroup
+    );
     // Only a retry of the existing attempt keeps its previous reporting obligation.
     const keepOriginalReporting = triedProvider && !definitiveAcubeRefusal;
     const required = keepOriginalReporting

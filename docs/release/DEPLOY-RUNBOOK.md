@@ -1,4 +1,4 @@
-# Deploy runbook: integration branch `claude/eloquent-maxwell-kjxxjc` to `main` (migrations 0089 through 0184)
+# Deploy runbook: integration branch `claude/eloquent-maxwell-kjxxjc` to `main` (migrations 0089 through 0185)
 
 Hosting on your own server instead of Railway: see [SELF-HOSTING.md](SELF-HOSTING.md).
 
@@ -6,8 +6,8 @@ A Vercel and UAE PostgreSQL option is described in the [Vercel and UAE PostgreSQ
 
 Owner-run. The former branch `claude/eloquent-maxwell-kjxxjc` is now the integration branch: features merge into it,
 release PRs merge it into `main`, and `main` deploys. It reached `main` once already (#67, #285). The migration journal
-head on the integration branch is 0184 (`0184_report_delivery_run_claim_key`, 184 journal entries in total; number 0163 is unused).
-The first production deploy applies 96 journal entries (0089 through 0184) that rewrite some production data
+head on the integration branch is 0185 (`0185_einvoice_tax_group_memberships`, 185 journal entries in total; number 0163 is unused).
+The first production deploy applies 97 journal entries (0089 through 0185) that rewrite some production data
 (users, roles, FX rates, bank GL links and reconciliation rules, portal tokens, audit chain, subscriptions). Production
 deploy is still gated on sections 1 to 3 being complete and signed off. Doc-derived or external items
 (A-Cube, email, Stripe, WPS, GPSSA, FAF) are listed in section 9 and stay off until proven.
@@ -20,7 +20,7 @@ owner; Platform means whoever runs the Railway project. Sections 1 to 9 below ho
 Ready to verify (Platform unless stated):
 
 - [ ] Verified backup taken and restored to a scratch database: [section 1](#1-pre-deploy-verified-backup), [BACKUP_RESTORE_DRILL.md](../BACKUP_RESTORE_DRILL.md).
-- [ ] Migration rehearsal (0089 through 0184) passed on a restored snapshot and the findings are signed off by the Owner: [section 2](#2-migration-rehearsal-on-a-restored-production-snapshot), [MIGRATION-REHEARSAL.md](MIGRATION-REHEARSAL.md).
+- [ ] Migration rehearsal (0089 through 0185) passed on a restored snapshot and the findings are signed off by the Owner: [section 2](#2-migration-rehearsal-on-a-restored-production-snapshot), [MIGRATION-REHEARSAL.md](MIGRATION-REHEARSAL.md).
 - [ ] Production env set: [section 3](#3-environment-to-set-on-railway-before-the-deploy) (`TRUST_PROXY_HOPS`, `RBAC_ENFORCE=enforce`, `AUTO_MIGRATE_ON_BOOT=false`, `TOKEN_ENCRYPTION_KEY`, Redis, `FRONTEND_URL`, durable storage with `STORAGE_STRICT=true`). With PR #324 a missing `FRONTEND_URL`, or no Redis (`REDIS_URL`, or `UPSTASH_REDIS_REST_URL` plus `UPSTASH_REDIS_REST_TOKEN`), stops production boot (`server/config/env.ts`, `validateEnv`); a missing `AUTH_PUBLIC_URL` only logs a warning, but set it too.
 - [ ] Feature variables for unproven items (`EINVOICE_PROVIDER`, `ACUBE_*`, Stripe, email) are unset: section 9.
 - [ ] Release phase runs `node dist/migrate.js`: check Settings > Deploy against `deploy/railway-service-settings.json`.
@@ -434,6 +434,10 @@ sets `lock_timeout = '5s'`, so it fails fast and can simply be re-run. Post-migr
 #### Report delivery run claim key (0184)
 
 `0184_report_delivery_run_claim_key` (T-1055) adds the nullable `company_report_delivery_runs.claim_key` and the unique index `uq_company_report_delivery_runs_claim_key (company_id, claim_key)`, so the database refuses a second run for the same scheduler window or the same retry (a report pack is never emailed twice). Nothing is read, rewritten or deleted: existing rows keep `claim_key` NULL and NULLs never collide. A nullable column without a default is a metadata-only change (a brief ACCESS EXCLUSIVE lock) and the index is built over an all-NULL column; the file sets `lock_timeout = '5s'` and is safe to re-run (`IF NOT EXISTS`). Rolling release: the previous app version inserts runs without the key (NULL), so while old and new instances overlap the old one is not protected by the claim; run the release so old instances drain quickly, and expect at most the pre-fix behaviour from them.
+
+#### E-invoice tax-group evidence (0185)
+
+`0185_einvoice_tax_group_memberships` (#478) creates the new table `einvoice_tax_group_memberships` (effective-dated registered VAT tax-group membership for a company or one of its contacts) and one index. No existing row is read, rewritten or deleted; the previous app version never touches the table, so a rolling release is safe. `lock_timeout = '5s'`, `IF NOT EXISTS`, safe to re-run. Behaviour: with a seller row and a buyer-contact row for the same group TRN covering the supply day, and that day between 2027-01-01 and 2028-12-31 inclusive, the invoice has no mandatory reporting deadline (delivery and voluntary issuance are unchanged). No evidence means reporting stays mandatory. Entered under Settings > Company > VAT tax group (permission `settings.company`).
 
 #### Skipped `uq_employees_*` unique indexes (0118)
 
