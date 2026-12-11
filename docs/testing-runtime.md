@@ -201,7 +201,7 @@ BASE_URL=http://localhost:<port> CORS_ORIGIN=http://localhost:<port> node dist/i
   Postgres database per test file (`useHarness()` in `tests/db/harness.ts`; only `harness_*`
   databases are created/dropped, PGlite fallback when `CREATE DATABASE` is not allowed). Use it
   for any persistence, posting, tenancy, or concurrency regression; name tests after issue ids.
-  CI runs it as five `vitest --shard=i/5` jobs (`db-shard`, each with its own Postgres) plus `db-rehearsal`;
+  CI runs it as six `vitest --shard=i/6` jobs (`db-shard`, each with its own Postgres) plus `db-rehearsal`;
   the `db` job aggregates them under the required check name.
   `tests/db/route-matrix.test.ts` is the cross-tenant route matrix; known gaps live as per-issue
   files in `tests/db/route-matrix-allow/` (the directory is absent when there are no gaps).

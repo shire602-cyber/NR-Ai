@@ -40,6 +40,19 @@ jobs:
       - name: Install dependencies
         run: npm ci --prefer-offline --no-audit
 
+      # Both tools recheck every changed file; the cache only skips unchanged ones. Runs that guard main
+      # start from nothing.
+      - name: Typecheck and lint cache
+        if: ${{ github.base_ref != 'main' && github.ref != 'refs/heads/main' }}
+        uses: actions/cache@v4
+        with:
+          path: |
+            .cache/tsc
+            .cache/eslint
+          key: gate-${{ runner.os }}-${{ hashFiles('package-lock.json', 'eslint.config.js', 'tsconfig.json') }}-${{ github.sha }}
+          restore-keys: |
+            gate-${{ runner.os }}-${{ hashFiles('package-lock.json', 'eslint.config.js', 'tsconfig.json') }}-
+
       # `npm run check` bakes NODE_OPTIONS=--max-old-space-size=6144 into the
       # tsc step itself (R20-01), then runs the repo guards (money types,
       # migration journal, route shadowing/registration, API contract, and
@@ -81,6 +94,10 @@ jobs:
         with:
           node-version-file: package.json
           cache: npm
+
+      - uses: ./.github/actions/apt-cache
+        with:
+          name: poppler
 
       - name: Install poppler-utils (pdftotext for PDF content tests)
         run: sudo apt-get update && sudo apt-get install -y poppler-utils
@@ -222,11 +239,11 @@ jobs:
             if [ "$r" != "success" ]; then echo "A required job did not succeed ($r)"; exit 1; fi
           done
 
-  # DB harness layout (CI-FAST): `db-shard` runs tests/db as 5 vitest shards, each with its own Postgres
+  # DB harness layout (CI-FAST): `db-shard` runs tests/db as 6 vitest shards, each with its own Postgres
   # service and migrated template; `db-rehearsal` runs the migration rehearsal and the UAE calendar step;
   # `db` aggregates them under the original required check name so branch protection is unchanged.
   db-shard:
-    name: DB harness shard ${{ matrix.shard }}/5
+    name: DB harness shard ${{ matrix.shard }}/6
     needs: gate
     # Pinned: Playwright has no Chromium build for ubuntu-latest (26.04) yet.
     runs-on: ${{ vars.CI_RUNNER && fromJSON(vars.CI_RUNNER) || 'ubuntu-24.04' }}
@@ -235,7 +252,7 @@ jobs:
       # One shard failing must not hide the others.
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5]
+        shard: [1, 2, 3, 4, 5, 6]
 
     services:
       postgres:
@@ -266,6 +283,10 @@ jobs:
           node-version-file: package.json
           cache: npm
 
+      - uses: ./.github/actions/apt-cache
+        with:
+          name: poppler
+
       - name: Install poppler-utils (pdftotext for PDF content tests)
         run: sudo apt-get update && sudo apt-get install -y poppler-utils
 
@@ -276,8 +297,8 @@ jobs:
       # per test file; the real app booted through registerRoutes (tests/db/README.md). Includes the
       # cross-tenant route matrix, concurrency, soak, golden books, migrations and the credit-note
       # consolidation regression. Files are split across shards by vitest --shard.
-      - name: npm run test:db (shard ${{ matrix.shard }}/5)
-        run: npm run test:db -- --shard=${{ matrix.shard }}/5
+      - name: npm run test:db (shard ${{ matrix.shard }}/6)
+        run: npm run test:db -- --shard=${{ matrix.shard }}/6
 
   db-rehearsal:
     name: DB harness · migration rehearsal and UAE calendar
@@ -312,6 +333,10 @@ jobs:
         with:
           node-version-file: package.json
           cache: npm
+
+      - uses: ./.github/actions/apt-cache
+        with:
+          name: poppler
 
       - name: Install poppler-utils (pdftotext for PDF content tests)
         run: sudo apt-get update && sudo apt-get install -y poppler-utils
@@ -411,28 +436,26 @@ jobs:
           done
           echo "Server failed to become ready"; tail -50 /tmp/server.log; exit 1
 
-      - name: Browser E2E
-        run: npm run e2e
+      # Independent crawls run side by side: each registers its own users.
+      - name: Browser E2E and bilingual marketing crawls
+        env:
+          DESIGN_SCREENSHOT_DIR: ${{ runner.temp }}/marketing-layout
+        run: >-
+          bash scripts/ci/run-parallel.sh
+          "e2e=npm run e2e"
+          "marketing=npm run e2e:marketing"
 
-      - name: Public launch crawl
-        run: npm run e2e:customer:public
-
-      - name: Arabic runtime crawl (22 launch routes)
-        run: npm run e2e:arabic-runtime
-
-      - name: Arabic runtime crawl (public routes)
-        run: npm run e2e:arabic-public
+      - name: Arabic runtime crawls (22 launch routes, public routes) and public launch crawl
+        run: >-
+          bash scripts/ci/run-parallel.sh
+          "arabic-runtime=npm run e2e:arabic-runtime"
+          "public=npm run e2e:customer:public && npm run e2e:arabic-public"
 
       - name: Owner report pack downloads
         run: npm run e2e:owner-report-pack
 
       - name: Excel export feedback
         run: node tests/e2e/excel-export-feedback.mjs
-
-      - name: Bilingual marketing route and accessibility crawl
-        env:
-          DESIGN_SCREENSHOT_DIR: ${{ runner.temp }}/marketing-layout
-        run: npm run e2e:marketing
 
       - name: Upload bilingual marketing previews
         if: ${{ !cancelled() }}
@@ -451,11 +474,11 @@ jobs:
           curl --fail --silent --retry 5 --retry-connrefused http://127.0.0.1:8080/ -o /dev/null
           npm run e2e:firm-site
 
-      - name: Accessibility crawl (axe, serious and critical)
-        run: npm run e2e:a11y
-
-      - name: Arabic RTL polish crawl (desktop and phone)
-        run: npm run e2e:arabic-rtl
+      - name: Accessibility (axe, serious and critical) and Arabic RTL polish crawls
+        run: >-
+          bash scripts/ci/run-parallel.sh
+          "a11y=npm run e2e:a11y"
+          "arabic-rtl=npm run e2e:arabic-rtl"
 
       # The expired-trial lock only exists with billing enforcement on, and the server above runs
       # NODE_ENV=development (fail open). Start a second server on its own port with the flag set,
@@ -577,17 +600,14 @@ jobs:
           done
           echo "Production server failed to boot"; tail -80 /tmp/server-prod.log; exit 1
 
-      - name: Auth, password recovery and client portal flow
-        if: ${{ !cancelled() }}
+      # Side by side: each registers its own users, and the runner has cores to spare.
+      - name: Auth, password recovery, client portal and firm tools flows
         env:
           BASE_URL: http://127.0.0.1:5003
-        run: npm run e2e:auth-portal
-
-      - name: Firm tools flow
-        if: ${{ !cancelled() }}
-        env:
-          BASE_URL: http://127.0.0.1:5003
-        run: npm run e2e:firm-tools
+        run: >-
+          bash scripts/ci/run-parallel.sh
+          "auth-portal=npm run e2e:auth-portal"
+          "firm-tools=npm run e2e:firm-tools"
 
       - name: Server log on failure
         if: failure()
@@ -778,7 +798,10 @@ jobs:
         uses: ./.github/actions/install-chromium
 
       - name: Run migrations
-        run: npx tsx server/migrate.ts
+        run: |
+          npx tsx server/migrate.ts
+          # Copied now, while nothing is connected to it.
+          psql "${DATABASE_URL%/*}/postgres" -v ON_ERROR_STOP=1 -c 'CREATE DATABASE muhasib_links TEMPLATE muhasib'
 
       - name: Start dev server (port 5000)
         run: |
@@ -817,54 +840,39 @@ jobs:
           done
           echo "Production server failed to boot"; tail -80 /tmp/server-prod.log; exit 1
 
-      # Split from e2e-flows (CI-FAST): the three shorter flows share this job.
-      - name: Customer links flow
-        if: ${{ !cancelled() }}
-        env:
-          BASE_URL: http://127.0.0.1:5003
-        run: npm run e2e:customer-links
-
       # Public portal links throttle failed token lookups per IP for 10 minutes (PORTAL_LIMITS in
       # server/services/portal-access.service.ts). The customer-links flow probes bad tokens on
-      # purpose, so the e-invoice approver page would 429 right after it. Restart the production
-      # server and its Redis REST fixture (which hold that window) instead of loosening the limit.
-      - name: Reset portal throttle (restart production server)
-        if: ${{ !cancelled() }}
+      # purpose, so the e-invoice approver page would 429 beside it. It gets its own server, database
+      # and Redis REST fixture instead of a looser limit.
+      - name: Start production server for customer links (port 5004)
         env:
-          PORT: "5003"
-          FRONTEND_URL: http://127.0.0.1:5003
-          CORS_ORIGIN: http://127.0.0.1:5003
+          PORT: "5004"
+          DATABASE_URL: postgres://muhasib@127.0.0.1:5432/muhasib_links
+          FRONTEND_URL: http://127.0.0.1:5004
+          CORS_ORIGIN: http://127.0.0.1:5004
           ALLOW_LOCAL_STORAGE: "true"
           # T-1088: the approver e-mail and the EmaraTax appointment steps exist only for a production
           # connection. No A-Cube credentials are set, so production here makes no external call.
           ACUBE_ENV: production
         run: |
-          fuser -k 5003/tcp 5083/tcp || true
-          sleep 3
           redis_dir="$(mktemp -d)"
           node tests/fixtures/redis-rest.mjs cert "$redis_dir"
           export UPSTASH_REDIS_REST_TOKEN="$(openssl rand -hex 32)"
-          export UPSTASH_REDIS_REST_URL=https://127.0.0.1:5083
+          export UPSTASH_REDIS_REST_URL=https://127.0.0.1:5084
           export NODE_EXTRA_CA_CERTS="$redis_dir/cert.pem"
-          node tests/fixtures/redis-rest.mjs serve "$redis_dir" 127.0.0.1 5083 > /tmp/redis-rest-2.log 2>&1 &
+          node tests/fixtures/redis-rest.mjs serve "$redis_dir" 127.0.0.1 5084 > /tmp/redis-rest-2.log 2>&1 &
           npm start > /tmp/server-prod-2.log 2>&1 &
           for i in $(seq 1 60); do
-            if curl -sf http://127.0.0.1:5003/api/version > /dev/null; then echo "up"; exit 0; fi
+            if curl -sf http://127.0.0.1:5004/api/version > /dev/null; then echo "up"; exit 0; fi
             sleep 2
           done
-          echo "Production server failed to reboot"; tail -80 /tmp/server-prod-2.log; exit 1
+          echo "Production server failed to boot"; tail -80 /tmp/server-prod-2.log; exit 1
 
-      - name: E-invoice client flow
-        if: ${{ !cancelled() }}
-        env:
-          BASE_URL: http://127.0.0.1:5003
-        run: npm run e2e:einvoice-client
-
-      - name: Dialog chunk retry
-        if: ${{ !cancelled() }}
-        env:
-          BASE_URL: http://127.0.0.1:5000
-        run: npm run e2e:dialog-retry
+      - name: Customer links, e-invoice client and dialog chunk retry flows
+        run: >-
+          bash scripts/ci/run-parallel.sh
+          "einvoice=BASE_URL=http://127.0.0.1:5003 npm run e2e:einvoice-client"
+          'links=BASE_URL=http://127.0.0.1:5004 DATABASE_URL=${DATABASE_URL}_links npm run e2e:customer-links; a=$?; BASE_URL=http://127.0.0.1:5000 npm run e2e:dialog-retry && exit $a'
 
       - name: Server log on failure
         if: failure()
@@ -968,13 +976,16 @@ jobs:
         timeout-minutes: 20
         env:
           BASE_URL: http://127.0.0.1:5000
-          SWEEP_PERSONAS: trial,owner
           SWEEP_LANGS: en
           SWEEP_CLICKS: "false"
           SWEEP_DISCOVER: "false"
           SWEEP_MOBILE: "false"
           SWEEP_PALETTE: "false"
-        run: npm run e2e:sweep
+        # The personas are named by start time, so the second starts a little later.
+        run: >-
+          bash scripts/ci/run-parallel.sh
+          "trial=SWEEP_PERSONAS=trial SWEEP_OUT=tests/e2e/.artifacts/broken-path-sweep-trial.json npm run e2e:sweep"
+          "owner=sleep 3; SWEEP_PERSONAS=owner SWEEP_OUT=tests/e2e/.artifacts/broken-path-sweep-owner.json npm run e2e:sweep"
 
       - name: Server log on failure
         if: failure()
