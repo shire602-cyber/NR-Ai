@@ -413,6 +413,9 @@ export const queryClient = new QueryClient({
       retryDelay: (attemptIndex) => Math.min(1000 * 2 ** attemptIndex, 30_000),
     },
     mutations: {
+      // Never pause a write offline: a paused mutation resumes on reconnect with the newest
+      // render's options. apiRequest refuses the write at once, so the user presses Save again.
+      networkMode: "always",
       retry: false,
     },
   },
