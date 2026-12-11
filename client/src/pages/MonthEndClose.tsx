@@ -46,6 +46,12 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { formatMessage, useTranslation } from "@/lib/i18n";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -64,6 +70,7 @@ import {
   AlertTriangle,
   ArrowRight,
   BookOpen,
+  MoreHorizontal,
 } from "lucide-react";
 
 // A rejected chunk import resolves to the failure slot, so the rest of the page stays usable.
@@ -877,7 +884,7 @@ export default function MonthEndClose() {
             <AlertDialog onOpenChange={(open) => !open && setLockOverrideScope(null)}>
               <AlertDialogTrigger asChild>
                 <Button
-                  variant="destructive"
+                  variant="default"
                   disabled={
                     lockPeriodMutation.isPending ||
                     isCurrentPeriodLocked ||
@@ -1146,32 +1153,45 @@ export default function MonthEndClose() {
                             {formatDate(record.closedAt)}
                           </TableCell>
                           <TableCell>
-                            {record.status === "locked" && closeSettings?.permissions.canLock && (
-                              <Button
-                                size="sm"
-                                variant="ghost"
-                                className="me-2"
-                                onClick={() =>
-                                  setReopenTarget(String(record.periodEnd).slice(0, 10))
-                                }
-                                data-testid={`button-reopen-${String(record.periodEnd).slice(0, 10)}`}
-                              >
-                                <T k="compliance.closeRequestReopen" />
-                              </Button>
-                            )}
-                            {record.status === "locked" && closeSettings?.permissions.canUnlock && (
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                onClick={() =>
-                                  setUnlockTarget(String(record.periodEnd).slice(0, 10))
-                                }
-                                data-testid={`button-unlock-${String(record.periodEnd).slice(0, 10)}`}
-                              >
-                                <Unlock className="h-3 w-3 me-1" />
-                                <T k="monthEnd.unlock" />
-                              </Button>
-                            )}
+                            <div className="flex items-center justify-end gap-2">
+                              {record.status === "locked" &&
+                                closeSettings?.permissions.canUnlock && (
+                                  <Button
+                                    size="sm"
+                                    variant="outline"
+                                    onClick={() =>
+                                      setUnlockTarget(String(record.periodEnd).slice(0, 10))
+                                    }
+                                    data-testid={`button-unlock-${String(record.periodEnd).slice(0, 10)}`}
+                                  >
+                                    <Unlock className="h-3 w-3 me-1" />
+                                    <T k="monthEnd.unlock" />
+                                  </Button>
+                                )}
+                              {record.status === "locked" && closeSettings?.permissions.canLock && (
+                                <DropdownMenu>
+                                  <DropdownMenuTrigger asChild>
+                                    <Button
+                                      variant="ghost"
+                                      size="icon"
+                                      aria-label={t["monthEnd.moreActions"]}
+                                      data-testid={`button-reopen-${String(record.periodEnd).slice(0, 10)}`}
+                                    >
+                                      <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
+                                    </Button>
+                                  </DropdownMenuTrigger>
+                                  <DropdownMenuContent align="end">
+                                    <DropdownMenuItem
+                                      onClick={() =>
+                                        setReopenTarget(String(record.periodEnd).slice(0, 10))
+                                      }
+                                    >
+                                      <T k="compliance.closeRequestReopen" />
+                                    </DropdownMenuItem>
+                                  </DropdownMenuContent>
+                                </DropdownMenu>
+                              )}
+                            </div>
                           </TableCell>
                         </TableRow>
                       ))}

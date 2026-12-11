@@ -46,5 +46,6 @@
   "monthEnd.statusOpen": "Open",
   "monthEnd.debitAed": "Debit (AED)",
   "monthEnd.creditAed": "Credit (AED)",
-  "monthEnd.reasonMin3": "Enter at least 3 characters"
+  "monthEnd.reasonMin3": "Enter at least 3 characters",
+  "monthEnd.moreActions": "More actions"
 }
