@@ -3309,3 +3309,4 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - 2026-12-11 | Launch security audit: no blocker found; a live test of roles, takeover and replayed webhooks still running. Train 20 scope closed
 - 2026-12-11 | Roles, account takeover and Stripe replay tests: no blocker found
 - 2026-12-11 | Train 20: all but one piece built and Fable approved, Mac testing them together
+- 2026-12-11 | Relayed from the owner via the GitHub usage chat: #1392 wasn't approved beforehand but stays in for launch. After the release that chat will open a PR to run browser tests only on batched merges and releases. Who merged #1392 is still unknown (shared account)
