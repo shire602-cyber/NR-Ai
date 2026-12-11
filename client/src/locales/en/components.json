@@ -125,6 +125,8 @@
   "components.vwExport": "Excel",
   "components.vwExporting": "Exporting…",
   "components.vwCreateFromReturns": "Create the return from the Returns tab.",
+  "components.vwGenerateNeedsTaxSubmit": "Generating a VAT return needs permission to submit tax returns. Ask an accountant or the owner.",
+  "components.vwGenerateReturn": "Generate VAT return",
   "components.vwFirmCreateReturn": "To create the return, open this client's books and go to VAT filing, Returns tab.",
   "components.vwCreateOpen": "Create or open",
   "components.vwOpening": "Opening…",

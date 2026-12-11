@@ -1114,6 +1114,7 @@
   "pages.contactsDeleteAllLinked": "{count, plural, one {فاتورة واحدة مرتبطة} other {# فواتير مرتبطة}} بجهات الاتصال هذه.",
   "pages.contactsDeleteAllButton": "حذف جميع جهات الاتصال",
   "pages.contactsDeleteOneBody": "هل أنت متأكد من حذف {name}؟ سيُزال أي وصول لجهة الاتصال هذه إلى بوابة العملاء، وتبقى فواتيرها دون ارتباط بها. لا يمكن التراجع عن هذا الإجراء.",
+  "pages.generateReturn": "إنشاء الإقرار",
   "pages.vendorsEyebrow": "المشتريات",
   "pages.vendorsBackfillSkipped": "راجع الفواتير القديمة في صفحة سداد الفواتير لمعرفة طريقة تصحيحها. عدد الفواتير التي لم تُربط: {count}.",
   "pages.vendorsBackfillFiledSkipped": "سجّل أي تصحيحات في فترة ضريبية مفتوحة، أو استشر محاسبك. عدد الفواتير التي لم تُربط لأنها مدرجة في إقرارات ضريبية سبق تقديمها: {count}.",

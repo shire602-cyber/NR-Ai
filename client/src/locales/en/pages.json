@@ -1114,6 +1114,7 @@
   "pages.contactsDeleteAllLinked": "{count, plural, one {# invoice is} other {# invoices are}} linked to these contacts.",
   "pages.contactsDeleteAllButton": "Delete all contacts",
   "pages.contactsDeleteOneBody": "Are you sure you want to delete {name}? Any customer portal access for them will be removed, and their invoices will stay but lose the link. This action cannot be undone.",
+  "pages.generateReturn": "Generate return",
   "pages.vendorsEyebrow": "Purchases",
   "pages.vendorsBackfillSkipped": "Review the older bills in Bill Pay to see how to correct them. Bills skipped: {count}.",
   "pages.vendorsBackfillFiledSkipped": "Record any corrections in an open VAT period, or ask your accountant. Bills skipped because their VAT returns were submitted: {count}.",
