@@ -74,7 +74,6 @@ const ClientPortfolio = lazyWithReload(() => import("@/pages/firm/ClientPortfoli
 const ClientProfile = lazyWithReload(() => import("@/pages/firm/ClientProfile"));
 const StaffManagement = lazyWithReload(() => import("@/pages/firm/StaffManagement"));
 const BulkOperations = lazyWithReload(() => import("@/pages/firm/BulkOperations"));
-const FirmHealth = lazyWithReload(() => import("@/pages/firm/FirmHealth"));
 const FirmComms = lazyWithReload(() => import("@/pages/firm/FirmComms"));
 const EmailIntake = lazyWithReload(() => import("@/pages/firm/EmailIntake"));
 const FirmAnalytics = lazyWithReload(() => import("@/pages/firm/FirmAnalytics"));
@@ -925,9 +924,7 @@ function Router() {
               </FirmRoute>
             </Route>
             <Route path="/firm/health">
-              <FirmRoute>
-                <FirmHealth />
-              </FirmRoute>
+              <RedirectTo to="/firm/command-center" />
             </Route>
             <Route path="/firm/clients/:companyId">
               <FirmRoute>

@@ -192,6 +192,74 @@ function SortIcon({
 const HEALTH_ORDER: Record<HealthStatus, number> = { critical: 0, attention: 1, healthy: 2 };
 const VAT_ORDER: Record<VatStatus, number> = { overdue: 0, "due-soon": 1, "on-track": 2 };
 
+export function FirmDeadlinesCard() {
+  const { t, locale } = useTranslation();
+
+  const {
+    data: deadlinesData,
+    isError: deadlinesFailed,
+    error: deadlinesError,
+    refetch: refetchDeadlines,
+    isFetching: deadlinesFetching,
+  } = useQuery<DeadlinesData>({
+    queryKey: ["/api/firm/health/deadlines"],
+  });
+
+  const deadlines = deadlinesData?.deadlines ?? [];
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="text-base flex items-center gap-2">
+          <Calendar className="w-4 h-4" />
+          {t.upcomingDeadlines}
+        </CardTitle>
+      </CardHeader>
+      <CardContent>
+        {deadlinesFailed ? (
+          <LoadErrorState
+            error={deadlinesError}
+            onRetry={() => void refetchDeadlines()}
+            retrying={deadlinesFetching}
+            testId="firm-deadlines-load-error"
+          />
+        ) : deadlines.length === 0 ? (
+          <div className="flex flex-col items-center justify-center py-10 text-center">
+            <CheckCircle2 className="w-8 h-8 text-success mb-2" />
+            <p className="text-muted-foreground">{t.noDeadlines}</p>
+          </div>
+        ) : (
+          <div className="space-y-2">
+            {deadlines.map((dl, idx) => (
+              <Link
+                key={`${dl.companyId}-${dl.type}-${idx}`}
+                className="flex items-center justify-between p-3 rounded-lg border hover:bg-muted/40 focus-visible:ring-2 focus-visible:ring-ring transition-colors"
+                href={`/firm/clients/${dl.companyId}`}
+              >
+                <div className="flex items-center gap-3">
+                  <TrafficDot status={dl.status} />
+                  <div>
+                    <p className="font-medium text-sm">{dl.companyName}</p>
+                    <p className="text-xs text-muted-foreground">
+                      {t["firmOps.healthDeadlineVat"]}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-3">
+                  <span className="text-sm text-muted-foreground">
+                    {formatDate(dl.dueDate, locale)}
+                  </span>
+                  <DeadlineBadge status={dl.status} daysTilDue={dl.daysTilDue} />
+                </div>
+              </Link>
+            ))}
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
 // ─── Main page ─────────────────────────────────────────────────────────────────
 
 export default function FirmHealth() {
@@ -209,16 +277,6 @@ export default function FirmHealth() {
     isFetching: healthFetching,
   } = useQuery<HealthData>({
     queryKey: ["/api/firm/health"],
-  });
-
-  const {
-    data: deadlinesData,
-    isError: deadlinesFailed,
-    error: deadlinesError,
-    refetch: refetchDeadlines,
-    isFetching: deadlinesFetching,
-  } = useQuery<DeadlinesData>({
-    queryKey: ["/api/firm/health/deadlines"],
   });
 
   const handleSort = (field: SortField) => {
@@ -252,7 +310,6 @@ export default function FirmHealth() {
   });
 
   const summary = healthData?.summary;
-  const deadlines = deadlinesData?.deadlines ?? [];
 
   if (isLoading) {
     return (
@@ -493,57 +550,6 @@ export default function FirmHealth() {
                   ))}
                 </TableBody>
               </Table>
-            </div>
-          )}
-        </CardContent>
-      </Card>
-
-      {/* Deadline timeline */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base flex items-center gap-2">
-            <Calendar className="w-4 h-4" />
-            {t.upcomingDeadlines}
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          {deadlinesFailed ? (
-            <LoadErrorState
-              error={deadlinesError}
-              onRetry={() => void refetchDeadlines()}
-              retrying={deadlinesFetching}
-              testId="firm-deadlines-load-error"
-            />
-          ) : deadlines.length === 0 ? (
-            <div className="flex flex-col items-center justify-center py-10 text-center">
-              <CheckCircle2 className="w-8 h-8 text-success mb-2" />
-              <p className="text-muted-foreground">{t.noDeadlines}</p>
-            </div>
-          ) : (
-            <div className="space-y-2">
-              {deadlines.map((dl, idx) => (
-                <Link
-                  key={`${dl.companyId}-${dl.type}-${idx}`}
-                  className="flex items-center justify-between p-3 rounded-lg border hover:bg-muted/40 focus-visible:ring-2 focus-visible:ring-ring transition-colors"
-                  href={`/firm/clients/${dl.companyId}`}
-                >
-                  <div className="flex items-center gap-3">
-                    <TrafficDot status={dl.status} />
-                    <div>
-                      <p className="font-medium text-sm">{dl.companyName}</p>
-                      <p className="text-xs text-muted-foreground">
-                        {t["firmOps.healthDeadlineVat"]}
-                      </p>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-3">
-                    <span className="text-sm text-muted-foreground">
-                      {formatDate(dl.dueDate, locale)}
-                    </span>
-                    <DeadlineBadge status={dl.status} daysTilDue={dl.daysTilDue} />
-                  </div>
-                </Link>
-              ))}
             </div>
           )}
         </CardContent>

@@ -14,6 +14,7 @@ import { hasReadData, queryReadState } from "@/lib/queryReadState";
 import { loadErrorMessage } from "@/lib/loadError";
 import { matchesSearchText } from "@shared/arabic-text";
 import { PracticePlanTab } from "@/pages/firm/PracticePlanTab";
+import { FirmDeadlinesCard } from "@/pages/firm/FirmHealth";
 import { StatCard } from "@/components/ui/stat-card";
 import { chartTheme, ChartTooltipContent, formatAxisCompact } from "@/components/ui/chart-theme";
 import { T } from "@/components/layout/T";
@@ -608,6 +609,7 @@ export default function FirmCommandCenter() {
 
         {/* ─── Client health tab ─── */}
         <TabsContent value="clients" className="space-y-4">
+          <FirmDeadlinesCard />
           <Card>
             <CardHeader>
               <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
