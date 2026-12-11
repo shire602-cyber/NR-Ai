@@ -103,9 +103,9 @@ export const STEP_UP_RULES: readonly PathRule[] = [
 
 /**
  * R4-01: routes only a platform admin may use (reads and writes), mirroring every route behind
- * `adminMiddleware`. A platform admin must have MFA enrolled to reach them (403
- * MFA_ENROLLMENT_REQUIRED); writes also need a recent verification (STEP_UP_RULES). Account
- * routes (/auth/*: enrol, step-up, logout, session) stay exempt so the admin can enrol.
+ * `adminMiddleware`. Documentation/audit table: the MFA enrolment requirement now applies to a
+ * platform admin on every non-exempt route (see securityPolicyMiddleware); writes here also need a
+ * recent verification (STEP_UP_RULES).
  */
 export const PLATFORM_ADMIN_RULES: readonly PathRule[] = [
   rule("GET|POST|PUT|PATCH|DELETE", "admin/**"),
@@ -418,21 +418,24 @@ export async function securityPolicyMiddleware(
     const stepUp = matchRule(STEP_UP_RULES, req, path);
     const verifiedEmail = matchRule(VERIFIED_EMAIL_RULES, req, path);
     const verifiedNow = matchRule(VERIFIED_NOW_EMAIL_RULES, req, path);
-    const platformAdminRoute = matchRule(PLATFORM_ADMIN_RULES, req, path);
     const companyScoped = s[0] === "companies" && !!s[1];
-    if (!stepUp && !verifiedEmail && !verifiedNow && !platformAdminRoute && !companyScoped && !s[1])
-      return next();
+    const needsPolicy = stepUp || verifiedEmail || verifiedNow || companyScoped || !!s[1];
 
+    // R4-01 (owner decision): platform admins are checked on every non-exempt route, so a lookup
+    // happens for single-segment paths too; non-admins on those paths skip the rest as before.
     const auth = await authenticateRequest(req);
     if (!auth || "code" in auth) return next(); // the route answers 401
     const user = auth.user;
+    if (!needsPolicy && user.isAdmin !== true) return next();
     req.authMfaAt = auth.mfaAt ?? null;
     const sec = await loadUserSecurity(user.id);
     if (!sec) return next();
 
-    // 0. R4-01: a platform admin reaches admin-only routes only with MFA enrolled; the step-up
-    // below then makes every admin write need a fresh verification.
-    if (platformAdminRoute && user.isAdmin === true && !sec.mfa_enabled) {
+    // 0. R4-01: a platform admin without MFA is refused on every non-exempt route (cross-tenant
+    // reach via /companies/:id/** and firm routes, not only admin-only routes). /auth/*, the CSRF
+    // token and health/version stay exempt (above) so the admin can enrol. Admin-only writes then
+    // need a fresh verification through the step-up rules below.
+    if (user.isAdmin === true && !sec.mfa_enabled) {
       sendMfaEnrollmentRequired(res, { companyId: null, policy: PLATFORM_ADMIN_POLICY });
       return;
     }

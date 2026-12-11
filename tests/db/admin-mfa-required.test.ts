@@ -45,6 +45,27 @@ describe("R4-01 platform admin without MFA", () => {
     expect(none).toHaveLength(0);
   });
 
+  it("is refused on every non-exempt route, including company and firm routes", async () => {
+    const admin = await h.createTenant({ name: "R401Wide", isAdmin: true, mfa: false });
+    const targets = [
+      await admin.as.get("/api/companies"),
+      await admin.as.get(`/api/companies/${admin.company.id}/accounts`),
+      await admin.as.get(`/api/companies/${admin.company.id}/invoices`),
+      await admin.as.post(`/api/companies/${admin.company.id}/journal`, {}),
+      await admin.as.get("/api/firm/clients"),
+      await admin.as.get("/api/notifications"),
+    ];
+    for (const r of targets) {
+      expect(r.status, r.text).toBe(403);
+      expect(r.body.code).toBe("MFA_ENROLLMENT_REQUIRED");
+    }
+    // Exempt: enrolment/session routes, CSRF token, health.
+    for (const path of ["/api/auth/me", "/api/csrf-token", "/api/version"]) {
+      const r = await admin.as.get(path);
+      expect(r.status, `${path} ${r.text}`).toBeLessThan(400);
+    }
+  });
+
   it("can still enrol, read the session and log out", async () => {
     const admin = await h.createTenant({ name: "R401Enrol", isAdmin: true, mfa: false });
     const me = await admin.as.get("/api/auth/me");
