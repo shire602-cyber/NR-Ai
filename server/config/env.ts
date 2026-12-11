@@ -282,6 +282,52 @@ export type Env = z.infer<typeof envSchema>;
 
 let _env: Env | null = null;
 
+// === R4-04 production CAPTCHA + Stripe webhook boot checks (begin) ===
+/**
+ * Production boot problems for signup CAPTCHA and Stripe webhooks. Exported for tests; also emits
+ * the loud warning when CAPTCHA is deliberately disabled via CAPTCHA_DISABLED_ACK=true.
+ */
+export function productionCaptchaAndStripeProblems(
+  e: Record<string, string | undefined>,
+  warn: (msg: string) => void = (m) => process.stderr.write(m)
+): string[] {
+  const problems: string[] = [];
+  const has = (k: string) => !!e[k]?.trim();
+  if (e.CAPTCHA_DISABLED_ACK?.trim().toLowerCase() === "true") {
+    warn(
+      "WARNING: CAPTCHA_DISABLED_ACK=true. Signup, password reset and public enquiry forms run WITHOUT bot protection. Use only for self-hosted/on-prem installs behind other controls.\n"
+    );
+  } else {
+    if (!has("TURNSTILE_SECRET_KEY")) {
+      problems.push(
+        "  TURNSTILE_SECRET_KEY: required in production (signup CAPTCHA fails closed). Set it, or set CAPTCHA_DISABLED_ACK=true to run without CAPTCHA (self-hosted only)"
+      );
+    }
+    if (!has("TURNSTILE_SITE_KEY")) {
+      problems.push(
+        "  TURNSTILE_SITE_KEY: required in production (public widget key; without it the signup form cannot render the CAPTCHA). Or set CAPTCHA_DISABLED_ACK=true (self-hosted only)"
+      );
+    }
+  }
+  if (has("STRIPE_SECRET_KEY")) {
+    if (!has("STRIPE_WEBHOOK_SECRET")) {
+      problems.push(
+        "  STRIPE_WEBHOOK_SECRET: required in production when STRIPE_SECRET_KEY is set (otherwise every Stripe webhook is rejected and paid customers are never activated)"
+      );
+    }
+    const invoicePayments = ["true", "1"].includes(
+      (e.INVOICE_PAYMENTS_ENABLED ?? "").trim().toLowerCase()
+    );
+    if (invoicePayments && !has("STRIPE_INVOICE_WEBHOOK_SECRET") && !has("STRIPE_WEBHOOK_SECRET")) {
+      problems.push(
+        "  STRIPE_INVOICE_WEBHOOK_SECRET: required when INVOICE_PAYMENTS_ENABLED is on and STRIPE_SECRET_KEY is set"
+      );
+    }
+  }
+  return problems;
+}
+// === R4-04 production CAPTCHA + Stripe webhook boot checks (end) ===
+
 /**
  * Validate and parse environment variables.
  * Call once at startup. Throws if validation fails.
@@ -303,12 +349,6 @@ export function validateEnv(options: { scope?: "server" | "migrate" } = {}): Env
     process.exit(1);
   }
 
-  if (result.data.NODE_ENV === "production" && !process.env.TURNSTILE_SECRET_KEY?.trim()) {
-    process.stderr.write(
-      "WARNING: TURNSTILE_SECRET_KEY is unset. Public registration and password reset are accepting requests without CAPTCHA.\n"
-    );
-  }
-
   // VERCEL=1 is treated as production by the throttle (redis-throttle.ts).
   const isProd = result.data.NODE_ENV === "production" || process.env.VERCEL === "1";
   if (isProd && scope === "server") {
@@ -326,6 +366,9 @@ export function validateEnv(options: { scope?: "server" | "migrate" } = {}): Env
         "  REDIS_URL or UPSTASH_REDIS_REST_URL + UPSTASH_REDIS_REST_TOKEN: required in production (shared rate limiting)"
       );
     }
+    // === R4-04 production CAPTCHA + Stripe webhook boot checks (begin) ===
+    problems.push(...productionCaptchaAndStripeProblems(process.env));
+    // === R4-04 production CAPTCHA + Stripe webhook boot checks (end) ===
     if (problems.length > 0) {
       const list = problems.join(String.fromCharCode(10));
       process.stderr.write(`\nProduction environment validation failed:\n\n${list}\n\n`);

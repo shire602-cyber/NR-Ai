@@ -176,6 +176,7 @@ function app(database, args) {
       REHEARSAL_CLUSTER_ID: clusterId,
       DOTENV_CONFIG_PATH: path.join(scratch, "intentionally-absent.env"),
       NODE_ENV: "production",
+      CAPTCHA_DISABLED_ACK: "true",
       SESSION_SECRET: "rehearsal-only-session-" + password,
       JWT_SECRET: "rehearsal-only-jwt-" + password,
     },

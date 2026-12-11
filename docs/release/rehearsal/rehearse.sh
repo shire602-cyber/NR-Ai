@@ -117,7 +117,7 @@ app() {
     COMSPEC="${COMSPEC:-${ComSpec:-}}" PATHEXT="${PATHEXT:-}" TEMP="${TEMP:-}" TMP="${TMP:-}" \
     npm_config_cache="$OUT/npm-cache" DOTENV_CONFIG_PATH="$OUT/empty.env" \
     DATABASE_URL="$database" REHEARSAL_DATABASE="${database##*/}" REHEARSAL_CLUSTER_ID="$REHEARSAL_CLUSTER_ID" \
-    REDIS_URL="$REHEARSAL_REDIS_URL" FRONTEND_URL="http://127.0.0.1" NODE_ENV=production AUTO_MIGRATE_ON_BOOT=false LOG_LEVEL=info \
+    REDIS_URL="$REHEARSAL_REDIS_URL" FRONTEND_URL="http://127.0.0.1" NODE_ENV=production CAPTCHA_DISABLED_ACK=true AUTO_MIGRATE_ON_BOOT=false LOG_LEVEL=info \
     SESSION_SECRET="${boot_credentials:0:64}" JWT_SECRET="${boot_credentials:64}" \
     "$@"
 }

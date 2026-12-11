@@ -16,6 +16,7 @@ const SECRETS = {
   SESSION_SECRET: "Xk3vQ9mLp2Rt7WzYb5NcJ8HdFa4GsUe6Ti1OoVq0AxZw",
   JWT_SECRET: "Pd8Ht2LmQz6VbN1xKc9RyWe4JfUs7GoA3iTq5ZhXn0Mv",
   NODE_ENV: "production",
+  CAPTCHA_DISABLED_ACK: "true",
 };
 
 describe("production boot environment of the release scripts", () => {

@@ -563,6 +563,8 @@ jobs:
           CORS_ORIGIN: http://127.0.0.1:5003
           # `npm start` forces NODE_ENV=production; CI has no persistent volume.
           ALLOW_LOCAL_STORAGE: "true"
+          # Production boot requires a CAPTCHA or an explicit acknowledgement; e2e cannot solve Turnstile.
+          CAPTCHA_DISABLED_ACK: "true"
         run: |
           redis_dir="$(mktemp -d)"
           node tests/fixtures/redis-rest.mjs cert "$redis_dir"
@@ -690,6 +692,8 @@ jobs:
           FRONTEND_URL: http://127.0.0.1:5003
           CORS_ORIGIN: http://127.0.0.1:5003
           ALLOW_LOCAL_STORAGE: "true"
+          # Production boot requires a CAPTCHA or an explicit acknowledgement; e2e cannot solve Turnstile.
+          CAPTCHA_DISABLED_ACK: "true"
         run: |
           redis_dir="$(mktemp -d)"
           node tests/fixtures/redis-rest.mjs cert "$redis_dir"
@@ -800,6 +804,8 @@ jobs:
           FRONTEND_URL: http://127.0.0.1:5003
           CORS_ORIGIN: http://127.0.0.1:5003
           ALLOW_LOCAL_STORAGE: "true"
+          # Production boot requires a CAPTCHA or an explicit acknowledgement; e2e cannot solve Turnstile.
+          CAPTCHA_DISABLED_ACK: "true"
           # T-1088: the approver e-mail and the EmaraTax appointment steps exist only for a production
           # connection. No A-Cube credentials are set, so production here makes no external call.
           ACUBE_ENV: production
@@ -835,6 +841,8 @@ jobs:
           FRONTEND_URL: http://127.0.0.1:5003
           CORS_ORIGIN: http://127.0.0.1:5003
           ALLOW_LOCAL_STORAGE: "true"
+          # Production boot requires a CAPTCHA or an explicit acknowledgement; e2e cannot solve Turnstile.
+          CAPTCHA_DISABLED_ACK: "true"
           # T-1088: the approver e-mail and the EmaraTax appointment steps exist only for a production
           # connection. No A-Cube credentials are set, so production here makes no external call.
           ACUBE_ENV: production
@@ -1016,6 +1024,7 @@ jobs:
       NODE_ENV: development
       # `npm start` forces NODE_ENV=production; CI has no persistent volume.
       ALLOW_LOCAL_STORAGE: "true"
+      CAPTCHA_DISABLED_ACK: "true"
       # The integration scripts and perf seeding read the same budgets and
       # self-throttle on 429; raised here so the job stays fast.
       RL_API_MAX: "100000"
@@ -1128,6 +1137,7 @@ jobs:
             echo "AUTH_PUBLIC_URL=https://localhost"
             echo "FRONTEND_URL=https://localhost"
             echo "RBAC_ENFORCE=enforce"
+            echo "CAPTCHA_DISABLED_ACK=true"
             echo "UPSTASH_REDIS_REST_URL=https://redis-rest:5081"
             echo "UPSTASH_REDIS_REST_TOKEN=$(openssl rand -hex 32)"
           } > .env.prod

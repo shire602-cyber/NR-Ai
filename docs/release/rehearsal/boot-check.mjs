@@ -36,6 +36,7 @@ const server = spawn(process.execPath, ["dist/index.js"], {
     AUTO_MIGRATE_ON_BOOT: "false",
     // The disposable boot check has no object-storage credentials.
     ALLOW_LOCAL_STORAGE: "true",
+    CAPTCHA_DISABLED_ACK: "true",
   },
   stdio: ["ignore", "inherit", "inherit"],
 });

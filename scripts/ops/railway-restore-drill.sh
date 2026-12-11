@@ -197,7 +197,7 @@ if [ "${DRILL_BOOT_APP:-0}" = "1" ]; then
   # /dev/null so a .env file cannot add them back. The real jobs switch is BACKGROUND_JOBS_ENABLED=false.
   APP_ENV=(PATH="$PATH" HOME="${HOME:-/tmp}" NODE_ENV="${NODE_ENV:-production}"
     DATABASE_URL="$SCRATCH_DATABASE_URL" PORT="$PORT_USED" BACKGROUND_JOBS_ENABLED=false
-    DOTENV_CONFIG_PATH=/dev/null FRONTEND_URL="http://127.0.0.1:$PORT_USED" ALLOW_LOCAL_STORAGE=true)
+    DOTENV_CONFIG_PATH=/dev/null FRONTEND_URL="http://127.0.0.1:$PORT_USED" ALLOW_LOCAL_STORAGE=true CAPTCHA_DISABLED_ACK=true)
   # A production boot also needs Redis. Give it a disposable local one, never the production Redis.
   if [ -n "${DRILL_REDIS_URL:-}" ]; then
     APP_ENV+=("REDIS_URL=$DRILL_REDIS_URL")

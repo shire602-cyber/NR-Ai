@@ -330,6 +330,26 @@ describe("W5-E CAPTCHA adapter", () => {
   });
 });
 
+describe("R4-04 CAPTCHA fails closed in production", () => {
+  it("rejects signup without a token when no secret is set in production, unless acknowledged", async () => {
+    const original = process.env.NODE_ENV;
+    try {
+      process.env.NODE_ENV = "production";
+      delete process.env.CAPTCHA_DISABLED_ACK;
+      const refused = await h.anon.post("/api/auth/register", {
+        name: "Bot",
+        email: `prod-bot-${uniq()}@example.test`,
+        password: STRONG,
+      });
+      expect(refused.status).toBe(400);
+      expect(refused.body.code).toBe("CAPTCHA_FAILED");
+    } finally {
+      process.env.NODE_ENV = original;
+      delete process.env.CAPTCHA_DISABLED_ACK;
+    }
+  });
+});
+
 describe("W5-E breached-password adapter", () => {
   it("[R17-24] range API (k-anonymity) refuses a breached password and sends only a 5-char prefix", async () => {
     const { createHash } = await import("node:crypto");

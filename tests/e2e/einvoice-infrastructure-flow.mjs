@@ -51,6 +51,7 @@ const appEnv = {
   AUTH_PUBLIC_URL: base,
   AUTH_COOKIE_SAMESITE: "lax",
   ALLOW_LOCAL_STORAGE: "true",
+  CAPTCHA_DISABLED_ACK: "true",
   AUTO_MIGRATE_ON_BOOT: "false",
   DOTENV_CONFIG_PATH: "/nonexistent/einvoice-browser.env",
   DOTENV_CONFIG_QUIET: "true",
