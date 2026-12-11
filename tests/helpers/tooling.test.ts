@@ -149,7 +149,13 @@ describe("R20-15: CI gates", () => {
     const blocks = ci.split(/^ {2}(?=[a-z0-9-]+:$)/m);
     const e2e = blocks.filter((b) => /^e2e[a-z-]*:/.test(b));
     expect(e2e).toHaveLength(7);
-    for (const block of e2e) expect(block).not.toContain("github.head_ref");
+    // The only job-level condition allowed is the aggregate jobs' guard; anything else skips tests.
+    const guard =
+      "${{ !cancelled() || github.base_ref == 'main' || github.ref == 'refs/heads/main' }}";
+    for (const block of e2e) {
+      const condition = /^ {4}if: (.*)$/m.exec(block)?.[1];
+      expect([undefined, guard]).toContain(condition);
+    }
   });
 
   it("unit shards are merged and held to the coverage ratchet", () => {

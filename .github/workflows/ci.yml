@@ -21,11 +21,11 @@ concurrency:
 # Browser suites (the e2e* jobs) run on every push and pull request above, once the gate passes.
 jobs:
   # Cheap gate: every other job waits for it, so a push that is replaced within minutes, or that
-  # fails the typecheck, lint or audit, costs one runner instead of twelve. A failed gate skips the
+  # fails the typecheck or lint, costs one runner instead of twelve. A failed gate skips the
   # jobs below, and GitHub counts a skipped required check as passing; `verify`, `db`, `e2e` and
   # `e2e-flows` still run and fail on a skipped dependency, so main's branch protection holds.
   gate:
-    name: Gate · typecheck · lint · audit
+    name: Gate · typecheck · lint
     runs-on: ${{ vars.CI_RUNNER && fromJSON(vars.CI_RUNNER) || 'ubuntu-24.04' }}
     timeout-minutes: 15
     steps:
@@ -39,11 +39,6 @@ jobs:
 
       - name: Install dependencies
         run: npm ci --prefer-offline --no-audit
-
-      # Fails on any critical/high production advisory not accepted in
-      # docs/security/dependency-exceptions.md (R17-27).
-      - name: Production dependency audit
-        run: node scripts/qa/audit-gate.mjs
 
       # `npm run check` bakes NODE_OPTIONS=--max-old-space-size=6144 into the
       # tsc step itself (R20-01), then runs the repo guards (money types,
@@ -112,7 +107,8 @@ jobs:
           # The directory is hidden; upload-artifact skips hidden paths by default.
           include-hidden-files: true
           if-no-files-found: error
-          retention-days: 1
+          # Long enough to re-run only the failed jobs after a weekend.
+          retention-days: 7
           overwrite: true
 
   unit-coverage:
@@ -146,7 +142,7 @@ jobs:
         env:
           DATABASE_URL: postgres://ci:ci@127.0.0.1:5432/ci
           SESSION_SECRET: ci_session_secret_that_is_long_enough_for_validation
-        run: npm run test:coverage -- --merge-reports=.vitest-reports
+        run: npm run test:coverage -- --merge-reports=.vitest-reports --silent
 
   build:
     name: Build · install path · bundle budget
@@ -164,6 +160,12 @@ jobs:
 
       - name: Install dependencies
         run: npm ci --prefer-offline --no-audit
+
+      # Fails on any critical/high production advisory not accepted in
+      # docs/security/dependency-exceptions.md (R17-27). Not in the gate: a new advisory must
+      # fail the PR, not hide every other test result.
+      - name: Production dependency audit
+        run: node scripts/qa/audit-gate.mjs
 
       - name: Migration secret scan
         run: npm run check:migrations

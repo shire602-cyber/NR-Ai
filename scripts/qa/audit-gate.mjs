@@ -40,6 +40,11 @@ try {
 }
 
 const report = JSON.parse(raw);
+// A registry failure is also JSON on stdout, with no vulnerability counts: never read it as clean.
+if (!report.metadata?.vulnerabilities) {
+  console.error("audit-gate: npm audit returned no result:", report.message ?? report.error ?? raw);
+  process.exit(2);
+}
 const vulns = Object.entries(report.vulnerabilities ?? {});
 const blocking = [];
 const excepted = [];
