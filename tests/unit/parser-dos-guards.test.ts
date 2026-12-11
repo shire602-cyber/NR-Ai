@@ -138,6 +138,34 @@ describe("xlsx zip-bomb guard", () => {
     const buf = await zipOf(files);
     expect(() => assertSafeXlsxZip(buf)).toThrow(/entries/);
   });
+  it("rejects an archive whose central-directory and local-header sizes are forged", async () => {
+    // 40 MB of padding compresses to ~40 KB; the declared sizes are rewritten to 2000 bytes so the
+    // header-only checks pass. The guard must really inflate and notice.
+    const buf = await zipOf({ "sheet1.xml": Buffer.alloc(40 * 1024 * 1024, 0x20) });
+    const eocd = buf.lastIndexOf(Buffer.from([0x50, 0x4b, 5, 6]));
+    const cen = buf.readUInt32LE(eocd + 16);
+    const nameLen = buf.readUInt16LE(cen + 28);
+    expect(buf.readUInt32LE(cen + 24)).toBe(40 * 1024 * 1024);
+    buf.writeUInt32LE(2000, cen + 24);
+    const loc = buf.readUInt32LE(cen + 42);
+    expect(nameLen).toBeGreaterThan(0);
+    if (buf.readUInt32LE(loc + 22) !== 0) buf.writeUInt32LE(2000, loc + 22);
+    expect(() => assertSafeXlsxZip(buf)).toThrow(UnsafeArchiveError);
+    // a header that understates by a little (within the caps) is also refused
+    const small = await zipOf({ "a.xml": "x".repeat(5000) });
+    const e2 = small.lastIndexOf(Buffer.from([0x50, 0x4b, 5, 6]));
+    small.writeUInt32LE(10, small.readUInt32LE(e2 + 16) + 24);
+    expect(() => assertSafeXlsxZip(small)).toThrow(/does not match/);
+  });
+  it("guards the CT and VAT workbook importers", async () => {
+    const { parseCtWorkbookRows } =
+      await import("../../server/services/ct-workpaper-export.service");
+    const { parseVatWorkbookRows } =
+      await import("../../server/services/vat-workpaper-export.service");
+    const bomb = await zipOf({ "xl/worksheets/sheet1.xml": Buffer.alloc(60 * 1024 * 1024, 0x61) });
+    await expect(parseCtWorkbookRows(bomb)).rejects.toThrow(/rejected/);
+    await expect(parseVatWorkbookRows(bomb, "dubai")).rejects.toThrow(/rejected/);
+  });
   it("rejects non-zip bytes", () => {
     expect(() =>
       assertSafeXlsxZip(Buffer.from("PK\x03\x04 not really a zip, padding padding"))

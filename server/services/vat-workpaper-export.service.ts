@@ -1,5 +1,6 @@
 import ExcelJS from "exceljs";
 
+import { assertSafeXlsxZip } from "../utils/zip-guard";
 import { parseVatPasteRows, type ParsedVatPasteRow } from "../../shared/vat-workpaper-grid";
 import type { getVatWorkpaperDetail } from "./firm-vat-workspace.service";
 
@@ -578,6 +579,7 @@ export async function parseVatWorkbookRows(
   buffer: Buffer,
   defaultEmirate: string
 ): Promise<ParsedVatPasteRow[]> {
+  assertSafeXlsxZip(buffer);
   const workbook = new ExcelJS.Workbook();
   await workbook.xlsx.load(buffer as unknown as ArrayBuffer);
   const sheet = workbook.worksheets[0];

@@ -1,4 +1,5 @@
 import { MARKETING_BRAND } from "../../shared/marketing-brand";
+import { assertSafeXlsxZip } from "../utils/zip-guard";
 import ExcelJS from "exceljs";
 
 import {
@@ -757,6 +758,7 @@ function workbookCellText(value: ExcelJS.CellValue): string {
 
 /** Reads an uploaded .xlsx and runs its first sheet through the shared parser. */
 export async function parseCtWorkbookRows(buffer: Buffer): Promise<CtWorkpaperRow[]> {
+  assertSafeXlsxZip(buffer);
   const workbook = new ExcelJS.Workbook();
   await workbook.xlsx.load(buffer as unknown as ArrayBuffer);
   const sheet = workbook.worksheets[0];
