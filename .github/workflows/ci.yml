@@ -49,11 +49,20 @@ jobs:
       # tsc step itself (R20-01), then runs the repo guards (money types,
       # migration journal, route shadowing/registration, API contract, and
       # scripts/run-guards.mjs).
-      - name: Typecheck + guards
-        run: npm run check
-
-      - name: Lint
-        run: npm run lint
+      # Side by side on the 4-core runner: this job delays every other one. Both always finish, so
+      # one push reports both sets of errors.
+      - name: Typecheck + guards, and lint
+        run: |
+          npm run lint > "$RUNNER_TEMP/lint.log" 2>&1 &
+          lint_pid=$!
+          check=0
+          npm run check || check=$?
+          lint=0
+          wait "$lint_pid" || lint=$?
+          echo "--- lint"
+          cat "$RUNNER_TEMP/lint.log"
+          echo "typecheck and guards exit: $check, lint exit: $lint"
+          if [ "$check" -ne 0 ] || [ "$lint" -ne 0 ]; then exit 1; fi
 
   # Unit layout: `unit-shard` runs the unit tests with coverage as 3 vitest shards, `unit-coverage` merges
   # their reports and enforces the coverage ratchet on the total, `build` builds and checks the bundles;
