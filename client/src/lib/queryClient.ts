@@ -127,6 +127,14 @@ async function isCsrfInvalidResponse(res: Response): Promise<boolean> {
 /** Writes are refused while offline: nothing stores or replays them. */
 const MUTATING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
+/**
+ * For writes that bypass apiRequest (raw fetch, multipart uploads): refuse before any request is
+ * made, with the translated "not sent" message, so nothing is queued or replayed on reconnect.
+ */
+export function assertOnlineForWrite(): void {
+  if (!isOnline()) throw new ApiRequestNotSentError(offlineWriteMessage());
+}
+
 /** Imported eagerly: an offline client cannot fetch a lazy namespace chunk. */
 const offlineWriteMessage = () =>
   (useI18n.getState().locale === "ar" ? offlineAr : offlineEn)["offline.writeNotSent"];
@@ -413,6 +421,9 @@ export const queryClient = new QueryClient({
       retryDelay: (attemptIndex) => Math.min(1000 * 2 ** attemptIndex, 30_000),
     },
     mutations: {
+      // Never pause a write offline: a paused mutation resumes on reconnect with the newest
+      // render's options. apiRequest refuses the write at once, so the user presses Save again.
+      networkMode: "always",
       retry: false,
     },
   },

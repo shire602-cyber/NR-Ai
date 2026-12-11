@@ -17,6 +17,7 @@ import { CheckCircle2, Clock, FileCheck2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { apiUrl } from "@/lib/api";
+import { assertOnlineForWrite } from "@/lib/queryClient";
 import { formatMessage, useTranslation } from "@/lib/i18n";
 import { bidiIsolate, useDocumentTitle, useLinkLocale } from "@/lib/customer-link";
 import { LinkLanguageSwitch } from "@/components/customer-link/LinkLanguageSwitch";
@@ -112,6 +113,7 @@ function EInvoicingApproveLink({ token }: { token: string }) {
   });
   const done = useMutation({
     mutationFn: async (): Promise<DoneOutcome> => {
+      assertOnlineForWrite();
       const res = await fetch(
         apiUrl(`/api/portal/einvoicing-approve/${encodeURIComponent(token)}/done`),
         {

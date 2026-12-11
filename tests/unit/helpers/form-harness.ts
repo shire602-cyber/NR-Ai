@@ -124,6 +124,7 @@ export function formHarnessQueryClientMock() {
       void qc.cancelQueries({ queryKey }).then(() => qc.invalidateQueries({ queryKey }));
     }),
     ApiError,
+    assertOnlineForWrite: vi.fn(),
     getQueryFn:
       () =>
       async ({ queryKey }: { queryKey: readonly unknown[] }) =>

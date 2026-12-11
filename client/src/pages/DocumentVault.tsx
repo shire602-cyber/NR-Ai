@@ -35,7 +35,12 @@ import { useConfirm } from "@/components/ConfirmDialog";
 import { useToast } from "@/hooks/use-toast";
 import { useDefaultCompany } from "@/hooks/useDefaultCompany";
 import { useCompanyPermission } from "@/hooks/useCompanyPermission";
-import { ApiRequestNotSentError, apiRequest, queryClient } from "@/lib/queryClient";
+import {
+  ApiRequestNotSentError,
+  apiRequest,
+  assertOnlineForWrite,
+  queryClient,
+} from "@/lib/queryClient";
 import { apiUrl } from "@/lib/api";
 import {
   openVaultFile,
@@ -169,6 +174,7 @@ export default function DocumentVault() {
       reminderDays: number;
       file: File;
     }) => {
+      assertOnlineForWrite();
       // Real multipart upload: the server checks the bytes and stores the file.
       const form = new FormData();
       form.append("name", data.name);
