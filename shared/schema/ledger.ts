@@ -277,6 +277,9 @@ export const journalTemplates = pgTable(
     lines: jsonb("lines").notNull(),
     frequency: text("frequency").notNull().default("monthly"), // none | weekly | monthly | quarterly | yearly
     nextRunOn: ledgerDate("next_run_on"),
+    // T-457: intended day of month (1-31), set by the server from next_run_on on create and on any
+    // change of next_run_on / frequency. Null on legacy rows (run path infers it, see ledger/templates).
+    anchorDay: smallint("anchor_day"),
     endOn: ledgerDate("end_on"),
     postAs: text("post_as").notNull().default("posted"), // draft | posted
     autoReverseDays: integer("auto_reverse_days"), // null = no auto reversal
