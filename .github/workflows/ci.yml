@@ -243,6 +243,8 @@ jobs:
 
     env:
       TEST_DATABASE_ADMIN_URL: postgres://muhasib@127.0.0.1:5432/postgres
+      # 4-core runner: three test files at once, leaving a core for Postgres (default 2).
+      HARNESS_MAX_WORKERS: "3"
 
     steps:
       - uses: actions/checkout@v4
