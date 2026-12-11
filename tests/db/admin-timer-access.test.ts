@@ -7,7 +7,7 @@ const timersPath = "/api/firm/time-entries";
 
 async function setupTimer(name: string, remainingRole?: "unassigned" | "assigned") {
   const admin = await h.createTenant({ isAdmin: true });
-  const staff = await h.createTenant({ isAdmin: true, mfa: false });
+  const staff = await h.createTenant({ isAdmin: true });
   const client = await admin.as.post("/api/firm/clients", { name });
   expect(client.status, client.text).toBe(201);
   const companyId = client.body.id as string;
@@ -120,6 +120,8 @@ it("settles an assigned timer if demotion activates an unmet company MFA policy"
     "INSERT INTO company_security_policies (company_id, require_mfa) VALUES ($1, 'all')",
     [companyId]
   );
+  // After demotion the staff member has no MFA, so the company policy cuts their access.
+  await h.sql("UPDATE users SET mfa_enabled = false WHERE id = $1", [staff.user.id]);
   await changeAdmin(admin, staff, false, cutoff);
   expect(await timerState(timerId, cutoff)).toEqual([
     { status: "logged", minutes: 13, billable: true, stopped: true, stopped_at_cutoff: true },

@@ -111,6 +111,8 @@ describe("S-H3 opt-in platform owner grant / revoke", () => {
     const replacement = await insertUser(`replacement-${randomUUID()}@example.test`);
     await h.sql("UPDATE users SET firm_role = 'firm_owner' WHERE id = $1", [replacement]);
     expect(await grantPlatformOwner(email, options)).toMatchObject({ ok: true, changed: true });
+    // R4-01: the new platform admin needs MFA before any API route answers.
+    await h.sql("UPDATE users SET mfa_enabled = true WHERE lower(email) = lower($1)", [email]);
 
     const client = await candidate.as.post("/api/firm/clients", { name: "Platform timer client" });
     expect(client.status, client.text).toBe(201);
