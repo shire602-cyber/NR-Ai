@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import ExcelJS from "exceljs";
 import JSZip from "jszip";
 import {
@@ -111,6 +111,11 @@ async function zipOf(files: Record<string, string | Buffer>, level = 9): Promise
 }
 
 describe("xlsx zip-bomb guard", () => {
+  // Built once: compressing 60 MB is the slow part of these tests, not the guard under test.
+  let bigBomb: Buffer;
+  beforeAll(async () => {
+    bigBomb = await zipOf({ "xl/worksheets/sheet1.xml": Buffer.alloc(60 * 1024 * 1024, 0x61) }, 1);
+  }, 60_000);
   it("accepts a normal workbook", async () => {
     const wb = new ExcelJS.Workbook();
     const ws = wb.addWorksheet("S");
@@ -121,14 +126,21 @@ describe("xlsx zip-bomb guard", () => {
     const parsed = await parseSpreadsheet(buf, "x.xlsx");
     expect(parsed.rows).toHaveLength(1);
   });
-  it("rejects a high-ratio / huge-expansion archive well under 2 MB", async () => {
-    const bomb = await zipOf({ "xl/worksheets/sheet1.xml": Buffer.alloc(60 * 1024 * 1024, 0x61) });
-    expect(bomb.length).toBeLessThan(TWO_MB);
-    expect(() => assertSafeXlsxZip(bomb)).toThrow(UnsafeArchiveError);
-    await expect(parseSpreadsheet(bomb, "x.xlsx")).rejects.toThrow(/rejected/);
-    await expect(parseBankStatement(bomb, { kind: "xlsx" })).rejects.toThrow(/rejected/);
-  });
-  it("rejects a compression ratio bomb under the total cap", async () => {
+  it(
+    "rejects a high-ratio / huge-expansion archive well under 2 MB",
+    { timeout: 20_000 },
+    async () => {
+      const bomb = bigBomb;
+      expect(bomb.length).toBeLessThan(TWO_MB);
+      const t0 = performance.now();
+      expect(() => assertSafeXlsxZip(bomb)).toThrow(UnsafeArchiveError);
+      // The guard itself must stay cheap: it stops inflating at the caps.
+      expect(performance.now() - t0).toBeLessThan(1_500);
+      await expect(parseSpreadsheet(bomb, "x.xlsx")).rejects.toThrow(/rejected/);
+      await expect(parseBankStatement(bomb, { kind: "xlsx" })).rejects.toThrow(/rejected/);
+    }
+  );
+  it("rejects a compression ratio bomb under the total cap", { timeout: 20_000 }, async () => {
     const bomb = await zipOf({ "a.xml": Buffer.alloc(20 * 1024 * 1024, 0x61) });
     expect(() => assertSafeXlsxZip(bomb)).toThrow(/ratio/);
   });
@@ -138,31 +150,35 @@ describe("xlsx zip-bomb guard", () => {
     const buf = await zipOf(files);
     expect(() => assertSafeXlsxZip(buf)).toThrow(/entries/);
   });
-  it("rejects an archive whose central-directory and local-header sizes are forged", async () => {
-    // 40 MB of padding compresses to ~40 KB; the declared sizes are rewritten to 2000 bytes so the
-    // header-only checks pass. The guard must really inflate and notice.
-    const buf = await zipOf({ "sheet1.xml": Buffer.alloc(40 * 1024 * 1024, 0x20) });
-    const eocd = buf.lastIndexOf(Buffer.from([0x50, 0x4b, 5, 6]));
-    const cen = buf.readUInt32LE(eocd + 16);
-    const nameLen = buf.readUInt16LE(cen + 28);
-    expect(buf.readUInt32LE(cen + 24)).toBe(40 * 1024 * 1024);
-    buf.writeUInt32LE(2000, cen + 24);
-    const loc = buf.readUInt32LE(cen + 42);
-    expect(nameLen).toBeGreaterThan(0);
-    if (buf.readUInt32LE(loc + 22) !== 0) buf.writeUInt32LE(2000, loc + 22);
-    expect(() => assertSafeXlsxZip(buf)).toThrow(UnsafeArchiveError);
-    // a header that understates by a little (within the caps) is also refused
-    const small = await zipOf({ "a.xml": "x".repeat(5000) });
-    const e2 = small.lastIndexOf(Buffer.from([0x50, 0x4b, 5, 6]));
-    small.writeUInt32LE(10, small.readUInt32LE(e2 + 16) + 24);
-    expect(() => assertSafeXlsxZip(small)).toThrow(/does not match/);
-  });
-  it("guards the CT and VAT workbook importers", async () => {
+  it(
+    "rejects an archive whose central-directory and local-header sizes are forged",
+    { timeout: 20_000 },
+    async () => {
+      // 40 MB of padding compresses to ~40 KB; the declared sizes are rewritten to 2000 bytes so the
+      // header-only checks pass. The guard must really inflate and notice.
+      const buf = await zipOf({ "sheet1.xml": Buffer.alloc(40 * 1024 * 1024, 0x20) });
+      const eocd = buf.lastIndexOf(Buffer.from([0x50, 0x4b, 5, 6]));
+      const cen = buf.readUInt32LE(eocd + 16);
+      const nameLen = buf.readUInt16LE(cen + 28);
+      expect(buf.readUInt32LE(cen + 24)).toBe(40 * 1024 * 1024);
+      buf.writeUInt32LE(2000, cen + 24);
+      const loc = buf.readUInt32LE(cen + 42);
+      expect(nameLen).toBeGreaterThan(0);
+      if (buf.readUInt32LE(loc + 22) !== 0) buf.writeUInt32LE(2000, loc + 22);
+      expect(() => assertSafeXlsxZip(buf)).toThrow(UnsafeArchiveError);
+      // a header that understates by a little (within the caps) is also refused
+      const small = await zipOf({ "a.xml": "x".repeat(5000) });
+      const e2 = small.lastIndexOf(Buffer.from([0x50, 0x4b, 5, 6]));
+      small.writeUInt32LE(10, small.readUInt32LE(e2 + 16) + 24);
+      expect(() => assertSafeXlsxZip(small)).toThrow(/does not match/);
+    }
+  );
+  it("guards the CT and VAT workbook importers", { timeout: 20_000 }, async () => {
     const { parseCtWorkbookRows } =
       await import("../../server/services/ct-workpaper-export.service");
     const { parseVatWorkbookRows } =
       await import("../../server/services/vat-workpaper-export.service");
-    const bomb = await zipOf({ "xl/worksheets/sheet1.xml": Buffer.alloc(60 * 1024 * 1024, 0x61) });
+    const bomb = bigBomb;
     await expect(parseCtWorkbookRows(bomb)).rejects.toThrow(/rejected/);
     await expect(parseVatWorkbookRows(bomb, "dubai")).rejects.toThrow(/rejected/);
   });
