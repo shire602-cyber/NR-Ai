@@ -3279,3 +3279,4 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - 2026-12-11 | T-1113 (top of the queue, target 22 December): no screen lists, applies or refunds customer credits, on the launch version too; books stay right, not a blocker, support note added, owner told. T-1111 now: save keys on applying an advance and creating a deposit. T-1107 last commit Fable approved
 - 2026-12-11 | T-1113: undo a credit needs ledger.post, refunds need payments.release; T-1107 and T-1111 join the second patch for 22 December, 18564afbf is the fallback. T-1114 (later): supplier credit gaps
 - 2026-12-11 | Launch phone sweep (accountant, viewer, preparer, admin, portal; en and ar) on a758969f8: no blocker. T-1115 (second patch): hide buttons the role is always refused, plus four cosmetic items
+- 2026-12-11 | T-1107 ready fd08fd700feb5c70632e5bae4681215dcc1583b8 (Mac local, Fable approved, full suites clean; 9 bundle baselines to refresh on merge)
