@@ -14,8 +14,10 @@ State when PC1 was saved: integration `claude/eloquent-maxwell-kjxxjc` at 58d869
    `C:\Users\<you>\.claude\projects\<project-folder>\memory`.
 7. Install `agy` (docs/agents/GEMINI-BUILDER-SETUP.md) and create the shared `node_modules` folder
    for worktrees (docs/agents/SECOND-MACHINE.md, section 3).
-8. Stop `/loop /chief` on the old PC first, then start it on the new one. Only one computer may merge.
-   Update the PC1 paths and limits in `.claude/team/COMPUTERS.md`.
+8. Until after launch, do not start `/loop /chief` here: PC1 keeps merging and releasing. After
+   launch, stop the chief on PC1 first, then start it here. Only one computer may merge. Then update
+   the PC1 paths and limits in `.claude/team/COMPUTERS.md`.
+9. CI moves here after launch: see `docs/release/BUILD-SERVER.md`.
 
 ## Unfinished work
 

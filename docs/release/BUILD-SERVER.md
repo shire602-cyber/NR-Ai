@@ -1,5 +1,16 @@
 # Build server (self-hosted GitHub Actions runners)
 
+> **Read first (2026-12-11, overrides the rest of this page where they differ):**
+> - Host: the owner's new 128 GB PC, with four Ubuntu 24.04 VMs.
+> - **One runner per VM.** CI jobs bind fixed host ports (Postgres 5432, app 5000-5003), so two
+>   runners in one Linux install collide. Ignore "3 runners" on one VM in sections 1 and 3.
+> - **Order, all after launch:** owner upgrades to GitHub Pro; repo goes private; check branch
+>   protection and Railway; register the runners; set `CI_RUNNER` and test. Do not register a
+>   runner while the repo is public. The order below and section 4 are superseded.
+> - VMs get no secrets and no access to the home network.
+> - Nightly backup, backup rehearsal and uptime workflows stay on GitHub's runners.
+> - Fork pull requests already need approval for all outside contributors (set 2026-12-11).
+
 Why: a private repo on the free plan gets only 2,000 Actions minutes a month. One CI run uses
 about 171 job-minutes and about 100 runs start per day, so the free minutes would last hours.
 A build server of our own has no minute limit, is usually faster, and keeps code on a machine we control.
