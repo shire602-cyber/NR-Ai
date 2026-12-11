@@ -16,6 +16,7 @@
 // to test values; without them the Stripe checks are skipped) and DATABASE_URL (to set up roles
 // there is deliberately no API for: firm_owner, platform admin, client_portal).
 import pg from "pg";
+import { enrollAdminMfa } from "../e2e/lib/admin-mfa.mjs";
 import { createHmac } from "node:crypto";
 import { withRegisterLogin } from "./register-compat.mjs";
 import { throttledFetch } from "./_http.mjs";
@@ -244,7 +245,11 @@ async function main() {
     // Admin client detail: member list without credentials.
     const admin = await signup("pr68-admin");
     await q(`UPDATE users SET is_admin=true WHERE id=$1`, [admin.userId]);
-    const adminT = await relogin(admin);
+    // R4-01: a platform admin needs MFA before any API route answers.
+    const adminT = {
+      ...admin,
+      token: (await enrollAdminMfa(BASE, admin.email, "Password123!")).token,
+    };
     const detail = await api("GET", `/api/admin/clients/${cid}`, { token: adminT.token });
     ok(
       "admin: client detail loads without credentials (200)",

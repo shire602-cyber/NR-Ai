@@ -40,6 +40,7 @@ import { classifyLines } from "./lib/latin-text.mjs";
 import { REPORT_URLS } from "./lib/report-urls.mjs";
 import { isIgnorableRequestFailure } from "./lib/request-failure.mjs";
 import { dubaiIso } from "../helpers/dates.mjs";
+import { enrollAdminMfa, playwrightPost, signInWithMfa } from "./lib/admin-mfa.mjs";
 
 const BASE = (process.env.BASE_URL || "http://localhost:5000").replace(/\/$/, "");
 const SHOT_DIR = process.env.SHOT_DIR || "";
@@ -207,6 +208,10 @@ async function seed() {
   const empty = await register("Books Empty", `books-empty+${RUN}@example.com`, `Empty Co ${RUN}`);
   const admin = await register("Books Admin", `books-admin+${RUN}@example.com`, `Admin Co ${RUN}`);
   await db.query(`UPDATE users SET is_admin = true WHERE email = $1`, [admin.email]);
+  // R4-01: a platform admin needs MFA before any API route answers.
+  const adminMfa = await enrollAdminMfa(BASE, admin.email, PW);
+  admin.token = adminMfa.token;
+  admin.recoveryCodes = adminMfa.recoveryCodes;
   const cid = owner.companyId;
   const t = owner.token;
 
@@ -462,6 +467,19 @@ function cachedState(browser, account) {
       });
       try {
         const page = await ctx.newPage();
+        if (account.recoveryCodes) {
+          // MFA account (platform admin): sign in over the API with a recovery code.
+          await signInWithMfa(
+            playwrightPost(ctx.request, BASE),
+            account.email,
+            PW,
+            account.recoveryCodes
+          );
+          await page.addInitScript(() => localStorage.setItem("muhasib_auth_hint", "1"));
+          await page.goto(BASE + "/", { waitUntil: "load" });
+          await page.evaluate(() => localStorage.setItem("muhasib_auth_hint", "1"));
+          return await ctx.storageState();
+        }
         await page.goto(BASE + "/login", { waitUntil: "load" });
         await page.fill("[data-testid=input-email]", account.email);
         await page.fill("[data-testid=input-password]", PW);

@@ -23,6 +23,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { readPortalInviteMail } from "./portal-invite-mail.mjs";
+import { enrollAdminMfa } from "./admin-mfa.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const ARTIFACT_DIR = path.join(__dirname, "..", ".artifacts");
@@ -402,7 +403,8 @@ export async function setupPersonas(
     token: await login(api, staffEmail),
     companyId: ownerCompany.id,
   };
-  const freshAdminToken = await login(api, adminEmail);
+  // R4-01: a platform admin needs MFA before any API route answers.
+  const freshAdminToken = (await enrollAdminMfa(BASE_OF.get(api), adminEmail, PASSWORD)).token;
   personas.admin = {
     email: adminEmail,
     token: freshAdminToken,
