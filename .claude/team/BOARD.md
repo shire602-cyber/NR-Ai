@@ -3280,3 +3280,4 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - 2026-12-11 | T-1113: undo a credit needs ledger.post, refunds need payments.release; T-1107 and T-1111 join the second patch for 22 December, 18564afbf is the fallback. T-1114 (later): supplier credit gaps
 - 2026-12-11 | Launch phone sweep (accountant, viewer, preparer, admin, portal; en and ar) on a758969f8: no blocker. T-1115 (second patch): hide buttons the role is always refused, plus four cosmetic items
 - 2026-12-11 | T-1107 ready fd08fd700feb5c70632e5bae4681215dcc1583b8 (Mac local, Fable approved, full suites clean; 9 bundle baselines to refresh on merge)
+- 2026-12-11 | Second patch candidate now 111b7b2cc6240b9a2fa259ee8fc92a3257ea8b3b (Mac local; adds T-1107, T-1111, T-1113, T-1115; fallback 18564afbf; 11 bundle baselines to refresh). Release note: recording a credit refund needs payments.release. Mac next: last checks, then T-1114
