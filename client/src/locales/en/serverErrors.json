@@ -1384,5 +1384,7 @@
   "serverErrors.THREE_DECIMAL_AMOUNTS": "Some amounts have three decimals and were read with a decimal point (1.000 as 1.00). If your file uses the dot as a thousands separator, correct the file before importing.",
   "serverErrors.AMOUNT_DUE_COLUMN_MISSING": "No amount due column was found, so the full total of every document is imported as outstanding.",
   "serverErrors.V_DUPLICATE_NUMBER": "A document with this number already exists.",
-  "serverErrors.STRIPE_TAX_NOT_CONFIGURED": "Automatic VAT is not set up for billing yet, so invoices show no VAT. Contact support if you need VAT on your subscription invoices."
+  "serverErrors.STRIPE_TAX_NOT_CONFIGURED": "Automatic VAT is not set up for billing yet, so invoices show no VAT. Contact support if you need VAT on your subscription invoices.",
+  "serverErrors.TAX_GROUP_MEMBERSHIP_NOT_FOUND": "The open tax group membership could not be found. Refresh and try again.",
+  "serverErrors.TAX_GROUP_END_BEFORE_START": "The end date cannot be before the start date."
 }

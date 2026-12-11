@@ -6,6 +6,7 @@
  */
 import { uaeToday } from "@shared/uae-date";
 import { useState } from "react";
+import { DatePicker } from "@/components/ui/date-picker";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
 import { SectionCard } from "@/components/ui/section-card";
@@ -113,7 +114,7 @@ export function TaxGroupCard({ companyId }: { companyId: string }) {
       })}
     >
       <ul className="mb-4 space-y-2" data-testid="tax-group-list">
-        {view.data?.memberships.length ? (
+        {view.data?.memberships?.length ? (
           view.data.memberships.map((m) => (
             <li
               key={m.id}
@@ -180,10 +181,15 @@ export function TaxGroupCard({ companyId }: { companyId: string }) {
             />
           </Field>
           <Field id="tax-group-from" label={t["einvoicing.taxGroup.from"]}>
-            <Input type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
+            <DatePicker
+              id="tax-group-from"
+              value={from}
+              onChange={setFrom}
+              data-testid="tax-group-from"
+            />
           </Field>
           <Field id="tax-group-to" label={t["einvoicing.taxGroup.to"]}>
-            <Input type="date" value={to} onChange={(e) => setTo(e.target.value)} />
+            <DatePicker id="tax-group-to" value={to} onChange={setTo} data-testid="tax-group-to" />
           </Field>
           <Field
             id="tax-group-evidence"

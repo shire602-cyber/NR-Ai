@@ -349,8 +349,16 @@ describe("securityPolicyMiddleware", () => {
 
     h.role = "viewer";
     expect((await run(mockReq("GET", "/companies/c-policy/invoices"))).passed).toBe(true);
+    // R4-01: a platform admin is exempt from the company policy only with MFA enrolled; without
+    // it every non-exempt route is refused (policy "platform_admin").
     h.auth = { user: user({ isAdmin: true }) };
     h.role = "owner";
+    const adminNoMfa = await run(mockReq("GET", "/companies/c-policy/invoices"));
+    expect(adminNoMfa.res.statusCode).toBe(403);
+    expect((adminNoMfa.res.body as { details: { policy: string } }).details.policy).toBe(
+      "platform_admin"
+    );
+    h.users.set("u1", { mfa_enabled: true, email_verified: true, created_at: new Date() });
     expect((await run(mockReq("GET", "/companies/c-policy/invoices"))).passed).toBe(true);
   });
 
