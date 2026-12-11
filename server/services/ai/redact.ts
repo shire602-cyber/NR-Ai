@@ -1,5 +1,6 @@
 // Optional PII masking before text leaves the server for an external model
-// provider (R17-26). Controlled by AI_REDACT_PII=true. Masks UAE TRNs, IBANs, email
+// provider (R17-26). On by default: AI_REDACT_PII=false is the only way to turn it off (the unit
+// test runner, NODE_ENV=test, defaults to off unless AI_REDACT_PII=true). Masks UAE TRNs, IBANs, email
 // addresses, phone numbers and any explicitly supplied names (customers, contacts).
 // Masking is reversible within one request through the returned `restore` function.
 
@@ -148,7 +149,19 @@ function redactPhones(text: string, mask: (value: string) => string): string {
 }
 
 export function isRedactionEnabled(env: Record<string, string | undefined> = process.env): boolean {
-  return env.AI_REDACT_PII === "true";
+  const flag = env.AI_REDACT_PII?.trim().toLowerCase();
+  if (flag === "false") return false;
+  if (flag === "true") return true;
+  // Unset (or unrecognised): masking is ON everywhere except the unit-test runner, which opts in
+  // explicitly so provider-payload assertions stay deterministic.
+  return env.NODE_ENV !== "test";
+}
+
+/** True only when masking was explicitly switched off (AI_REDACT_PII=false). */
+export function isRedactionExplicitlyDisabled(
+  env: Record<string, string | undefined> = process.env
+): boolean {
+  return env.AI_REDACT_PII?.trim().toLowerCase() === "false";
 }
 
 export interface Redactor {

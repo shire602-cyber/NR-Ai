@@ -189,7 +189,10 @@ async function bootstrap() {
     log.info(`✓ Server running at http://localhost:${port}`);
     log.info(`✓ Database: ${env.DATABASE_URL ? "Connected" : "Not configured"}`);
     // Provider names only, never key values or prefixes.
-    for (const line of aiBootSummaryLines(env)) log.info(`✓ ${line}`);
+    for (const line of aiBootSummaryLines(env)) {
+      if (line.startsWith("WARNING:")) log.warn(line);
+      else log.info(`✓ ${line}`);
+    }
     logBillingEnforcementStatus();
     checkStripeTaxConfigAtStartup();
     const emailProvider = activeProviderName();
