@@ -219,6 +219,65 @@ const envSchema = z.object({
   REDIS_URL: z.string().url().optional(),
 });
 
+/** Placeholder fragments shipped in .env.example; a production secret containing one is rejected. */
+const SECRET_PLACEHOLDER_FRAGMENTS: Record<string, string[]> = {
+  SESSION_SECRET: ["your-session-secret", "at-least-32-characters"],
+  JWT_SECRET: ["your-jwt-secret", "at-least-32-characters"],
+  TOKEN_ENCRYPTION_KEY: ["your-token-encryption-key", "at-least-32-characters"],
+};
+const MIN_DISTINCT_SECRET_CHARS = 10;
+
+/**
+ * Why a production secret is too weak, or null when acceptable. The value is never echoed.
+ * Rules: not a .env.example placeholder, at least 10 distinct characters, not one short pattern
+ * (up to 8 characters) repeated.
+ */
+export function describeWeakSecret(name: string, value: string): string | null {
+  const lower = value.toLowerCase();
+  const fragments = SECRET_PLACEHOLDER_FRAGMENTS[name] ?? [];
+  if (fragments.some((f) => lower.includes(f))) {
+    return "is the .env.example placeholder (or contains it)";
+  }
+  if (new Set(value).size < MIN_DISTINCT_SECRET_CHARS) {
+    return `has fewer than ${MIN_DISTINCT_SECRET_CHARS} distinct characters`;
+  }
+  if (/^(.{1,8}?)\1+$/s.test(value)) {
+    return "is a short pattern repeated";
+  }
+  return null;
+}
+
+/** Production-only strength problems for SESSION_SECRET, JWT_SECRET and TOKEN_ENCRYPTION_KEY. */
+export function productionSecretProblems(source: NodeJS.ProcessEnv = process.env): string[] {
+  const problems: string[] = [];
+  const hint = "generate one with: openssl rand -base64 48";
+  const values: Record<string, string | undefined> = {
+    SESSION_SECRET: source.SESSION_SECRET,
+    JWT_SECRET: source.JWT_SECRET,
+    TOKEN_ENCRYPTION_KEY: source.TOKEN_ENCRYPTION_KEY?.trim() || undefined,
+  };
+  for (const [name, value] of Object.entries(values)) {
+    if (!value) continue;
+    // A TOKEN_ENCRYPTION_KEY under 32 chars is reported separately as unusable (warning below).
+    if (name === "TOKEN_ENCRYPTION_KEY" && value.length < 32) continue;
+    const weak = describeWeakSecret(name, value);
+    if (weak) problems.push(`  ${name}: ${weak}; ${hint}`);
+  }
+  const names = Object.keys(values);
+  for (let i = 0; i < names.length; i++) {
+    for (let j = i + 1; j < names.length; j++) {
+      const a = values[names[i]];
+      const b = values[names[j]];
+      if (a && b && a === b) {
+        problems.push(
+          `  ${names[j]}: must differ from ${names[i]}; ${hint} for each secret separately`
+        );
+      }
+    }
+  }
+  return problems;
+}
+
 export type Env = z.infer<typeof envSchema>;
 
 let _env: Env | null = null;
@@ -253,7 +312,7 @@ export function validateEnv(options: { scope?: "server" | "migrate" } = {}): Env
   // VERCEL=1 is treated as production by the throttle (redis-throttle.ts).
   const isProd = result.data.NODE_ENV === "production" || process.env.VERCEL === "1";
   if (isProd && scope === "server") {
-    const problems: string[] = [];
+    const problems: string[] = productionSecretProblems();
     if (!process.env.FRONTEND_URL?.trim()) {
       problems.push(
         "  FRONTEND_URL: required in production (without it every asset request is rejected with 403 ORIGIN_NOT_ALLOWED)"

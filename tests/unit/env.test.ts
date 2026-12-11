@@ -31,6 +31,8 @@ describe("Environment Validation", () => {
     "warns about missing CAPTCHA only in production (%s)",
     async (environment) => {
       process.env.NODE_ENV = environment;
+      process.env.SESSION_SECRET = "Xk3vQ9mLp2Rt7WzYb5NcJ8HdFa4GsUe6Ti1OoVq0AxZw";
+      process.env.JWT_SECRET = "Pd8Ht2LmQz6VbN1xKc9RyWe4JfUs7GoA3iTq5ZhXn0Mv";
       delete process.env.TURNSTILE_SECRET_KEY;
       process.env.FRONTEND_URL = "https://app.example.com";
       process.env.REDIS_URL = "redis://localhost:6379";
@@ -52,8 +54,8 @@ describe("Environment Validation", () => {
   describe("production boot requirements", () => {
     const base = () => {
       process.env.DATABASE_URL = "postgresql://user:pass@host:5432/db";
-      process.env.SESSION_SECRET = "a".repeat(32);
-      process.env.JWT_SECRET = "b".repeat(32);
+      process.env.SESSION_SECRET = "Xk3vQ9mLp2Rt7WzYb5NcJ8HdFa4GsUe6Ti1OoVq0AxZw";
+      process.env.JWT_SECRET = "Pd8Ht2LmQz6VbN1xKc9RyWe4JfUs7GoA3iTq5ZhXn0Mv";
       delete process.env.FRONTEND_URL;
       delete process.env.REDIS_URL;
       delete process.env.UPSTASH_REDIS_REST_URL;
@@ -89,9 +91,9 @@ describe("Environment Validation", () => {
       const r = await run();
       expect(r.exited).toBe(false);
       expect(r.output.match(/TOKEN_ENCRYPTION_KEY is unset/g)).toHaveLength(1);
-      expect(r.output).not.toContain("a".repeat(32));
+      expect(r.output).not.toContain("Xk3vQ9mLp2Rt7WzYb5NcJ8HdFa4GsUe6Ti1OoVq0AxZw");
 
-      process.env.TOKEN_ENCRYPTION_KEY = "k".repeat(40);
+      process.env.TOKEN_ENCRYPTION_KEY = "Zm4Qw9Er2Ty7Ui1Op6As3Df8Gh5Jk0Lx9Cv2Bn7Mq4Rt";
       vi.resetModules();
       const configured = await run();
       expect(configured.output).not.toContain("TOKEN_ENCRYPTION_KEY");
@@ -108,6 +110,73 @@ describe("Environment Validation", () => {
       expect(r.output).toContain("shorter than 32 characters");
       expect(r.output).not.toContain("TOKEN_ENCRYPTION_KEY is unset");
       expect(r.output).not.toContain("short-secret-key");
+    });
+
+    describe("secret strength (A1/R8-01)", () => {
+      const prod = () => {
+        base();
+        process.env.NODE_ENV = "production";
+        process.env.FRONTEND_URL = "https://app.example.com";
+        process.env.REDIS_URL = "redis://localhost:6379";
+        delete process.env.TOKEN_ENCRYPTION_KEY;
+      };
+      const strongT = "Zm4Qw9Er2Ty7Ui1Op6As3Df8Gh5Jk0Lx9Cv2Bn7Mq4Rt";
+
+      it("accepts strong distinct secrets", async () => {
+        prod();
+        process.env.TOKEN_ENCRYPTION_KEY = strongT;
+        const r = await run();
+        expect(r.exited).toBe(false);
+      });
+
+      it.each([
+        ["SESSION_SECRET", "your-session-secret-at-least-32-characters-long"],
+        ["JWT_SECRET", "your-jwt-secret-at-least-32-characters-long-different-from-session"],
+        ["TOKEN_ENCRYPTION_KEY", "your-token-encryption-key-at-least-32-characters-long"],
+        ["SESSION_SECRET", "prefix-Xk3vQ9mLp2-your-session-secret-suffix-Rt7WzYb5"],
+        ["SESSION_SECRET", "a".repeat(40)],
+        ["JWT_SECRET", "abababababababababababababababab"],
+        ["JWT_SECRET", "abcabcabcabcabcabcabcabcabcabcabc"],
+        ["SESSION_SECRET", "abcdefghi".repeat(5)],
+        ["TOKEN_ENCRYPTION_KEY", "k".repeat(40)],
+      ])("refuses weak %s (%s) without echoing it", async (name, value) => {
+        prod();
+        process.env[name] = value;
+        const r = await run();
+        expect(r.exited).toBe(true);
+        expect(r.output).toContain(name);
+        expect(r.output).toContain("openssl rand -base64 48");
+        expect(r.output).not.toContain(value);
+      });
+
+      it("refuses JWT_SECRET equal to SESSION_SECRET", async () => {
+        prod();
+        process.env.JWT_SECRET = process.env.SESSION_SECRET;
+        const r = await run();
+        expect(r.exited).toBe(true);
+        expect(r.output).toContain("JWT_SECRET: must differ from SESSION_SECRET");
+        expect(r.output).not.toContain(process.env.SESSION_SECRET as string);
+      });
+
+      it("refuses TOKEN_ENCRYPTION_KEY equal to SESSION_SECRET or JWT_SECRET", async () => {
+        prod();
+        process.env.TOKEN_ENCRYPTION_KEY = process.env.SESSION_SECRET;
+        expect((await run()).output).toContain(
+          "TOKEN_ENCRYPTION_KEY: must differ from SESSION_SECRET"
+        );
+        vi.resetModules();
+        process.env.TOKEN_ENCRYPTION_KEY = process.env.JWT_SECRET;
+        expect((await run()).output).toContain("TOKEN_ENCRYPTION_KEY: must differ from JWT_SECRET");
+      });
+
+      it("does not apply strength rules outside production", async () => {
+        base();
+        process.env.NODE_ENV = "development";
+        process.env.SESSION_SECRET = "a".repeat(32);
+        process.env.JWT_SECRET = "a".repeat(32);
+        const r = await run();
+        expect(r.exited).toBe(false);
+      });
     });
 
     it("exits in production without FRONTEND_URL", async () => {

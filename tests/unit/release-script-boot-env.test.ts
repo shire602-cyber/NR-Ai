@@ -13,8 +13,8 @@ const compose = read("docker-compose.prod.yml");
 
 const SECRETS = {
   DATABASE_URL: "postgres://u:p@127.0.0.1:5432/scratch",
-  SESSION_SECRET: "a".repeat(64),
-  JWT_SECRET: "b".repeat(64),
+  SESSION_SECRET: "Xk3vQ9mLp2Rt7WzYb5NcJ8HdFa4GsUe6Ti1OoVq0AxZw",
+  JWT_SECRET: "Pd8Ht2LmQz6VbN1xKc9RyWe4JfUs7GoA3iTq5ZhXn0Mv",
   NODE_ENV: "production",
 };
 
