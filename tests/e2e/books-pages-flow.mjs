@@ -65,7 +65,7 @@ const DEVICE = {
   desktop: { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 },
 };
 
-const PASS_CONCURRENCY = 2;
+const PASS_CONCURRENCY = Number(process.env.E2E_PASS_CONCURRENCY) || 2;
 const failures = [];
 // AsyncLocalStorage scopes pass labels per concurrent pass; currentLabel stays for seeding.
 const passScope = new AsyncLocalStorage();

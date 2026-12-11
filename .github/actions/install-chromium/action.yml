@@ -1,27 +1,12 @@
 name: Install Chromium
 description: Playwright's Chromium and the system packages it needs, with those packages cached.
 
-# The 22 MB of fonts and libraries come from Ubuntu's mirror, which sometimes stalls for minutes.
-# apt still checks every cached package against the signed index and downloads any that changed.
 runs:
   using: composite
   steps:
-    - name: Keep downloaded packages in a folder the cache can save
-      id: apt
-      shell: bash
-      run: |
-        mkdir -p /tmp/apt-archives
-        printf '%s\n' 'Dir::Cache::archives "/tmp/apt-archives/";' 'APT::Keep-Downloaded-Packages "true";' |
-          sudo tee /etc/apt/apt.conf.d/99ci-archives > /dev/null
-        # A new cache each week, so package updates do not build up.
-        echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
-
-    - uses: actions/cache@v4
+    - uses: ./.github/actions/apt-cache
       with:
-        path: /tmp/apt-archives/*.deb
-        key: chromium-apt-${{ runner.os }}-${{ runner.arch }}-${{ steps.apt.outputs.week }}-${{ hashFiles('package-lock.json') }}
-        restore-keys: |
-          chromium-apt-${{ runner.os }}-${{ runner.arch }}-
+        name: chromium
 
     - name: Install
       shell: bash
