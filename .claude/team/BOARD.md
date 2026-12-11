@@ -3311,3 +3311,4 @@ Launch readiness (2026-12-08 17:xx Dubai): Release 15 (#1042) is live on ticked.
 - 2026-12-11 | Train 20: all but one piece built and Fable approved, Mac testing them together
 - 2026-12-11 | Relayed from the owner via the GitHub usage chat: #1392 wasn't approved beforehand but stays in for launch. After the release that chat will open a PR to run browser tests only on batched merges and releases. Who merged #1392 is still unknown (shared account)
 - 2026-12-11 | Update, relayed: the owner is happy for browser tests to run on every PR, so no follow-up PR after launch
+- 2026-12-11 | #1393 (CI only: runs browser flows side by side) merged into integration during the freeze, 22:04, by an unknown session; checked afterwards, every test still runs, #1388 green on 75a1895c3. Asked on #1394-#1396 to wait until after the release
