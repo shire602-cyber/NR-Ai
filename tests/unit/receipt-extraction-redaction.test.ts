@@ -98,7 +98,7 @@ describe("T-292 receipt extraction restores every redacted field", () => {
       clients: { anthropic: client, openai: null },
       input: { kind: "text", text: `TRN ${TRN}` },
       ctx: { companyId: COMPANY, task: "ocr" },
-      env: {},
+      env: { AI_REDACT_PII: "false" },
     });
     expect(out.data.supplierTrn).toBe("[TRN_1]");
   });

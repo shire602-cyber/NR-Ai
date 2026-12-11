@@ -72,7 +72,8 @@ const envSchema = z.object({
     (v) => (typeof v === "string" && v.trim() === "" ? undefined : v),
     z.coerce.number().min(0).default(AI_CAP_DEFAULTS.userCostUsd)
   ),
-  // Mask personal names, TRNs and IBANs before prompts leave the server (R17-26).
+  // Mask personal names, TRNs, IBANs, emails and phones before text prompts leave the server
+  // (R17-26). ON by default; only the literal "false" disables it (logs a boot warning).
   AI_REDACT_PII: z.enum(["true", "false"]).optional(),
 
   // === Support contact surfaced in AI prompts (optional) ===

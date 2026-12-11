@@ -1,6 +1,6 @@
 import { resolveAiChatProvider } from "./model-router";
 import { resolveOcrProviderKeys } from "../ocr-provider-clients";
-import { isRedactionEnabled } from "./redact";
+import { isRedactionEnabled, isRedactionExplicitlyDisabled } from "./redact";
 
 type SummaryEnv = Parameters<typeof resolveAiChatProvider>[0] &
   Parameters<typeof resolveOcrProviderKeys>[0];
@@ -20,9 +20,12 @@ export function aiBootSummaryLines(
     ocrKeys.anthropicKey ? "Anthropic" : null,
     ocrKeys.openaiKey ? "OpenAI" : null,
   ].filter(Boolean);
+  const maskingLine = isRedactionExplicitlyDisabled(processEnv)
+    ? "WARNING: AI prompt masking is DISABLED (AI_REDACT_PII=false): customer names, TRNs, IBANs, emails and phone numbers are sent to the AI provider in clear. Remove AI_REDACT_PII=false to re-enable (PDPL)."
+    : `AI prompt masking: ${isRedactionEnabled(processEnv) ? "on" : "off"} (AI_REDACT_PII, default on)`;
   return [
     `AI chat features: ${chatProvider ? `on via ${chatProvider === "anthropic" ? "Anthropic" : "OpenAI"}` : "off"} (${chatProvider === "anthropic" ? "ANTHROPIC_API_KEY" : "OPENAI_API_KEY"})`,
     `AI OCR: ${ocrProviders.length ? `on via ${ocrProviders.join(" then ")}` : "off"}`,
-    `AI prompt masking: ${isRedactionEnabled(processEnv) ? "on" : "off"} (AI_REDACT_PII)`,
+    maskingLine,
   ];
 }
