@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { freezeTime, useHarness, type Tenant } from "./harness";
+import { freezeTime, mfaTokenAt, useHarness, type Tenant } from "./harness";
 
 const h = useHarness();
 const nrFirmId = "00000000-0000-4000-8000-000000000001";
@@ -7,7 +7,7 @@ const timersPath = "/api/firm/time-entries";
 
 async function setupTimer(name: string, remainingRole?: "unassigned" | "assigned") {
   const admin = await h.createTenant({ isAdmin: true });
-  const staff = await h.createTenant({ isAdmin: true });
+  const staff = await h.createTenant({ isAdmin: true, mfa: false });
   const client = await admin.as.post("/api/firm/clients", { name });
   expect(client.status, client.text).toBe(201);
   const companyId = client.body.id as string;
@@ -39,7 +39,9 @@ async function setupTimer(name: string, remainingRole?: "unassigned" | "assigned
 async function changeAdmin(admin: Tenant, staff: Tenant, isAdmin: boolean, time: Date | number) {
   const restore = freezeTime(time);
   try {
-    const changed = await admin.as.patch(`/api/admin/users/${staff.user.id}`, { isAdmin });
+    // R4-01: an admin write needs a fresh MFA verification at the (frozen) time of the call.
+    const client = h.client(await mfaTokenAt(admin, new Date(time).getTime()));
+    const changed = await client.patch(`/api/admin/users/${staff.user.id}`, { isAdmin });
     expect(changed.status, changed.text).toBe(200);
     expect(changed.body.isAdmin).toBe(isAdmin);
   } finally {

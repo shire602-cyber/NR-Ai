@@ -618,6 +618,29 @@ Feature variables stay unset until proven (section 9): `EINVOICE_PROVIDER`, `ACU
 `EINVOICE_INBOUND_WEBHOOK_SECRET`, Stripe keys, email provider. Unset any `ZATCA_*` variables: Saudi ZATCA was removed in STEP2 and
 nothing reads them any more.
 
+**Platform admins must have MFA before this deploy (R4-01).** Every `/api/admin/**`, `/api/internal/**`
+and other admin-only route (exchange-rate admin, `/api/analytics/dashboard`) now answers 403
+`MFA_ENROLLMENT_REQUIRED` to a platform admin (`users.is_admin`) who has not enrolled an authenticator;
+the client sends them to Settings > Security. Admin writes always need a code verified within
+`MFA_STEP_UP_WINDOW_MINUTES` (default 10). Before merging, list the admins
+(`SELECT email, mfa_enabled FROM users WHERE is_admin ORDER BY 1;`) and have each one enrol in Settings >
+Security while the old build is still live. Account routes (`/api/auth/*`) stay reachable without MFA, so
+an admin who is locked out can always enrol.
+
+**Break-glass if the only admin loses their authenticator and recovery codes.** The admin surface is
+closed to them, but enrolment is not: reset their second factor in the database, then they sign in
+with the password and enrol again in Settings > Security (no admin route is needed for that):
+
+```sql
+UPDATE users SET mfa_enabled = false, mfa_secret_enc = NULL, token_version = token_version + 1
+ WHERE lower(email) = lower('owner@example.com') AND is_admin;
+DELETE FROM user_mfa_recovery_codes WHERE user_id = (SELECT id FROM users WHERE lower(email) = lower('owner@example.com'));
+```
+
+Run it as the database owner (Railway Postgres shell), record why in the incident log, and check the
+audit chain afterwards. To regain admin rights entirely, `scripts/ops/platform-owner.ts` grants the
+platform owner role (and the account still has to enrol MFA before the admin routes open).
+
 ## Railway service settings
 
 Railway Config as Code (`railway.json`) stops being read on 2027-01-01 and the replacement has no keys for
