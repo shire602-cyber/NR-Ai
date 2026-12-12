@@ -298,9 +298,14 @@ jobs:
       # One migrated template per job (each shard has its own Postgres service); a fresh database
       # per test file; the real app booted through registerRoutes (tests/db/README.md). Includes the
       # cross-tenant route matrix, concurrency, soak, golden books, migrations and the credit-note
-      # consolidation regression. Files are split across shards by vitest --shard.
+      # consolidation regression. Files are split across shards by their recorded running time
+      # (scripts/ci/db-shard-files.mjs; vitest --shard splits by count and left one shard 40% heavier).
       - name: npm run test:db (shard ${{ matrix.shard }}/6)
-        run: npm run test:db -- --shard=${{ matrix.shard }}/6
+        run: |
+          node scripts/ci/db-shard-files.mjs ${{ matrix.shard }} 6 > "$RUNNER_TEMP/db-files.txt"
+          echo "$(wc -l < "$RUNNER_TEMP/db-files.txt") test files in this shard"
+          mapfile -t files < "$RUNNER_TEMP/db-files.txt"
+          npm run test:db -- "${files[@]}"
 
   db-rehearsal:
     name: DB harness · migration rehearsal and UAE calendar

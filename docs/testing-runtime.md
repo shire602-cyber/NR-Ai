@@ -201,7 +201,8 @@ BASE_URL=http://localhost:<port> CORS_ORIGIN=http://localhost:<port> node dist/i
   Postgres database per test file (`useHarness()` in `tests/db/harness.ts`; only `harness_*`
   databases are created/dropped, PGlite fallback when `CREATE DATABASE` is not allowed). Use it
   for any persistence, posting, tenancy, or concurrency regression; name tests after issue ids.
-  CI runs it as six `vitest --shard=i/6` jobs (`db-shard`, each with its own Postgres) plus `db-rehearsal`;
+  CI runs it as six `db-shard` jobs, each with its own Postgres, plus `db-rehearsal`. `scripts/ci/db-shard-files.mjs` splits the files by the
+  times in `scripts/ci/db-test-timings.json`; refresh them from the six DB job logs with `--update` when files are added or slow down;
   the `db` job aggregates them under the required check name.
 - After a merge to the integration branch, `merged-code.yml` runs the typecheck and lint only while the release PR's
   CI is testing the same commit; otherwise it runs the full CI. If several merges land close together, each one
