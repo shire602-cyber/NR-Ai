@@ -17,6 +17,8 @@ the week's token budget for the work that needs it.
   tool with `model: "sonnet"`. Brief it with the goal, files, rules from this file, and what done
   looks like; the council then reviews what came back before anything is pushed or reported.
 - Small lookups a review needs (one file, one grep) may stay with the council.
+- Every PR also gets a Gemini 4 Neon review through the `gemini-reviewer` agent
+  (`scripts/agents/gemini-review.mjs`, read-only) for a second perspective; Fable decides on high-risk tickets.
 
 ## Ship your own work (all agents, owner rule 2026-11-28)
 

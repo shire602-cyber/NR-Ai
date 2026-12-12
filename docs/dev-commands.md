@@ -71,3 +71,14 @@ e2e:benchmark-audit`; it uses the report fixture by default, refuses production 
   to `^6.6.13`, update the lock with `npm install --package-lock-only --ignore-scripts`, and re-run
   `npm audit --omit=dev --audit-level=high` plus the prod install check in AGENTS.md. Do that when
   socket.io/engine.io-client publish a `ws` range that includes the new version, or when an advisory hits 8.21.0.
+
+## Gemini PR review (read-only second opinion)
+
+`node scripts/agents/gemini-review.mjs --pr <n> --out <file.json> [--base <ref>] [--focus "<questions>"] [--min-quota 0.15] [--skip-quota]`
+runs Gemini (Antigravity CLI, `agy`, signed in; `AGY_BIN` overrides) headless over a detached snapshot
+worktree at the PR head (`C:/Users/arahm/muhasib-wt/gemini-review-snap-<n>`, removed afterwards), with
+only `read_file` allowed. The diff is written outside the worktree. Output follows
+`scripts/agents/review-finding.schema.json` (verdict, findings with severity blocking|minor,
+checked). Exit 0 ok, 1 agy failed, 2 unavailable (agy missing, auth failure, usage check timed out or quota below
+`--min-quota`; prints `gemini-unavailable`). The usage check has a 180s timeout with one retry; `--skip-quota` skips it (use on a slow network). The `gemini-reviewer` agent
+(`.claude/agents/gemini-reviewer.md`) drives it and sanity-checks blocking findings.
