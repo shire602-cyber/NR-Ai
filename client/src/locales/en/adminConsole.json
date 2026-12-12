@@ -322,6 +322,7 @@
   "activityLog.action.settings.company": "Company settings changed",
   "activityLog.action.vendor.create": "Vendor created",
   "activityLog.action.vendor.update": "Vendor updated",
+  "activityLog.action.vendor.bank_details_change": "Vendor bank details changed",
   "activityLog.action.create": "Created",
   "activityLog.action.update": "Updated",
   "activityLog.action.delete": "Deleted",
