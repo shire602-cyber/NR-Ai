@@ -1,6 +1,6 @@
 # Muhasib.ai — Security & Trust Overview
 
-_Last updated: 2026-06-18. Answers map to system behavior verifiable in code
+_Last updated: 2026-12-12. Answers map to system behavior verifiable in code
 and tests; file references point at the enforcing implementation._
 
 ## Launch verification evidence
@@ -65,13 +65,21 @@ and tests; file references point at the enforcing implementation._
   email provider is configured and `EMAIL_VERIFICATION_ENFORCE` is not
   `false`, so a deployment that cannot send mail never locks anyone out.
 - Abuse controls: Cloudflare Turnstile CAPTCHA on registration and
-  forgot-password when `TURNSTILE_SECRET_KEY`/`TURNSTILE_SITE_KEY` are set
-  (otherwise reported as `requires_external`, not claimed). Breached-password
+  forgot-password is required in production and fails closed: the server
+  refuses to boot without `TURNSTILE_SECRET_KEY`/`TURNSTILE_SITE_KEY` unless
+  `CAPTCHA_DISABLED_ACK=true` is set, which is intended only for self-hosted
+  installs and logs a loud warning (`server/config/env.ts`). Rate-limit
+  stores are shared Redis: production requires `REDIS_URL` or
+  `UPSTASH_REDIS_REST_URL` + `UPSTASH_REDIS_REST_TOKEN`
+  (`server/config/env.ts`). Breached-password
   check via a k-anonymity range API (`BREACHED_PASSWORD_CHECK=range`; only a
   5-character SHA-1 prefix leaves the server) with the bundled 10,000
   common-password list as fallback. A WAF / bot-management layer is an
   infrastructure control (see `docs/security/waf-and-bot-protection.md`) and
   is not part of the application.
+- Platform-admin MFA (R4-01): a platform admin must have MFA enrolled to use
+  any admin-only route, and admin writes need a recent MFA verification
+  (`server/services/security/policy.ts`).
 - Sessions UI: Security settings (`/settings/security`) lists devices, signs
   out one or all of them, and shows the account's sign-in history.
 - Plan enforcement: server-side feature/tier/usage gates
@@ -88,6 +96,12 @@ and tests; file references point at the enforcing implementation._
   legacy plaintext rows (`server/services/secret-backfill.ts`). Bank data is CSV statement
   import only; any legacy stored provider credentials are cleared at startup,
   so none are held.
+- Production secrets: a production boot refuses weak, placeholder or
+  identical secrets (`server/config/env.ts`).
+- AI data minimisation: PII masking (TRNs, IBANs, emails and similar) before
+  text is sent to an AI provider is on by default, including in production;
+  only an explicit `AI_REDACT_PII=false` turns it off
+  (`server/services/ai/redact.ts`).
 - API keys: hashed at rest; the raw key is shown exactly once at creation
   (`server/routes/api-keys.routes.ts`).
 - Transport: HTTPS enforced in production (301 upgrade), helmet security
@@ -147,6 +161,13 @@ rest with the secret vault (AES-256-GCM); only owners/admins
 (`backups.manage`) can list, download or restore, restore needs MFA step-up
 for MFA users, and each restore is written to the audit chain.
 
+Off-site database backup: a nightly workflow
+(`.github/workflows/nightly-db-backup.yml`) takes an encrypted `pg_dump` of
+the production database to a Cloudflare R2 bucket independent of Railway. It
+is enabled and ran successfully on 2026-12-12. A restore drill of a
+production backup has not yet been performed (see
+`docs/BACKUP_RESTORE_DRILL.md`).
+
 ## Data retention & deletion
 
 - Financial records: 5-year FTA retention enforced server-side.
@@ -181,9 +202,11 @@ Upload a CSV exported from your bank, review suggested matches, and reconcile ag
 - The UAE PDPL / data-residency statement is a draft for counsel review
   (`docs/security/pdpl-data-residency.md`), with the data map in
   `docs/security/data-map.md`.
-- CAPTCHA needs a Cloudflare Turnstile site; WAF/bot management needs an
-  edge provider. Neither is active until configured.
+- WAF/bot management needs an edge provider and is not part of the
+  application. Self-hosted installs can opt out of CAPTCHA with
+  `CAPTCHA_DISABLED_ACK=true`.
+- A restore drill of a production backup has not yet been performed; the
+  nightly off-site backup is running but its restore path is unproven
+  against production data.
 - E-invoice XML validates locally against PINT AE shape; live ASP/FTA
   submission awaits provider credentials and is marked "not connected".
-- Rate-limit stores are in-memory per instance; multi-instance deployments
-  need a shared store before horizontal scaling.
