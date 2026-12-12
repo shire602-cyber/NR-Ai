@@ -528,5 +528,22 @@
   "einvoicing.lifecycle.state.production_enabled": "الإرسال الفعلي مفعَّل",
   "einvoicing.lifecycle.state.suspended": "معلّقة",
   "einvoicing.switchOffConfirm": "إيقاف الفوترة الإلكترونية؟ لن تُرسل الفواتير حتى تعيد إعدادها.",
-  "einvoicing.switchOffAction": "إيقاف"
+  "einvoicing.switchOffAction": "إيقاف",
+  "einvoicing.taxGroup.cardTitle": "المجموعة الضريبية لضريبة القيمة المضافة",
+  "einvoicing.taxGroup.cardDescription": "سجّل عضوية المجموعة الضريبية المسجّلة لشركتك ولجهات الاتصال التي تبيع لها. التوريد بين أعضاء المجموعة نفسها المؤرخ من {from} إلى {to} لا يستوجب إبلاغًا إلزاميًا بالفاتورة الإلكترونية (القرار الوزاري رقم 197 لسنة 2026). ويمكنك مع ذلك إصداره كفاتورة إلكترونية اختياريًا. وبدون تسجيل يبقى الإبلاغ إلزاميًا.",
+  "einvoicing.taxGroup.none": "لا توجد عضوية مجموعة ضريبية مسجّلة.",
+  "einvoicing.taxGroup.thisCompany": "هذه الشركة",
+  "einvoicing.taxGroup.open": "مفتوحة",
+  "einvoicing.taxGroup.party": "العضو",
+  "einvoicing.taxGroup.groupTrn": "رقم التسجيل الضريبي للمجموعة",
+  "einvoicing.taxGroup.groupTrnHelp": "رقم التسجيل الضريبي المكوّن من 15 رقمًا للمجموعة الضريبية المسجّلة.",
+  "einvoicing.taxGroup.from": "عضو منذ",
+  "einvoicing.taxGroup.to": "عضو حتى (اختياري)",
+  "einvoicing.taxGroup.evidence": "مرجع الإثبات",
+  "einvoicing.taxGroup.evidenceHelp": "مثل رقم شهادة تسجيل المجموعة لدى الهيئة الاتحادية للضرائب. مطلوب لسجل التدقيق.",
+  "einvoicing.taxGroup.add": "إضافة عضوية",
+  "einvoicing.taxGroup.end": "إنهاء اليوم",
+  "einvoicing.taxGroup.saved": "تم حفظ عضوية المجموعة الضريبية",
+  "einvoicing.taxGroup.ended": "تم إنهاء عضوية المجموعة الضريبية",
+  "einvoicing.taxGroup.failed": "تعذّر حفظ عضوية المجموعة الضريبية"
 }

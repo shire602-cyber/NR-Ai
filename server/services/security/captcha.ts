@@ -1,6 +1,9 @@
 /**
  * CAPTCHA adapter (R17-24): Cloudflare Turnstile server-side verification.
  *
+ * Production without TURNSTILE_SECRET_KEY (and without CAPTCHA_DISABLED_ACK=true) is refused at boot
+ * and, if it somehow runs, every verification fails closed.
+ *
  * Configured (TURNSTILE_SECRET_KEY set): register and forgot-password require a
  * `captchaToken` that Turnstile accepts; a missing/rejected token or an unreachable
  * verifier is refused (fail closed). Not configured: the check is skipped and the
@@ -8,7 +11,7 @@
  * never claims bot protection that is not switched on.
  */
 import { createLogger } from "../../config/logger";
-import { turnstileKeys } from "./config";
+import { captchaMandatory, turnstileKeys } from "./config";
 
 const log = createLogger("captcha");
 
@@ -47,7 +50,14 @@ export async function verifyCaptcha(
   remoteIp: string | null
 ): Promise<CaptchaVerdict> {
   const { secretKey } = turnstileKeys();
-  if (!secretKey) return { ok: true, skipped: true };
+  if (!secretKey) {
+    // Production fails closed: a missing secret must never silently disable the CAPTCHA.
+    if (captchaMandatory()) {
+      log.error("TURNSTILE_SECRET_KEY is unset in production: refusing request (fail closed)");
+      return { ok: false, skipped: false, reason: "unavailable" };
+    }
+    return { ok: true, skipped: true };
+  }
   if (!token || typeof token !== "string" || token.length > 4096) {
     return { ok: false, skipped: false, reason: "missing_token" };
   }

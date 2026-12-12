@@ -1,4 +1,4 @@
-# Deploy runbook: integration branch `claude/eloquent-maxwell-kjxxjc` to `main` (migrations 0089 through 0184)
+# Deploy runbook: integration branch `claude/eloquent-maxwell-kjxxjc` to `main` (migrations 0089 through 0185)
 
 Hosting on your own server instead of Railway: see [SELF-HOSTING.md](SELF-HOSTING.md).
 
@@ -6,8 +6,8 @@ A Vercel and UAE PostgreSQL option is described in the [Vercel and UAE PostgreSQ
 
 Owner-run. The former branch `claude/eloquent-maxwell-kjxxjc` is now the integration branch: features merge into it,
 release PRs merge it into `main`, and `main` deploys. It reached `main` once already (#67, #285). The migration journal
-head on the integration branch is 0184 (`0184_report_delivery_run_claim_key`, 184 journal entries in total; number 0163 is unused).
-The first production deploy applies 96 journal entries (0089 through 0184) that rewrite some production data
+head on the integration branch is 0185 (`0185_einvoice_tax_group_memberships`, 185 journal entries in total; number 0163 is unused).
+The first production deploy applies 97 journal entries (0089 through 0185) that rewrite some production data
 (users, roles, FX rates, bank GL links and reconciliation rules, portal tokens, audit chain, subscriptions). Production
 deploy is still gated on sections 1 to 3 being complete and signed off. Doc-derived or external items
 (A-Cube, email, Stripe, WPS, GPSSA, FAF) are listed in section 9 and stay off until proven.
@@ -20,7 +20,7 @@ owner; Platform means whoever runs the Railway project. Sections 1 to 9 below ho
 Ready to verify (Platform unless stated):
 
 - [ ] Verified backup taken and restored to a scratch database: [section 1](#1-pre-deploy-verified-backup), [BACKUP_RESTORE_DRILL.md](../BACKUP_RESTORE_DRILL.md).
-- [ ] Migration rehearsal (0089 through 0184) passed on a restored snapshot and the findings are signed off by the Owner: [section 2](#2-migration-rehearsal-on-a-restored-production-snapshot), [MIGRATION-REHEARSAL.md](MIGRATION-REHEARSAL.md).
+- [ ] Migration rehearsal (0089 through 0185) passed on a restored snapshot and the findings are signed off by the Owner: [section 2](#2-migration-rehearsal-on-a-restored-production-snapshot), [MIGRATION-REHEARSAL.md](MIGRATION-REHEARSAL.md).
 - [ ] Production env set: [section 3](#3-environment-to-set-on-railway-before-the-deploy) (`TRUST_PROXY_HOPS`, `RBAC_ENFORCE=enforce`, `AUTO_MIGRATE_ON_BOOT=false`, `TOKEN_ENCRYPTION_KEY`, Redis, `FRONTEND_URL`, durable storage with `STORAGE_STRICT=true`). With PR #324 a missing `FRONTEND_URL`, or no Redis (`REDIS_URL`, or `UPSTASH_REDIS_REST_URL` plus `UPSTASH_REDIS_REST_TOKEN`), stops production boot (`server/config/env.ts`, `validateEnv`); a missing `AUTH_PUBLIC_URL` only logs a warning, but set it too.
 - [ ] Feature variables for unproven items (`EINVOICE_PROVIDER`, `ACUBE_*`, Stripe, email) are unset: section 9.
 - [ ] Release phase runs `node dist/migrate.js`: check Settings > Deploy against `deploy/railway-service-settings.json`.
@@ -422,7 +422,6 @@ sets `lock_timeout = '5s'`, so it fails fast and can simply be re-run. Post-migr
 
 `0181_payroll_items_overtime_basis` adds nullable `payroll_items.overtime_basis_fils` and `overtime_manual_fils` (bigint, integer fils; T-753). Calculation stores the unprorated monthly basic the overtime hours were priced on and the manual overtime amount, so an item edit never re-prices overtime on a later salary or FX rate; a recalculation re-prices the hours on the current basic and rate and keeps the manual amount. Existing rows stay NULL (no backfill) and keep the old behaviour. Runs calculated before 0181 and still draft or calculated at deploy should be recalculated before editing; otherwise the first edit prices on the current salary and freezes it. `ADD COLUMN IF NOT EXISTS` makes a second run a no-op; nullable columns with no default are a metadata-only change.
 
-
 #### Debit-note VAT registration snapshot (0182)
 
 `0182_vendor_debit_notes_vat_registered` adds the nullable `vendor_debit_notes.vat_registered_at_posting boolean` (T-770). A stand-alone supplier debit note (no bill) records at posting whether input VAT was recoverable (company registered and the note not dated before its registration date); the T-696 audit reads it instead of the company's current setting, so a company that later becomes non-registered is not flagged for a correct 1050 credit. Existing rows and notes linked to a bill stay NULL (no backfill) and keep the old behaviour. `ADD COLUMN IF NOT EXISTS` makes a second run a no-op; a nullable column with no default is a metadata-only change.
@@ -434,6 +433,10 @@ sets `lock_timeout = '5s'`, so it fails fast and can simply be re-run. Post-migr
 #### Report delivery run claim key (0184)
 
 `0184_report_delivery_run_claim_key` (T-1055) adds the nullable `company_report_delivery_runs.claim_key` and the unique index `uq_company_report_delivery_runs_claim_key (company_id, claim_key)`, so the database refuses a second run for the same scheduler window or the same retry (a report pack is never emailed twice). Nothing is read, rewritten or deleted: existing rows keep `claim_key` NULL and NULLs never collide. A nullable column without a default is a metadata-only change (a brief ACCESS EXCLUSIVE lock) and the index is built over an all-NULL column; the file sets `lock_timeout = '5s'` and is safe to re-run (`IF NOT EXISTS`). Rolling release: the previous app version inserts runs without the key (NULL), so while old and new instances overlap the old one is not protected by the claim; run the release so old instances drain quickly, and expect at most the pre-fix behaviour from them.
+
+#### E-invoice tax-group evidence (0185)
+
+`0185_einvoice_tax_group_memberships` (#478) creates the new table `einvoice_tax_group_memberships` (effective-dated registered VAT tax-group membership for a company or one of its contacts) and one index. No existing row is read, rewritten or deleted; the previous app version never touches the table, so a rolling release is safe. `lock_timeout = '5s'`, `IF NOT EXISTS`, safe to re-run. Behaviour: with a seller row and a buyer-contact row for the same group TRN covering the supply day, and that day between 2027-01-01 and 2028-12-31 inclusive, the invoice has no mandatory reporting deadline (delivery and voluntary issuance are unchanged). No evidence means reporting stays mandatory. Entered under Settings > Company > VAT tax group (permission `settings.company`).
 
 #### Skipped `uq_employees_*` unique indexes (0118)
 
@@ -618,6 +621,29 @@ Feature variables stay unset until proven (section 9): `EINVOICE_PROVIDER`, `ACU
 `EINVOICE_INBOUND_WEBHOOK_SECRET`, Stripe keys, email provider. Unset any `ZATCA_*` variables: Saudi ZATCA was removed in STEP2 and
 nothing reads them any more.
 
+**Platform admins must have MFA before this deploy (R4-01).** Every `/api/admin/**`, `/api/internal/**`
+and other admin-only route (exchange-rate admin, `/api/analytics/dashboard`) now answers 403
+`MFA_ENROLLMENT_REQUIRED` to a platform admin (`users.is_admin`) who has not enrolled an authenticator;
+the client sends them to Settings > Security. Admin writes always need a code verified within
+`MFA_STEP_UP_WINDOW_MINUTES` (default 10). Before merging, list the admins
+(`SELECT email, mfa_enabled FROM users WHERE is_admin ORDER BY 1;`) and have each one enrol in Settings >
+Security while the old build is still live. Account routes (`/api/auth/*`) stay reachable without MFA, so
+an admin who is locked out can always enrol.
+
+**Break-glass if the only admin loses their authenticator and recovery codes.** The admin surface is
+closed to them, but enrolment is not: reset their second factor in the database, then they sign in
+with the password and enrol again in Settings > Security (no admin route is needed for that):
+
+```sql
+UPDATE users SET mfa_enabled = false, mfa_secret_enc = NULL, token_version = token_version + 1
+ WHERE lower(email) = lower('owner@example.com') AND is_admin;
+DELETE FROM user_mfa_recovery_codes WHERE user_id = (SELECT id FROM users WHERE lower(email) = lower('owner@example.com'));
+```
+
+Run it as the database owner (Railway Postgres shell), record why in the incident log, and check the
+audit chain afterwards. To regain admin rights entirely, `scripts/ops/platform-owner.ts` grants the
+platform owner role (and the account still has to enrol MFA before the admin routes open).
+
 ## Railway service settings
 
 Railway Config as Code (`railway.json`) stops being read on 2027-01-01 and the replacement has no keys for
@@ -777,10 +803,13 @@ named a UAE public-holiday source. The PR description must say so, so "394 fixed
 hours remain. Otherwise checkout starts a paid subscription immediately. A qualifying referral
 still discounts the first paid invoice even if the trial has expired.
 
-**Production registration.** Set `TURNSTILE_SECRET_KEY` and the corresponding public
-`TURNSTILE_SITE_KEY` in the deployment environment before opening signup. When the secret is
-missing, the server starts with a warning and registration and password reset accept requests
-without a CAPTCHA.
+**Production registration (R4-04).** Production refuses to boot unless `TURNSTILE_SECRET_KEY` and
+`TURNSTILE_SITE_KEY` are both set; CAPTCHA verification fails closed (a missing token, a rejected
+token or an unreachable verifier refuses signup, password reset and the public enquiry forms).
+Self-hosted/on-prem installs that cannot use Turnstile must set `CAPTCHA_DISABLED_ACK=true`; the
+server then boots with a loud `WITHOUT bot protection` warning. Production with `STRIPE_SECRET_KEY`
+set also refuses to boot without `STRIPE_WEBHOOK_SECRET` (and, when `INVOICE_PAYMENTS_ENABLED` is
+on, a webhook secret for invoice payments). CI and rehearsal boots set `CAPTCHA_DISABLED_ACK=true`.
 
 ### 9a. Migration 0117 and the e-invoice provider switch
 

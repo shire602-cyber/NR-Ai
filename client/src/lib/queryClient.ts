@@ -83,6 +83,8 @@ async function throwIfResNotOk(res: Response, portalSelection?: string | null) {
         typeof body.supplierName === "string" ? body.supplierName : null
       );
     }
+    // R4-01: a platform admin without MFA is sent to enrol (the refusal copy is localised below).
+    routePlatformAdminToMfaEnrolment(res.status, body);
     // E3 (J2-r3): the localised error copy lives in `forms`, which public routes do not load.
     await ensureServerErrorCopy();
     // WQ7: a plan refusal (402/403 with a plan code) also opens the upgrade prompt.
@@ -96,6 +98,22 @@ async function throwIfResNotOk(res: Response, portalSelection?: string | null) {
       errorMessage
     );
   }
+}
+
+const MFA_ENROLMENT_PATH = "/settings/security";
+
+/** 403 MFA_ENROLLMENT_REQUIRED from the platform-admin rule: go to Security settings (once). */
+function routePlatformAdminToMfaEnrolment(status: number, body: any): void {
+  if (
+    status !== 403 ||
+    body?.code !== "MFA_ENROLLMENT_REQUIRED" ||
+    body?.details?.policy !== "platform_admin" ||
+    typeof window === "undefined" ||
+    window.location.pathname.startsWith(MFA_ENROLMENT_PATH)
+  ) {
+    return;
+  }
+  window.location.assign(MFA_ENROLMENT_PATH);
 }
 
 async function parseResponseBody(res: Response): Promise<any> {

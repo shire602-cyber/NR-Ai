@@ -244,9 +244,11 @@ describe("R01-15 invitation lifecycle", () => {
         );
         expect(accepted.status, accepted.text).toBe(200);
       }
-      await h.sql("UPDATE users SET firm_role = 'firm_admin', is_admin = true WHERE id = $1", [
-        viewer.user.id,
-      ]);
+      // R4-01: a platform admin without MFA is refused everywhere; enrol the promoted user.
+      await h.sql(
+        "UPDATE users SET firm_role = 'firm_admin', is_admin = true, mfa_enabled = true WHERE id = $1",
+        [viewer.user.id]
+      );
       const provider = `/api/companies/${customer.company.id}/einvoicing`;
       const blocked = await viewer.as.put(`${provider}/partner`, { partner: "acube" });
       expect(blocked.status, blocked.text).toBe(403);

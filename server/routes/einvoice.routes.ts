@@ -102,6 +102,7 @@ import {
 } from "../services/einvoice/workflow";
 import {
   invoiceReportingDeadline,
+  invoiceIntraGroup,
   invoiceReportingRequired,
   projectInvoiceTracks,
   reportingBuyerContact,
@@ -129,6 +130,7 @@ import {
   uaePeppolEndpointIssue,
 } from "../services/einvoice/pint-ae-codes";
 
+import { loadIntraGroupResolver } from "../services/einvoice/tax-group";
 import { effectiveTin } from "../../shared/validators/einvoice-identity";
 
 const log = createLogger("einvoice");
@@ -517,7 +519,18 @@ export function registerEInvoiceRoutes(app: Express) {
         const { xml, uuid, hash, documentType } = result.built;
         const now = new Date();
         const generated = { ...invoice, einvoiceXml: xml };
-        const required = invoiceReportingRequired(generated, company, now);
+        const intraGroup = invoiceIntraGroup(
+          await loadIntraGroupResolver(company.id, tx),
+          generated
+        );
+        const required = invoiceReportingRequired(
+          generated,
+          company,
+          now,
+          generated.customerTrn,
+          undefined,
+          intraGroup
+        );
         await tx
           .update(invoices)
           .set({
@@ -535,7 +548,16 @@ export function registerEInvoiceRoutes(app: Express) {
             uuid,
             xmlHash: hash,
             documentType,
-            validation: { ...result.validation, submission: { reportingRequired: required } },
+            validation: {
+              ...result.validation,
+              submission: {
+                reportingRequired: required,
+                // Auditable outcome: why no reporting deadline exists (voluntary issuance still applies).
+                ...(intraGroup?.sameGroup && !required
+                  ? { reportingExclusion: { reason: "intra_group", groupTrn: intraGroup.groupTrn } }
+                  : {}),
+              },
+            },
             validatedAt: now,
             lastError: null,
             rejectionReasons: null,
@@ -963,6 +985,7 @@ export function registerEInvoiceRoutes(app: Express) {
           )
         );
       const byInvoice = new Map(source.map((row) => [row.invoice.id, row]));
+      const intraGroupResolver = await loadIntraGroupResolver(companyId);
       const now = new Date();
       res.json({
         items: rows.map((doc) => {
@@ -976,7 +999,8 @@ export function registerEInvoiceRoutes(app: Express) {
             invoice?.einvoiceBuyerContactId
               ? source?.linkedBuyerTrn
               : invoice?.customerTrn || source?.linkedBuyerTrn,
-            source
+            source,
+            intraGroupResolver
           );
           return {
             ...projectEInvoiceDocument(doc, tracks),

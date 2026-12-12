@@ -115,15 +115,14 @@ describe("T-251 backup download", () => {
 });
 
 describe("T-251 platform admin writes", () => {
-  it("MFA admin needs a step-up on writes, not reads; an admin without MFA is unchanged", async () => {
-    const plain = await h.createTenant({ name: "T251AdmPlain", isAdmin: true });
-    const ok = await plain.as.put("/api/admin/settings", { key: "t251.plain", value: "1" });
-    expect(ok.status, ok.text).toBe(200);
-
-    const admin = await h.createTenant({ name: "T251Adm", isAdmin: true });
+  it("MFA admin needs a step-up on writes, not reads", async () => {
+    // R4-01: an admin without MFA is refused outright (tests/db/admin-mfa-required.test.ts).
+    const admin = await h.createTenant({ name: "T251Adm", isAdmin: true, mfa: false });
     const base = Date.now();
     const secret = await enrol(admin, base);
 
+    // Enrolling does not carry a fresh MFA claim on the old token; sign in state is the same
+    // session, so reads need MFA enrolled only.
     const read = await admin.as.get("/api/admin/companies");
     expect(read.status, read.text).toBe(200);
 

@@ -5,8 +5,8 @@
  * the provider proves the mailbox and links to that row, the shared cleanup
  * (`scrubUnverifiedAccount`, also used by the password-reset path) runs in ONE transaction that
  * holds the users row lock: new password, sessions, pending invitations, reversible suspension of
- * API keys, webhooks and report subscriptions, and memberships listed for review. MFA and
- * memberships are kept. Callers must not hold a transaction around this: it opens its own.
+ * API keys, webhooks and report subscriptions, and memberships listed for review. MFA
+ * enrolment is removed and memberships are kept. Callers must not hold a transaction around this: it opens its own.
  */
 import { and, eq, isNull, sql } from "drizzle-orm";
 import { db } from "../db";

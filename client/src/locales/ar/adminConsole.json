@@ -972,5 +972,8 @@
   "admin.auditMovedDescription": "أصبح سجل تدقيق المنصة الآن ضمن سجلات النشاط.",
   "admin.openAuditLog": "فتح سجل التدقيق",
   "activityLogs.exportAuditLog": "تصدير سجل التدقيق",
-  "activityLogs.auditLoadFailedTitle": "تعذّر تحميل سجلات التدقيق"
+  "activityLogs.auditLoadFailedTitle": "تعذّر تحميل سجلات التدقيق",
+  "activityLog.action.company.einvoicing_tax_group_add": "سُجّلت عضوية في مجموعة ضريبية لضريبة القيمة المضافة",
+  "activityLog.action.company.einvoicing_tax_group_end": "انتهت عضوية في مجموعة ضريبية لضريبة القيمة المضافة",
+  "activityLog.entity.einvoice_tax_group_membership": "عضوية المجموعة الضريبية"
 }

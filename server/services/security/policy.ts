@@ -14,7 +14,8 @@
  *      accounts cannot issue documents or invite users (403 EMAIL_VERIFICATION_REQUIRED).
  *      Only active while EMAIL_VERIFICATION_ENFORCE is on AND an email provider exists.
  *
- * Platform admins retain the support exemption. The company MFA policy covers NR staff
+ * Platform admins retain the support exemption from the company policy, but (R4-01) must have
+ * MFA enrolled to use any admin-only route, and admin writes always need a recent verification. The company MFA policy covers NR staff
  * acting through authorized client access, including staff without a company membership.
  */
 import type { NextFunction, Request, RequestHandler, Response } from "express";
@@ -92,6 +93,30 @@ export const STEP_UP_RULES: readonly PathRule[] = [
   rule("POST", "companies/*/period-lock/unlock"),
   rule("POST", "period-lock/unlock"),
   rule("PUT", "companies/*/security/policy"),
+  // R4-01: the other platform-admin-only surfaces step up like /admin/**.
+  rule("POST|PUT|PATCH|DELETE", "internal/**"),
+  rule("POST", "exchange-rates"),
+  rule("POST", "exchange-rates/fta/bulk"),
+  rule("POST", "exchange-rates/feed/run"),
+  rule("POST", "exchange-rates/import-csv"),
+];
+
+/**
+ * R4-01: routes only a platform admin may use (reads and writes), mirroring every route behind
+ * `adminMiddleware`. Documentation/audit table: the MFA enrolment requirement now applies to a
+ * platform admin on every non-exempt route (see securityPolicyMiddleware); writes here also need a
+ * recent verification (STEP_UP_RULES).
+ */
+export const PLATFORM_ADMIN_RULES: readonly PathRule[] = [
+  rule("GET|POST|PUT|PATCH|DELETE", "admin/**"),
+  rule("GET|POST|PUT|PATCH|DELETE", "internal/**"),
+  rule("POST", "exchange-rates"),
+  rule("POST", "exchange-rates/fta/bulk"),
+  rule("GET", "exchange-rates/feed/status"),
+  rule("POST", "exchange-rates/feed/run"),
+  rule("POST", "exchange-rates/import-csv"),
+  rule("GET", "analytics/dashboard"),
+  rule("GET", "analytics/feature-usage"),
 ];
 
 /** A recurring-invoice create that will email each generated invoice (PATCH is gated in the handler on the effective state). */
@@ -214,12 +239,18 @@ export async function setCompanyMfaPolicy(
   policyCache.set(companyId, { value: requireMfa, at: Date.now() });
 }
 
+/** `details.policy` of an MFA_ENROLLMENT_REQUIRED refusal that comes from the platform-admin rule. */
+const PLATFORM_ADMIN_POLICY = "platform_admin";
+
 function sendMfaEnrollmentRequired(
   res: Response,
-  requirement: { companyId: string; policy: string }
+  requirement: { companyId: string | null; policy: string }
 ) {
   res.status(403).json({
-    message: "This company requires two-factor authentication. Set it up in Security settings.",
+    message:
+      requirement.policy === PLATFORM_ADMIN_POLICY
+        ? "Platform administrators must turn on two-factor authentication. Set it up in Security settings."
+        : "This company requires two-factor authentication. Set it up in Security settings.",
     code: "MFA_ENROLLMENT_REQUIRED",
     details: { ...requirement, setupUrl: "/settings/security" },
   });
@@ -388,14 +419,26 @@ export async function securityPolicyMiddleware(
     const verifiedEmail = matchRule(VERIFIED_EMAIL_RULES, req, path);
     const verifiedNow = matchRule(VERIFIED_NOW_EMAIL_RULES, req, path);
     const companyScoped = s[0] === "companies" && !!s[1];
-    if (!stepUp && !verifiedEmail && !verifiedNow && !companyScoped && !s[1]) return next();
+    const needsPolicy = stepUp || verifiedEmail || verifiedNow || companyScoped || !!s[1];
 
+    // R4-01 (owner decision): platform admins are checked on every non-exempt route, so a lookup
+    // happens for single-segment paths too; non-admins on those paths skip the rest as before.
     const auth = await authenticateRequest(req);
     if (!auth || "code" in auth) return next(); // the route answers 401
     const user = auth.user;
+    if (!needsPolicy && user.isAdmin !== true) return next();
     req.authMfaAt = auth.mfaAt ?? null;
     const sec = await loadUserSecurity(user.id);
     if (!sec) return next();
+
+    // 0. R4-01: a platform admin without MFA is refused on every non-exempt route (cross-tenant
+    // reach via /companies/:id/** and firm routes, not only admin-only routes). /auth/*, the CSRF
+    // token and health/version stay exempt (above) so the admin can enrol. Admin-only writes then
+    // need a fresh verification through the step-up rules below.
+    if (user.isAdmin === true && !sec.mfa_enabled) {
+      sendMfaEnrollmentRequired(res, { companyId: null, policy: PLATFORM_ADMIN_POLICY });
+      return;
+    }
 
     // 1. Company MFA policy.
     if (!sec.mfa_enabled && user.isAdmin !== true) {

@@ -77,6 +77,12 @@ export interface CreateTenantOptions {
   /** users.firm_role (NR firm staff). */
   firmRole?: "firm_owner" | "firm_admin" | null;
   isAdmin?: boolean;
+  /**
+   * R4-01: a platform admin must have MFA enrolled to use admin-only routes, and admin writes
+   * need a fresh verification. A harness admin therefore gets mfa_enabled and a token carrying a
+   * just-verified MFA claim unless this is false (the tests of the refusal itself).
+   */
+  mfa?: boolean;
   userType?: "customer" | "client" | "admin" | "client_portal";
   /** Display name prefix; used in the generated email too. */
   name?: string;
@@ -399,7 +405,8 @@ export async function startHarness(): Promise<Harness> {
     if (login.status !== 200 || !login.body?.token) {
       throw new Error(`createTenant: login failed ${login.status} ${login.text.slice(0, 300)}`);
     }
-    const { token, user } = login.body;
+    const { user } = login.body;
+    let token: string = login.body.token;
     const [company] = await sql<{ id: string; name: string }>(
       `SELECT c.id, c.name FROM companies c JOIN company_users cu ON cu.company_id = c.id
         WHERE cu.user_id = $1 ORDER BY c.created_at LIMIT 1`,
@@ -417,6 +424,16 @@ export async function startHarness(): Promise<Harness> {
         `UPDATE users SET firm_role = COALESCE($2, firm_role), is_admin = COALESCE($3, is_admin),
            user_type = COALESCE($4, user_type) WHERE id = $1`,
         [user.id, opts.firmRole ?? null, opts.isAdmin ?? null, opts.userType ?? null]
+      );
+    }
+    if (opts.isAdmin === true && opts.mfa !== false) {
+      await sql(`UPDATE users SET mfa_enabled = true WHERE id = $1`, [user.id]);
+      const { decodeTokenUnsafe, generateToken } = await import("../../server/middleware/auth");
+      const sid = decodeTokenUnsafe(token)?.sid;
+      token = generateToken(
+        { id: user.id, email: user.email, isAdmin: true, userType: opts.userType ?? "customer" },
+        sid,
+        { mfaAt: Date.now() }
       );
     }
     if (opts.emailVerified) {
@@ -555,6 +572,15 @@ export const resetRateLimits = () => requireHarness().resetRateLimits();
  * clock; freezing far in the future expires them, so create tenants after
  * freezing when you jump forward.
  */
+/** R4-01: an access token for `tenant` carrying an MFA verification made at `at` (default now). */
+export async function mfaTokenAt(tenant: Tenant, at: number = Date.now()): Promise<string> {
+  const { decodeTokenUnsafe, generateToken } = await import("../../server/middleware/auth");
+  const sid = decodeTokenUnsafe(tenant.token)?.sid;
+  return generateToken({ id: tenant.user.id, email: tenant.email, isAdmin: true }, sid, {
+    mfaAt: at,
+  });
+}
+
 export function freezeTime(at: Date | string | number): () => void {
   vi.useFakeTimers({ toFake: ["Date"], now: new Date(at) });
   return () => vi.useRealTimers();

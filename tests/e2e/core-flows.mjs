@@ -31,6 +31,7 @@ import { englishWords } from "./lib/sweep-checks.mjs";
 
 import { readPortalInviteMail } from "./lib/portal-invite-mail.mjs";
 import { dubaiIso, dubaiToday } from "../helpers/dates.mjs";
+import { enrollAdminMfa, playwrightPost, signInWithMfa } from "./lib/admin-mfa.mjs";
 
 const BASE = (process.env.BASE_URL || "").replace(/\/$/, "");
 assertLocal(BASE);
@@ -99,10 +100,20 @@ async function openContext(lang, { signedInAs, viewport } = {}) {
     { lang, signedIn: !!signedInAs }
   );
   if (signedInAs) {
-    const res = await context.request.post(`${BASE}/api/auth/login`, {
-      data: { email: signedInAs.email, password: PASSWORD },
-    });
-    expect(res.status() < 300, `browser login ${res.status()}`);
+    if (signedInAs.recoveryCodes) {
+      // R4-01: a platform admin signs in with MFA (one recovery code per sign-in).
+      await signInWithMfa(
+        playwrightPost(context.request, BASE),
+        signedInAs.email,
+        PASSWORD,
+        signedInAs.recoveryCodes
+      );
+    } else {
+      const res = await context.request.post(`${BASE}/api/auth/login`, {
+        data: { email: signedInAs.email, password: PASSWORD },
+      });
+      expect(res.status() < 300, `browser login ${res.status()}`);
+    }
   }
   const page = await context.newPage();
   const errors = [];
@@ -1675,7 +1686,11 @@ const FLOWS = [
           adminEmail,
         ]);
         await db.end();
-        const admin = await openContext(h.lang, { signedInAs: { email: adminEmail } });
+        // R4-01: platform admins need MFA; enrol over the API, then sign in with a recovery code.
+        const { recoveryCodes } = await enrollAdminMfa(BASE, adminEmail, PASSWORD);
+        const admin = await openContext(h.lang, {
+          signedInAs: { email: adminEmail, recoveryCodes },
+        });
         await goto(admin.page, "/admin");
         const queued = await visible(admin.page, `admin-trial-${owner.companyId}`, 15000);
         expect(queued, "the trials card does not list the company with its request");

@@ -176,6 +176,7 @@ function app(database, args) {
       REHEARSAL_CLUSTER_ID: clusterId,
       DOTENV_CONFIG_PATH: path.join(scratch, "intentionally-absent.env"),
       NODE_ENV: "production",
+      CAPTCHA_DISABLED_ACK: "true",
       SESSION_SECRET: "rehearsal-only-session-" + password,
       JWT_SECRET: "rehearsal-only-jwt-" + password,
     },
@@ -580,6 +581,7 @@ async function stageReleaseSchema(database) {
     "0182_vendor_debit_notes_vat_registered",
     "0183_speed_missing_indexes",
     "0184_report_delivery_run_claim_key",
+    "0185_einvoice_tax_group_memberships",
   ]) {
     psql(database, readFileSync(path.join(migrationsFolder, tag + ".sql"), "utf8"));
   }

@@ -17,6 +17,7 @@ import {
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 import { companies } from "./companies";
+import { customerContacts } from "./contacts";
 
 // ===========================
 // W4-C (migration 0102): UAE e-invoicing (PINT AE / ASP)
@@ -338,6 +339,40 @@ export const einvoiceApproverLinks = pgTable(
   })
 );
 export type EInvoiceApproverLink = typeof einvoiceApproverLinks.$inferSelect;
+
+/**
+ * 0185 (#478): effective-dated evidence of registered VAT tax-group membership. `contactId` NULL
+ * is the company (the seller) itself, otherwise a contact (the buyer). Two parties are in the same
+ * group when both have a row for the same `groupTrn` covering the supply day (inclusive dates;
+ * `effectiveTo` NULL is open). Ministerial Decision 197/2026 Art 2 then lifts the reporting
+ * obligation for the exclusion window. Ending a membership sets `effectiveTo`; rows are not deleted.
+ */
+export const einvoiceTaxGroupMemberships = pgTable(
+  "einvoice_tax_group_memberships",
+  {
+    id: uuid("id")
+      .primaryKey()
+      .default(sql`gen_random_uuid()`),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    contactId: uuid("contact_id").references(() => customerContacts.id, { onDelete: "cascade" }),
+    groupTrn: text("group_trn").notNull(),
+    effectiveFrom: pgDate("effective_from").notNull(),
+    effectiveTo: pgDate("effective_to"),
+    evidenceRef: text("evidence_ref").notNull(),
+    createdBy: uuid("created_by"),
+    endedBy: uuid("ended_by"),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+  },
+  (table) => ({
+    companyIdx: index("idx_einvoice_tax_group_memberships_company").on(
+      table.companyId,
+      table.contactId
+    ),
+  })
+);
+export type EInvoiceTaxGroupMembership = typeof einvoiceTaxGroupMemberships.$inferSelect;
 
 /**
  * 0090: per-company e-invoicing partner appointment. The app resells e-invoicing

@@ -254,7 +254,7 @@ function scrubSummary(r: UnverifiedScrubResult): Record<string, unknown> {
     invitationsRevoked: r.invitationsRevoked,
     identitiesRemoved: r.identitiesRemoved,
     membershipsToReview: r.membershipsToReview,
-    mfaKept: r.mfaKept,
+    mfaCleared: r.mfaCleared,
   };
 }
 

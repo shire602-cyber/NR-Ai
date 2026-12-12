@@ -972,5 +972,8 @@
   "admin.auditMovedDescription": "The platform audit log now lives under Activity logs.",
   "admin.openAuditLog": "Open audit log",
   "activityLogs.exportAuditLog": "Export audit log",
-  "activityLogs.auditLoadFailedTitle": "Audit logs could not be loaded"
+  "activityLogs.auditLoadFailedTitle": "Audit logs could not be loaded",
+  "activityLog.action.company.einvoicing_tax_group_add": "VAT tax group membership recorded",
+  "activityLog.action.company.einvoicing_tax_group_end": "VAT tax group membership ended",
+  "activityLog.entity.einvoice_tax_group_membership": "VAT tax group membership"
 }

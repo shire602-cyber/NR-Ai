@@ -61,6 +61,7 @@ import {
 import { classifyLines } from "./lib/latin-text.mjs";
 import { dubaiToday } from "../helpers/dates.mjs";
 import { finishExpressOnboarding, settlePage } from "./lib/settle-page.mjs";
+import { enrollAdminMfa, playwrightPost, signInWithMfa } from "./lib/admin-mfa.mjs";
 
 const BASE = (process.env.BASE_URL || "http://127.0.0.1:5000").replace(/\/$/, "");
 // Fable N1: browse in UAE time so a business date formatted as a browser-zone instant (a 30 Sep
@@ -233,11 +234,16 @@ async function main() {
       [syntheticEmail]
     );
     await db.end();
-    const relogin = await page.request.post(`${BASE}/api/auth/login`, {
-      data: { email: syntheticEmail, password: "Password123!" },
-    });
-    if (relogin.status() >= 300) throw new Error(`login failed: ${relogin.status()}`);
-    bearer = (await relogin.json().catch(() => ({}))).token ?? "";
+    // R4-01: a platform admin needs MFA before any API route answers; enrol, then sign in with a
+    // recovery code.
+    const mfa = await enrollAdminMfa(BASE, syntheticEmail, "Password123!");
+    const relogin = await signInWithMfa(
+      playwrightPost(page.request, BASE),
+      syntheticEmail,
+      "Password123!",
+      mfa.recoveryCodes
+    );
+    bearer = relogin.body.token ?? mfa.token;
     report.promoted = true;
   }
 

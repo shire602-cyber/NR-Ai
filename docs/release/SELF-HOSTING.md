@@ -207,8 +207,8 @@ agreements in step with what is actually switched on. The off-site backup is nev
 
 **Which AI key does what.** Receipt and bill OCR can use `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` (Anthropic is
 preferred; PDFs need Anthropic). The assistant, transaction categorisation, anomaly detection, the AI GL queue and
-the receipt classifier need `OPENAI_API_KEY`; without it those features stay off. `AI_REDACT_PII=true` masks names,
-TRNs, IBANs, emails and phone numbers in text prompts only. Receipt images and PDFs are sent to the provider as
+the receipt classifier use `OPENAI_API_KEY`, or `ANTHROPIC_API_KEY` when `AI_PROVIDER=anthropic` or no OpenAI key exists. Masking of names,
+TRNs, IBANs, emails and phone numbers in text prompts is on by default (`AI_REDACT_PII=false` disables it). Receipt images and PDFs are sent to the provider as
 they are, so treat every uploaded receipt as disclosed to the OCR provider you configured.
 
 ## 9. Power, network and physical

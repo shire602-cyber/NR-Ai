@@ -528,5 +528,22 @@
   "einvoicing.lifecycle.state.production_enabled": "Live sending enabled",
   "einvoicing.lifecycle.state.suspended": "Suspended",
   "einvoicing.switchOffConfirm": "Switch off e-invoicing? Invoices will not be sent until you set it up again.",
-  "einvoicing.switchOffAction": "Switch off"
+  "einvoicing.switchOffAction": "Switch off",
+  "einvoicing.taxGroup.cardTitle": "VAT tax group",
+  "einvoicing.taxGroup.cardDescription": "Record registered VAT tax group membership for your company and for the contacts you sell to. A supply between members of the same group dated {from} to {to} has no mandatory e-invoice report (Ministerial Decision 197 of 2026). You can still issue it as an e-invoice voluntarily. Without a record, reporting stays mandatory.",
+  "einvoicing.taxGroup.none": "No tax group membership recorded.",
+  "einvoicing.taxGroup.thisCompany": "This company",
+  "einvoicing.taxGroup.open": "open",
+  "einvoicing.taxGroup.party": "Member",
+  "einvoicing.taxGroup.groupTrn": "VAT group TRN",
+  "einvoicing.taxGroup.groupTrnHelp": "The 15-digit TRN of the registered VAT group.",
+  "einvoicing.taxGroup.from": "Member from",
+  "einvoicing.taxGroup.to": "Member until (optional)",
+  "einvoicing.taxGroup.evidence": "Evidence reference",
+  "einvoicing.taxGroup.evidenceHelp": "For example the FTA group registration certificate number. Required for the audit trail.",
+  "einvoicing.taxGroup.add": "Add membership",
+  "einvoicing.taxGroup.end": "End today",
+  "einvoicing.taxGroup.saved": "Tax group membership saved",
+  "einvoicing.taxGroup.ended": "Tax group membership ended",
+  "einvoicing.taxGroup.failed": "Could not save the tax group membership"
 }
