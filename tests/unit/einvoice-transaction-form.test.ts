@@ -190,11 +190,18 @@ describe.each(["en", "ar"] as const)("EInvoiceTransactionForm (%s)", (locale) =>
     await mount(baseView, locale);
     await toggle("einvoice-ftz-switch");
     await submit();
-    const err = q("einvoice-transaction-error");
-    expect(err).not.toBeNull();
     const catalog = (await import(`../../client/src/locales/${locale}/einvoicing.json`))
       .default as Record<string, string>;
-    expect(err!.textContent).toBe(catalog["einvoicing.transactionChangeUnavailable"]);
+    // The error renders after the mutation settles; on a slow CI runner that can take longer than
+    // submit()'s fixed flush, so wait for it instead of checking once.
+    await vi.waitFor(
+      () => {
+        expect(q("einvoice-transaction-error")?.textContent).toBe(
+          catalog["einvoicing.transactionChangeUnavailable"]
+        );
+      },
+      { timeout: 5_000 }
+    );
   });
 
   it("shows preflight issue messages inline", async () => {
