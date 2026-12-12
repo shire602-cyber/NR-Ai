@@ -68,29 +68,36 @@ describe("linear XML scanning matches the old regexes", () => {
   });
 });
 
-describe("pathological parser inputs finish quickly", () => {
+// The old regex scanners were quadratic: 128 KB of unclosed tags took 1.2 s and each doubling took
+// four times longer, so 2 MB needed about 5 minutes. The linear scanners take well under a second
+// locally but 3-4x longer on a busy shared CI runner, so the caps leave room for that and still
+// catch a quadratic regression by a factor of 30 or more.
+const LINEAR_CAP_MS = 5_000;
+const CSV_CAP_MS = 10_000;
+
+describe("pathological parser inputs finish quickly", { timeout: 60_000 }, () => {
   it("2 MB of unclosed <Ntry> (camt053)", () => {
     const text = "<Document><BkToCstmrStmt>" + "<Ntry><Amt>1</Amt>".repeat(TWO_MB / 18);
     const [, ms] = timed(() => parseBankCamt053(text));
-    expect(ms).toBeLessThan(1000);
+    expect(ms).toBeLessThan(LINEAR_CAP_MS);
   });
   it("2 MB of unclosed open tags with attributes, no '>'", () => {
     const text = "<Ntry ".repeat(TWO_MB / 6);
     const [, ms] = timed(() => parseBankCamt053(text));
-    expect(ms).toBeLessThan(1000);
+    expect(ms).toBeLessThan(LINEAR_CAP_MS);
   });
   it("2 MB of OFX STMTTRN without closers / with only openers", () => {
     const [, a] = timed(() => parseBankOfx("<OFX><STMTTRN><TRNAMT>1".repeat(TWO_MB / 23)));
     const [, b] = timed(() => parseBankOfx("<STMTTRN>".repeat(TWO_MB / 9)));
     const [, c] = timed(() => parseBankOfx("<STMTTRN><MEMO>" + " ".repeat(TWO_MB)));
-    expect(Math.max(a, b, c)).toBeLessThan(1000);
+    expect(Math.max(a, b, c)).toBeLessThan(LINEAR_CAP_MS);
   });
   it("2 MB MT940 / CSV junk", async () => {
     const [, a] = timed(() => parseBankMt940(":61:" + "9".repeat(TWO_MB)));
-    expect(a).toBeLessThan(1000);
+    expect(a).toBeLessThan(LINEAR_CAP_MS);
     const t = Date.now();
     await parseBankStatement(Buffer.from("a,b\n" + '"x,'.repeat(TWO_MB / 3)));
-    expect(Date.now() - t).toBeLessThan(3000);
+    expect(Date.now() - t).toBeLessThan(CSV_CAP_MS);
   });
   it("still parses a valid camt053 entry", () => {
     const xml = `<Document><Stmt><Acct><Id><IBAN>AE07</IBAN></Id></Acct><Ntry><Amt Ccy="AED">10.50</Amt><CdtDbtInd>CRDT</CdtDbtInd><BookgDt><Dt>2026-01-02</Dt></BookgDt><NtryDtls><TxDtls><RmtInf><Ustrd>A &amp; B</Ustrd></RmtInf></TxDtls></NtryDtls></Ntry></Stmt></Document>`;
