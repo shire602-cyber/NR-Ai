@@ -1,5 +1,5 @@
 {
-  "source": "Audit report 20 section 4 (300 invoices, 200 requests per endpoint, concurrency 20, 4-core box); upper p95 of the observed range. dashboard/stats re-baselined to 350 ms on 2026-11-18 (owner decision): observed p95 307-411 ms locally and 467-503 ms on the CI runner after #67's WQ1 merge; the old 247 ms left too little margin.",
+  "source": "Audit report 20 section 4 (300 invoices, 200 requests per endpoint, concurrency 20, 4-core box); upper p95 of the observed range. dashboard/stats re-baselined to 350 ms on 2026-11-18 (owner decision): observed p95 307-411 ms locally and 467-503 ms on the CI runner after #67's WQ1 merge; the old 247 ms left too little margin. bills/aging re-baselined to 78.5 ms (limit 101 to 118 ms) on 2026-12-11 (owner decision): slow CI runners measured 102-114 ms on unrelated branches while every endpoint ran about twice as slow.",
   "p95Ms": {
     "/api/companies/:cid/invoices": 376,
     "/api/companies/:cid/dashboard/stats": 350,
@@ -7,6 +7,6 @@
     "/api/companies/:cid/reports/balance-sheet": 126,
     "/api/companies/:cid/reports/trial-balance": 124,
     "/api/companies/:cid/accounts": 101,
-    "/api/companies/:cid/bills/aging": 67
+    "/api/companies/:cid/bills/aging": 78.5
   }
 }
