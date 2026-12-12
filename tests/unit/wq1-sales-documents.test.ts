@@ -120,7 +120,19 @@ beforeAll(async () => {
     removeEventListener() {},
     dispatchEvent: () => false,
   })) as any;
-});
+  // Load the page and the editor's lazy parts here: on a slow runner that alone took the first test past
+  // its 5 s limit, and the tests after it failed on what it left behind.
+  await Promise.all([
+    import("../../client/src/pages/Invoices"),
+    import("../../client/src/components/invoices/InvoiceTermsFields"),
+    import("../../client/src/components/invoices/InvoiceAttachments"),
+    import("../../client/src/components/invoices/InvoiceActivityLog"),
+    import("../../client/src/components/invoices/InvoiceChecksPanel"),
+    import("../../client/src/components/invoices/LeaveWithoutSavingDialog"),
+    import("../../client/src/components/einvoice/TaxReadyModal"),
+    import("../../client/src/components/invoices/InvoicePreview"),
+  ]);
+}, 60_000);
 beforeEach(() => {
   resetHarness();
   window.history.replaceState({}, "", "/");

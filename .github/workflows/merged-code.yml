@@ -1,0 +1,114 @@
+name: Merged code
+
+# Runs after every merge to the integration branch. While the release PR into main is open, GitHub also
+# runs the full CI on it for the same commit, so this checks that such a run exists and then does only the
+# typecheck and lint. If there is no such run, it runs the full CI itself.
+#
+# This is a separate workflow so that no check here shares a name with one that main requires: GitHub counts
+# a skipped required check as passing, and both runs report on the same commit.
+on:
+  push:
+    branches: [claude/eloquent-maxwell-kjxxjc]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  cover:
+    name: Merged code · is the release PR testing this commit
+    runs-on: ${{ vars.CI_RUNNER && fromJSON(vars.CI_RUNNER) || 'ubuntu-24.04' }}
+    timeout-minutes: 5
+    outputs:
+      covered: ${{ steps.look.outputs.covered }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Look for the release PR's CI run
+        id: look
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          covered=$(bash scripts/ci/covered-by-release-pr.sh)
+          echo "Full CI already running for this commit: $covered"
+          echo "covered=$covered" >> "$GITHUB_OUTPUT"
+
+  quick:
+    name: Merged code · typecheck and lint
+    needs: cover
+    if: ${{ needs.cover.outputs.covered == 'true' }}
+    runs-on: ${{ vars.CI_RUNNER && fromJSON(vars.CI_RUNNER) || 'ubuntu-24.04' }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: package.json
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --prefer-offline --no-audit
+
+      # Same path and key as the gate in ci.yml: PRs can only reuse caches saved on their base branch.
+      - name: Typecheck and lint cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            .cache/tsc
+            .cache/eslint
+          key: gate-${{ runner.os }}-${{ hashFiles('package-lock.json', 'eslint.config.js', 'tsconfig.json') }}-${{ github.sha }}
+          restore-keys: |
+            gate-${{ runner.os }}-${{ hashFiles('package-lock.json', 'eslint.config.js', 'tsconfig.json') }}-
+
+      - name: Typecheck and guards
+        run: npm run check
+
+      - name: Lint
+        run: npm run lint
+
+  # Keeps the weekly apt package caches on the base branch, where PRs can reuse them.
+  caches:
+    name: Merged code · package caches (${{ matrix.name }})
+    needs: cover
+    if: ${{ needs.cover.outputs.covered == 'true' }}
+    runs-on: ${{ vars.CI_RUNNER && fromJSON(vars.CI_RUNNER) || 'ubuntu-24.04' }}
+    timeout-minutes: 10
+    # A slow package mirror must not mark merged code as broken.
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        name: [chromium, poppler]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/apt-cache
+        with:
+          name: ${{ matrix.name }}
+
+      - name: Setup Node
+        if: ${{ matrix.name == 'chromium' }}
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: package.json
+          cache: npm
+
+      - name: Download packages
+        env:
+          NAME: ${{ matrix.name }}
+        run: |
+          if [ "$NAME" = chromium ]; then
+            npm ci --prefer-offline --no-audit
+            npx playwright-core install-deps chromium
+          else
+            sudo apt-get update && sudo apt-get install -y poppler-utils
+          fi
+
+  full:
+    name: Full tests
+    needs: cover
+    # Runs unless the release PR's run was found, even if looking for it failed.
+    if: ${{ !cancelled() && needs.cover.outputs.covered != 'true' }}
+    uses: ./.github/workflows/ci.yml
