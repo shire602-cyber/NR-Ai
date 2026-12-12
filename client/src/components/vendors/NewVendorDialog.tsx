@@ -19,6 +19,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
+import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { useTranslation } from "@/lib/i18n";
 import { apiRequest } from "@/lib/queryClient";
 
@@ -33,6 +34,8 @@ const COPY = {
     terms: "Payment terms (days)",
     iban: "IBAN",
     bank: "Bank",
+    bankLocked:
+      "Only a company owner or admin can set a supplier's bank details, because payments are released to them. Save the supplier now and ask an owner or admin to add the IBAN.",
     moreDetails: "More details",
     save: "Save",
     cancel: "Cancel",
@@ -45,6 +48,8 @@ const COPY = {
     terms: "شروط الدفع (أيام)",
     iban: "رقم الآيبان",
     bank: "البنك",
+    bankLocked:
+      "يمكن لمالك الشركة أو المسؤول فقط تحديد البيانات المصرفية للمورد، لأن الدفعات تُصرف إليها. احفظ المورد الآن واطلب من المالك أو المسؤول إضافة رقم الآيبان.",
     moreDetails: "تفاصيل إضافية",
     save: "حفظ",
     cancel: "إلغاء",
@@ -83,6 +88,9 @@ export default function NewVendorDialog({
   const { t, locale } = useTranslation();
   const c = COPY[locale === "ar" ? "ar" : "en"];
   const { toast } = useToast();
+  // R13 F-5: bank details need the settings-level permission (the server enforces it too).
+  const { can } = useCompanyPermission();
+  const canEditBank = can("settings.company");
   const [form, setForm] = useState<Record<string, string>>({ ...EMPTY });
 
   const create = useMutation({
@@ -95,8 +103,7 @@ export default function NewVendorDialog({
         phone: form.phone || null,
         payment_terms_days: Number(form.payment_terms_days) || 0,
         currency: form.currency || "AED",
-        iban: form.iban || null,
-        bank_name: form.bank_name || null,
+        ...(canEditBank ? { iban: form.iban || null, bank_name: form.bank_name || null } : {}),
       }),
     onSuccess: () => {
       onSaved();
@@ -186,9 +193,22 @@ export default function NewVendorDialog({
           >
             <FormGrid>{field("name_ar", c.nameAr, { dir: "rtl", lang: "ar" })}</FormGrid>
             <FormSection title={t["forms.section.bank"]}>
+              {!canEditBank && (
+                <p className="mb-3 text-sm text-muted-foreground" data-testid="vendor-bank-locked">
+                  {c.bankLocked}
+                </p>
+              )}
               <FormGrid>
-                {field("iban", c.iban, { autoComplete: "off" }, { ltr: true })}
-                {field("bank_name", c.bank, { dir: "auto" })}
+                {field(
+                  "iban",
+                  c.iban,
+                  { autoComplete: "off", ...(canEditBank ? {} : { disabled: "true" }) },
+                  { ltr: true }
+                )}
+                {field("bank_name", c.bank, {
+                  dir: "auto",
+                  ...(canEditBank ? {} : { disabled: "true" }),
+                })}
               </FormGrid>
             </FormSection>
           </Disclosure>

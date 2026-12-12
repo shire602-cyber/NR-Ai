@@ -109,6 +109,7 @@ import { captureBillFromDocument, storePurchaseFile } from "../services/bill-cap
 import { withOcrDeadline } from "../http/ocr-deadline";
 import { billApprovalQueue } from "../services/bill-approval-queue";
 import { docRateSql, payableOpenSql, payableSettledSql } from "../reporting/settlement";
+import { idempotencyKeyOf } from "../services/billing/invoice-quota";
 
 const log = createLogger("bill-pay");
 
@@ -803,7 +804,22 @@ export function registerBillPayRoutes(app: Express) {
     asyncHandler(async (req: Request, res: Response) => {
       const bill = await loadBill(req);
       const body = parsedBody<BillPaymentInput>(req);
+      // R6-01: optional Idempotency-Key; a retry or double-click replays the first payment.
+      const rawKey = req.get("Idempotency-Key");
+      let idempotencyKey: string | null = null;
+      if (rawKey !== undefined) {
+        idempotencyKey = idempotencyKeyOf(rawKey) ?? null;
+        if (!idempotencyKey) {
+          throw new DomainError(
+            "INVALID_IDEMPOTENCY_KEY",
+            400,
+            undefined,
+            "Idempotency-Key must be 8-128 characters: letters, digits, . _ : -"
+          );
+        }
+      }
       const result = await recordBillPayment({
+        idempotencyKey,
         billId: bill.id,
         companyId: bill.company_id,
         amountFils: body.amount,
@@ -818,6 +834,7 @@ export function registerBillPayRoutes(app: Express) {
         actorId: req.user!.id,
         req,
       });
+      if (result.idempotentReplay) res.setHeader("Idempotent-Replayed", "true");
       res.json({
         payment: result.payment,
         bill_status: result.billStatus,

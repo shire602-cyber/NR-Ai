@@ -9,6 +9,7 @@ import { requirePermission } from "../middleware/companyRolePolicy";
 import { requireCompanyScope } from "../middleware/companyScope";
 import { asyncHandler } from "../middleware/errorHandler";
 import { strictBody } from "../http/strict-body";
+import { parsedBody } from "../http/parsed-body";
 import { storage } from "../storage";
 import { DomainError } from "../errors";
 import { recordAudit } from "../services/audit.service";
@@ -22,6 +23,8 @@ import {
   vendorStatement,
 } from "../services/vendor.service";
 import {
+  actorFromRequest,
+  assertCompanyPermission,
   createRule,
   deleteRule,
   listRules,
@@ -39,6 +42,33 @@ import {
 } from "../../shared/validators/vendors";
 import { zUuid } from "../../shared/validators/primitives";
 import { parseReportDate, uaeToday } from "../reporting";
+
+/**
+ * R13 F-5: a vendor's bank details flow into payment-batch exports that approvers release, so
+ * changing them needs the settings-level permission, not the documents.write that edits the rest.
+ */
+const VENDOR_BANK_FIELDS = ["iban", "bank_name"] as const;
+
+const bankValue = (v: unknown): string | null => {
+  const t = typeof v === "string" ? v.trim() : "";
+  return t === "" ? null : t;
+};
+
+async function assertCanChangeBankDetails(
+  req: Request,
+  companyId: string,
+  body: { iban?: string | null; bank_name?: string | null },
+  current: Partial<Record<(typeof VENDOR_BANK_FIELDS)[number] | "bankName", unknown>> | null
+): Promise<boolean> {
+  const changed = VENDOR_BANK_FIELDS.filter((f) => {
+    if (body[f] === undefined) return false;
+    const was = current ? (f === "bank_name" ? current.bankName : current[f]) : null;
+    return bankValue(body[f]) !== bankValue(was);
+  });
+  if (changed.length === 0) return false;
+  await assertCompanyPermission(actorFromRequest(req), companyId, ["settings.company"]);
+  return true;
+}
 
 async function assertCompanyAccess(req: Request, companyId: string) {
   if (!(await storage.hasCompanyAccess(req.user!.id, companyId))) {
@@ -76,6 +106,7 @@ export function registerVendorRoutes(app: Express) {
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = req.params;
       await assertCompanyAccess(req, companyId);
+      await assertCanChangeBankDetails(req, companyId, parsedBody<VendorCreateInput>(req), null);
       const vendor = await createVendor(companyId, req.body as VendorCreateInput);
       await recordAudit({
         userId: req.user!.id,
@@ -138,7 +169,25 @@ export function registerVendorRoutes(app: Express) {
       await assertCompanyAccess(req, companyId);
       const id = vendorIdOf(req);
       const before = await getVendor(companyId, id);
+      const bankChanged = await assertCanChangeBankDetails(
+        req,
+        companyId,
+        parsedBody<VendorUpdateInput>(req),
+        before
+      );
       const vendor = await updateVendor(companyId, id, req.body as VendorUpdateInput);
+      if (bankChanged) {
+        await recordAudit({
+          userId: req.user!.id,
+          companyId,
+          action: "vendor.bank_details_change",
+          entityType: "vendor",
+          entityId: id,
+          before: { iban: before.iban, bank_name: before.bankName },
+          after: { iban: vendor.iban, bank_name: vendor.bankName },
+          req,
+        });
+      }
       await recordAudit({
         userId: req.user!.id,
         companyId,

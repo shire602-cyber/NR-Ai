@@ -19,6 +19,7 @@ import {
   isBillWideReverseCharge,
   isLegacyBill,
 } from "@shared/bill-line-edit";
+import { createHash } from "node:crypto";
 import type { Request } from "express";
 import { eq } from "drizzle-orm";
 import { db, pool } from "../db";
@@ -1260,6 +1261,12 @@ export interface RecordBillPaymentArgs {
   bankAmountFils?: number | null;
   /** A2 (C4): bank currency → base rate on `date` (third-currency payments). */
   bankExchangeRate?: string | null;
+  /**
+   * R6-01: optional request key (8-128 chars of letters, digits, . _ : -). The payment row id is
+   * derived from (bill, key), so a repeat or a concurrent duplicate hits the same primary key
+   * and journal idempotency key: one payment, one journal, and the repeat replays the result.
+   */
+  idempotencyKey?: string | null;
   method?: string | null;
   reference?: string | null;
   notes?: string | null;
@@ -1273,12 +1280,66 @@ export interface RecordBillPaymentArgs {
 }
 
 export interface RecordBillPaymentResult {
+  /** R6-01: true when an earlier request with the same Idempotency-Key already recorded this payment. */
+  idempotentReplay?: boolean;
   payment: Record<string, unknown>;
   billStatus: BillState;
   amountPaid: number;
   remaining: number;
   journalEntryId: string;
   fxDifference: number;
+}
+
+/** R6-01: stable payment id for (bill, request key): the primary key is the dedupe guard. */
+export function billPaymentIdForKey(billId: string, key: string): string {
+  const h = createHash("sha256").update(`bill-payment:${billId}:${key}`).digest("hex");
+  const variant = ((parseInt(h.slice(16, 18), 16) & 0x3f) | 0x80).toString(16).padStart(2, "0");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-5${h.slice(13, 16)}-${variant}${h.slice(18, 20)}-${h.slice(20, 32)}`;
+}
+
+/** The result of an earlier keyed request, or null when none exists. A different request is a 409. */
+async function keyedBillPaymentReplay(
+  tx: LedgerTx,
+  bill: BillRow,
+  paymentId: string,
+  amountFils: number
+): Promise<RecordBillPaymentResult | null> {
+  const rows = await txRows<
+    Record<string, unknown> & { id: string; amount: string; status: string }
+  >(tx, `SELECT * FROM bill_payments WHERE id = $1 AND bill_id = $2`, [paymentId, bill.id]);
+  const payment = rows[0];
+  if (!payment) return null;
+  if (filsOf(payment.amount) !== amountFils) {
+    throw new DomainError(
+      "IDEMPOTENCY_KEY_REUSED",
+      409,
+      undefined,
+      "This Idempotency-Key was already used for a different payment."
+    );
+  }
+  if (payment.status !== "active") {
+    throw new DomainError(
+      "IDEMPOTENCY_KEY_VOIDED",
+      409,
+      undefined,
+      "The payment recorded with this Idempotency-Key was voided. Use a new key to record it again."
+    );
+  }
+  const je = await txRows<{ id: string }>(
+    tx,
+    `SELECT id FROM journal_entries WHERE company_id = $1 AND source = $2 AND source_id = $3 LIMIT 1`,
+    [bill.company_id, BILL_PAYMENT_JE_SOURCE, paymentId]
+  );
+  const paid = await paidFils(tx, bill.id);
+  return {
+    payment,
+    billStatus: String(bill.status) as BillState,
+    amountPaid: Number(fromFils(paid)),
+    remaining: Number(fromFils(filsOf(bill.total_amount) - paid)),
+    journalEntryId: je[0]?.id ?? "",
+    fxDifference: Number(payment.fx_difference ?? 0),
+    idempotentReplay: true,
+  };
 }
 
 async function fxAccounts(companyId: string, tx?: LedgerTx) {
@@ -1306,6 +1367,18 @@ export async function recordBillPayment(
   ) as BillRow | undefined;
   if (!billPre) throw new DomainError("BILL_NOT_FOUND", 404, undefined, "Bill not found");
   const companyId = billPre.company_id;
+  const keyedPaymentId = args.idempotencyKey
+    ? billPaymentIdForKey(billPre.id, args.idempotencyKey)
+    : null;
+  if (keyedPaymentId) {
+    // A repeat replays before the state check (the first request may have settled the bill).
+    const early = args.tx
+      ? await keyedBillPaymentReplay(args.tx, billPre, keyedPaymentId, args.amountFils)
+      : await withLedgerTx((tx) =>
+          keyedBillPaymentReplay(tx, billPre, keyedPaymentId, args.amountFils)
+        );
+    if (early) return early;
+  }
   if (!PAYABLE_BILL_STATES.includes(String(billPre.status) as BillState)) {
     throw new DomainError(
       "BILL_NOT_PAYABLE",
@@ -1361,8 +1434,17 @@ export async function recordBillPayment(
   const fx = foreign || bankCurrency !== companyBase ? await fxAccounts(companyId, args.tx) : null;
 
   let paidEvent = false;
+  let replayed = false;
   const result = await withLedgerTx(async (tx) => {
     const bill = await lockBill(tx, args.billId, companyId);
+    if (keyedPaymentId) {
+      // Authoritative check under the bill lock: a concurrent duplicate waited here.
+      const raced = await keyedBillPaymentReplay(tx, bill, keyedPaymentId, args.amountFils);
+      if (raced) {
+        replayed = true;
+        return raced;
+      }
+    }
     if (!PAYABLE_BILL_STATES.includes(String(bill.status) as BillState)) {
       throw new DomainError("BILL_NOT_PAYABLE", 409, { status: bill.status });
     }
@@ -1388,9 +1470,9 @@ export async function recordBillPayment(
     const fxDiff = cashBase - apBase; // > 0 loss, < 0 gain
     const inserted = await txRows<Record<string, unknown> & { id: string }>(
       tx,
-      `INSERT INTO bill_payments (bill_id, payment_date, amount, payment_method, reference, notes, kind, status,
+      `INSERT INTO bill_payments (id, bill_id, payment_date, amount, payment_method, reference, notes, kind, status,
           payment_account_id, exchange_rate, ap_amount_base, cash_amount_base, fx_difference, created_by)
-       VALUES ($1,$2,$3,$4,$5,$6,'payment','active',$7,$8,$9,$10,$11,$12) RETURNING *`,
+       VALUES (COALESCE($13::uuid, gen_random_uuid()),$1,$2,$3,$4,$5,$6,'payment','active',$7,$8,$9,$10,$11,$12) RETURNING *`,
       [
         bill.id,
         args.date,
@@ -1404,6 +1486,7 @@ export async function recordBillPayment(
         fromFils(cashBase),
         fromFils(fxDiff),
         args.actorId,
+        keyedPaymentId,
       ]
     );
     const payment = inserted[0];
@@ -1483,6 +1566,7 @@ export async function recordBillPayment(
       fxDifference: Number(fromFils(fxDiff)),
     };
   }, args.tx);
+  if (replayed) return result;
   // Inside a caller's transaction the audit row is written in it (savepoint) and rolls back with it.
   await recordAudit({
     userId: args.actorId,
