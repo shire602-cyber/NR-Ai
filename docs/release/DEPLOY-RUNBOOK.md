@@ -22,6 +22,12 @@ Ready to verify (Platform unless stated):
 - [ ] Verified backup taken and restored to a scratch database: [section 1](#1-pre-deploy-verified-backup), [BACKUP_RESTORE_DRILL.md](../BACKUP_RESTORE_DRILL.md).
 - [ ] Migration rehearsal (0089 through 0185) passed on a restored snapshot and the findings are signed off by the Owner: [section 2](#2-migration-rehearsal-on-a-restored-production-snapshot), [MIGRATION-REHEARSAL.md](MIGRATION-REHEARSAL.md).
 - [ ] Production env set: [section 3](#3-environment-to-set-on-railway-before-the-deploy) (`TRUST_PROXY_HOPS`, `RBAC_ENFORCE=enforce`, `AUTO_MIGRATE_ON_BOOT=false`, `TOKEN_ENCRYPTION_KEY`, Redis, `FRONTEND_URL`, durable storage with `STORAGE_STRICT=true`). With PR #324 a missing `FRONTEND_URL`, or no Redis (`REDIS_URL`, or `UPSTASH_REDIS_REST_URL` plus `UPSTASH_REDIS_REST_TOKEN`), stops production boot (`server/config/env.ts`, `validateEnv`); a missing `AUTH_PUBLIC_URL` only logs a warning, but set it too.
+- [ ] Production boot checks added by #1397 pass, or the new build will not start (`server/config/env.ts`, `validateEnv`). Check in Railway's production variables, by name only, never by copying a value into a ticket or chat:
+  - `SESSION_SECRET`, `JWT_SECRET` and `TOKEN_ENCRYPTION_KEY` are three different values, none is the `.env.example` placeholder, each has at least 10 different characters, none repeats a short pattern, and none contains `changeme`, `password`, `secret`, `example`, `placeholder`, `default`, `test1234` or `qwerty`. Replace any that fail with `openssl rand -base64 48`. Changing `SESSION_SECRET` signs everyone out, and changing `TOKEN_ENCRYPTION_KEY` needs the rotation steps in section 3.
+  - `TURNSTILE_SECRET_KEY` and `TURNSTILE_SITE_KEY` are both set (section "Production registration (R4-04)").
+  - If `STRIPE_SECRET_KEY` is set, `STRIPE_WEBHOOK_SECRET` is set too.
+  - Every platform admin has enrolled an authenticator (R4-01, section 3), or admin pages answer 403 after the deploy.
+  - If the release PR's Railway preview deployment fails, read its deploy log first: a line "Production environment validation failed" lists the variable names to fix.
 - [ ] Feature variables for unproven items (`EINVOICE_PROVIDER`, `ACUBE_*`, Stripe, email) are unset: section 9.
 - [ ] Release phase runs `node dist/migrate.js`: check Settings > Deploy against `deploy/railway-service-settings.json`.
 - [ ] Liveness and readiness answer: `curl -s https://<host>/health/live`, `curl -s https://<host>/health/ready` and `curl -s https://<host>/health`.
