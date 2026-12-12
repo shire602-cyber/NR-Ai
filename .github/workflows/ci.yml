@@ -2,14 +2,16 @@ name: CI
 
 on:
   push:
-    # claude/eloquent-maxwell-kjxxjc is the integration branch: test the merged state after every PR lands.
+    # Merges to the integration branch, claude/eloquent-maxwell-kjxxjc, start merged-code.yml instead. It
+    # calls this workflow unless the release PR is already testing the same commit.
     # CI only builds and tests; nothing here deploys (Railway deploys from main only).
     # release/* is a frozen pilot or release candidate: its push run is the CI evidence for that exact SHA,
     # in its own concurrency group, so merges to the integration branch cannot cancel it.
-    branches: [main, refactor/platform-overhaul, claude/eloquent-maxwell-kjxxjc, "release/**"]
+    branches: [main, refactor/platform-overhaul, "release/**"]
   pull_request:
     # The release line (PR #67) is stacked work: PRs into it (e.g. #68) get the full suite too.
     branches: [main, refactor/platform-overhaul, claude/eloquent-maxwell-kjxxjc]
+  workflow_call:
 
 concurrency:
   # Event in the key: a push run and a PR run never share a group, so neither cancels the other.
