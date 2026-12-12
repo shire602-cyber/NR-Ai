@@ -7,7 +7,7 @@
 import { journalMemo } from "@shared/journal-memo";
 import type { Express, Request, Response } from "express";
 import { z } from "zod";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { authMiddleware, requireCustomer } from "../middleware/auth";
 import { requirePermission } from "../middleware/companyRolePolicy";
 import { requireCompanyScope } from "../middleware/companyScope";
@@ -100,6 +100,7 @@ import {
 } from "../../shared/validators/bills";
 import { zUuid } from "../../shared/validators/primitives";
 import { fromFils, toFils } from "../../shared/money";
+import { INVENTORY_CODES } from "../services/inventory/store";
 import { receipts } from "../../shared/schema";
 import { scopedGet } from "../tenancy";
 import { parseReportDate, uaeToday } from "../reporting";
@@ -129,6 +130,52 @@ async function loadBill(req: Request) {
   return bill;
 }
 
+/** T-1073: VAT a receipt states may differ from the bill's per-line 5% by this much per line. */
+const RECEIPT_VAT_ROUNDING_FILS = 5;
+
+/** Bill lines for a receipt: its split lines when it has them, otherwise one line at its net. */
+function receiptBillLines(receipt: typeof receipts.$inferSelect) {
+  const description = receipt.category || receipt.merchant || "Receipt";
+  const split = Array.isArray(receipt.lines) ? receipt.lines : [];
+  const source =
+    split.length > 0
+      ? split.map((l) => ({
+          description: l.description || description,
+          net: toFils(String(l.amount ?? 0), { rounding: "halfUp" }),
+          vat: toFils(String(l.vatAmount ?? 0), { rounding: "halfUp" }),
+          accountId: l.accountId ?? receipt.accountId ?? null,
+        }))
+      : [
+          {
+            description,
+            net: toFils(String(receipt.amount ?? 0), { rounding: "halfUp" }),
+            vat: toFils(String(receipt.vatAmount ?? 0), { rounding: "halfUp" }),
+            accountId: receipt.accountId ?? null,
+          },
+        ];
+  if (source.some((l) => l.net <= 0)) return [];
+  if (split.length > 0) {
+    const netSum = source.reduce((n, l) => n + l.net, 0);
+    const vatSum = source.reduce((n, l) => n + l.vat, 0);
+    const netFils = toFils(String(receipt.amount ?? 0), { rounding: "halfUp" });
+    const vatFils = toFils(String(receipt.vatAmount ?? 0), { rounding: "halfUp" });
+    if (netSum !== netFils || vatSum !== vatFils) {
+      throw new DomainError(
+        "RECEIPT_LINES_MISMATCH",
+        422,
+        { receiptNet: fromFils(netFils), linesNet: fromFils(netSum) },
+        "The receipt's split lines do not add up to its amount. Fix the split, then create the bill"
+      );
+    }
+  }
+  return source.map((l) => ({
+    description: l.description,
+    unitPrice: l.net,
+    vatRate: (l.vat > 0 ? 5 : 0) as 0 | 5,
+    accountId: l.accountId,
+  }));
+}
+
 async function assertCompanyAccess(req: Request, companyId: string) {
   const ok = await storage.hasCompanyAccess(req.user!.id, companyId);
   if (!ok) throw new DomainError("NOT_FOUND", 404, undefined, "Company not found");
@@ -154,9 +201,20 @@ function displayStatus(bill: Record<string, unknown>): {
 async function billWithLines(billId: string) {
   const [b, l, p] = await Promise.all([
     pool.query("SELECT * FROM vendor_bills WHERE id = $1", [billId]),
-    pool.query("SELECT * FROM bill_line_items WHERE bill_id = $1 ORDER BY created_at ASC", [
-      billId,
-    ]),
+    // T-1073: stock_item / product_cogs_account_id tell the debit note screen which lines move stock.
+    pool.query(
+      `SELECT bli.*,
+              (p.product_type = 'inventory' AND p.track_inventory IS NOT FALSE) AS stock_item,
+              COALESCE(p.cogs_account_id, (
+                SELECT a.id FROM accounts a
+                 WHERE a.code = $2
+                   AND a.company_id = (SELECT company_id FROM vendor_bills WHERE id = bli.bill_id)
+                 LIMIT 1)) AS product_cogs_account_id
+         FROM bill_line_items bli
+         LEFT JOIN products p ON p.id = bli.product_id
+        WHERE bli.bill_id = $1 ORDER BY bli.created_at ASC`,
+      [billId, INVENTORY_CODES.COGS]
+    ),
     pool.query(
       "SELECT * FROM bill_payments WHERE bill_id = $1 ORDER BY payment_date DESC, created_at DESC",
       [billId]
@@ -1096,31 +1154,72 @@ export function registerBillPayRoutes(app: Express) {
       if (existing.rows[0]) {
         throw new DomainError("BILL_ALREADY_CREATED", 409, { billId: existing.rows[0].id });
       }
-      const netFils = toFils(String(receipt.amount ?? 0), { rounding: "halfUp" });
-      if (netFils <= 0) throw new DomainError("RECEIPT_AMOUNT_INVALID", 422);
-      const vatFils = toFils(String(receipt.vatAmount ?? 0), { rounding: "halfUp" });
+      const lines = receiptBillLines(receipt);
+      if (!lines.length) throw new DomainError("RECEIPT_AMOUNT_INVALID", 422);
+      const receiptVatFils = toFils(String(receipt.vatAmount ?? 0), { rounding: "halfUp" });
       const date = receipt.date ? receipt.date.toISOString().slice(0, 10) : uaeToday();
-      const result = await createDraftFromParsedInbound(companyId, req.user!.id, {
-        vendorName: receipt.merchant || "Unknown vendor",
-        vendorTrn:
-          receipt.supplierTrn && /^\d{15}$/.test(receipt.supplierTrn) ? receipt.supplierTrn : null,
-        billDate: date,
-        currency: receipt.currency || "AED",
-        exchangeRate:
-          receipt.currency && receipt.currency !== "AED" ? String(receipt.exchangeRate) : null,
-        reverseCharge: receipt.reverseCharge,
-        category: receipt.category ?? null,
-        origin: "receipt",
-        originRef: receipt.id,
-        lines: [
-          {
-            description: receipt.category || receipt.merchant || "Receipt",
-            unitPrice: netFils,
-            vatRate: vatFils > 0 ? 5 : 0,
-            accountId: receipt.accountId ?? null,
-          },
-        ],
-      });
+      const result = await createDraftFromParsedInbound(
+        companyId,
+        req.user!.id,
+        {
+          vendorName: receipt.merchant || "Unknown vendor",
+          vendorTrn:
+            receipt.supplierTrn && /^\d{15}$/.test(receipt.supplierTrn)
+              ? receipt.supplierTrn
+              : null,
+          billDate: date,
+          currency: receipt.currency || "AED",
+          // An unposted receipt's rate is only a default (1): carry it only when the user fixed it.
+          // Otherwise the bill looks the day's rate up, as it does for any foreign bill.
+          exchangeRate:
+            receipt.currency &&
+            receipt.currency !== "AED" &&
+            receipt.exchangeRateSource === "manual"
+              ? String(receipt.exchangeRate)
+              : null,
+          reverseCharge: receipt.reverseCharge,
+          category: receipt.category ?? null,
+          origin: "receipt",
+          originRef: receipt.id,
+          lines,
+        },
+        async (tx, bill) => {
+          // T-1073: the receipt row is the lock both this and /post take, so a double click or a
+          // post racing this call is decided here: one live document per receipt.
+          const [locked] = await tx
+            .select({ posted: receipts.posted })
+            .from(receipts)
+            .where(and(eq(receipts.id, receipt.id), eq(receipts.companyId, companyId)))
+            .for("update");
+          if (!locked) throw new DomainError("RECEIPT_NOT_FOUND", 404);
+          if (locked.posted) {
+            throw new DomainError(
+              "RECEIPT_POSTED",
+              409,
+              undefined,
+              "A posted receipt is already in the ledger"
+            );
+          }
+          const other = await txRows<{ id: string }>(
+            tx,
+            `SELECT id FROM vendor_bills
+              WHERE company_id = $1 AND origin = 'receipt' AND origin_ref = $2 AND id <> $3 LIMIT 1`,
+            [companyId, receipt.id, bill.id]
+          );
+          if (other[0]) throw new DomainError("BILL_ALREADY_CREATED", 409, { billId: other[0].id });
+          // The bill works its own VAT out per line (5% or nil): refuse a receipt whose VAT it
+          // cannot reproduce rather than book a different input VAT.
+          const drift = Math.abs(filsOf(bill.vat_amount) - receiptVatFils);
+          if (!receipt.reverseCharge && drift > RECEIPT_VAT_ROUNDING_FILS * lines.length) {
+            throw new DomainError(
+              "RECEIPT_VAT_NOT_REPRESENTABLE",
+              422,
+              { receiptVat: fromFils(receiptVatFils), billVat: fromFils(filsOf(bill.vat_amount)) },
+              "This receipt's VAT does not match a 5% or nil VAT bill. Post the receipt instead"
+            );
+          }
+        }
+      );
       res.status(201).json({ ...result.bill, line_items: result.lines, warnings: result.warnings });
     })
   );

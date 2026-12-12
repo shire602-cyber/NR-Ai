@@ -25,7 +25,7 @@ import { journalLine, journalMemo } from "@shared/journal-memo";
 import Decimal from "decimal.js";
 import { randomUUID } from "node:crypto";
 import type { Request } from "express";
-import { and, asc, desc, eq, inArray, isNotNull, isNull, lt, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, isNull, lt, ne, or, sql } from "drizzle-orm";
 import { db, pool } from "../db";
 import { DomainError } from "../errors";
 import { storage } from "../storage";
@@ -76,7 +76,11 @@ import type {
   ReverseInvoicePaymentInput,
   ReverseInvoicePaymentService,
 } from "./invoice-payment.service";
-import { PAYMENT_REVERSAL_METHOD, receivableOpenSql } from "../reporting/settlement";
+import {
+  PAYMENT_REVERSAL_METHOD,
+  localDateOnOrBeforeSql,
+  receivableOpenSql,
+} from "../reporting/settlement";
 
 const log = createLogger("bank-reconciliation");
 
@@ -373,10 +377,60 @@ async function assertNoRetainedPayment(tx: LedgerTx, line: BankTransaction) {
  * always bank line, then entry, so two lines racing for one entry serialise here and the loser
  * gets 409 ENTRY_ALREADY_MATCHED instead of a second active match.
  */
+/**
+ * T-1071: a bank-to-bank transfer entry has one line on each bank account, so it may be matched
+ * once PER bank account (the second leg), never twice on the same one. `perBank` names the
+ * matching line's managed bank account; when set, only active/pending matches from that account
+ * (or from legacy lines with no account) count as taking the entry. Without it any match counts.
+ */
+interface PerBankScope {
+  bankStatementAccountId: string;
+  glAccountId: string;
+}
+
+function perBankScope(
+  txn: Pick<BankTransaction, "bankStatementAccountId">,
+  glAccountId: string
+): PerBankScope | null {
+  return txn.bankStatementAccountId
+    ? { bankStatementAccountId: txn.bankStatementAccountId, glAccountId }
+    : null;
+}
+
+async function entryAlreadyMatched(
+  exec: LedgerTx | typeof db,
+  companyId: string,
+  entryId: string,
+  perBank?: PerBankScope | null
+): Promise<boolean> {
+  const [taken] = await exec
+    .select({ id: bankTransactionMatches.id })
+    .from(bankTransactionMatches)
+    .innerJoin(bankTransactions, eq(bankTransactions.id, bankTransactionMatches.bankTransactionId))
+    .leftJoin(bankAccounts, eq(bankAccounts.id, bankTransactions.bankStatementAccountId))
+    .where(
+      and(
+        eq(bankTransactionMatches.companyId, companyId),
+        eq(bankTransactionMatches.journalEntryId, entryId),
+        inArray(bankTransactionMatches.status, ["active", "pending"]),
+        perBank
+          ? // Two bank accounts may share one GL account: a match on that GL takes the line.
+            or(
+              sql`COALESCE(${bankAccounts.glAccountId}, ${bankTransactions.bankAccountId}) = ${perBank.glAccountId}`,
+              isNull(bankTransactions.bankStatementAccountId)
+            )
+          : undefined
+      )
+    )
+    .limit(1);
+  return !!taken;
+}
+
 async function lockAndCheckEntryFree(
   tx: LedgerTx,
   companyId: string,
-  entryIds: Array<string | null | undefined>
+  entryIds: Array<string | null | undefined>,
+  perBank?: PerBankScope | null
 ): Promise<void> {
   const ids = Array.from(new Set(entryIds.filter((x): x is string => !!x))).sort();
   for (const entryId of ids) {
@@ -400,18 +454,23 @@ async function lockAndCheckEntryFree(
       );
     if (entry.reversedByEntryId || entry.entryKind === "reversal")
       throw new DomainError("JOURNAL_REVERSED", 422, undefined, "The entry has been reversed");
-    const [taken] = await tx
-      .select({ id: bankTransactionMatches.id })
-      .from(bankTransactionMatches)
-      .where(
-        and(
-          eq(bankTransactionMatches.companyId, companyId),
-          eq(bankTransactionMatches.journalEntryId, entryId),
-          inArray(bankTransactionMatches.status, ["active", "pending"])
+    if (perBank) {
+      const [onBank] = await tx
+        .select({ id: journalLines.id })
+        .from(journalLines)
+        .where(
+          and(eq(journalLines.entryId, entryId), eq(journalLines.accountId, perBank.glAccountId))
         )
-      )
-      .limit(1);
-    if (taken)
+        .limit(1);
+      if (!onBank)
+        throw new DomainError(
+          "JOURNAL_NOT_CASH_SIDE",
+          422,
+          undefined,
+          "The entry has no line on this bank account"
+        );
+    }
+    if (await entryAlreadyMatched(tx, companyId, entryId, perBank))
       throw new DomainError(
         "ENTRY_ALREADY_MATCHED",
         409,
@@ -534,7 +593,9 @@ async function assertCashSideEntry(
    * amount is in the bank currency, so the entry's FOREIGN amounts on that GL account (tagged with
    * the bank currency) must net to it; the base net is the converted value and cannot be compared.
    */
-  currencies?: { bankCurrency: string; baseCurrency: string }
+  currencies?: { bankCurrency: string; baseCurrency: string },
+  /** T-1071: set for a journal match so the entry's other bank-account leg may still match. */
+  perBank?: PerBankScope | null
 ): Promise<void> {
   const [entry] = await db
     .select()
@@ -602,18 +663,7 @@ async function assertCashSideEntry(
             "(a sales or revenue entry is not a payment — match the invoice instead)"
     );
   }
-  const [taken] = await db
-    .select({ id: bankTransactionMatches.id })
-    .from(bankTransactionMatches)
-    .where(
-      and(
-        eq(bankTransactionMatches.companyId, companyId),
-        eq(bankTransactionMatches.journalEntryId, entryId),
-        inArray(bankTransactionMatches.status, ["active", "pending"])
-      )
-    )
-    .limit(1);
-  if (taken)
+  if (await entryAlreadyMatched(db, companyId, entryId, perBank))
     throw new DomainError(
       "ENTRY_ALREADY_MATCHED",
       409,
@@ -1381,10 +1431,16 @@ async function applyMatchCore(input: ApplyMatchInput): Promise<ApplyMatchResult>
   let counterpart: BankTransaction | null = null;
 
   if (target.kind === "journal") {
-    await assertCashSideEntry(companyId, target.id, bank.glAccountId, absFils, inflow, "journal", {
-      bankCurrency: bank.currency,
-      baseCurrency: bank.baseCurrency,
-    });
+    await assertCashSideEntry(
+      companyId,
+      target.id,
+      bank.glAccountId,
+      absFils,
+      inflow,
+      "journal",
+      { bankCurrency: bank.currency, baseCurrency: bank.baseCurrency },
+      perBankScope(txn, bank.glAccountId)
+    );
     plan = [
       {
         targetType: "journal",
@@ -1717,14 +1773,20 @@ async function applyMatchCore(input: ApplyMatchInput): Promise<ApplyMatchResult>
     if (locked.isReconciled) throw new DomainError("ALREADY_RECONCILED", 409);
     if (locked.excludedAt) throw new DomainError("TRANSACTION_EXCLUDED", 409);
     const allocations = ledgerWork ? await ledgerWork(tx) : plan;
+    const toCheck = allocations.filter(
+      (a) => !a.createdJournal && (a.targetType === "journal" || a.targetType === "receipt")
+    );
+    // T-1071: a journal entry may be matched once per bank account (transfer second leg).
     await lockAndCheckEntryFree(
       tx,
       companyId,
-      allocations
-        .filter(
-          (a) => !a.createdJournal && (a.targetType === "journal" || a.targetType === "receipt")
-        )
-        .map((a) => a.journalEntryId)
+      toCheck.filter((a) => a.targetType === "journal").map((a) => a.journalEntryId),
+      perBankScope(locked, bank.glAccountId)
+    );
+    await lockAndCheckEntryFree(
+      tx,
+      companyId,
+      toCheck.filter((a) => a.targetType !== "journal").map((a) => a.journalEntryId)
     );
     const pending = allocations.every((a) => a.status === "pending");
     const inserted: BankTransactionMatch[] = [];
@@ -2727,6 +2789,42 @@ export async function unmatchTransaction(input: {
         }
       }
     }
+    // T-1071: an entry this unmatch would reverse may be the second leg of a transfer matched by
+    // another bank line. Reversing it would leave that line matched to a reversed entry, so the
+    // other line must be unmatched first. The entry row lock serialises against a concurrent
+    // second-leg match (applyMatch takes bank line then entry, as here).
+    const groupTxnIds = new Set(txnIds);
+    const reversingEntryIds = [
+      ...new Set(
+        group
+          .filter((m) => m.journalEntryId && (m.createdJournal || m.status === "pending"))
+          .map((m) => m.journalEntryId as string)
+      ),
+    ].sort();
+    for (const entryId of reversingEntryIds) {
+      await tx
+        .select({ id: journalEntries.id })
+        .from(journalEntries)
+        .where(and(eq(journalEntries.id, entryId), eq(journalEntries.companyId, companyId)))
+        .for("update");
+      const others = await tx
+        .select({ bankTransactionId: bankTransactionMatches.bankTransactionId })
+        .from(bankTransactionMatches)
+        .where(
+          and(
+            eq(bankTransactionMatches.companyId, companyId),
+            eq(bankTransactionMatches.journalEntryId, entryId),
+            inArray(bankTransactionMatches.status, ["active", "pending"])
+          )
+        );
+      if (others.some((o) => !groupTxnIds.has(o.bankTransactionId)))
+        throw new DomainError(
+          "UNMATCH_OTHER_LEG_MATCHED",
+          409,
+          undefined,
+          "Another bank line is matched to this entry (the other leg of the transfer). Unmatch that line first."
+        );
+    }
     // Clear bank references before removing or reversing the matched entries below.
     const rows: BankTransaction[] = await tx
       .update(bankTransactions)
@@ -3669,7 +3767,7 @@ export async function buildReconciliationStatement(input: {
   let glBalanceFils: number;
   let debitExpr = "ROUND(jl.debit * 100)";
   let creditExpr = "ROUND(jl.credit * 100)";
-  const dateClause = "((je.date + interval '4 hours')::date) <= $3::date";
+  const dateClause = localDateOnOrBeforeSql("je.date", "$3::date");
   // T-563: FX revaluation, its next-day reversal and undo post base-only lines (no foreign tags)
   // on the foreign bank GL by design; they never touch the account-currency balance, so the
   // foreign check, net and item query skip them (assertGlFitsCurrency exempts them too).
@@ -3725,8 +3823,12 @@ export async function buildReconciliationStatement(input: {
     `SELECT DISTINCT m.journal_entry_id AS id
        FROM bank_transaction_matches m JOIN bank_transactions bt ON bt.id = m.bank_transaction_id
       WHERE m.company_id = $1 AND m.status = 'active' AND m.journal_entry_id IS NOT NULL
-        AND bt.transaction_date::date <= $2::date AND bt.deleted_at IS NULL`,
-    [companyId, periodEnd]
+        AND bt.transaction_date::date <= $2::date AND bt.deleted_at IS NULL
+        -- T-1071: only this bank account's own lines clear its GL lines; a transfer entry matched
+        -- by the other account's line is still outstanding here.
+        AND (bt.bank_statement_account_id = $3
+             OR (bt.bank_statement_account_id IS NULL AND bt.bank_account_id = $4))`,
+    [companyId, periodEnd, bankAccountId, ba.glAccountId]
   );
   const clearedIds = new Set((cleared as Array<{ id: string }>).map((r) => r.id));
   // A reversal and its original net to zero: both count as cleared.

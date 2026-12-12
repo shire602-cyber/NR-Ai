@@ -219,10 +219,9 @@ it.each(["inline", "standalone draft"] as const)(
     const lines = [standard(0.1), standard(0.1)];
     let rejected;
     if (entryPoint === "standalone draft") {
-      const draft = await t.as.post(`${base(t)}/credit-notes`, { invoiceId: id, date, lines });
-      expect(draft.status, draft.text).toBe(201);
-      expect(draft.body.vatAmount).toBe(0.02);
-      rejected = await t.as.post(`/api/credit-notes/${draft.body.id}/issue`, {});
+      // T-1072: the draft is refused when it is made (it would fail at issue), so it takes no
+      // credit note number.
+      rejected = await t.as.post(`${base(t)}/credit-notes`, { invoiceId: id, date, lines });
     } else {
       rejected = await t.as.post(url, { date, lines });
     }

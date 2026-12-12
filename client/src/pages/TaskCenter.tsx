@@ -33,7 +33,7 @@ import {
 } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
-import { useTranslation } from "@/lib/i18n";
+import { formatMessage, useTranslation } from "@/lib/i18n";
 import { useConfirm } from "@/components/ConfirmDialog";
 import { useToast } from "@/hooks/use-toast";
 import { useCompanyPermission } from "@/hooks/useCompanyPermission";
@@ -245,9 +245,8 @@ export function TaskListPanel({
     onSuccess: () => {
       refreshAfterWrite(["/api/companies", companyId, "compliance-tasks"]);
       toast({
-        title: locale === "ar" ? "تمت الإضافة" : "Task created",
-        description:
-          locale === "ar" ? "تم إنشاء المهمة بنجاح" : "Task has been created successfully",
+        title: t["pages.taskCenterToastCreatedTitle"],
+        description: t["pages.taskCenterToastCreatedBody"],
       });
       setAddDialogOpen(false);
       resetForm();
@@ -255,7 +254,7 @@ export function TaskListPanel({
     onError: (error: any) => {
       toast({
         variant: "destructive",
-        title: locale === "ar" ? "فشل الإنشاء" : "Creation failed",
+        title: t["pages.taskCenterToastCreateFailed"],
         description: error?.message,
       });
     },
@@ -267,7 +266,7 @@ export function TaskListPanel({
     onSuccess: () => {
       refreshAfterWrite(["/api/companies", companyId, "compliance-tasks"]);
       toast({
-        title: locale === "ar" ? "تم التحديث" : "Updated",
+        title: t["pages.taskCenterToastUpdated"],
       });
     },
   });
@@ -277,7 +276,7 @@ export function TaskListPanel({
     onSuccess: () => {
       refreshAfterWrite(["/api/companies", companyId, "compliance-tasks"]);
       toast({
-        title: locale === "ar" ? "تم الحذف" : "Deleted",
+        title: t["pages.taskCenterToastDeleted"],
       });
     },
   });
@@ -302,11 +301,8 @@ export function TaskListPanel({
     if (!newTask.title || !newTask.dueDate) {
       toast({
         variant: "destructive",
-        title: locale === "ar" ? "معلومات ناقصة" : "Missing information",
-        description:
-          locale === "ar"
-            ? "يرجى إدخال العنوان وتاريخ الاستحقاق"
-            : "Please enter title and due date",
+        title: t["pages.taskCenterMissingInfoTitle"],
+        description: t["pages.taskCenterMissingInfoBody"],
       });
       return;
     }
@@ -363,7 +359,7 @@ export function TaskListPanel({
     <div className="space-y-6">
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
         <StatCard
-          label={locale === "ar" ? "مفتوحة" : "Open"}
+          label={t["pages.taskCenterStatOpen"]}
           value={ready ? stats.open : "—"}
           testId="stat-tasks-open"
         />
@@ -373,7 +369,7 @@ export function TaskListPanel({
           testId="stat-tasks-due-week"
         />
         <StatCard
-          label={locale === "ar" ? "متأخرة" : "Overdue"}
+          label={t["pages.taskCenterStatOverdue"]}
           value={ready ? stats.overdue : "—"}
           testId="stat-tasks-overdue"
         />
@@ -385,7 +381,7 @@ export function TaskListPanel({
             <div className="relative flex-1">
               <Search className="absolute start-3 top-1/2 transform -translate-y-1/2 text-muted-foreground w-4 h-4" />
               <Input
-                placeholder={locale === "ar" ? "بحث في المهام..." : "Search tasks..."}
+                placeholder={t["pages.taskCenterSearchPlaceholder"]}
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 className="ps-10"
@@ -407,7 +403,7 @@ export function TaskListPanel({
                   aria-label={t["pages.category"]}
                   data-testid="select-category-filter"
                 >
-                  <SelectValue placeholder={locale === "ar" ? "الفئة" : "Category"} />
+                  <SelectValue placeholder={t["pages.category"]} />
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="all">{t["pages.taskCenterAllCategories"]}</SelectItem>
@@ -428,10 +424,10 @@ export function TaskListPanel({
           >
             {(
               [
-                ["active", locale === "ar" ? "نشطة" : "Active"],
-                ["overdue", locale === "ar" ? "متأخرة" : "Overdue"],
-                ["completed", locale === "ar" ? "مكتملة" : "Completed"],
-                ["all", locale === "ar" ? "الكل" : "All"],
+                ["active", t["pages.taskCenterFilterActive"]],
+                ["overdue", t["pages.taskCenterFilterOverdue"]],
+                ["completed", t["pages.taskCenterFilterCompleted"]],
+                ["all", t["pages.taskCenterFilterAll"]],
               ] as const
             ).map(([value, label]) => (
               <Button
@@ -565,16 +561,12 @@ export function TaskListPanel({
                             className="text-xs mt-1"
                           >
                             {status === "overdue"
-                              ? locale === "ar"
-                                ? "متأخر"
-                                : "Overdue"
+                              ? t["pages.taskCenterBadgeOverdue"]
                               : daysLeft === 0
-                                ? locale === "ar"
-                                  ? "اليوم"
-                                  : "Today"
-                                : locale === "ar"
-                                  ? `${daysLeft} يوم`
-                                  : `${daysLeft}d left`}
+                                ? t["pages.taskCenterBadgeToday"]
+                                : formatMessage(t["pages.taskCenterBadgeDaysLeft"], {
+                                    count: daysLeft,
+                                  })}
                           </StatusBadge>
                         )}
                       </div>
@@ -614,7 +606,7 @@ export function TaskListPanel({
                               className="text-destructive"
                             >
                               <Trash2 className="w-4 h-4 me-2" />
-                              {locale === "ar" ? "حذف" : "Delete"}
+                              {t["pages.delete"]}
                             </DropdownMenuItem>
                           </DropdownMenuContent>
                         </DropdownMenu>
@@ -638,7 +630,7 @@ export function TaskListPanel({
           </DialogHeader>
           <div className="space-y-4 max-h-[60vh] overflow-y-auto">
             <div className="space-y-2">
-              <Label>{locale === "ar" ? "العنوان (إنجليزي)" : "Title (English)"} *</Label>
+              <Label>{t["pages.taskCenterTitleEnglish"]} *</Label>
               <Input
                 value={newTask.title}
                 onChange={(e) => setNewTask({ ...newTask, title: e.target.value })}
@@ -648,18 +640,18 @@ export function TaskListPanel({
             </div>
 
             <div className="space-y-2">
-              <Label>{locale === "ar" ? "الوصف" : "Description"}</Label>
+              <Label>{t["pages.description"]}</Label>
               <Textarea
                 value={newTask.description}
                 onChange={(e) => setNewTask({ ...newTask, description: e.target.value })}
-                placeholder={locale === "ar" ? "تفاصيل المهمة..." : "Task details..."}
+                placeholder={t["pages.taskCenterDetailsPlaceholder"]}
                 data-testid="input-task-description"
               />
             </div>
 
             <div className="grid grid-cols-2 gap-4">
               <div className="space-y-2">
-                <Label>{locale === "ar" ? "الفئة" : "Category"}</Label>
+                <Label>{t["pages.category"]}</Label>
                 <Select
                   value={newTask.category}
                   onValueChange={(val) => setNewTask({ ...newTask, category: val })}
@@ -680,7 +672,7 @@ export function TaskListPanel({
                 </Select>
               </div>
               <div className="space-y-2">
-                <Label>{locale === "ar" ? "الأولوية" : "Priority"}</Label>
+                <Label>{t["pages.priority"]}</Label>
                 <Select
                   value={newTask.priority}
                   onValueChange={(val) => setNewTask({ ...newTask, priority: val })}
@@ -717,7 +709,7 @@ export function TaskListPanel({
               data-testid="disclosure-task-more-options"
             >
               <div className="space-y-2">
-                <Label>{locale === "ar" ? "العنوان (عربي)" : "Title (Arabic)"}</Label>
+                <Label>{t["pages.taskCenterTitleArabic"]}</Label>
                 <Input
                   value={newTask.titleAr}
                   onChange={(e) => setNewTask({ ...newTask, titleAr: e.target.value })}
@@ -737,11 +729,11 @@ export function TaskListPanel({
               </div>
 
               <div className="space-y-2">
-                <Label>{locale === "ar" ? "ملاحظات" : "Notes"}</Label>
+                <Label>{t["pages.notes"]}</Label>
                 <Textarea
                   value={newTask.notes}
                   onChange={(e) => setNewTask({ ...newTask, notes: e.target.value })}
-                  placeholder={locale === "ar" ? "ملاحظات إضافية..." : "Additional notes..."}
+                  placeholder={t["pages.taskCenterNotesPlaceholder"]}
                   data-testid="input-task-notes"
                 />
               </div>
@@ -755,7 +747,7 @@ export function TaskListPanel({
                 resetForm();
               }}
             >
-              {locale === "ar" ? "إلغاء" : "Cancel"}
+              {t["pages.cancel"]}
             </Button>
             <Button
               onClick={handleSubmit}
@@ -763,7 +755,7 @@ export function TaskListPanel({
               data-testid="button-confirm-create"
             >
               {isSubmitting && <Loader2 className="w-4 h-4 me-2 animate-spin" />}
-              {locale === "ar" ? "إنشاء" : "Create"}
+              {t["pages.create"]}
             </Button>
           </DialogFooter>
         </DialogContent>

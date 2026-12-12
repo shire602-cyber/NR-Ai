@@ -50,7 +50,7 @@ import {
 } from "@/components/ui/dialog";
 import { StatusBadge } from "./StatusBadge";
 import { ReasonDialog } from "@/components/ReasonDialog";
-import { accountDisplayName } from "@/lib/account-name";
+import { AccountingEntryInfo, AccountOptionLabel } from "./AccountingEntryInfo";
 
 interface Preview {
   employeeName: string;
@@ -68,6 +68,15 @@ interface Preview {
   otherAdditions: string;
   deductions: string;
   net: string;
+  /** The rate used to convert a foreign-currency salary (null for a base-currency salary). */
+  fx: {
+    currency: string;
+    baseCurrency: string;
+    rate: string;
+    rateDate: string;
+    stale: boolean;
+    ageDays: number;
+  } | null;
 }
 
 interface SettlementRow {
@@ -114,8 +123,9 @@ export function SettlementTab({ companyId }: { companyId: string }) {
   // E3 (J3-r3): a header account (1020 Bank Accounts, the parent of 1021) cannot be posted to.
   const parentIds = new Set(accounts.map((a) => a.parentId).filter(Boolean));
   const cashAccounts = accounts.filter((a) => isCashOrBankAccount(a) && !parentIds.has(a.id));
-  const accountLabel = (a: (typeof accounts)[number]) =>
-    `${a.code} · ${accountDisplayName(a, locale)}`;
+  const accountLabel = (a: (typeof accounts)[number]) => (
+    <AccountOptionLabel account={a} locale={locale} />
+  );
   const [createOpen, setCreateOpen] = useState(false);
   const [payNowAccount, setPayNowAccount] = useState("");
   const [paying, setPaying] = useState<SettlementRow | null>(null);
@@ -522,6 +532,28 @@ export function SettlementTab({ companyId }: { companyId: string }) {
                   <div className="font-semibold sm:col-span-2">
                     {tx("hr.net")}: <Money amount={Number(preview.net)} currency="AED" />
                   </div>
+                  {preview.fx && (
+                    <div
+                      className="text-xs text-muted-foreground sm:col-span-2"
+                      data-testid="settlement-preview-fx"
+                    >
+                      {tx("hr.settlementFx", {
+                        currency: preview.fx.currency,
+                        base: preview.fx.baseCurrency,
+                        rate: preview.fx.rate,
+                        date: preview.fx.rateDate,
+                      })}
+                      {preview.fx.stale && (
+                        <span
+                          role="alert"
+                          className="ms-1 font-medium text-warning-subtle-foreground"
+                          data-testid="settlement-preview-fx-stale"
+                        >
+                          {tx("hr.settlementFxStale", { days: preview.fx.ageDays })}
+                        </span>
+                      )}
+                    </div>
+                  )}
                 </div>
                 <Disclosure
                   title={tx("hr.settlementDetails")}
@@ -578,17 +610,29 @@ export function SettlementTab({ companyId }: { companyId: string }) {
       />
 
       <Dialog open={!!paying} onOpenChange={(o) => !o && setPaying(null)}>
-        <DialogContent size="sm">
+        <DialogContent
+          size="sm"
+          onOpenAutoFocus={(e) => {
+            e.preventDefault();
+            document.getElementById("settle-pay-account")?.focus();
+          }}
+        >
           <DialogHeader>
             <DialogTitle>{tx("hr.recordPayment")}</DialogTitle>
-            <DialogDescription>
-              {paying
-                ? tx("hr.settlementPayHint", {
-                    name: paying.employee_name,
-                    amount: fmt(paying.net_amount),
-                  })
-                : null}
-            </DialogDescription>
+            <div className="flex items-start gap-1.5">
+              <DialogDescription>
+                {paying
+                  ? tx("hr.settlementPayHint", {
+                      name: paying.employee_name,
+                      amount: fmt(paying.net_amount),
+                    })
+                  : null}
+              </DialogDescription>
+              <AccountingEntryInfo
+                label={tx("hr.accountingEntry")}
+                text={tx("hr.settlementPayEntry")}
+              />
+            </div>
           </DialogHeader>
           <div className="space-y-3">
             <div className="space-y-1">

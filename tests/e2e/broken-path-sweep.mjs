@@ -800,6 +800,14 @@ async function mobileMoreSweep(page, state, ctx) {
   const openMore = async () => {
     await page.locator("nav.mobile-nav button").last().click({ timeout: 3000 });
     await page.waitForTimeout(500);
+    const allSections = page.locator('[data-testid="mobile-more-all-sections"]');
+    if (
+      (await allSections.count()) > 0 &&
+      (await allSections.getAttribute("aria-expanded")) === "false"
+    ) {
+      await allSections.click({ timeout: 3000 });
+      await page.waitForTimeout(200);
+    }
   };
   await openMore();
   const rows = await page
@@ -934,12 +942,16 @@ async function sweepPersona(browser, name, persona, ids, userStrings) {
 }
 
 async function main() {
-  const setup = await setupPersonas(BASE);
+  const setup = await setupPersonas(BASE, { personas: PERSONAS, langs: LANGS });
   const personas = setup.personas;
   for (const p of Object.values(personas)) p.password = "Fake-Sweep-Password-123";
-  const userStrings = await harvestUserStrings(personas.owner.token, personas.owner.companyId);
-  for (const text of await harvestUserStrings(personas.admin.token, personas.admin.companyId))
-    userStrings.add(text);
+  const userStrings = new Set();
+  if (LANGS.includes("ar")) {
+    for (const text of await harvestUserStrings(personas.owner.token, personas.owner.companyId))
+      userStrings.add(text);
+    for (const text of await harvestUserStrings(personas.admin.token, personas.admin.companyId))
+      userStrings.add(text);
+  }
   report.links = Object.fromEntries(
     Object.entries(setup.links).map(([k, v]) => [k, v ? "set" : "missing"])
   );

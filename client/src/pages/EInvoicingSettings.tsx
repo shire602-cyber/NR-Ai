@@ -54,7 +54,7 @@ const COPY = {
     eyebrow: "Settings",
     title: "UAE e-invoicing",
     description:
-      "Peppol PINT AE documents for the FTA e-invoicing system. Transmission runs through an Accredited Service Provider (ASP).",
+      "Peppol PINT AE documents for the FTA e-invoicing system. Once connected, transmission runs through an Accredited Service Provider (ASP).",
     scopeTitle: "Scope and go-live",
     scope: "Scope",
     scopeB2b: "B2B",
@@ -74,6 +74,8 @@ const COPY = {
     goLive: "Go-live",
     appointBy: "Appoint an ASP by",
     daysLeft: "Days to go-live",
+    bandPromptEdit: "Choose a turnover band and save to see your go-live and appoint-by dates.",
+    bandPromptReadOnly: "No turnover band is set yet, so your dates are not shown.",
     mandatory: "Mandatory now",
     notMandatory: "Not yet mandatory",
     identityTitle: "Peppol identity",
@@ -99,6 +101,8 @@ const COPY = {
     status: "Status",
     attempts: "Attempts",
     nextRetry: "Next retry",
+    scheduledSend: "Scheduled send",
+    nextAttempt: "Next attempt",
     result: "Validation",
     valid: "Passed",
     invalid: "errors",
@@ -145,7 +149,7 @@ const COPY = {
     eyebrow: "الإعدادات",
     title: "الفوترة الإلكترونية في الإمارات",
     description:
-      "مستندات Peppol PINT AE لنظام الفوترة الإلكترونية لدى الهيئة الاتحادية للضرائب. يتم الإرسال عبر مزود خدمة معتمد.",
+      "مستندات Peppol PINT AE لنظام الفوترة الإلكترونية لدى الهيئة الاتحادية للضرائب. بعد الربط، يتم الإرسال عبر مزود خدمة معتمد.",
     scopeTitle: "النطاق وموعد التطبيق",
     scope: "النطاق",
     scopeB2b: "بين الشركات",
@@ -165,6 +169,8 @@ const COPY = {
     goLive: "موعد التطبيق",
     appointBy: "تعيين مزود الخدمة قبل",
     daysLeft: "الأيام المتبقية",
+    bandPromptEdit: "اختر شريحة إيرادات واحفظ لعرض موعد التطبيق وموعد تعيين مزود الخدمة.",
+    bandPromptReadOnly: "لم تُحدَّد شريحة إيرادات بعد، لذلك لا تظهر مواعيدك.",
     mandatory: "إلزامي الآن",
     notMandatory: "غير إلزامي بعد",
     identityTitle: "هوية Peppol",
@@ -190,6 +196,8 @@ const COPY = {
     status: "الحالة",
     attempts: "المحاولات",
     nextRetry: "المحاولة التالية",
+    scheduledSend: "الإرسال المجدول",
+    nextAttempt: "الإرسال التالي",
     result: "التحقق",
     valid: "ناجح",
     invalid: "أخطاء",
@@ -293,6 +301,7 @@ interface DocumentRow {
   attempts: number;
   nextRetryAt: string | null;
   lastError: string | null;
+  xmlHash?: string | null;
   validation: {
     valid: boolean;
     xsd: LayerSummary;
@@ -353,6 +362,16 @@ function layerText(l: LayerSummary | undefined, s: Copy): string {
   if (!l) return "—";
   if (!l.available) return s.unavailable;
   return l.valid ? s.valid : `${l.errorCount} ${s.invalid}`;
+}
+
+function nextAttemptLabel(status: string, attempts: number | null | undefined, s: Copy): string {
+  if (status === "queued") {
+    if (attempts === 0) return s.scheduledSend;
+    if (attempts === null || attempts === undefined || Number.isNaN(attempts)) {
+      return s.nextAttempt;
+    }
+  }
+  return s.nextRetry;
 }
 
 async function downloadArchive(companyId: string, row: ArchiveRow): Promise<boolean> {
@@ -612,18 +631,31 @@ function CompanyEInvoicingSettings({
                       />
                     </div>
                     <div className="text-sm md:col-span-3">
-                      <span className="me-4">
-                        {s.goLive}: <strong>{view.scope.goLiveDate ?? "—"}</strong>
-                      </span>
-                      <span className="me-4">
-                        {s.appointBy}: <strong>{view.scope.appointAspBy ?? "—"}</strong>
-                      </span>
-                      <span className="me-4">
-                        {s.daysLeft}: <strong>{view.scope.daysToGoLive ?? "—"}</strong>
-                      </span>
-                      <Badge variant={view.scope.mandatory ? "destructive" : "outline"}>
-                        {view.scope.mandatory ? s.mandatory : s.notMandatory}
-                      </Badge>
+                      {view.scope.scope !== "none" &&
+                      !view.scope.band &&
+                      !view.scope.goLiveDate &&
+                      !view.scope.mandatory ? (
+                        <p className="text-muted-foreground" data-testid="einvoice-band-prompt">
+                          {canEdit ? s.bandPromptEdit : s.bandPromptReadOnly}
+                        </p>
+                      ) : (
+                        <>
+                          <span className="me-4">
+                            {s.goLive}:{" "}
+                            <strong>{formatDate(view.scope.goLiveDate, locale) || "—"}</strong>
+                          </span>
+                          <span className="me-4">
+                            {s.appointBy}:{" "}
+                            <strong>{formatDate(view.scope.appointAspBy, locale) || "—"}</strong>
+                          </span>
+                          <span className="me-4">
+                            {s.daysLeft}: <strong>{view.scope.daysToGoLive ?? "—"}</strong>
+                          </span>
+                          <Badge variant={view.scope.mandatory ? "destructive" : "outline"}>
+                            {view.scope.mandatory ? s.mandatory : s.notMandatory}
+                          </Badge>
+                        </>
+                      )}
                     </div>
                   </CardContent>
                 </Card>
@@ -756,17 +788,13 @@ function CompanyEInvoicingSettings({
                     <TableRow>
                       <TableHead>{s.invoice}</TableHead>
                       <TableHead>{s.status}</TableHead>
-                      <TableHead>{s.attempts}</TableHead>
-                      <TableHead>{s.nextRetry}</TableHead>
-                      <TableHead>{s.xsd}</TableHead>
-                      <TableHead>{s.schematron}</TableHead>
-                      <TableHead>{s.rules}</TableHead>
+                      <TableHead>{s.validationTitle}</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
                     {documents.isError ? (
                       <TableRow>
-                        <TableCell colSpan={7} className="text-muted-foreground" role="alert">
+                        <TableCell colSpan={3} className="text-muted-foreground" role="alert">
                           {s.loadFailed}{" "}
                           <Button
                             variant="link"
@@ -780,13 +808,13 @@ function CompanyEInvoicingSettings({
                       </TableRow>
                     ) : documents.isLoading ? (
                       <TableRow>
-                        <TableCell colSpan={7} className="text-muted-foreground" role="status">
+                        <TableCell colSpan={3} className="text-muted-foreground" role="status">
                           {s.loading}
                         </TableCell>
                       </TableRow>
                     ) : (documents.data?.items ?? []).length === 0 ? (
                       <TableRow>
-                        <TableCell colSpan={7} className="text-muted-foreground">
+                        <TableCell colSpan={3} className="text-muted-foreground">
                           {s.none}
                         </TableCell>
                       </TableRow>
@@ -798,8 +826,22 @@ function CompanyEInvoicingSettings({
                               href="/invoices"
                               className="inline-flex min-h-11 min-w-11 items-center"
                             >
-                              <bdi>{d.invoiceNumber ?? d.invoiceId.slice(0, 8)}</bdi>
+                              <bdi>{d.invoiceNumber ?? d.invoiceId}</bdi>
                             </Link>
+                            <Disclosure
+                              title={t["settingsPages.eInvoiceTechnicalDetails"]}
+                              data-testid="einvoice-doc-technical-details"
+                              triggerClassName="min-h-11 sm:min-h-control text-sm"
+                            >
+                              <dl className="grid gap-2">
+                                <div>
+                                  <dt className="text-xs text-muted-foreground">{s.hash}</dt>
+                                  <dd dir="ltr" className="break-all font-mono text-xs">
+                                    {d.xmlHash ?? "—"}
+                                  </dd>
+                                </div>
+                              </dl>
+                            </Disclosure>
                           </TableCell>
                           <TableCell>
                             <Badge
@@ -816,25 +858,36 @@ function CompanyEInvoicingSettings({
                                 {s.problemReported}
                               </div>
                             ) : null}
+                            {typeof d.attempts === "number" && d.attempts > 0 ? (
+                              <div className="text-xs text-muted-foreground">
+                                {s.attempts}: {d.attempts}
+                              </div>
+                            ) : null}
+                            {d.nextRetryAt || d.status === "failed" ? (
+                              <div className="text-xs text-muted-foreground">
+                                {nextAttemptLabel(d.status, d.attempts, s)}:{" "}
+                                {d.nextRetryAt ? formatDate(d.nextRetryAt, locale) : "—"}
+                              </div>
+                            ) : null}
                           </TableCell>
-                          <TableCell>{d.attempts}</TableCell>
                           <TableCell>
-                            {d.nextRetryAt ? formatDate(d.nextRetryAt, locale) : "—"}
-                          </TableCell>
-                          <TableCell>{layerText(d.validation?.xsd, s)}</TableCell>
-                          <TableCell
-                            title={d.validation?.schematron.errors
-                              .map((e) => `${e.id}: ${e.message}`)
-                              .join("\n")}
-                          >
-                            {layerText(d.validation?.schematron, s)}
-                          </TableCell>
-                          <TableCell
-                            title={d.validation?.rules.errors
-                              .map((e) => `${e.id}: ${e.message}`)
-                              .join("\n")}
-                          >
-                            {layerText(d.validation?.rules, s)}
+                            <div>
+                              {s.xsd}: {layerText(d.validation?.xsd, s)}
+                            </div>
+                            <div
+                              title={d.validation?.schematron.errors
+                                .map((e) => `${e.id}: ${e.message}`)
+                                .join("\n")}
+                            >
+                              {s.schematron}: {layerText(d.validation?.schematron, s)}
+                            </div>
+                            <div
+                              title={d.validation?.rules.errors
+                                .map((e) => `${e.id}: ${e.message}`)
+                                .join("\n")}
+                            >
+                              {s.rules}: {layerText(d.validation?.rules, s)}
+                            </div>
                           </TableCell>
                         </TableRow>
                       ))

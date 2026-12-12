@@ -16,6 +16,12 @@ export interface CompletenessInputs {
   periodEnd: string;
 }
 
+export function sameCompletenessInputs(a: CompletenessInputs, b: CompletenessInputs): boolean {
+  return (
+    a.companyId === b.companyId && a.periodStart === b.periodStart && a.periodEnd === b.periodEnd
+  );
+}
+
 export function completenessRunPath(inputs: CompletenessInputs): string {
   const { companyId, periodStart, periodEnd } = inputs;
   return `/api/firm/email-intake/completeness/${encodeURIComponent(companyId)}?periodStart=${encodeURIComponent(periodStart)}&periodEnd=${encodeURIComponent(periodEnd)}`;

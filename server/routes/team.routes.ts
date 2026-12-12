@@ -1,3 +1,4 @@
+import { tidyRecipientsOfUsers } from "../services/report-render/recipient-cleanup";
 import type { Express, NextFunction, Request, Response } from "express";
 import bcrypt from "bcryptjs";
 import { randomBytes } from "crypto";
@@ -324,6 +325,7 @@ async function mutateTeamMember(req: Request, nextRole: CompanyRole | null) {
     const changed =
       nextRole === null ? await storage.deleteCompanyUser(companyId, memberId, tx) : !!updated;
     if (!changed) throw new DomainError("NOT_FOUND", 404, undefined, "Team member not found");
+    if (nextRole === null) await tidyRecipientsOfUsers(tx, [member.userId], [companyId]);
     await recordAudit({
       userId: actorId,
       companyId,

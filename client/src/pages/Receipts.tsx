@@ -1,4 +1,5 @@
 import { DatePicker } from "@/components/ui/date-picker";
+import { canDeleteReceipt } from "@/lib/receipt-retention";
 import { useConfirm } from "@/components/ConfirmDialog";
 import { uaeToday } from "@shared/uae-date";
 import {
@@ -74,6 +75,7 @@ import { useToast } from "@/hooks/use-toast";
 import { useDefaultCompany } from "@/hooks/useDefaultCompany";
 import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { apiRequest, queryClient } from "@/lib/queryClient";
+import { markCompanyFiguresStale } from "@/lib/company-figures";
 import { apiUrl } from "@/lib/api";
 import { getAuthHeaders } from "@/lib/auth";
 import { clearCsrfToken, withCsrfHeader } from "@/lib/csrf";
@@ -123,6 +125,7 @@ import { ReceiptAutomation } from "./ReceiptAutopilot";
 import type { ExtractedData, ProcessedReceipt } from "@/lib/receipt-draft-types";
 import { useReceiptQueue } from "@/components/receipts/ReceiptQueueProvider";
 import { ReceiptLinesDialog, type ReceiptForSplit } from "@/components/receipts/ReceiptLinesDialog";
+import { ReceiptCategorySelect } from "@/components/receipts/ReceiptCategorySelect";
 import { SiGooglesheets } from "react-icons/si";
 import { VirtualList } from "@/components/VirtualList";
 import { formatCurrency, formatDate } from "@/lib/format";
@@ -269,7 +272,8 @@ async function normalizeImageToJpeg(file: File): Promise<File | null> {
 function useReceiptImageUrl(
   companyId: string | undefined,
   receiptId: string,
-  hasImage: boolean
+  hasImage: boolean,
+  size: "thumb" | "full" = "full"
 ): string | null {
   const [url, setUrl] = useState<string | null>(null);
 
@@ -280,10 +284,14 @@ function useReceiptImageUrl(
 
     (async () => {
       try {
-        const res = await fetch(apiUrl(`/api/companies/${companyId}/receipts/${receiptId}/image`), {
-          credentials: "include",
-          headers: getAuthHeaders(),
-        });
+        const query = size === "thumb" ? "?size=thumb" : "";
+        const res = await fetch(
+          apiUrl(`/api/companies/${companyId}/receipts/${receiptId}/image${query}`),
+          {
+            credentials: "include",
+            headers: getAuthHeaders(),
+          }
+        );
         if (!res.ok) return;
         const blob = await res.blob();
         if (cancelled) return;
@@ -301,7 +309,7 @@ function useReceiptImageUrl(
       // revoked blob URL on screen and the effect stays render-safe.
       setUrl(null);
     };
-  }, [companyId, receiptId, hasImage]);
+  }, [companyId, receiptId, hasImage, size]);
 
   return url;
 }
@@ -311,15 +319,15 @@ interface ReceiptThumbnailProps {
   receipt: {
     id: string;
     imagePath?: string | null;
-    imageData?: string | null;
+    hasImage?: boolean;
     merchant?: string | null;
   };
   onPreview: (src: string, merchant?: string) => void;
 }
 
 function ReceiptThumbnail({ companyId, receipt, onPreview }: ReceiptThumbnailProps) {
-  const hasImage = !!(receipt.imagePath || receipt.imageData);
-  const url = useReceiptImageUrl(companyId, receipt.id, hasImage);
+  const hasImage = Boolean(receipt.hasImage);
+  const url = useReceiptImageUrl(companyId, receipt.id, hasImage, "thumb");
 
   if (!hasImage) {
     return (
@@ -473,12 +481,25 @@ function CompanyReceipts({
   const manualSource = manualDraft?.source;
   const [receiptSearch, setReceiptSearch] = useState("");
   const receiptSearchInput = useRef<HTMLInputElement>(null);
-  const [imagePreview, setImagePreview] = useState<{ src: string; merchant?: string } | null>(null);
+  const [imagePreview, setImagePreview] = useState<{
+    src: string;
+    receiptId?: string;
+    merchant?: string;
+  } | null>(null);
+  const fullPreviewUrl = useReceiptImageUrl(
+    companyId,
+    imagePreview?.receiptId ?? "",
+    Boolean(imagePreview?.receiptId),
+    "full"
+  );
   // R05-19b (S2): split lines / revise a posted receipt / split one upload into receipts.
   const [linesDialog, setLinesDialog] = useState<{
     mode: "lines" | "split";
     receipt: ReceiptForSplit;
   } | null>(null);
+  const [loadingLinesReceiptId, setLoadingLinesReceiptId] = useState<string | null>(null);
+  const linesLookup = useRef<AbortController | null>(null);
+  useEffect(() => () => linesLookup.current?.abort(), []);
 
   const manualExpenseForm = useForm<ReceiptFormData>({
     resolver: zodResolver(receiptSchema),
@@ -599,6 +620,7 @@ function CompanyReceipts({
       ),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/companies", companyId, "journal-entries"] });
+      if (companyId) markCompanyFiguresStale(queryClient, companyId);
       toast({
         title: tr("Expense posted successfully", "تم ترحيل المصروف"),
         description: tr("Journal entry has been created.", "تم إنشاء قيد اليومية."),
@@ -639,6 +661,7 @@ function CompanyReceipts({
       if (draft.source) removeReceipt(draft.source.id);
       setManualDraft(null);
       void refreshReceiptsAfterWrite(queryClient, ["/api/companies", draft.companyId, "receipts"]);
+      markCompanyFiguresStale(queryClient, draft.companyId);
       toast({
         title: tr("Expense created successfully", "تم إنشاء المصروف"),
         description: tr(
@@ -718,6 +741,39 @@ function CompanyReceipts({
   const handleDeleteReceipt = async (receipt: any) => {
     if (await confirm({ description: t["common.confirmDeleteExpense"] })) {
       deleteMutation.mutate(receipt.id);
+    }
+  };
+
+  const handleOpenLinesDialog = async (receipt: ReceiptForSplit) => {
+    if (!companyId || loadingLinesReceiptId) return;
+    linesLookup.current?.abort();
+    const controller = new AbortController();
+    linesLookup.current = controller;
+    setLoadingLinesReceiptId(receipt.id);
+    try {
+      const detail = (await apiRequest(
+        "GET",
+        `/api/companies/${companyId}/receipts/${receipt.id}`,
+        undefined,
+        undefined,
+        { signal: controller.signal }
+      )) as ReceiptForSplit;
+      if (controller.signal.aborted) return;
+      setLinesDialog({ mode: "lines", receipt: detail });
+    } catch (error: unknown) {
+      if (controller.signal.aborted) return;
+      toast({
+        variant: "destructive",
+        title: t["toasts.couldNotLoad"],
+        description:
+          (error instanceof Error ? error.message : undefined) ||
+          translateNow("toasts.pleaseTryAgain"),
+      });
+    } finally {
+      if (linesLookup.current === controller) {
+        linesLookup.current = null;
+        setLoadingLinesReceiptId(null);
+      }
     }
   };
 
@@ -2315,57 +2371,16 @@ function CompanyReceipts({
                               <Label className="text-xs">
                                 <T k="pages.category" />
                               </Label>
-                              <Select
+                              <ReceiptCategorySelect
                                 value={receipt.data.category}
                                 onValueChange={(value) =>
                                   updateReceiptData(receipt.id, { category: value })
                                 }
-                              >
-                                <SelectTrigger
-                                  className="min-h-10"
-                                  data-testid={`select-category-${index}`}
-                                >
-                                  <SelectValue placeholder={t["forms.claim.category"]} />
-                                </SelectTrigger>
-                                <SelectContent>
-                                  <SelectItem value="Office Supplies">
-                                    <T k="pageLabels.officeSupplies" />
-                                  </SelectItem>
-                                  <SelectItem value="Meals">
-                                    {t["pages.receiptsCategoryMeals"]}
-                                  </SelectItem>
-                                  <SelectItem value="Travel">
-                                    <T k="pages.travel" />
-                                  </SelectItem>
-                                  <SelectItem value="Utilities">
-                                    <T k="pages.utilities" />
-                                  </SelectItem>
-                                  <SelectItem value="Marketing">
-                                    <T k="pageLabels.marketing" />
-                                  </SelectItem>
-                                  <SelectItem value="Equipment">
-                                    <T k="pages.equipment" />
-                                  </SelectItem>
-                                  <SelectItem value="Communication">
-                                    <T k="pageLabels.communication" />
-                                  </SelectItem>
-                                  <SelectItem value="Professional Services">
-                                    <T k="pages.professionalServices" />
-                                  </SelectItem>
-                                  <SelectItem value="Insurance">
-                                    <T k="pages.insurance" />
-                                  </SelectItem>
-                                  <SelectItem value="Maintenance">
-                                    <T k="pages.maintenance" />
-                                  </SelectItem>
-                                  <SelectItem value="Rent">
-                                    {t["pages.receiptsCategoryRent"]}
-                                  </SelectItem>
-                                  <SelectItem value="Other">
-                                    <T k="pages.other" />
-                                  </SelectItem>
-                                </SelectContent>
-                              </Select>
+                                triggerTestId={`select-category-${index}`}
+                                placeholder={t["forms.claim.category"]}
+                                className="min-h-10"
+                                t={t}
+                              />
                             </div>
 
                             {receipt.data.lineItems && receipt.data.lineItems.length > 0 && (
@@ -2605,7 +2620,9 @@ function CompanyReceipts({
                       <ReceiptThumbnail
                         companyId={companyId}
                         receipt={receipt}
-                        onPreview={(src, merchant) => setImagePreview({ src, merchant })}
+                        onPreview={(src, merchant) =>
+                          setImagePreview({ src, receiptId: receipt.id, merchant })
+                        }
                       />
                       <div className="min-w-0 flex-1">
                         <div className="flex items-baseline justify-between gap-3">
@@ -2655,10 +2672,16 @@ function CompanyReceipts({
                         menu={
                           <>
                             <DropdownMenuItem
-                              onSelect={() => setLinesDialog({ mode: "lines", receipt })}
+                              onSelect={() => void handleOpenLinesDialog(receipt)}
+                              disabled={loadingLinesReceiptId !== null}
+                              aria-busy={loadingLinesReceiptId === receipt.id || undefined}
                               data-testid={`button-lines-receipt-${receipt.id}`}
                             >
-                              <ListTree aria-hidden />
+                              {loadingLinesReceiptId === receipt.id ? (
+                                <Loader2 className="animate-spin" aria-hidden />
+                              ) : (
+                                <ListTree aria-hidden />
+                              )}
                               {receipt.posted
                                 ? t["purchases.reviseReceipt"]
                                 : t["purchases.splitLines"]}
@@ -2681,16 +2704,20 @@ function CompanyReceipts({
                                 <T k="reportCenter.proof" />
                               </Link>
                             </DropdownMenuItem>
-                            <DropdownMenuSeparator />
-                            <DropdownMenuItem
-                              className="text-destructive focus:text-destructive"
-                              onSelect={() => handleDeleteReceipt(receipt)}
-                              disabled={deleteMutation.isPending}
-                              data-testid={`button-delete-receipt-${receipt.id}`}
-                            >
-                              <Trash2 aria-hidden />
-                              {t.delete}
-                            </DropdownMenuItem>
+                            {canDeleteReceipt(receipt) && (
+                              <>
+                                <DropdownMenuSeparator />
+                                <DropdownMenuItem
+                                  className="text-destructive focus:text-destructive"
+                                  onSelect={() => handleDeleteReceipt(receipt)}
+                                  disabled={deleteMutation.isPending}
+                                  data-testid={`button-delete-receipt-${receipt.id}`}
+                                >
+                                  <Trash2 aria-hidden />
+                                  {t.delete}
+                                </DropdownMenuItem>
+                              </>
+                            )}
                           </>
                         }
                       >
@@ -2797,7 +2824,9 @@ function CompanyReceipts({
           {imagePreview && (
             <div className="flex items-center justify-center bg-muted/30 rounded-md p-2 max-h-[75vh] overflow-auto">
               <img
-                src={imagePreview.src}
+                src={
+                  imagePreview.receiptId ? (fullPreviewUrl ?? imagePreview.src) : imagePreview.src
+                }
                 alt={t["pageLabels.sourceReceiptImage"]}
                 className="max-w-full h-auto rounded"
                 data-testid="image-preview-full"
@@ -2923,36 +2952,14 @@ function CompanyReceipts({
                       <FormLabel>
                         <T k="pages.category" />
                       </FormLabel>
-                      <Select onValueChange={field.onChange} value={field.value ?? undefined}>
-                        <FormControl>
-                          <SelectTrigger data-testid="select-edit-category">
-                            <SelectValue placeholder={t["screens.selectCategory"]} />
-                          </SelectTrigger>
-                        </FormControl>
-                        <SelectContent>
-                          <SelectItem value="Office Supplies">
-                            <T k="pageLabels.officeSupplies" />
-                          </SelectItem>
-                          <SelectItem value="Meals & Entertainment">
-                            <T k="pageLabels.mealsEntertainment" />
-                          </SelectItem>
-                          <SelectItem value="Travel">
-                            <T k="pages.travel" />
-                          </SelectItem>
-                          <SelectItem value="Utilities">
-                            <T k="pages.utilities" />
-                          </SelectItem>
-                          <SelectItem value="Marketing">
-                            <T k="pageLabels.marketing" />
-                          </SelectItem>
-                          <SelectItem value="Software">
-                            <T k="pageLabels.software" />
-                          </SelectItem>
-                          <SelectItem value="Other">
-                            <T k="pages.other" />
-                          </SelectItem>
-                        </SelectContent>
-                      </Select>
+                      <ReceiptCategorySelect
+                        value={field.value}
+                        onValueChange={field.onChange}
+                        triggerTestId="select-edit-category"
+                        placeholder={t["screens.selectCategory"]}
+                        t={t}
+                        withinFormControl
+                      />
                       <FormMessage />
                     </FormItem>
                   )}

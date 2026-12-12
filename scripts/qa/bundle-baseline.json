@@ -435,8 +435,8 @@
       "gzipBytes": 1365
     },
     "corporateTax.js": {
-      "bytes": 26378,
-      "gzipBytes": 7855
+      "bytes": 29073,
+      "gzipBytes": 8568
     },
     "CorporateTax.js": {
       "bytes": 68147,
@@ -467,8 +467,8 @@
       "gzipBytes": 5117
     },
     "CreditNotes.js": {
-      "bytes": 17156,
-      "gzipBytes": 5462
+      "bytes": 20803,
+      "gzipBytes": 6567
     },
     "csv.js": {
       "bytes": 352,
@@ -775,8 +775,8 @@
       "gzipBytes": 376
     },
     "FixedAssets.js": {
-      "bytes": 33818,
-      "gzipBytes": 8726
+      "bytes": 37663,
+      "gzipBytes": 9832
     },
     "ForgotPassword.js": {
       "bytes": 3149,
@@ -855,8 +855,8 @@
       "gzipBytes": 1640
     },
     "importWizard.js": {
-      "bytes": 25766,
-      "gzipBytes": 7199
+      "bytes": 37010,
+      "gzipBytes": 10241
     },
     "ImportWizard.js": {
       "bytes": 16806,
@@ -1411,8 +1411,8 @@
       "gzipBytes": 3492
     },
     "RecurringInvoices.js": {
-      "bytes": 22057,
-      "gzipBytes": 6279
+      "bytes": 26647,
+      "gzipBytes": 7657
     },
     "RedirectTo.js": {
       "bytes": 1190,
@@ -1455,8 +1455,8 @@
       "gzipBytes": 55252
     },
     "ReportsPanel.js": {
-      "bytes": 12831,
-      "gzipBytes": 3995
+      "bytes": 14929,
+      "gzipBytes": 4723
     },
     "ReportsVisual.js": {
       "bytes": 1610,

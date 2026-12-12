@@ -156,6 +156,8 @@ export const POLICY_RULES: readonly PolicyRule[] = [
   r("MUT", "companies/*/einvoicing/identity", "settings.company"),
   r("MUT", "companies/*/einvoicing/acube/**", "settings.company"),
   r("MUT", "companies/*/einvoicing/partner/**", "settings.company"),
+  // #478: registered VAT tax-group evidence lifts the reporting obligation, so it is an admin act.
+  r("*", "companies/*/einvoicing/tax-group/**", "settings.company"),
   r("MUT", "companies/*/einvoicing/lifecycle/**", "settings.company"),
   r("MUT", "companies/*/einvoicing/exchange/**", "settings.company"),
   // T-398: the dead-letter list is the operator view whose requeue action needs settings.company.
@@ -341,6 +343,11 @@ export const POLICY_RULES: readonly PolicyRule[] = [
 
   // Payroll (salary data is not general reporting data)
   r("POST", "payroll-runs/*/approve", "payroll.approve"),
+  // T-1067: the handlers gate reversing a run on payroll.approve (as does the UI), so the
+  // central rule must match; under payroll.manage the approver role was refused here and the
+  // accountant (manage, not approve) at the handler, leaving only owner and admin able to reverse.
+  r("POST", "payroll-runs/*/unapprove", "payroll.approve"),
+  r("POST", "payroll-runs/*/unpay", "payroll.approve"),
   r("MUT", "companies/*/payroll-runs/**", "payroll.manage"),
   r("MUT", "payroll-runs/**", "payroll.manage"),
   r("MUT", "payroll-items/**", "payroll.manage"),

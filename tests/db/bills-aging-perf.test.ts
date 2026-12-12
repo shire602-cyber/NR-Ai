@@ -6,7 +6,8 @@
  * 20 consecutive requests. Records p50 and p95; asserts against a budget that
  * accounts for PGlite single-connection overhead.
  *
- * Postgres budget (baseline from scripts/qa/perf-baseline.json): 67 ms p95.
+ * Postgres budget: 101 ms p95 (67 ms baseline + 50%), set here and separate from
+ * the 20-concurrent load check in scripts/qa/perf-baseline.json.
  * PGlite budget: 800 ms p95 (single-connection in-process; not an SLA, only
  * a regression signal for gross regressions in the aging SQL).
  *
@@ -135,7 +136,7 @@ describe("O03 bills-aging p95 performance probe", () => {
       `bills/aging p95 exceeded ${budget}ms budget on ${mode} ` +
         `(p50=${measured_p50}ms p95=${measured_p95}ms). ` +
         `Dataset: 50 bills, as_of=${AS_OF}. ` +
-        `Postgres baseline: 67ms p95 (scripts/qa/perf-baseline.json).`
+        `Postgres baseline: 67ms p95 (set in this test).`
     ).toBeLessThanOrEqual(budget);
   }, // Timeout: 50 bills × ~100ms/request × 22 requests + setup
   120_000);

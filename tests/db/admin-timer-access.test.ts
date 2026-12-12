@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { freezeTime, useHarness, type Tenant } from "./harness";
+import { freezeTime, mfaTokenAt, useHarness, type Tenant } from "./harness";
 
 const h = useHarness();
 const nrFirmId = "00000000-0000-4000-8000-000000000001";
@@ -39,7 +39,9 @@ async function setupTimer(name: string, remainingRole?: "unassigned" | "assigned
 async function changeAdmin(admin: Tenant, staff: Tenant, isAdmin: boolean, time: Date | number) {
   const restore = freezeTime(time);
   try {
-    const changed = await admin.as.patch(`/api/admin/users/${staff.user.id}`, { isAdmin });
+    // R4-01: an admin write needs a fresh MFA verification at the (frozen) time of the call.
+    const client = h.client(await mfaTokenAt(admin, new Date(time).getTime()));
+    const changed = await client.patch(`/api/admin/users/${staff.user.id}`, { isAdmin });
     expect(changed.status, changed.text).toBe(200);
     expect(changed.body.isAdmin).toBe(isAdmin);
   } finally {
@@ -118,6 +120,8 @@ it("settles an assigned timer if demotion activates an unmet company MFA policy"
     "INSERT INTO company_security_policies (company_id, require_mfa) VALUES ($1, 'all')",
     [companyId]
   );
+  // After demotion the staff member has no MFA, so the company policy cuts their access.
+  await h.sql("UPDATE users SET mfa_enabled = false WHERE id = $1", [staff.user.id]);
   await changeAdmin(admin, staff, false, cutoff);
   expect(await timerState(timerId, cutoff)).toEqual([
     { status: "logged", minutes: 13, billable: true, stopped: true, stopped_at_cutoff: true },

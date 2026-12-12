@@ -1,5 +1,5 @@
 import { errorHeading } from "@/lib/error-heading";
-import { useContext, useState } from "react";
+import { useContext, useRef, useState } from "react";
 import { TrialReadOnlyContext } from "@/lib/trial-access";
 import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { useMutation, useQuery } from "@tanstack/react-query";
@@ -38,7 +38,7 @@ import {
 import { Money, MoneyCell } from "@/components/ui/money";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
-import { accountDisplayName } from "@/lib/account-name";
+import { AccountingEntryInfo, AccountOptionLabel } from "./AccountingEntryInfo";
 import { postablePaymentAccounts } from "@/lib/payment-accounts";
 import { errorMessage, useHr } from "./shared";
 import { StatusBadge } from "./StatusBadge";
@@ -105,6 +105,7 @@ export function PensionTab({ companyId }: { companyId: string }) {
   const [date, setDate] = useState(() => uaeToday());
   const [reference, setReference] = useState("");
   const [reversing, setReversing] = useState<PensionPayment | null>(null);
+  const reverseCancelRef = useRef<HTMLButtonElement>(null);
 
   const refresh = () => {
     queryClient.invalidateQueries({ queryKey: liabilityKey });
@@ -346,10 +347,19 @@ export function PensionTab({ companyId }: { companyId: string }) {
       </CardContent>
 
       <Dialog open={!!reversing} onOpenChange={(o) => !o && setReversing(null)}>
-        <DialogContent size="sm">
+        <DialogContent
+          size="sm"
+          onOpenAutoFocus={(e) => {
+            e.preventDefault();
+            reverseCancelRef.current?.focus();
+          }}
+        >
           <DialogHeader>
             <DialogTitle>{tx("hr.pension.reverse")}</DialogTitle>
-            <DialogDescription>{tx("hr.reverseHint")}</DialogDescription>
+            <div className="flex items-start gap-1.5">
+              <DialogDescription>{tx("hr.reverseHint")}</DialogDescription>
+              <AccountingEntryInfo label={tx("hr.accountingEntry")} text={tx("hr.reverseEntry")} />
+            </div>
           </DialogHeader>
           {reversing && (
             <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
@@ -374,7 +384,12 @@ export function PensionTab({ companyId }: { companyId: string }) {
             </dl>
           )}
           <FormActions>
-            <Button type="button" variant="outline" onClick={() => setReversing(null)}>
+            <Button
+              ref={reverseCancelRef}
+              type="button"
+              variant="outline"
+              onClick={() => setReversing(null)}
+            >
               {tx("hr.cancel")}
             </Button>
             <Button
@@ -391,14 +406,26 @@ export function PensionTab({ companyId }: { companyId: string }) {
       </Dialog>
 
       <Dialog open={!!paying} onOpenChange={(o) => !o && setPaying(null)}>
-        <DialogContent size="sm">
+        <DialogContent
+          size="sm"
+          onOpenAutoFocus={(e) => {
+            e.preventDefault();
+            document.getElementById("pension-amount")?.focus();
+          }}
+        >
           <DialogHeader>
             <DialogTitle>
               {paying
                 ? tx("hr.pension.payTitle", { fund: tx(`hr.pension.fund.${paying.fund}`) })
                 : ""}
             </DialogTitle>
-            <DialogDescription>{tx("hr.pension.payHint")}</DialogDescription>
+            <div className="flex items-start gap-1.5">
+              <DialogDescription>{tx("hr.pension.payHint")}</DialogDescription>
+              <AccountingEntryInfo
+                label={tx("hr.accountingEntry")}
+                text={tx("hr.pension.payEntry")}
+              />
+            </div>
           </DialogHeader>
           <form
             className="space-y-6"
@@ -425,7 +452,7 @@ export function PensionTab({ companyId }: { companyId: string }) {
                   <SelectContent>
                     {bankAccounts.map((a) => (
                       <SelectItem key={a.id} value={a.id}>
-                        {a.code} · {accountDisplayName(a, locale)}
+                        <AccountOptionLabel account={a} locale={locale} />
                       </SelectItem>
                     ))}
                   </SelectContent>

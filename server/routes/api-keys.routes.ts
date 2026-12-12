@@ -187,13 +187,20 @@ export function registerApiKeyRoutes(app: Express) {
     strictBody(updateKeyBody),
     asyncHandler(async (req: Request, res: Response) => {
       const body = parsedBody<z.output<typeof updateKeyBody>>(req);
+      // Same guard as creation: the editing user's row is share-locked while its token_version still
+      // equals this request token's, so a recovery reset (row FOR UPDATE, then suspends the user's
+      // keys) can neither be missed nor have a key switched back on after it.
       const { rows } = await pq<KeyRow>(
-        `UPDATE api_keys
+        `WITH guard AS (
+           SELECT u.id FROM users u WHERE u.id = $2 AND u.token_version = $7 FOR SHARE OF u
+         )
+         UPDATE api_keys
             SET name = COALESCE($3, name),
                 scopes = COALESCE($4, scopes),
                 rate_limit_per_minute = COALESCE($5, rate_limit_per_minute),
                 is_active = COALESCE($6, is_active)
           WHERE id = $1 AND revoked_at IS NULL AND company_id IN (${MEMBER_COMPANIES})
+            AND EXISTS (SELECT 1 FROM guard)
           RETURNING ${KEY_COLUMNS}`,
         [
           req.params.id,
@@ -202,9 +209,18 @@ export function registerApiKeyRoutes(app: Express) {
           body.scopes ?? null,
           body.rateLimitPerMinute ?? null,
           body.isActive ?? null,
+          req.authTokenVersion ?? 0,
         ]
       );
-      if (!rows[0]) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
+      if (!rows[0]) {
+        const { rows: live } = await pq<{ id: string }>(
+          `SELECT id FROM users WHERE id = $1 AND token_version = $2`,
+          [req.user!.id, req.authTokenVersion ?? 0]
+        );
+        if (!live[0])
+          throw new DomainError("TOKEN_REVOKED", 401, undefined, "Token has been revoked");
+        throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
+      }
       res.json(present(rows[0]));
     })
   );

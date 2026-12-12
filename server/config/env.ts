@@ -72,7 +72,8 @@ const envSchema = z.object({
     (v) => (typeof v === "string" && v.trim() === "" ? undefined : v),
     z.coerce.number().min(0).default(AI_CAP_DEFAULTS.userCostUsd)
   ),
-  // Mask personal names, TRNs and IBANs before prompts leave the server (R17-26).
+  // Mask personal names, TRNs, IBANs, emails and phones before text prompts leave the server
+  // (R17-26). ON by default; only the literal "false" disables it (logs a boot warning).
   AI_REDACT_PII: z.enum(["true", "false"]).optional(),
 
   // === Support contact surfaced in AI prompts (optional) ===
@@ -219,9 +220,127 @@ const envSchema = z.object({
   REDIS_URL: z.string().url().optional(),
 });
 
+/** Placeholder fragments shipped in .env.example; a production secret containing one is rejected. */
+const SECRET_PLACEHOLDER_FRAGMENTS: Record<string, string[]> = {
+  SESSION_SECRET: ["your-session-secret", "at-least-32-characters"],
+  JWT_SECRET: ["your-jwt-secret", "at-least-32-characters"],
+  TOKEN_ENCRYPTION_KEY: ["your-token-encryption-key", "at-least-32-characters"],
+};
+const MIN_DISTINCT_SECRET_CHARS = 10;
+/** Common weak words a production secret must not contain (case-insensitive). */
+const WEAK_SECRET_WORDS = [
+  "changeme",
+  "password",
+  "secret",
+  "example",
+  "placeholder",
+  "default",
+  "test1234",
+  "qwerty",
+];
+
+/**
+ * Why a production secret is too weak, or null when acceptable. The value is never echoed.
+ * Rules: not a .env.example placeholder, at least 10 distinct characters, not one short pattern
+ * (up to 16 characters) repeated, no common weak word (changeme, password, secret, ...).
+ */
+export function describeWeakSecret(name: string, value: string): string | null {
+  const lower = value.toLowerCase();
+  const fragments = SECRET_PLACEHOLDER_FRAGMENTS[name] ?? [];
+  if (fragments.some((f) => lower.includes(f))) {
+    return "is the .env.example placeholder (or contains it)";
+  }
+  if (new Set(value).size < MIN_DISTINCT_SECRET_CHARS) {
+    return `has fewer than ${MIN_DISTINCT_SECRET_CHARS} distinct characters`;
+  }
+  if (/^(.{1,16}?)\1+$/s.test(value)) {
+    return "is a short pattern repeated";
+  }
+  const word = WEAK_SECRET_WORDS.find((w) => lower.includes(w));
+  if (word) return "contains a common weak word";
+  return null;
+}
+
+/** Production-only strength problems for SESSION_SECRET, JWT_SECRET and TOKEN_ENCRYPTION_KEY. */
+export function productionSecretProblems(source: NodeJS.ProcessEnv = process.env): string[] {
+  const problems: string[] = [];
+  const hint = "generate one with: openssl rand -base64 48";
+  const values: Record<string, string | undefined> = {
+    SESSION_SECRET: source.SESSION_SECRET,
+    JWT_SECRET: source.JWT_SECRET,
+    TOKEN_ENCRYPTION_KEY: source.TOKEN_ENCRYPTION_KEY?.trim() || undefined,
+  };
+  for (const [name, value] of Object.entries(values)) {
+    if (!value) continue;
+    // A TOKEN_ENCRYPTION_KEY under 32 chars is reported separately as unusable (warning below).
+    if (name === "TOKEN_ENCRYPTION_KEY" && value.length < 32) continue;
+    const weak = describeWeakSecret(name, value);
+    if (weak) problems.push(`  ${name}: ${weak}; ${hint}`);
+  }
+  const names = Object.keys(values);
+  for (let i = 0; i < names.length; i++) {
+    for (let j = i + 1; j < names.length; j++) {
+      const a = values[names[i]];
+      const b = values[names[j]];
+      if (a && b && a === b) {
+        problems.push(
+          `  ${names[j]}: must differ from ${names[i]}; ${hint} for each secret separately`
+        );
+      }
+    }
+  }
+  return problems;
+}
+
 export type Env = z.infer<typeof envSchema>;
 
 let _env: Env | null = null;
+
+// === R4-04 production CAPTCHA + Stripe webhook boot checks (begin) ===
+/**
+ * Production boot problems for signup CAPTCHA and Stripe webhooks. Exported for tests; also emits
+ * the loud warning when CAPTCHA is deliberately disabled via CAPTCHA_DISABLED_ACK=true.
+ */
+export function productionCaptchaAndStripeProblems(
+  e: Record<string, string | undefined>,
+  warn: (msg: string) => void = (m) => process.stderr.write(m)
+): string[] {
+  const problems: string[] = [];
+  const has = (k: string) => !!e[k]?.trim();
+  if (e.CAPTCHA_DISABLED_ACK?.trim().toLowerCase() === "true") {
+    warn(
+      "WARNING: CAPTCHA_DISABLED_ACK=true. Signup, password reset and public enquiry forms run WITHOUT bot protection. Use only for self-hosted/on-prem installs behind other controls.\n"
+    );
+  } else {
+    if (!has("TURNSTILE_SECRET_KEY")) {
+      problems.push(
+        "  TURNSTILE_SECRET_KEY: required in production (signup CAPTCHA fails closed). Set it, or set CAPTCHA_DISABLED_ACK=true to run without CAPTCHA (self-hosted only)"
+      );
+    }
+    if (!has("TURNSTILE_SITE_KEY")) {
+      problems.push(
+        "  TURNSTILE_SITE_KEY: required in production (public widget key; without it the signup form cannot render the CAPTCHA). Or set CAPTCHA_DISABLED_ACK=true (self-hosted only)"
+      );
+    }
+  }
+  if (has("STRIPE_SECRET_KEY")) {
+    if (!has("STRIPE_WEBHOOK_SECRET")) {
+      problems.push(
+        "  STRIPE_WEBHOOK_SECRET: required in production when STRIPE_SECRET_KEY is set (otherwise every Stripe webhook is rejected and paid customers are never activated)"
+      );
+    }
+    const invoicePayments = ["true", "1"].includes(
+      (e.INVOICE_PAYMENTS_ENABLED ?? "").trim().toLowerCase()
+    );
+    if (invoicePayments && !has("STRIPE_INVOICE_WEBHOOK_SECRET") && !has("STRIPE_WEBHOOK_SECRET")) {
+      problems.push(
+        "  STRIPE_INVOICE_WEBHOOK_SECRET: required when INVOICE_PAYMENTS_ENABLED is on and STRIPE_SECRET_KEY is set"
+      );
+    }
+  }
+  return problems;
+}
+// === R4-04 production CAPTCHA + Stripe webhook boot checks (end) ===
 
 /**
  * Validate and parse environment variables.
@@ -244,16 +363,10 @@ export function validateEnv(options: { scope?: "server" | "migrate" } = {}): Env
     process.exit(1);
   }
 
-  if (result.data.NODE_ENV === "production" && !process.env.TURNSTILE_SECRET_KEY?.trim()) {
-    process.stderr.write(
-      "WARNING: TURNSTILE_SECRET_KEY is unset. Public registration and password reset are accepting requests without CAPTCHA.\n"
-    );
-  }
-
   // VERCEL=1 is treated as production by the throttle (redis-throttle.ts).
   const isProd = result.data.NODE_ENV === "production" || process.env.VERCEL === "1";
   if (isProd && scope === "server") {
-    const problems: string[] = [];
+    const problems: string[] = productionSecretProblems();
     if (!process.env.FRONTEND_URL?.trim()) {
       problems.push(
         "  FRONTEND_URL: required in production (without it every asset request is rejected with 403 ORIGIN_NOT_ALLOWED)"
@@ -267,6 +380,9 @@ export function validateEnv(options: { scope?: "server" | "migrate" } = {}): Env
         "  REDIS_URL or UPSTASH_REDIS_REST_URL + UPSTASH_REDIS_REST_TOKEN: required in production (shared rate limiting)"
       );
     }
+    // === R4-04 production CAPTCHA + Stripe webhook boot checks (begin) ===
+    problems.push(...productionCaptchaAndStripeProblems(process.env));
+    // === R4-04 production CAPTCHA + Stripe webhook boot checks (end) ===
     if (problems.length > 0) {
       const list = problems.join(String.fromCharCode(10));
       process.stderr.write(`\nProduction environment validation failed:\n\n${list}\n\n`);

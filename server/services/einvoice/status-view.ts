@@ -51,6 +51,7 @@ import {
 import { einvoiceMandateApplies } from "./scope";
 import { canRecoverAcubeSubmission } from "./workflow";
 import { projectInvoiceTracks } from "./reporting";
+import { loadIntraGroupResolver } from "./tax-group";
 import { companyProviderConfiguration } from "./providers/company-provider";
 import { providerModule } from "./providers/registry";
 
@@ -164,7 +165,8 @@ export async function einvoiceStatusView(invoice: Invoice, company: Company, now
     company,
     now,
     ctx.customer?.trn,
-    ctx.customer ?? undefined
+    ctx.customer ?? undefined,
+    await loadIntraGroupResolver(company.id)
   );
   const applicable = tracks.delivery !== "not_applicable";
   const {
@@ -369,6 +371,8 @@ export async function einvoiceStatusView(invoice: Invoice, company: Company, now
       providerDisplayName: module?.displayName ?? null,
       operatorRecoveryAvailable: operatorRecoverySupported(doc?.provider),
       environment,
+      // T-1088: read-only. The provider's own environment, used by copy when the document pins none.
+      providerEnvironment: module?.environment(process.env) ?? null,
       environmentVerification: await legacyTrackingAvailability(invoice, doc, company),
       connected: block === null,
       block: applicable ? block : null,

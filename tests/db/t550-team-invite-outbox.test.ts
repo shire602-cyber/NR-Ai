@@ -27,7 +27,7 @@ describe("T-550 team invite outbox metadata", () => {
   it("traces the invite email to the company and invitation, keeping it sensitive", async () => {
     process.env.RESEND_API_KEY = "re_test_only_resend";
     resendSend.mockResolvedValue({ data: { id: "re_invite_1" }, error: null });
-    const owner = await h.createTenant({ name: "InviteMetaCo" });
+    const owner = await h.createTenant({ name: "InviteMetaCo", emailVerified: true });
     const to = email();
     const r = await owner.as.post(`/api/companies/${owner.company.id}/team/invite`, {
       email: to,
@@ -52,6 +52,27 @@ describe("T-550 team invite outbox metadata", () => {
       sensitive: true,
       status: "sent",
     });
+  });
+
+  it("refuses the same invite from an unverified owner and leaves no invitation or email", async () => {
+    process.env.RESEND_API_KEY = "re_test_only_resend";
+    const owner = await h.createTenant({ name: "InviteUnverifiedCo" });
+    const to = email();
+    const r = await owner.as.post(`/api/companies/${owner.company.id}/team/invite`, {
+      email: to,
+      role: "accountant",
+    });
+    expect(r.status, r.text).toBe(403);
+    expect(r.body.code).toBe("EMAIL_VERIFICATION_REQUIRED_FIRST");
+    expect(await h.sql(`SELECT 1 FROM email_outbox WHERE lower(to_address) = $1`, [to])).toEqual(
+      []
+    );
+    expect(await h.sql(`SELECT 1 FROM company_invitations WHERE lower(email) = $1`, [to])).toEqual(
+      []
+    );
+    expect(
+      resendSend.mock.calls.some(([m]) => JSON.stringify(m?.to).toLowerCase().includes(to))
+    ).toBe(false);
   });
 
   it("without a provider the link is returned and the unsent row keeps no body", async () => {

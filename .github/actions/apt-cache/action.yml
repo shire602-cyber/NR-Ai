@@ -1,0 +1,33 @@
+name: Cache apt packages
+description: Keeps the packages that the next apt-get install downloads, so a slow Ubuntu mirror cannot stall the job.
+
+inputs:
+  name:
+    description: Cache name, one per set of packages.
+    required: true
+
+# apt still checks every cached package against the signed index and downloads any that changed.
+runs:
+  using: composite
+  steps:
+    - name: Keep downloaded packages in a folder the cache can save
+      id: apt
+      shell: bash
+      run: |
+        mkdir -p /tmp/apt-archives
+        printf '%s\n' 'Dir::Cache::archives "/tmp/apt-archives/";' 'APT::Keep-Downloaded-Packages "true";' |
+          sudo tee /etc/apt/apt.conf.d/99ci-archives > /dev/null
+        # GitHub's machines also list Microsoft's package servers, which CI does not use; when one refuses a
+        # request, every apt-get update fails. These machines are thrown away after the job.
+        if [ "$RUNNER_ENVIRONMENT" = "github-hosted" ]; then
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.* /etc/apt/sources.list.d/azure-cli.*
+        fi
+        # A new cache each week, so package updates do not build up.
+        echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+
+    - uses: actions/cache@v4
+      with:
+        path: /tmp/apt-archives/*.deb
+        key: ${{ inputs.name }}-apt-${{ runner.os }}-${{ runner.arch }}-${{ steps.apt.outputs.week }}
+        restore-keys: |
+          ${{ inputs.name }}-apt-${{ runner.os }}-${{ runner.arch }}-

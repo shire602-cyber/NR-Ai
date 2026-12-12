@@ -299,7 +299,7 @@ export function DeliverySubscriptionsSection() {
                                 {subscription.audience}
                               </div>
                             </TableCell>
-                            <TableCell className="align-top">
+                            <TableCell className="w-56 align-top">
                               <div className="font-medium text-foreground">
                                 {subscription.cadence}
                               </div>
@@ -392,6 +392,7 @@ export function DeliverySubscriptionsSection() {
                                 {subscriptionRequiresHandoffAcknowledgement ? (
                                   <Badge
                                     variant="warning"
+                                    className="max-w-full whitespace-normal rounded-xl"
                                     data-testid={`report-delivery-handoff-acknowledgement-${subscription.id}`}
                                   >
                                     <T k="reportCenter.acknowledgeHandoffGapsBeforeQueueing" />
@@ -400,7 +401,7 @@ export function DeliverySubscriptionsSection() {
                               </div>
                             </TableCell>
                             <TableCell className="align-top text-end" data-nowrap>
-                              <div className="flex flex-wrap items-center justify-end gap-1.5">
+                              <div className="flex flex-col items-end gap-1.5">
                                 <Button
                                   type="button"
                                   size="sm"

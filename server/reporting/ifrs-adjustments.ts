@@ -10,15 +10,10 @@
  *                              aging-to-GL reconciling items (IAS 21.23, IFRS 9.5.5.15).
  */
 import { pool } from "../db";
-import {
-  ENTRY_LOCAL_DATE_SQL,
-  NOT_CLOSING_SQL,
-  type Fils,
-  type Queryable,
-  type ReportAccount,
-} from "./ledger-query";
+import { NOT_CLOSING_SQL, type Fils, type Queryable, type ReportAccount } from "./ledger-query";
 import { isRetainedEarningsAccount, isRevaluationReserveAccount } from "./classify";
 import type { IsoDate } from "./dates";
+import { localDateOnOrAfterSql, localDateOnOrBeforeSql } from "./settlement";
 
 /** Journal sources of the periodic FX revaluation and its reversal / undo (services/fx). */
 export const FX_REVALUATION_SOURCES = [
@@ -29,8 +24,8 @@ export const FX_REVALUATION_SOURCES = [
 const FX_SOURCES_SQL = FX_REVALUATION_SOURCES.map((s) => `'${s}'`).join(", ");
 
 const RANGE_SQL = `je.company_id = $1 AND je.status = 'posted'
-        AND ($2::date IS NULL OR ${ENTRY_LOCAL_DATE_SQL} >= $2::date)
-        AND ($3::date IS NULL OR ${ENTRY_LOCAL_DATE_SQL} <= $3::date)
+        AND ($2::date IS NULL OR ${localDateOnOrAfterSql("je.date", "$2::date")})
+        AND ($3::date IS NULL OR ${localDateOnOrBeforeSql("je.date", "$3::date")})
         AND ${NOT_CLOSING_SQL}`;
 
 /**

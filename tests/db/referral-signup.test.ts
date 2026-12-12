@@ -197,7 +197,11 @@ describe("T-029 referral hardening", () => {
        VALUES ($1, $2, $3, now() + interval '1 hour')`,
       [u.id, email, hashVerificationToken(raw)]
     );
-    const res = await h.anon.post(`/api/auth/verify-email`, { token: raw });
+    const signedIn = await h.anon.post("/api/auth/login", { email, password: STRONG });
+    expect(signedIn.status, signedIn.text).toBe(200);
+    const res = await h.client(signedIn.body.token as string).post(`/api/auth/verify-email`, {
+      token: raw,
+    });
     expect(res.status, res.text).toBe(200);
     expect((await referralsFor(email))[0].status).toBe("pending");
     expect(await codeCount(ref.code)).toBe(1);
@@ -357,6 +361,7 @@ describe("T-029 referral payout bounds", () => {
       id: `in_zero_${uniq()}`,
       customer,
       total: 0,
+      taxFils: 0,
       currency: "aed",
     });
     expect(await creditsFor(rid)).toHaveLength(0);

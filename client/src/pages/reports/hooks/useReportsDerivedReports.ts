@@ -26,7 +26,6 @@ import {
   journalAccountName,
   journalEntryInDateRange,
   journalSourceLabel,
-  nonRevenueInvoiceStatuses,
   payrollAmount,
   payrollRunInDateRange,
   receiptInDateRange,
@@ -35,6 +34,7 @@ import {
   reportDateRange,
   reportText,
 } from "../shared";
+import { customerRevenueRows } from "../model/customerRevenue";
 import { prepareAgingReportsForExport } from "@/lib/export";
 import { useCallback, useMemo } from "react";
 import type { ReportsDataQueriesState } from "./useReportsDataQueries";
@@ -124,20 +124,7 @@ export function useReportsDerivedReports({
     return Array.from(summaries.values()).sort((a, b) => b.amountAed - a.amountAed);
   }, [reportInvoices]);
   const customerRevenue = useMemo<CustomerRevenueRow[]>(() => {
-    const summaries = new Map<string, CustomerRevenueRow>();
-    for (const invoice of reportInvoices) {
-      if (nonRevenueInvoiceStatuses.has(invoice.status)) continue;
-      const customerName = invoice.customerName || "Unknown Customer";
-      const summary = summaries.get(customerName) ?? {
-        customerName,
-        invoiceCount: 0,
-        amountAed: 0,
-      };
-      summary.invoiceCount += 1;
-      summary.amountAed += amountInAed(invoice);
-      summaries.set(customerName, summary);
-    }
-    return Array.from(summaries.values()).sort((a, b) => b.amountAed - a.amountAed);
+    return customerRevenueRows(reportInvoices);
   }, [reportInvoices]);
   const overdueRows = useMemo(() => overdueReport?.rows ?? [], [overdueReport?.rows]);
   const productServiceSalesRows = useMemo(

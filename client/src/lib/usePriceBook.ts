@@ -1,20 +1,30 @@
 import { useEffect, useSyncExternalStore } from "react";
-import { tryPriceBook } from "@shared/plan-prices";
-import { loadPriceBook, subscribePriceBook } from "./priceBook";
+import {
+  loadPriceBook,
+  priceBookStatus,
+  subscribePriceBook,
+  type PriceBookStatus,
+} from "./priceBook";
 
 /**
- * True once the price book exists. A component that shows a price calls this and renders the
- * "prices unavailable" state while it is false; it re-renders when the book arrives. The first
- * false reading also starts (or retries) the load, so a failed first attempt heals on its own.
+ * Current status of the live price book ("loading" | "ready" | "failed"). A component that shows a
+ * price calls this and renders a neutral placeholder while loading or "prices unavailable" after a
+ * failed load. Mounting while not loaded starts (or retries) the load once without looping on
+ * failure.
  */
-export function usePricesLoaded(): boolean {
-  const loaded = useSyncExternalStore(
-    subscribePriceBook,
-    () => tryPriceBook() !== null,
-    () => tryPriceBook() !== null
-  );
+export function usePriceBookStatus(): PriceBookStatus {
+  const status = useSyncExternalStore(subscribePriceBook, priceBookStatus, priceBookStatus);
+  const loaded = status === "ready";
   useEffect(() => {
     if (!loaded) void loadPriceBook();
   }, [loaded]);
-  return loaded;
+  return status;
+}
+
+/**
+ * True once the price book exists. A component that shows a price calls this and renders a
+ * fallback while it is false; it re-renders when the book arrives.
+ */
+export function usePricesLoaded(): boolean {
+  return usePriceBookStatus() === "ready";
 }

@@ -2,26 +2,91 @@ name: CI
 
 on:
   push:
-    # claude/eloquent-maxwell-kjxxjc is the integration branch: test the merged state after every PR lands.
+    # Merges to the integration branch, claude/eloquent-maxwell-kjxxjc, start merged-code.yml instead. It
+    # calls this workflow unless the release PR is already testing the same commit.
     # CI only builds and tests; nothing here deploys (Railway deploys from main only).
     # release/* is a frozen pilot or release candidate: its push run is the CI evidence for that exact SHA,
     # in its own concurrency group, so merges to the integration branch cannot cancel it.
-    branches: [main, refactor/platform-overhaul, claude/eloquent-maxwell-kjxxjc, "release/**"]
+    branches: [main, refactor/platform-overhaul, "release/**"]
   pull_request:
     # The release line (PR #67) is stacked work: PRs into it (e.g. #68) get the full suite too.
     branches: [main, refactor/platform-overhaul, claude/eloquent-maxwell-kjxxjc]
+  workflow_call:
 
 concurrency:
   # Event in the key: a push run and a PR run never share a group, so neither cancels the other.
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: true
+  # Pushes finish: a merge waits for the run before it (only the newest waits), so the test branch
+  # really gets its full browser run instead of every merge cancelling the last one.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# Browser suites (the e2e* jobs) run on every push and pull request above, once the gate passes.
 jobs:
-  verify:
-    name: Typecheck · Lint · Unit tests · Audit · Build · Bundle budget
-    # Pinned: Playwright has no Chromium build for ubuntu-latest (26.04) yet.
+  # Cheap gate: every other job waits for it, so a push that is replaced within minutes, or that
+  # fails the typecheck or lint, costs one runner instead of twelve. A failed gate skips the
+  # jobs below, and GitHub counts a skipped required check as passing; `verify`, `db`, `e2e` and
+  # `e2e-flows` still run and fail on a skipped dependency, so main's branch protection holds.
+  gate:
+    name: Gate · typecheck · lint
     runs-on: ${{ vars.CI_RUNNER && fromJSON(vars.CI_RUNNER) || 'ubuntu-24.04' }}
-    timeout-minutes: 45
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: package.json
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --prefer-offline --no-audit
+
+      # Both tools recheck every changed file; the cache only skips unchanged ones. Runs that guard main
+      # start from nothing.
+      - name: Typecheck and lint cache
+        if: ${{ github.base_ref != 'main' && github.ref != 'refs/heads/main' }}
+        uses: actions/cache@v4
+        with:
+          path: |
+            .cache/tsc
+            .cache/eslint
+          key: gate-${{ runner.os }}-${{ hashFiles('package-lock.json', 'eslint.config.js', 'tsconfig.json') }}-${{ github.sha }}
+          restore-keys: |
+            gate-${{ runner.os }}-${{ hashFiles('package-lock.json', 'eslint.config.js', 'tsconfig.json') }}-
+
+      # `npm run check` bakes NODE_OPTIONS=--max-old-space-size=6144 into the
+      # tsc step itself (R20-01), then runs the repo guards (money types,
+      # migration journal, route shadowing/registration, API contract, and
+      # scripts/run-guards.mjs).
+      # Side by side on the 4-core runner: this job delays every other one. Both always finish, so
+      # one push reports both sets of errors.
+      - name: Typecheck + guards, and lint
+        run: |
+          npm run lint > "$RUNNER_TEMP/lint.log" 2>&1 &
+          lint_pid=$!
+          check=0
+          npm run check || check=$?
+          lint=0
+          wait "$lint_pid" || lint=$?
+          echo "--- lint"
+          cat "$RUNNER_TEMP/lint.log"
+          echo "typecheck and guards exit: $check, lint exit: $lint"
+          if [ "$check" -ne 0 ] || [ "$lint" -ne 0 ]; then exit 1; fi
+
+  # Unit layout: `unit-shard` runs the unit tests with coverage as 3 vitest shards, `unit-coverage` merges
+  # their reports and enforces the coverage ratchet on the total, `build` builds and checks the bundles;
+  # `verify` aggregates them (and the gate) under the original required check name.
+  unit-shard:
+    name: Unit tests shard ${{ matrix.shard }}/3
+    needs: gate
+    runs-on: ${{ vars.CI_RUNNER && fromJSON(vars.CI_RUNNER) || 'ubuntu-24.04' }}
+    timeout-minutes: 30
+    strategy:
+      # One shard failing must not hide the others.
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
 
     steps:
       - uses: actions/checkout@v4
@@ -32,41 +97,97 @@ jobs:
           node-version-file: package.json
           cache: npm
 
+      - uses: ./.github/actions/apt-cache
+        with:
+          name: poppler
+
       - name: Install poppler-utils (pdftotext for PDF content tests)
-        run: sudo apt-get update && sudo apt-get install -y poppler-utils
+        run: bash scripts/ci/retry.sh sh -c 'sudo apt-get update && sudo apt-get install -y poppler-utils'
 
       - name: Install dependencies
         run: npm ci --prefer-offline --no-audit
 
-      # `npm run check` bakes NODE_OPTIONS=--max-old-space-size=6144 into the
-      # tsc step itself (R20-01), then runs the repo guards (money types,
-      # migration journal, route shadowing/registration, API contract, and
-      # scripts/run-guards.mjs).
-      - name: Typecheck + guards
-        run: npm run check
+      # One shard covers only part of the code, so its thresholds are off here; `unit-coverage`
+      # enforces the ratchet on the merged result.
+      - name: Unit tests with coverage (shard ${{ matrix.shard }}/3)
+        env:
+          DATABASE_URL: postgres://ci:ci@127.0.0.1:5432/ci
+          SESSION_SECRET: ci_session_secret_that_is_long_enough_for_validation
+        run: >-
+          npm run test:coverage -- --shard=${{ matrix.shard }}/3 --reporter=default --reporter=blob
+          --coverage.thresholds.statements=0 --coverage.thresholds.branches=0
+          --coverage.thresholds.functions=0 --coverage.thresholds.lines=0
 
-      - name: Lint
-        run: npm run lint
+      - name: Upload shard report
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-blob-${{ matrix.shard }}
+          path: .vitest-reports/
+          # The directory is hidden; upload-artifact skips hidden paths by default.
+          include-hidden-files: true
+          if-no-files-found: error
+          # Long enough to re-run only the failed jobs after a weekend.
+          retention-days: 7
+          overwrite: true
+
+  unit-coverage:
+    name: Unit tests · merged coverage ratchet
+    needs: unit-shard
+    runs-on: ${{ vars.CI_RUNNER && fromJSON(vars.CI_RUNNER) || 'ubuntu-24.04' }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: package.json
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --prefer-offline --no-audit
+
+      - name: Download shard reports
+        uses: actions/download-artifact@v4
+        with:
+          pattern: unit-blob-*
+          path: .vitest-reports
+          merge-multiple: true
+
+      - name: Require all three shard reports
+        run: test "$(find .vitest-reports -name '*.json' | wc -l)" -eq 3
+
+      - name: Coverage ratchet on merged shards (tests/helpers/coverage-ratchet.json)
+        env:
+          DATABASE_URL: postgres://ci:ci@127.0.0.1:5432/ci
+          SESSION_SECRET: ci_session_secret_that_is_long_enough_for_validation
+        run: npm run test:coverage -- --merge-reports=.vitest-reports --silent
+
+  build:
+    name: Build · install path · bundle budget
+    needs: gate
+    runs-on: ${{ vars.CI_RUNNER && fromJSON(vars.CI_RUNNER) || 'ubuntu-24.04' }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: package.json
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --prefer-offline --no-audit
+
+      # Fails on any critical/high production advisory not accepted in
+      # docs/security/dependency-exceptions.md (R17-27). Not in the gate: a new advisory must
+      # fail the PR, not hide every other test result.
+      - name: Production dependency audit
+        run: node scripts/qa/audit-gate.mjs
 
       - name: Migration secret scan
         run: npm run check:migrations
-
-      - name: Unit tests
-        env:
-          DATABASE_URL: postgres://ci:ci@127.0.0.1:5432/ci
-          SESSION_SECRET: ci_session_secret_that_is_long_enough_for_validation
-        run: npm test
-
-      - name: Coverage ratchet (tests/helpers/coverage-ratchet.json)
-        env:
-          DATABASE_URL: postgres://ci:ci@127.0.0.1:5432/ci
-          SESSION_SECRET: ci_session_secret_that_is_long_enough_for_validation
-        run: npm run test:coverage
-
-      # Fails on any critical/high production advisory not accepted in
-      # docs/security/dependency-exceptions.md (R17-27).
-      - name: Production dependency audit
-        run: node scripts/qa/audit-gate.mjs
 
       - name: Railway install path (node 20.19 / npm 10)
         run: |
@@ -85,7 +206,7 @@ jobs:
           NODE_OPTIONS: --max-old-space-size=6144
         run: npm run build
 
-      # These read dist/public, so they cannot run in the earlier "Unit tests" step; with
+      # These read dist/public, so they cannot run in the unit test shards; with
       # REQUIRE_BUILD_OUTPUT=1 a missing build fails instead of skipping.
       - name: Build-output tests (first-load chunks, i18n code split)
         env:
@@ -102,11 +223,30 @@ jobs:
         continue-on-error: true
         run: npm run audit:dead-code
 
-  # DB harness layout (CI-FAST): `db-shard` runs tests/db as 4 vitest shards, each with its own Postgres
+  verify:
+    name: Typecheck · Lint · Unit tests · Audit · Build · Bundle budget
+    needs: [gate, unit-shard, unit-coverage, build]
+    # Not plain always(): see `db`. Fails on any failed or skipped dependency, so a failed gate
+    # cannot leave this required check skipped (GitHub counts a skipped check as passing).
+    if: ${{ !cancelled() || github.base_ref == 'main' || github.ref == 'refs/heads/main' }}
+    runs-on: ${{ vars.CI_RUNNER && fromJSON(vars.CI_RUNNER) || 'ubuntu-24.04' }}
+    timeout-minutes: 5
+    steps:
+      - name: Require the gate, unit tests and build to pass
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "needs results: $RESULTS"
+          for r in $RESULTS; do
+            if [ "$r" != "success" ]; then echo "A required job did not succeed ($r)"; exit 1; fi
+          done
+
+  # DB harness layout (CI-FAST): `db-shard` runs tests/db as 6 vitest shards, each with its own Postgres
   # service and migrated template; `db-rehearsal` runs the migration rehearsal and the UAE calendar step;
   # `db` aggregates them under the original required check name so branch protection is unchanged.
   db-shard:
-    name: DB harness shard ${{ matrix.shard }}/4
+    name: DB harness shard ${{ matrix.shard }}/6
+    needs: gate
     # Pinned: Playwright has no Chromium build for ubuntu-latest (26.04) yet.
     runs-on: ${{ vars.CI_RUNNER && fromJSON(vars.CI_RUNNER) || 'ubuntu-24.04' }}
     timeout-minutes: 25
@@ -114,7 +254,7 @@ jobs:
       # One shard failing must not hide the others.
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6]
 
     services:
       postgres:
@@ -133,6 +273,8 @@ jobs:
 
     env:
       TEST_DATABASE_ADMIN_URL: postgres://muhasib@127.0.0.1:5432/postgres
+      # 4-core runner: three test files at once, leaving a core for Postgres (default 2).
+      HARNESS_MAX_WORKERS: "3"
 
     steps:
       - uses: actions/checkout@v4
@@ -143,8 +285,12 @@ jobs:
           node-version-file: package.json
           cache: npm
 
+      - uses: ./.github/actions/apt-cache
+        with:
+          name: poppler
+
       - name: Install poppler-utils (pdftotext for PDF content tests)
-        run: sudo apt-get update && sudo apt-get install -y poppler-utils
+        run: bash scripts/ci/retry.sh sh -c 'sudo apt-get update && sudo apt-get install -y poppler-utils'
 
       - name: Install dependencies
         run: npm ci --prefer-offline --no-audit
@@ -153,11 +299,12 @@ jobs:
       # per test file; the real app booted through registerRoutes (tests/db/README.md). Includes the
       # cross-tenant route matrix, concurrency, soak, golden books, migrations and the credit-note
       # consolidation regression. Files are split across shards by vitest --shard.
-      - name: npm run test:db (shard ${{ matrix.shard }}/4)
-        run: npm run test:db -- --shard=${{ matrix.shard }}/4
+      - name: npm run test:db (shard ${{ matrix.shard }}/6)
+        run: npm run test:db -- --shard=${{ matrix.shard }}/6
 
   db-rehearsal:
     name: DB harness · migration rehearsal and UAE calendar
+    needs: gate
     # Pinned: Playwright has no Chromium build for ubuntu-latest (26.04) yet.
     runs-on: ${{ vars.CI_RUNNER && fromJSON(vars.CI_RUNNER) || 'ubuntu-24.04' }}
     timeout-minutes: 25
@@ -189,8 +336,12 @@ jobs:
           node-version-file: package.json
           cache: npm
 
+      - uses: ./.github/actions/apt-cache
+        with:
+          name: poppler
+
       - name: Install poppler-utils (pdftotext for PDF content tests)
-        run: sudo apt-get update && sudo apt-get install -y poppler-utils
+        run: bash scripts/ci/retry.sh sh -c 'sudo apt-get update && sudo apt-get install -y poppler-utils'
 
       - name: Install dependencies
         run: npm ci --prefer-offline --no-audit
@@ -206,7 +357,9 @@ jobs:
   db:
     name: DB harness · route matrix · concurrency · soak (real Postgres 16)
     needs: [db-shard, db-rehearsal]
-    if: ${{ always() }}
+    # Not plain always(): a superseded PR run would keep waiting for a runner just to run this job,
+    # and its replacement cannot start until it has. Runs that guard main still report a failure.
+    if: ${{ !cancelled() || github.base_ref == 'main' || github.ref == 'refs/heads/main' }}
     runs-on: ${{ vars.CI_RUNNER && fromJSON(vars.CI_RUNNER) || 'ubuntu-24.04' }}
     timeout-minutes: 5
     steps:
@@ -219,8 +372,11 @@ jobs:
             if [ "$r" != "success" ]; then echo "A DB job did not succeed ($r)"; exit 1; fi
           done
 
-  e2e:
-    name: Browser E2E · full route crawl
+  # Crawl layout: `e2e-crawl` runs the route crawls, `e2e-portal` the auth/portal and firm-tools flows;
+  # `e2e` aggregates them under the original required check name.
+  e2e-crawl:
+    name: Browser E2E · route crawls (crawl part 1/2)
+    needs: gate
     # Pinned: Playwright has no Chromium build for ubuntu-latest (26.04) yet.
     runs-on: ${{ vars.CI_RUNNER && fromJSON(vars.CI_RUNNER) || 'ubuntu-24.04' }}
     timeout-minutes: 45
@@ -268,7 +424,7 @@ jobs:
           echo "JWT_SECRET=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
 
       - name: Install Chromium
-        run: npx playwright-core install --with-deps chromium
+        uses: ./.github/actions/install-chromium
 
       - name: Run migrations
         run: npx tsx server/migrate.ts
@@ -282,28 +438,26 @@ jobs:
           done
           echo "Server failed to become ready"; tail -50 /tmp/server.log; exit 1
 
-      - name: Browser E2E
-        run: npm run e2e
+      # Independent crawls run side by side: each registers its own users.
+      - name: Browser E2E and bilingual marketing crawls
+        env:
+          DESIGN_SCREENSHOT_DIR: ${{ runner.temp }}/marketing-layout
+        run: >-
+          bash scripts/ci/run-parallel.sh
+          "e2e=npm run e2e"
+          "marketing=npm run e2e:marketing"
 
-      - name: Public launch crawl
-        run: npm run e2e:customer:public
-
-      - name: Arabic runtime crawl (22 launch routes)
-        run: npm run e2e:arabic-runtime
-
-      - name: Arabic runtime crawl (public routes)
-        run: npm run e2e:arabic-public
+      - name: Arabic runtime crawls (22 launch routes, public routes) and public launch crawl
+        run: >-
+          bash scripts/ci/run-parallel.sh
+          "arabic-runtime=npm run e2e:arabic-runtime"
+          "public=npm run e2e:customer:public && npm run e2e:arabic-public"
 
       - name: Owner report pack downloads
         run: npm run e2e:owner-report-pack
 
       - name: Excel export feedback
         run: node tests/e2e/excel-export-feedback.mjs
-
-      - name: Bilingual marketing route and accessibility crawl
-        env:
-          DESIGN_SCREENSHOT_DIR: ${{ runner.temp }}/marketing-layout
-        run: npm run e2e:marketing
 
       - name: Upload bilingual marketing previews
         if: ${{ !cancelled() }}
@@ -322,60 +476,17 @@ jobs:
           curl --fail --silent --retry 5 --retry-connrefused http://127.0.0.1:8080/ -o /dev/null
           npm run e2e:firm-site
 
-      - name: Accessibility crawl (axe, serious and critical)
-        run: npm run e2e:a11y
-
-      - name: Arabic RTL polish crawl (desktop and phone)
-        run: npm run e2e:arabic-rtl
-
-      # The auth/portal and firm-tools scripts measure the production bundles (the firm build's
-      # first-load budget, the portal's JS size), so they run against `npm start` on port 5003 with
-      # the same database. Both register synthetic users and use the job DATABASE_URL (firm roles
-      # and the portal invite mailbox are read and written through it).
-      - name: Production build
-        if: ${{ !cancelled() }}
-        run: npm run build
-
-      - name: Start production server (port 5003)
-        if: ${{ !cancelled() }}
-        env:
-          PORT: "5003"
-          FRONTEND_URL: http://127.0.0.1:5003
-          CORS_ORIGIN: http://127.0.0.1:5003
-          # `npm start` forces NODE_ENV=production; CI has no persistent volume.
-          ALLOW_LOCAL_STORAGE: "true"
-        run: |
-          redis_dir="$(mktemp -d)"
-          node tests/fixtures/redis-rest.mjs cert "$redis_dir"
-          export UPSTASH_REDIS_REST_TOKEN="$(openssl rand -hex 32)"
-          export UPSTASH_REDIS_REST_URL=https://127.0.0.1:5083
-          export NODE_EXTRA_CA_CERTS="$redis_dir/cert.pem"
-          node tests/fixtures/redis-rest.mjs serve "$redis_dir" 127.0.0.1 5083 > /tmp/redis-rest.log 2>&1 &
-          npm start > /tmp/server-prod.log 2>&1 &
-          for i in $(seq 1 60); do
-            if curl -sf http://127.0.0.1:5003/api/version > /dev/null; then echo "up"; exit 0; fi
-            sleep 2
-          done
-          echo "Production server failed to boot"; tail -80 /tmp/server-prod.log; exit 1
-
-      - name: Auth, password recovery and client portal flow
-        # Independent of earlier crawls: still runs (and reports) when one of them failed.
-        if: ${{ !cancelled() }}
-        env:
-          BASE_URL: http://127.0.0.1:5003
-        run: npm run e2e:auth-portal
-
-      - name: Firm tools flow
-        if: ${{ !cancelled() }}
-        env:
-          BASE_URL: http://127.0.0.1:5003
-        run: npm run e2e:firm-tools
+      - name: Accessibility (axe, serious and critical) and Arabic RTL polish crawls
+        run: >-
+          bash scripts/ci/run-parallel.sh
+          "a11y=npm run e2e:a11y"
+          "arabic-rtl=npm run e2e:arabic-rtl"
 
       # The expired-trial lock only exists with billing enforcement on, and the server above runs
       # NODE_ENV=development (fail open). Start a second server on its own port with the flag set,
       # against the same database, and point the script at it.
       - name: Expired trial read-only flow
-        # Independent of the RTL crawl: still runs (and reports) when that step failed.
+        # Independent of the crawls: still runs (and reports) when one of them failed.
         if: ${{ !cancelled() }}
         env:
           BILLING_ENFORCEMENT: "true"
@@ -396,7 +507,6 @@ jobs:
         run: |
           tail -100 /tmp/server.log || true
           tail -100 /tmp/server-billing.log || true
-          tail -100 /tmp/server-prod.log || true
 
       - name: Upload failure screenshots
         if: failure()
@@ -409,10 +519,139 @@ jobs:
           include-hidden-files: true
           if-no-files-found: ignore
 
+  e2e-portal:
+    name: Browser E2E · auth, portal and firm tools (crawl part 2/2)
+    needs: gate
+    # Pinned: Playwright has no Chromium build for ubuntu-latest (26.04) yet.
+    runs-on: ${{ vars.CI_RUNNER && fromJSON(vars.CI_RUNNER) || 'ubuntu-24.04' }}
+    timeout-minutes: 45
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: muhasib
+          POSTGRES_DB: muhasib
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U muhasib"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      DATABASE_URL: postgres://muhasib@127.0.0.1:5432/muhasib
+      NODE_ENV: development
+      # The crawl hits hundreds of routes from one IP; raise the per-IP budgets so the
+      # run measures the app, not the rate limiter (same as the boot-and-perf job).
+      RL_API_MAX: "100000"
+      RL_READ_MAX: "100000"
+      RL_AUTH_MAX: "1000"
+      RL_SIGNUP_MAX: "100000"
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: package.json
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --prefer-offline --no-audit
+
+      - name: Generate ephemeral secrets
+        run: |
+          echo "SESSION_SECRET=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
+          echo "JWT_SECRET=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
+
+      - name: Install Chromium
+        uses: ./.github/actions/install-chromium
+
+      - name: Run migrations
+        run: npx tsx server/migrate.ts
+
+      # The auth/portal and firm-tools scripts measure the production bundles (the firm build's
+      # first-load budget, the portal's JS size), so they run against `npm start` on port 5003 with
+      # the same database. Both register synthetic users and use the job DATABASE_URL (firm roles
+      # and the portal invite mailbox are read and written through it).
+      - name: Production build
+        run: npm run build
+
+      - name: Start production server (port 5003)
+        env:
+          PORT: "5003"
+          FRONTEND_URL: http://127.0.0.1:5003
+          CORS_ORIGIN: http://127.0.0.1:5003
+          # `npm start` forces NODE_ENV=production; CI has no persistent volume.
+          ALLOW_LOCAL_STORAGE: "true"
+          # Production boot requires a CAPTCHA or an explicit acknowledgement; e2e cannot solve Turnstile.
+          CAPTCHA_DISABLED_ACK: "true"
+        run: |
+          redis_dir="$(mktemp -d)"
+          node tests/fixtures/redis-rest.mjs cert "$redis_dir"
+          export UPSTASH_REDIS_REST_TOKEN="$(openssl rand -hex 32)"
+          export UPSTASH_REDIS_REST_URL=https://127.0.0.1:5083
+          export NODE_EXTRA_CA_CERTS="$redis_dir/cert.pem"
+          node tests/fixtures/redis-rest.mjs serve "$redis_dir" 127.0.0.1 5083 > /tmp/redis-rest.log 2>&1 &
+          npm start > /tmp/server-prod.log 2>&1 &
+          for i in $(seq 1 60); do
+            if curl -sf http://127.0.0.1:5003/api/version > /dev/null; then echo "up"; exit 0; fi
+            sleep 2
+          done
+          echo "Production server failed to boot"; tail -80 /tmp/server-prod.log; exit 1
+
+      # Side by side: each registers its own users, and the runner has cores to spare.
+      - name: Auth, password recovery, client portal and firm tools flows
+        env:
+          BASE_URL: http://127.0.0.1:5003
+        run: >-
+          bash scripts/ci/run-parallel.sh
+          "auth-portal=npm run e2e:auth-portal"
+          "firm-tools=npm run e2e:firm-tools"
+
+      - name: Server log on failure
+        if: failure()
+        run: |
+          tail -100 /tmp/server-prod.log || true
+
+      - name: Upload failure screenshots
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-portal-failure-screenshots
+          path: tests/e2e/.artifacts/
+          # The directory is hidden (.artifacts); upload-artifact skips hidden paths by default,
+          # so earlier failures uploaded nothing.
+          include-hidden-files: true
+          if-no-files-found: ignore
+
+  e2e:
+    name: Browser E2E · full route crawl
+    needs: [e2e-crawl, e2e-portal]
+    # Not plain always(): see `db`. Fails on any failed or skipped dependency, so a failed gate
+    # cannot leave this required check skipped (GitHub counts a skipped check as passing).
+    if: ${{ !cancelled() || github.base_ref == 'main' || github.ref == 'refs/heads/main' }}
+    runs-on: ${{ vars.CI_RUNNER && fromJSON(vars.CI_RUNNER) || 'ubuntu-24.04' }}
+    timeout-minutes: 5
+    steps:
+      - name: Require both crawl jobs to pass
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "needs results: $RESULTS"
+          for r in $RESULTS; do
+            if [ "$r" != "success" ]; then echo "A required job did not succeed ($r)"; exit 1; fi
+          done
+
   # Slow browser flows, in their own jobs so the crawl job above keeps its limit and they run in
   # parallel with it. Each job has its own Postgres, so the crawls' fixtures do not mix in.
   e2e-flows-books:
     name: Browser E2E · books pages (flows part 1/2)
+    needs: gate
     runs-on: ${{ vars.CI_RUNNER && fromJSON(vars.CI_RUNNER) || 'ubuntu-24.04' }}
     # successful runs take 17-20 min; 25 timed out under load
     timeout-minutes: 35
@@ -458,22 +697,14 @@ jobs:
           echo "JWT_SECRET=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
 
       - name: Install Chromium
-        run: npx playwright-core install --with-deps chromium
+        uses: ./.github/actions/install-chromium
 
       - name: Run migrations
         run: npx tsx server/migrate.ts
 
-      - name: Start dev server (port 5000)
-        run: |
-          npm run dev > /tmp/server.log 2>&1 &
-          for i in $(seq 1 60); do
-            if curl -sf http://127.0.0.1:5000/health/ready > /dev/null; then exit 0; fi
-            sleep 2
-          done
-          echo "Server failed to become ready"; tail -50 /tmp/server.log; exit 1
-
       # The customer-links, books-pages and e-invoice-client flows check production-build behaviour
       # (FRONTEND_URL must equal the origin they browse), so they run on `npm start` on port 5003.
+      # T-1047: no dev server on port 5000 here; the books flow only talks to port 5003.
       - name: Production build
         run: npm run build
 
@@ -483,6 +714,8 @@ jobs:
           FRONTEND_URL: http://127.0.0.1:5003
           CORS_ORIGIN: http://127.0.0.1:5003
           ALLOW_LOCAL_STORAGE: "true"
+          # Production boot requires a CAPTCHA or an explicit acknowledgement; e2e cannot solve Turnstile.
+          CAPTCHA_DISABLED_ACK: "true"
         run: |
           redis_dir="$(mktemp -d)"
           node tests/fixtures/redis-rest.mjs cert "$redis_dir"
@@ -505,12 +738,13 @@ jobs:
           # All three viewports take 22 minutes in CI; phone (android) and desktop cover the
           # layouts, run all three locally.
           E2E_VIEWPORTS: android,desktop
+          # All four passes (two viewports, two languages) at once.
+          E2E_PASS_CONCURRENCY: "4"
         run: npm run e2e:books-pages
 
       - name: Server log on failure
         if: failure()
         run: |
-          tail -100 /tmp/server.log || true
           tail -100 /tmp/server-prod.log || true
 
       - name: Upload failure screenshots
@@ -524,6 +758,7 @@ jobs:
 
   e2e-flows-links:
     name: Browser E2E · customer links, e-invoice client, dialog retry (flows part 2/2)
+    needs: gate
     runs-on: ${{ vars.CI_RUNNER && fromJSON(vars.CI_RUNNER) || 'ubuntu-24.04' }}
     timeout-minutes: 25
 
@@ -568,10 +803,13 @@ jobs:
           echo "JWT_SECRET=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
 
       - name: Install Chromium
-        run: npx playwright-core install --with-deps chromium
+        uses: ./.github/actions/install-chromium
 
       - name: Run migrations
-        run: npx tsx server/migrate.ts
+        run: |
+          npx tsx server/migrate.ts
+          # Copied now, while nothing is connected to it.
+          psql "${DATABASE_URL%/*}/postgres" -v ON_ERROR_STOP=1 -c 'CREATE DATABASE muhasib_links TEMPLATE muhasib'
 
       - name: Start dev server (port 5000)
         run: |
@@ -593,6 +831,11 @@ jobs:
           FRONTEND_URL: http://127.0.0.1:5003
           CORS_ORIGIN: http://127.0.0.1:5003
           ALLOW_LOCAL_STORAGE: "true"
+          # Production boot requires a CAPTCHA or an explicit acknowledgement; e2e cannot solve Turnstile.
+          CAPTCHA_DISABLED_ACK: "true"
+          # T-1088: the approver e-mail and the EmaraTax appointment steps exist only for a production
+          # connection. No A-Cube credentials are set, so production here makes no external call.
+          ACUBE_ENV: production
         run: |
           redis_dir="$(mktemp -d)"
           node tests/fixtures/redis-rest.mjs cert "$redis_dir"
@@ -607,51 +850,42 @@ jobs:
           done
           echo "Production server failed to boot"; tail -80 /tmp/server-prod.log; exit 1
 
-      # Split from e2e-flows (CI-FAST): the three shorter flows share this job.
-      - name: Customer links flow
-        if: ${{ !cancelled() }}
-        env:
-          BASE_URL: http://127.0.0.1:5003
-        run: npm run e2e:customer-links
-
       # Public portal links throttle failed token lookups per IP for 10 minutes (PORTAL_LIMITS in
       # server/services/portal-access.service.ts). The customer-links flow probes bad tokens on
-      # purpose, so the e-invoice approver page would 429 right after it. Restart the production
-      # server and its Redis REST fixture (which hold that window) instead of loosening the limit.
-      - name: Reset portal throttle (restart production server)
-        if: ${{ !cancelled() }}
+      # purpose, so the e-invoice approver page would 429 beside it. It gets its own server, database
+      # and Redis REST fixture instead of a looser limit.
+      - name: Start production server for customer links (port 5004)
         env:
-          PORT: "5003"
-          FRONTEND_URL: http://127.0.0.1:5003
-          CORS_ORIGIN: http://127.0.0.1:5003
+          PORT: "5004"
+          DATABASE_URL: postgres://muhasib@127.0.0.1:5432/muhasib_links
+          FRONTEND_URL: http://127.0.0.1:5004
+          CORS_ORIGIN: http://127.0.0.1:5004
           ALLOW_LOCAL_STORAGE: "true"
+          # Production boot requires a CAPTCHA or an explicit acknowledgement; e2e cannot solve Turnstile.
+          CAPTCHA_DISABLED_ACK: "true"
+          # T-1088: the approver e-mail and the EmaraTax appointment steps exist only for a production
+          # connection. No A-Cube credentials are set, so production here makes no external call.
+          ACUBE_ENV: production
         run: |
-          fuser -k 5003/tcp 5083/tcp || true
-          sleep 3
           redis_dir="$(mktemp -d)"
           node tests/fixtures/redis-rest.mjs cert "$redis_dir"
           export UPSTASH_REDIS_REST_TOKEN="$(openssl rand -hex 32)"
-          export UPSTASH_REDIS_REST_URL=https://127.0.0.1:5083
+          export UPSTASH_REDIS_REST_URL=https://127.0.0.1:5084
           export NODE_EXTRA_CA_CERTS="$redis_dir/cert.pem"
-          node tests/fixtures/redis-rest.mjs serve "$redis_dir" 127.0.0.1 5083 > /tmp/redis-rest-2.log 2>&1 &
+          node tests/fixtures/redis-rest.mjs serve "$redis_dir" 127.0.0.1 5084 > /tmp/redis-rest-2.log 2>&1 &
           npm start > /tmp/server-prod-2.log 2>&1 &
           for i in $(seq 1 60); do
-            if curl -sf http://127.0.0.1:5003/api/version > /dev/null; then echo "up"; exit 0; fi
+            if curl -sf http://127.0.0.1:5004/api/version > /dev/null; then echo "up"; exit 0; fi
             sleep 2
           done
-          echo "Production server failed to reboot"; tail -80 /tmp/server-prod-2.log; exit 1
+          echo "Production server failed to boot"; tail -80 /tmp/server-prod-2.log; exit 1
 
-      - name: E-invoice client flow
-        if: ${{ !cancelled() }}
-        env:
-          BASE_URL: http://127.0.0.1:5003
-        run: npm run e2e:einvoice-client
-
-      - name: Dialog chunk retry
-        if: ${{ !cancelled() }}
-        env:
-          BASE_URL: http://127.0.0.1:5000
-        run: npm run e2e:dialog-retry
+      - name: Customer links, e-invoice client and dialog chunk retry flows
+        run: >-
+          bash scripts/ci/run-parallel.sh
+          "einvoice-en=BASE_URL=http://127.0.0.1:5003 E2E_LANGS=en npm run e2e:einvoice-client"
+          "einvoice-ar=BASE_URL=http://127.0.0.1:5003 E2E_LANGS=ar npm run e2e:einvoice-client"
+          'links=BASE_URL=http://127.0.0.1:5004 DATABASE_URL=${DATABASE_URL}_links npm run e2e:customer-links; a=$?; BASE_URL=http://127.0.0.1:5000 npm run e2e:dialog-retry && exit $a'
 
       - name: Server log on failure
         if: failure()
@@ -672,7 +906,9 @@ jobs:
   e2e-flows:
     name: Browser E2E · customer links, books pages, e-invoice client, dialog retry
     needs: [e2e-flows-books, e2e-flows-links]
-    if: ${{ always() }}
+    # Not plain always(): a superseded PR run would keep waiting for a runner just to run this job,
+    # and its replacement cannot start until it has. Runs that guard main still report a failure.
+    if: ${{ !cancelled() || github.base_ref == 'main' || github.ref == 'refs/heads/main' }}
     runs-on: ${{ vars.CI_RUNNER && fromJSON(vars.CI_RUNNER) || 'ubuntu-24.04' }}
     timeout-minutes: 5
     steps:
@@ -690,6 +926,7 @@ jobs:
   # run the whole matrix locally before a release (docs/testing-runtime.md).
   e2e-sweep:
     name: Browser E2E · broken-path sweep (trial and owner, English)
+    needs: gate
     runs-on: ${{ vars.CI_RUNNER && fromJSON(vars.CI_RUNNER) || 'ubuntu-24.04' }}
     timeout-minutes: 35
 
@@ -734,7 +971,7 @@ jobs:
           echo "JWT_SECRET=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
 
       - name: Install Chromium
-        run: npx playwright-core install --with-deps chromium
+        uses: ./.github/actions/install-chromium
 
       - name: Run migrations
         run: npx tsx server/migrate.ts
@@ -752,13 +989,16 @@ jobs:
         timeout-minutes: 20
         env:
           BASE_URL: http://127.0.0.1:5000
-          SWEEP_PERSONAS: trial,owner
           SWEEP_LANGS: en
           SWEEP_CLICKS: "false"
           SWEEP_DISCOVER: "false"
           SWEEP_MOBILE: "false"
           SWEEP_PALETTE: "false"
-        run: npm run e2e:sweep
+        # The personas are named by start time, so the second starts a little later.
+        run: >-
+          bash scripts/ci/run-parallel.sh
+          "trial=SWEEP_PERSONAS=trial SWEEP_OUT=tests/e2e/.artifacts/broken-path-sweep-trial.json npm run e2e:sweep"
+          "owner=sleep 3; SWEEP_PERSONAS=owner SWEEP_OUT=tests/e2e/.artifacts/broken-path-sweep-owner.json npm run e2e:sweep"
 
       - name: Server log on failure
         if: failure()
@@ -775,6 +1015,7 @@ jobs:
 
   boot-and-perf:
     name: Boot gate · live integration scripts · perf budget
+    needs: gate
     # Pinned: Playwright has no Chromium build for ubuntu-latest (26.04) yet.
     runs-on: ${{ vars.CI_RUNNER && fromJSON(vars.CI_RUNNER) || 'ubuntu-24.04' }}
     timeout-minutes: 40
@@ -799,6 +1040,7 @@ jobs:
       NODE_ENV: development
       # `npm start` forces NODE_ENV=production; CI has no persistent volume.
       ALLOW_LOCAL_STORAGE: "true"
+      CAPTCHA_DISABLED_ACK: "true"
       # The integration scripts and perf seeding read the same budgets and
       # self-throttle on 429; raised here so the job stays fast.
       RL_API_MAX: "100000"
@@ -834,7 +1076,7 @@ jobs:
         run: npm run build
 
       - name: Install Chromium for provider flow
-        run: npx playwright-core install --with-deps chromium
+        uses: ./.github/actions/install-chromium
 
       - name: Bilingual e-invoicing provider browser flow
         env:
@@ -883,6 +1125,7 @@ jobs:
 
   selfhost:
     name: Self-hosting go-live gate (docker compose prod, health, login smoke)
+    needs: gate
     runs-on: ${{ vars.CI_RUNNER && fromJSON(vars.CI_RUNNER) || 'ubuntu-24.04' }}
     timeout-minutes: 30
     env:
@@ -910,6 +1153,7 @@ jobs:
             echo "AUTH_PUBLIC_URL=https://localhost"
             echo "FRONTEND_URL=https://localhost"
             echo "RBAC_ENFORCE=enforce"
+            echo "CAPTCHA_DISABLED_ACK=true"
             echo "UPSTASH_REDIS_REST_URL=https://redis-rest:5081"
             echo "UPSTASH_REDIS_REST_TOKEN=$(openssl rand -hex 32)"
           } > .env.prod

@@ -7,6 +7,7 @@
  */
 import { z } from "zod";
 import {
+  invoiceLinesSchema,
   salesLinesSchema,
   zDiscountType,
   zDiscountValue,
@@ -97,7 +98,11 @@ const recurringShape = {
   /** Email each issued invoice to `sendToEmail` through the configured email provider. */
   autoSend: z.boolean().optional(),
   sendToEmail: zEmail.optional().nullable(),
-  lines: salesLinesSchema,
+  /**
+   * T-1080: the same line contract as an invoice (margin scheme, income account), so a template
+   * keeps every line field the source invoice had and generation reproduces it to the fils.
+   */
+  lines: invoiceLinesSchema,
 };
 
 export const createRecurringInvoiceSchema = z
@@ -127,7 +132,7 @@ export const updateRecurringInvoiceSchema = z
     frequency: z.enum(RECURRING_FREQUENCIES).optional(),
     startDate: zDate.optional(),
     nextRunDate: zDate.optional(),
-    lines: salesLinesSchema.optional(),
+    lines: invoiceLinesSchema.optional(),
   })
   .strict();
 export type UpdateRecurringInvoiceInput = z.output<typeof updateRecurringInvoiceSchema>;

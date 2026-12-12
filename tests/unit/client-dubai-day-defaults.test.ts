@@ -2,7 +2,6 @@ import { describe, it, expect, vi } from "vitest";
 import { filterBills, billTabCounts } from "../../client/src/lib/bill-filters";
 import { overdueDaysFor, defaultPaymentDate } from "../../client/src/lib/invoice-overdue";
 import { uaeMonthBounds } from "../../client/src/lib/uae-month";
-import { receivableCounts } from "../../client/src/pages/dashboard/receivableCounts";
 
 // 20:30Z on 10 March is 00:30 on 11 March in Dubai (UTC+4).
 const LATE_UTC_EVENING = new Date("2026-03-10T20:30:00Z");
@@ -43,18 +42,6 @@ describe("client business-date defaults use the Dubai day", () => {
   it("overdueDaysFor reads ISO instants as the calendar day they encode", () => {
     expect(overdueDaysFor("2026-03-10T00:00:00.000Z", "2026-03-11")).toBe(1);
     expect(overdueDaysFor("2026-03-10T20:00:00.000Z", "2026-03-11")).toBe(0);
-  });
-
-  it("the dashboard overdue count agrees with the Invoices badge", () => {
-    const invoices = [
-      { status: "sent", dueDate: "2026-03-10T00:00:00.000Z" },
-      { status: "sent", dueDate: "2026-03-10T20:00:00.000Z" },
-      { status: "sent", dueDate: "2026-03-10" },
-      { status: "partial", dueDate: "2026-03-11" },
-    ];
-    const badge = invoices.filter((i) => overdueDaysFor(i.dueDate, "2026-03-11") > 0).length;
-    expect(receivableCounts(invoices, "2026-03-11")).toEqual({ open: 4, overdue: 2 });
-    expect(receivableCounts(invoices, "2026-03-11").overdue).toBe(badge);
   });
 
   it("at 2026-03-31T20:30Z the payment date and VAT month are Dubai 1 April", () => {

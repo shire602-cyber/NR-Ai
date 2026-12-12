@@ -104,7 +104,7 @@ const retryButton = () =>
   );
 
 describe.each(["en", "ar"] as const)("App screen load errors (%s)", (locale) => {
-  const strip = { companyId: "c1", invoices: [], compliance: null };
+  const strip = { companyId: "c1", overdueInvoices: 0, compliance: null };
   const budget = { companyId: "c1", asOf: "2026-03-31", locale };
 
   it("needs-you strip: failed bank lines show an error, never the all-clear", async () => {
@@ -246,6 +246,7 @@ describe.each(["en", "ar"] as const)("App screen load errors (%s)", (locale) => 
       companyName: "Co",
       selectedCompanyId: "c1",
       recentInvoices: [],
+      invoiceSummary: { needsYouOverdueCount: 0 },
       compliance: null,
       complianceQuery,
     };
@@ -274,13 +275,12 @@ describe.each(["en", "ar"] as const)("App screen load errors (%s)", (locale) => 
     expect(retryButton()).toBeDefined();
   });
 
-  it("budget vs actual: successful empty load still shows the empty line", async () => {
+  it("budget vs actual: successful empty load shows no widget", async () => {
     const { BudgetVsActualWidget } =
       await import("../../client/src/pages/dashboard/PlanningWidgets");
     await mount(BudgetVsActualWidget as never, budget, locale, () => ok([]));
     expect(tid("budget-load-error")).toBeNull();
-    expect(tid("dashboard-budget-vs-actual")).not.toBeNull();
-    expect(tid("dashboard-budget-vs-actual")!.querySelector("table")).toBeNull();
+    expect(tid("dashboard-budget-vs-actual")).toBeNull();
   });
 
   it("reminder schedule: failed loads show errors, not default settings", async () => {

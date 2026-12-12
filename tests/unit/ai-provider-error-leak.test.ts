@@ -111,6 +111,9 @@ vi.mock("../../server/storage", () => ({
     getReceiptsForAnomalyScan: vi.fn(async () => []),
     createAnomalyAlertIfNew: vi.fn(async () => undefined),
     getReceiptsByCompanyId: vi.fn(async () => []),
+    getInvoicesForReconcileScan: vi.fn(async () => []),
+    getUnpostedReceiptsForReconcileScan: vi.fn(async () => []),
+    getMerchantExpenseAccountUsage: vi.fn(async () => ({ receiptCount: 0, accounts: [] })),
     getJournalEntriesByCompanyId: vi.fn(async () => []),
     getUnreconciledBankTransactions: vi.fn(async () => [
       { id: "bt-1", transactionDate: "2026-01-01", description: "x", amount: 1, reference: null },

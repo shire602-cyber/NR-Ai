@@ -1,7 +1,9 @@
 import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { badgeVariants } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Disclosure } from "@/components/ui/disclosure";
 import { Input } from "@/components/ui/input";
 import { DatePicker } from "@/components/ui/date-picker";
 import { Field, FormGrid } from "@/components/ui/form-layout";
@@ -63,6 +65,20 @@ export function CtYearEndPanel({ companyId }: { companyId: string }) {
   });
   const [ext, setExt] = useState({ start: "", end: "", revenue: "", loss: "", reference: "" });
   const [dt, setDt] = useState({ asOf: "", asset: "", liability: "", note: "" });
+  const extHasInput = Boolean(ext.start || ext.end || ext.revenue || ext.loss || ext.reference);
+  const dtHasInput = Boolean(dt.asOf || dt.asset || dt.liability || dt.note);
+  const stateText = (query: {
+    isPending: boolean;
+    isError: boolean;
+    data?: readonly unknown[];
+  }) => {
+    if (query.isPending) return t["corporateTax.optionsLoading"];
+    const count = query.data?.length ?? 0;
+    if (query.isError && count === 0) return t["corporateTax.optionsLoadFailed"];
+    return count > 0
+      ? formatMessage(t["corporateTax.optionsRecordedCount"], { count })
+      : t["corporateTax.optionsNoneRecorded"];
+  };
   const onError = (e: Error) =>
     toast({ variant: "destructive", title: t["corporateTax.saveFailed"], description: e.message });
 
@@ -143,8 +159,27 @@ export function CtYearEndPanel({ companyId }: { companyId: string }) {
             </Button>
           </div>
         ))}
-        <section className="space-y-3">
-          <h3 className="text-sm font-semibold">{t["corporateTax.externalTitle"]}</h3>
+        <Disclosure
+          data-testid="ct-options-external"
+          title={
+            <span className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-normal text-muted-foreground">
+                {t["corporateTax.accountantOptions"]}
+              </span>
+              <span>{t["corporateTax.externalTitle"]}</span>
+              <span
+                className={badgeVariants({ variant: "outline" })}
+                data-testid="ct-options-state-external"
+              >
+                {stateText(externalQuery)}
+              </span>
+            </span>
+          }
+          headingLevel={3}
+          forceOpen={externalQuery.isPending || externalQuery.isError || external.length > 0}
+          latchOpen={extHasInput}
+          contentClassName="space-y-3"
+        >
           <p className="text-xs text-muted-foreground">{t["corporateTax.externalHint"]}</p>
           <form
             className="space-y-3"
@@ -234,10 +269,29 @@ export function CtYearEndPanel({ companyId }: { companyId: string }) {
               </Table>
             </div>
           )}
-        </section>
+        </Disclosure>
 
-        <section className="space-y-3">
-          <h3 className="text-sm font-semibold">{t["corporateTax.deferredTitle"]}</h3>
+        <Disclosure
+          data-testid="ct-options-deferred"
+          title={
+            <span className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-normal text-muted-foreground">
+                {t["corporateTax.accountantOptions"]}
+              </span>
+              <span>{t["corporateTax.deferredTitle"]}</span>
+              <span
+                className={badgeVariants({ variant: "outline" })}
+                data-testid="ct-options-state-deferred"
+              >
+                {stateText(deferredQuery)}
+              </span>
+            </span>
+          }
+          headingLevel={3}
+          forceOpen={deferredQuery.isPending || deferredQuery.isError || deferred.length > 0}
+          latchOpen={dtHasInput}
+          contentClassName="space-y-3"
+        >
           <p className="text-xs text-muted-foreground">{t["corporateTax.deferredHint"]}</p>
           <form
             className="space-y-3"
@@ -315,7 +369,7 @@ export function CtYearEndPanel({ companyId }: { companyId: string }) {
               </Table>
             </div>
           )}
-        </section>
+        </Disclosure>
       </CardContent>
     </Card>
   );

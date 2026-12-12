@@ -185,5 +185,9 @@ function PlanChoiceListView({
 
 /** Prices come from the live price book: until it loads the unavailable state shows instead. */
 export function PlanChoiceList(props: PlanChoiceListProps) {
-  return <WhenPriced>{() => <PlanChoiceListView {...props} />}</WhenPriced>;
+  return (
+    <WhenPriced placeholderClassName="min-h-[36rem] md:min-h-[32rem]">
+      {() => <PlanChoiceListView {...props} />}
+    </WhenPriced>
+  );
 }

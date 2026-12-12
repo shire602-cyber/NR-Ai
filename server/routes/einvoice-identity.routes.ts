@@ -29,10 +29,27 @@ import { recordAudit } from "../services/audit.service";
 import { enqueueEmail } from "../outbox";
 import { buildApproverDoneEmail, buildApproverRequestEmail } from "../services/email.service";
 import { resolveEmailLanguage } from "../services/email-layout";
+import { providerModule } from "../services/einvoice/providers/registry";
+import { appointmentMode } from "../../shared/einvoice-appointment-mode";
 import { getEnv } from "../config/env";
 import { createLogger } from "../config/logger";
 import { portalGuard, notePortalFailure } from "./portal.public.routes";
-import type { Company } from "../../shared/schema";
+import { and, eq } from "drizzle-orm";
+import { db } from "../db";
+import { customerContacts, type Company } from "../../shared/schema";
+import {
+  taxGroupEndBody,
+  taxGroupMembershipBody,
+  type TaxGroupEndBody,
+  type TaxGroupMembershipBody,
+} from "../../shared/validators/einvoice-tax-group";
+import {
+  createTaxGroupMembership,
+  endTaxGroupMembership,
+  INTRA_GROUP_EXCLUSION_FROM,
+  INTRA_GROUP_EXCLUSION_TO,
+  listTaxGroupMemberships,
+} from "../services/einvoice/tax-group";
 import {
   approverLinkCreateBody,
   companyTaxIdentityBody,
@@ -110,6 +127,95 @@ export function registerEInvoiceIdentityRoutes(app: Express) {
         req,
       });
       res.json(taxIdentityView(saved));
+    })
+  );
+
+  // ─── Registered VAT tax-group membership evidence (#478) ──────────────
+  app.get(
+    "/api/companies/:companyId/einvoicing/tax-group",
+    authMiddleware,
+    requireScopedCompanyPermission("settings.company"),
+    asyncHandler(async (req: Request, res: Response) => {
+      res.json({
+        exclusionFrom: INTRA_GROUP_EXCLUSION_FROM,
+        exclusionTo: INTRA_GROUP_EXCLUSION_TO,
+        memberships: await listTaxGroupMemberships(req.params.companyId),
+      });
+    })
+  );
+
+  app.post(
+    "/api/companies/:companyId/einvoicing/tax-group",
+    authMiddleware,
+    requireScopedCompanyPermission("settings.company"),
+    strictBody(taxGroupMembershipBody),
+    asyncHandler(async (req: Request, res: Response) => {
+      const company = await loadCompany(req.params.companyId);
+      const body = parsedBody<TaxGroupMembershipBody>(req);
+      if (body.contactId) {
+        const [contact] = await db
+          .select({ id: customerContacts.id })
+          .from(customerContacts)
+          .where(
+            and(eq(customerContacts.id, body.contactId), eq(customerContacts.companyId, company.id))
+          );
+        if (!contact)
+          throw new DomainError("CONTACT_NOT_FOUND", 404, undefined, "Contact not found");
+      }
+      const row = await createTaxGroupMembership(company.id, body, userOf(req));
+      await recordAudit({
+        userId: userOf(req),
+        companyId: company.id,
+        action: "company.einvoicing_tax_group_add",
+        entityType: "einvoice_tax_group_membership",
+        entityId: row.id,
+        after: row,
+        req,
+      });
+      res.status(201).json(row);
+    })
+  );
+
+  app.post(
+    "/api/companies/:companyId/einvoicing/tax-group/:membershipId/end",
+    authMiddleware,
+    requireScopedCompanyPermission("settings.company"),
+    strictBody(taxGroupEndBody),
+    asyncHandler(async (req: Request, res: Response) => {
+      const company = await loadCompany(req.params.companyId);
+      const { effectiveTo } = parsedBody<TaxGroupEndBody>(req);
+      const current = (await listTaxGroupMemberships(company.id)).find(
+        (m) => m.id === req.params.membershipId
+      );
+      if (!current || current.effectiveTo) {
+        throw new DomainError(
+          "TAX_GROUP_MEMBERSHIP_NOT_FOUND",
+          404,
+          undefined,
+          "Open membership not found"
+        );
+      }
+      if (effectiveTo < current.effectiveFrom) {
+        throw new DomainError(
+          "TAX_GROUP_END_BEFORE_START",
+          400,
+          undefined,
+          "End date cannot be before the start date"
+        );
+      }
+      const changed = await endTaxGroupMembership(company.id, current.id, effectiveTo, userOf(req));
+      if (!changed) throw new DomainError("TAX_GROUP_MEMBERSHIP_NOT_FOUND", 404);
+      await recordAudit({
+        userId: userOf(req),
+        companyId: company.id,
+        action: "company.einvoicing_tax_group_end",
+        entityType: "einvoice_tax_group_membership",
+        entityId: current.id,
+        before: changed.before,
+        after: changed.after,
+        req,
+      });
+      res.json(changed.after);
     })
   );
 
@@ -214,8 +320,11 @@ export function registerEInvoiceIdentityRoutes(app: Express) {
         approverEmail: body.approverEmail ?? null,
       });
       const url = approverPageUrl(token);
+      // T-1088: the e-mail asks the approver to act in EmaraTax, so it is sent only for production.
+      const partnerEnvironment =
+        providerModule(company.einvoicePartner ?? null)?.environment(process.env) ?? null;
       let emailQueued = false;
-      if (link.approverEmail) {
+      if (link.approverEmail && appointmentMode(partnerEnvironment) === "production") {
         try {
           const built = buildApproverRequestEmail({
             companyName: company.name,

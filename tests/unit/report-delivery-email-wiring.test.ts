@@ -12,6 +12,8 @@ const updateChain = {
 vi.mock("../../server/db", () => ({
   db: {
     update: () => updateChain,
+    // T-1055: the ownership check and the queueing run in one transaction (real one: tests/db).
+    transaction: async (fn: (tx: unknown) => unknown) => fn({ update: () => updateChain }),
     // T-361: the subscription creator lookup (none here: the gate is mocked below).
     select: () => ({ from: () => ({ where: () => ({ limit: async () => [] }) }) }),
   },
@@ -26,6 +28,11 @@ vi.mock("../../server/outbox", () => ({
 vi.mock("../../server/services/security/scheduled-send-gate", () => ({
   canCompanySendExternalEmail: vi.fn(async () => ({ allowed: true, userId: null })),
   auditScheduledSendBlocked: vi.fn(async () => undefined),
+}));
+// The send-time recipient access check needs the database; it is covered in tests/db.
+vi.mock("../../server/services/report-render/recipient-access", () => ({
+  filterRecipientsWithAccess: vi.fn(async (_companyId: string, emails: string[]) => emails),
+  recipientMayReceiveReports: vi.fn(async () => true),
 }));
 vi.mock("../../server/services/report-render/pack", () => ({
   buildDeliveryPack: vi.fn(),

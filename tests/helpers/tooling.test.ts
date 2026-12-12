@@ -113,7 +113,7 @@ describe("R20-15: CI gates", () => {
   const ci = read(".github/workflows/ci.yml");
   it.each([
     ["typecheck", "npm run check"],
-    ["unit tests", "npm test"],
+    ["unit tests", "npm run test:coverage"],
     ["db harness", "npm run test:db"],
     ["lint", "npm run lint"],
     ["build", "npm run build"],
@@ -122,7 +122,9 @@ describe("R20-15: CI gates", () => {
     ["perf budget", "npm run perf:budget"],
     ["bundle budget", "npm run bundle:budget"],
   ])("runs %s", (_name, cmd) => {
-    expect(ci).toContain(cmd);
+    // Match a real workflow line, not a YAML comment that merely mentions the command.
+    const live = ci.split(/\r?\n/).filter((l) => !l.trim().startsWith("#"));
+    expect(live.some((l) => l.includes(cmd))).toBe(true);
   });
 
   it("runs the DB job against a Postgres 16 service", () => {
@@ -135,6 +137,57 @@ describe("R20-15: CI gates", () => {
     expect(ratchet.thresholds.statements).toBeGreaterThanOrEqual(12);
     expect(ratchet.plan).toEqual({ afterWave3: 25, afterWave4: 40, final: 50 });
     expect(read("vitest.config.ts")).toContain("coverage-ratchet.json");
+  });
+
+  it("a cancelled PR run never waits for a runner, and a skipped check cannot pass main", () => {
+    expect(ci).not.toContain("if: ${{ always() }}");
+    const guard = "!cancelled() || github.base_ref == 'main' || github.ref == 'refs/heads/main'";
+    expect(ci.split(guard)).toHaveLength(5);
+  });
+
+  it("browser jobs run on every pull request", () => {
+    const blocks = ci.split(/^ {2}(?=[a-z0-9-]+:$)/m);
+    const e2e = blocks.filter((b) => /^e2e[a-z-]*:/.test(b));
+    expect(e2e).toHaveLength(7);
+    // The only job-level condition allowed is the aggregate jobs' guard; anything else skips tests.
+    const guard =
+      "${{ !cancelled() || github.base_ref == 'main' || github.ref == 'refs/heads/main' }}";
+    for (const block of e2e) {
+      const condition = /^ {4}if: (.*)$/m.exec(block)?.[1];
+      expect([undefined, guard]).toContain(condition);
+    }
+  });
+
+  it("merged code gets the full CI unless the release PR is testing that commit", () => {
+    const merged = read(".github/workflows/merged-code.yml");
+    const integration = "claude/eloquent-maxwell-kjxxjc";
+    const on = ci.slice(ci.indexOf("\non:"), ci.indexOf("\nconcurrency:"));
+    expect(on).toMatch(/^ {2}workflow_call:$/m);
+    // One full run per merge: ci.yml leaves integration pushes to merged-code.yml, and still runs on PRs.
+    const [push, pr] = [...on.matchAll(/^ {4}branches: (.*)$/gm)].map((m) => m[1]);
+    expect(push).not.toContain(integration);
+    expect(push).toContain("main");
+    expect(pr).toContain(integration);
+    expect(pr).toContain("main");
+    expect(merged).toContain(`branches: [${integration}]`);
+    expect(merged).toContain(
+      "if: ${{ !cancelled() && needs.cover.outputs.covered != 'true' }}\n    uses: ./.github/workflows/ci.yml"
+    );
+    // A skipped check counts as passing, so none here may share a name with a CI job.
+    const names = (file: string) => [...file.matchAll(/^ {4}name: (.*)$/gm)].map((m) => m[1]);
+    expect(names(merged)).toHaveLength(4);
+    expect(names(merged).filter((n) => names(ci).includes(n))).toEqual([]);
+  });
+
+  it("unit shards are merged and held to the coverage ratchet", () => {
+    const blocks = ci.split(/^ {2}(?=[a-z0-9-]+:$)/m);
+    const block = (id: string) => blocks.find((b) => b.startsWith(`${id}:`)) ?? "";
+    expect(block("unit-coverage")).toContain("--merge-reports=.vitest-reports");
+    // Only a partial shard run may switch the thresholds off.
+    for (const b of blocks) {
+      if (!b.startsWith("unit-shard:")) expect(b).not.toContain("--coverage.thresholds");
+    }
+    expect(block("verify")).toContain("needs: [gate, unit-shard, unit-coverage, build]");
   });
 
   it("perf and bundle baselines are committed", () => {

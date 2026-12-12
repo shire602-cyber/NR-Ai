@@ -319,6 +319,7 @@ describe("Stripe checkout product trial and referral", () => {
     expect(stripe.listSessions).toHaveBeenCalledWith({
       customer: "fixture-customer",
       created: { gte: created },
+      expand: ["data.line_items"],
     });
     expect(stripe.createSession).not.toHaveBeenCalled();
   });

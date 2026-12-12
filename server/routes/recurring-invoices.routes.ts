@@ -23,7 +23,9 @@ import {
   type CreateRecurringInvoiceInput,
   type UpdateRecurringInvoiceInput,
 } from "../../shared/validators/quotes";
-import type { SalesLineInput } from "../../shared/validators/invoices";
+import type { InvoiceLineInput } from "../../shared/validators/invoices";
+import { assertLineRefs } from "./invoices.routes";
+import { newRefsOnly } from "../services/recurring-line-refs";
 import { prepareSalesLines } from "../services/invoice-lifecycle";
 import { fromFils } from "../../shared/money";
 import { customerContacts, type CustomerContact, type RecurringInvoice } from "../../shared/schema";
@@ -41,7 +43,7 @@ function validated<T>(req: Request): T {
 const toDate = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
 
 /** Validate template lines and store them canonically (unit price in major units). */
-export function canonicalTemplateLines(lines: SalesLineInput[]): string {
+export function canonicalTemplateLines(lines: InvoiceLineInput[]): string {
   const { rows } = prepareSalesLines(
     lines.map((l) => ({
       description: l.description,
@@ -53,6 +55,9 @@ export function canonicalTemplateLines(lines: SalesLineInput[]): string {
       discountValue: l.discountValue ?? null,
       productId: l.productId ?? null,
       costCenterId: l.costCenterId ?? null,
+      revenueAccountId: l.revenueAccountId ?? null,
+      marginScheme: l.marginScheme ?? false,
+      marginPurchaseCost: l.marginPurchaseCost ?? null,
     }))
   );
   return JSON.stringify(
@@ -65,6 +70,9 @@ export function canonicalTemplateLines(lines: SalesLineInput[]): string {
       ...(r.discountType ? { discountType: r.discountType, discountValue: r.discountValue } : {}),
       ...(r.productId ? { productId: r.productId } : {}),
       ...(r.costCenterId ? { costCenterId: r.costCenterId } : {}),
+      // T-1080: income account and profit-margin scheme survive in the template (major units).
+      ...(r.revenueAccountId ? { revenueAccountId: r.revenueAccountId } : {}),
+      ...(r.marginScheme ? { marginScheme: true, marginPurchaseCost: r.marginPurchaseCost } : {}),
     }))
   );
 }
@@ -134,6 +142,8 @@ export function registerRecurringInvoiceRoutes(app: Express) {
       await assertCompanyReachable(req.user!, companyId);
       const body = validated<CreateRecurringInvoiceInput>(req);
       const customerName = await customerNameFor(companyId, body.contactId, body.customerName);
+      // T-1080: product, cost centre and income account must belong to this company.
+      await assertLineRefs(companyId, body.lines);
       const item = await storage.createRecurringInvoice({
         companyId,
         customerName,
@@ -204,7 +214,11 @@ export function registerRecurringInvoiceRoutes(app: Express) {
       if (body.autoIssue !== undefined) patch.autoIssue = body.autoIssue;
       if (body.autoSend !== undefined) patch.autoSend = body.autoSend;
       if (body.sendToEmail !== undefined) patch.sendToEmail = body.sendToEmail;
-      if (body.lines !== undefined) patch.linesJson = canonicalTemplateLines(body.lines);
+      if (body.lines !== undefined) {
+        // Only ids this template did not already hold: a stale one must not block other edits.
+        await assertLineRefs(existing.companyId, newRefsOnly(body.lines, existing.linesJson));
+        patch.linesJson = canonicalTemplateLines(body.lines);
+      }
       const autoSend = patch.autoSend ?? existing.autoSend;
       const sendTo = patch.sendToEmail !== undefined ? patch.sendToEmail : existing.sendToEmail;
       // T-355: the scheduler emails the stored address, so gate on the effective state, not on

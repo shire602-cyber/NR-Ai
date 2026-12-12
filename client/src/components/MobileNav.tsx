@@ -11,13 +11,22 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useSessionActions } from "@/hooks/useSessionActions";
+import { routeIsDisabled, useDisabledFeatures } from "@/hooks/useDisabledFeatures";
 import { useState, useCallback } from "react";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { useTranslation } from "@/lib/i18n";
 import { useNavGroups } from "@/components/layout/useNavGroups";
-import { itemIsActive, type NavGroup } from "@/components/layout/nav-config";
-import { isCustomerOnlyRoute } from "@/lib/route-config";
+import {
+  CLIENT_PORTAL_COMPLIANCE_ITEMS,
+  CLIENT_PORTAL_DOCUMENT_ITEMS,
+  SETTINGS_GROUP,
+  itemIsActive,
+  splitNavItems,
+  type ClientPortalItem,
+  type NavGroup,
+  type NavSubItem,
+} from "@/components/layout/nav-config";
 
 interface NavItem {
   label: string;
@@ -44,6 +53,7 @@ interface MoreRow {
   icon: LucideIcon;
   testId?: string;
   matches?: string[];
+  exactMatch?: boolean;
 }
 
 interface MoreSection {
@@ -55,12 +65,27 @@ interface MoreSection {
 /** Destinations already on the bottom bar are not repeated in the More sheet. */
 const TAB_HREFS = new Set(["/dashboard", "/invoices", "/receipts", "/reports"]);
 
+function toMoreRow(group: NavGroup, item: NavSubItem, label: (key: string) => string): MoreRow {
+  return {
+    key: item.key ?? item.url,
+    label: label(item.titleKey),
+    href: item.url,
+    icon: item.icon ?? group.icon,
+    testId: `mobile-more-${item.testId ?? item.titleKey}`,
+    matches: item.matches,
+  };
+}
+
 /**
  * Spec 3.5: the More sheet lists the sidebar's groups (same headings, same order) as a single
  * column of 44 px rows — icon, full label, chevron — so no label is ever truncated. Single
- * destinations (Inventory, Payroll, Assistant, Settings) lead under "Workspace".
+ * destinations (Inventory, Payroll, Assistant, Settings) lead under "Workspace". Everyday items
+ * come first; specialist items mirror the desktop sidebar split behind "All sections".
  */
-function buildMoreSections(groups: NavGroup[], label: (key: string) => string): MoreSection[] {
+function buildMoreSections(
+  groups: NavGroup[],
+  label: (key: string) => string
+): { core: MoreSection[]; specialist: MoreSection[] } {
   const direct: MoreRow[] = groups
     .filter((g) => g.url && !TAB_HREFS.has(g.url))
     .map((g) => ({
@@ -71,24 +96,87 @@ function buildMoreSections(groups: NavGroup[], label: (key: string) => string): 
       testId: `mobile-more-${g.key}`,
       matches: g.matches,
     }));
-  const grouped = groups
-    .filter((g) => !g.url)
-    .map((g) => ({
-      key: g.key,
-      heading: label(g.titleKey),
-      rows: g.items
-        .filter((item) => !TAB_HREFS.has(item.url))
-        .map((item) => ({
-          key: item.key ?? item.url,
-          label: label(item.titleKey),
-          href: item.url,
-          icon: item.icon ?? g.icon,
-          testId: `mobile-more-${item.testId ?? item.titleKey}`,
-          matches: item.matches,
-        })),
+  const coreGrouped: MoreSection[] = [];
+  const specialist: MoreSection[] = [];
+  for (const g of groups) {
+    if (g.url) continue;
+    const { core: coreItems, specialist: specialistItems } = splitNavItems(g.items);
+    const coreRows = coreItems
+      .filter((item) => !TAB_HREFS.has(item.url))
+      .map((item) => toMoreRow(g, item, label));
+    if (coreRows.length > 0) {
+      coreGrouped.push({
+        key: g.key,
+        heading: label(g.titleKey),
+        rows: coreRows,
+      });
+    }
+    const specialistRows = specialistItems
+      .filter((item) => !TAB_HREFS.has(item.url))
+      .map((item) => toMoreRow(g, item, label));
+    if (specialistRows.length > 0) {
+      specialist.push({
+        key: g.key,
+        heading: label(g.titleKey),
+        rows: specialistRows,
+      });
+    }
+  }
+  const core: MoreSection[] =
+    direct.length > 0
+      ? [{ key: "workspace", heading: label("shell.nav.workspace"), rows: direct }, ...coreGrouped]
+      : coreGrouped;
+  return { core, specialist };
+}
+
+function clientItemToMoreRow(item: ClientPortalItem, label: (key: string) => string): MoreRow {
+  return {
+    key: item.url,
+    label: label(item.titleKey),
+    href: item.url,
+    icon: item.icon,
+    testId: `mobile-more-${item.titleKey}`,
+    exactMatch: true,
+  };
+}
+
+function buildClientMoreSections(
+  complianceHeading: string,
+  label: (key: string) => string,
+  disabled: readonly string[]
+): MoreSection[] {
+  const sections: MoreSection[] = [
+    {
+      key: "documents",
+      heading: label("shell.sidebarDocuments"),
+      rows: CLIENT_PORTAL_DOCUMENT_ITEMS.map((item) => clientItemToMoreRow(item, label)),
+    },
+    {
+      key: "compliance",
+      heading: complianceHeading,
+      rows: CLIENT_PORTAL_COMPLIANCE_ITEMS.map((item) => clientItemToMoreRow(item, label)),
+    },
+    {
+      key: "workspace",
+      heading: label("shell.sidebarWorkspace"),
+      rows: [
+        {
+          key: SETTINGS_GROUP.key,
+          label: label(SETTINGS_GROUP.titleKey),
+          href: SETTINGS_GROUP.url!,
+          icon: SETTINGS_GROUP.icon,
+          testId: `mobile-more-${SETTINGS_GROUP.key}`,
+          exactMatch: true,
+        },
+      ],
+    },
+  ];
+  return sections
+    .map((section) => ({
+      ...section,
+      rows: section.rows.filter((row) => !routeIsDisabled(row.href, disabled)),
     }))
     .filter((section) => section.rows.length > 0);
-  return [{ key: "workspace", heading: label("shell.nav.workspace"), rows: direct }, ...grouped];
 }
 
 /**
@@ -106,32 +194,45 @@ export function MobileNav() {
 function MobileNavBar() {
   const [location, setLocation] = useLocation();
   const [moreOpen, setMoreOpen] = useState(false);
+  const [specialistOpen, setSpecialistOpen] = useState(false);
   const { t } = useTranslation();
   const { allGroups, userType } = useNavGroups();
+  const disabled = useDisabledFeatures();
+  const fullLocation = location + window.location.search;
   const label = (key: string) => (t as Record<string, string>)[key] ?? key;
-  // Client-portal users only see the shared (non customer-only) destinations.
-  const groups =
+  const { core, specialist } =
     userType === "client"
-      ? allGroups
-          .filter((g) => !g.url || !isCustomerOnlyRoute(g.url))
-          .map((g) => ({ ...g, items: g.items.filter((i) => !isCustomerOnlyRoute(i.url)) }))
-      : allGroups;
-  const sections = buildMoreSections(groups, label);
+      ? {
+          core: buildClientMoreSections(t.compliance ?? "Compliance", label, disabled),
+          specialist: [] as MoreSection[],
+        }
+      : buildMoreSections(allGroups, label);
+  const specialistHasActive = specialist.some((section) =>
+    section.rows.some((row) => itemIsActive(location, { url: row.href, matches: row.matches }))
+  );
+  const expanded = specialistOpen || specialistHasActive;
   const { toggleLanguage, locale } = useSessionActions();
   const text = (item: { label: string; labelKey?: string }) =>
     item.labelKey ? t[item.labelKey] || item.label : item.label;
 
+  const handleOpenChange = useCallback((open: boolean) => {
+    setMoreOpen(open);
+    if (!open) setSpecialistOpen(false);
+  }, []);
+
   const handleMoreLink = useCallback(
     (href: string) => {
-      setMoreOpen(false);
+      handleOpenChange(false);
       setLocation(href);
     },
-    [setLocation]
+    [handleOpenChange, setLocation]
   );
 
   const renderMoreRow = (row: MoreRow) => {
     const Icon = row.icon;
-    const active = itemIsActive(location, { url: row.href, matches: row.matches });
+    const active = row.exactMatch
+      ? fullLocation === row.href || fullLocation.startsWith(row.href + "/")
+      : itemIsActive(location, { url: row.href, matches: row.matches });
     return (
       <li key={row.key}>
         <button
@@ -157,7 +258,7 @@ function MobileNavBar() {
   };
 
   return (
-    <Sheet open={moreOpen} onOpenChange={setMoreOpen}>
+    <Sheet open={moreOpen} onOpenChange={handleOpenChange}>
       <SheetContent
         side="bottom"
         aria-describedby={undefined}
@@ -167,12 +268,46 @@ function MobileNavBar() {
           <SheetTitle>{t["shell.navMore"]}</SheetTitle>
         </SheetHeader>
         <nav aria-label={t["shell.moreSectionWorkspace"]} data-testid="mobile-more-nav">
-          {sections.map((section) => (
+          {core.map((section) => (
             <section key={section.key} className="mobile-nav-more-group">
               <h2 className="mobile-nav-more-heading">{section.heading}</h2>
               <ul className="mobile-nav-more-rows">{section.rows.map(renderMoreRow)}</ul>
             </section>
           ))}
+          {specialist.length > 0 ? (
+            <div className="mobile-nav-more-section">
+              <button
+                type="button"
+                onClick={() => setSpecialistOpen((prev) => !prev)}
+                className="mobile-nav-more-row"
+                aria-expanded={expanded}
+                aria-controls="mobile-more-specialist"
+                data-testid="mobile-more-all-sections"
+              >
+                <span className="mobile-nav-more-label">{t["shell.moreAllSections"]}</span>
+                <ChevronRight
+                  className={cn(
+                    "mobile-nav-more-chevron transition-transform duration-150",
+                    expanded ? "rotate-90 rtl:-rotate-90" : "rtl:rotate-180"
+                  )}
+                  aria-hidden
+                />
+              </button>
+              <div
+                id="mobile-more-specialist"
+                data-testid="mobile-more-specialist"
+                hidden={!expanded}
+                className="mt-2"
+              >
+                {specialist.map((section) => (
+                  <section key={section.key} className="mobile-nav-more-group">
+                    <h2 className="mobile-nav-more-heading">{section.heading}</h2>
+                    <ul className="mobile-nav-more-rows">{section.rows.map(renderMoreRow)}</ul>
+                  </section>
+                ))}
+              </div>
+            </div>
+          ) : null}
         </nav>
         {/* On phones the sidebar is hidden, so the single language switch lives here; theme and logout live in AccountMenu. */}
         <div className="mobile-nav-more-section" data-testid="mobile-account-actions">

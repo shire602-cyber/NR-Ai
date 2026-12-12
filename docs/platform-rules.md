@@ -327,6 +327,17 @@ blank = no change, an unknown id or `bookkeeping`/`einvoiceCore` stops boot).
   routes hide/404 through `useDisabledFeatures`.
 - Add a route for a feature to the group table in the middleware when you add one.
 
+## Recurring invoices: line fidelity (T-1080)
+
+- A template's `lines_json` keeps every field of an invoice line: line discount, product, cost
+  centre, income account, profit-margin scheme and supply type (same `invoiceLinesSchema` as an
+  invoice). The editor carries the fields it cannot show (`client/src/lib/recurring-lines.ts`) and
+  its cycle total uses the invoice engine, so the first generated invoice equals the source to the
+  fils and an unedited save stores the same lines. Product, cost centre and income account must
+  belong to the company.
+- A document-level discount and reverse charge have no home in a template (no column): "Make
+  recurring" refuses such an invoice with a message. Putting them in a template needs a migration.
+
 ## Recurring invoices: catch-up
 
 - Nothing is backdated and nothing missed is auto-issued. A template that fell behind handles every

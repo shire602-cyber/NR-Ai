@@ -32,6 +32,13 @@ afterEach(async () => {
   setEmailTransportOverride(null);
 });
 
+/** The link is only redeemed inside a session of the account it was sent to. */
+async function verifyAs(email: string, token: string) {
+  const login = await h.anon.post("/api/auth/login", { email, password: STRONG });
+  expect(login.status, login.text).toBe(200);
+  return h.client(login.body.token as string).post("/api/auth/verify-email", { token });
+}
+
 function tokenFor(email: string): string {
   const mail = [...sent].reverse().find((m) => m.to === email || String(m.to).includes(email));
   const m = /verify-email\?token=([0-9a-f]{64})/.exec(mail?.html ?? "");
@@ -58,7 +65,7 @@ describe("A1 the sign-up plan choice survives email verification", () => {
       planSource: "pricing_link",
     });
     expect(reg.status, reg.text).toBe(200);
-    const verified = await h.anon.post("/api/auth/verify-email", { token: tokenFor(email) });
+    const verified = await verifyAs(email, tokenFor(email));
     expect(verified.status, verified.text).toBe(200);
     expect(verified.body.verified).toBe(true);
     expect(verified.body.chosenPlan).toMatchObject({
@@ -75,7 +82,7 @@ describe("A1 the sign-up plan choice survives email verification", () => {
     ["enterprise", "yearly"],
   ] as const)("%s %s verifies with its price from the plan module", async (plan, cycle) => {
     const { email } = await register({ plan, billingCycle: cycle });
-    const verified = await h.anon.post("/api/auth/verify-email", { token: tokenFor(email) });
+    const verified = await verifyAs(email, tokenFor(email));
     expect(verified.body.chosenPlan).toMatchObject({
       planId: plan,
       billingCycle: cycle,
@@ -89,7 +96,7 @@ describe("A1 the sign-up plan choice survives email verification", () => {
     await h.sql(`UPDATE subscriptions SET chosen_plan_id = NULL WHERE company_id = $1`, [
       t.company.id,
     ]);
-    const verified = await h.anon.post("/api/auth/verify-email", { token: tokenFor(t.email) });
+    const verified = await t.as.post("/api/auth/verify-email", { token: tokenFor(t.email) });
     expect(verified.status, verified.text).toBe(200);
     expect(verified.body.chosenPlan).toBeNull();
   });
@@ -97,7 +104,7 @@ describe("A1 the sign-up plan choice survives email verification", () => {
   it("the choice is the user's own: another user's token never returns it", async () => {
     const a = await register({ plan: "enterprise", billingCycle: "yearly" });
     const b = await register({});
-    const verifiedB = await h.anon.post("/api/auth/verify-email", { token: tokenFor(b.email) });
+    const verifiedB = await verifyAs(b.email, tokenFor(b.email));
     expect(verifiedB.body.chosenPlan ?? null).not.toMatchObject({ planId: "enterprise" });
     expect(a.reg.status).toBe(200);
   });

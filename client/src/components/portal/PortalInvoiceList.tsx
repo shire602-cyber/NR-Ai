@@ -26,7 +26,11 @@ import { portalRequestHeaders } from "@/lib/portal-state";
 import { downloadPortalFile } from "@/lib/portal-files";
 import { formatInteger } from "@/lib/format";
 import { isolateLtrText } from "@/lib/format-bidi";
-import { customerEInvoiceLabel, type CustomerEInvoiceOutcome } from "@/lib/einvoice-outcome";
+import {
+  customerEInvoiceLabel,
+  qualifyEInvoiceOutcome,
+  type CustomerEInvoiceOutcome,
+} from "@/lib/einvoice-outcome";
 import { formatMessage, useTranslation } from "@/lib/i18n";
 
 export interface PortalInvoice {
@@ -72,6 +76,24 @@ const matches = (inv: PortalInvoice, f: Filter): boolean =>
 
 const EMPTY_INVOICES: PortalInvoice[] = [];
 
+function portalEInvoiceLabel(outcome: CustomerEInvoiceOutcome, t: Record<string, string>) {
+  const label = customerEInvoiceLabel(outcome, t);
+  if (
+    outcome.environment === "sandbox" &&
+    outcome.status !== "delivered" &&
+    outcome.status !== "accepted" &&
+    outcome.status !== "cleared"
+  ) {
+    return qualifyEInvoiceOutcome(
+      label,
+      outcome.environment,
+      t["portal.doc.einvoiceSandbox"],
+      t["portal.doc.einvoiceEnvironmentUnknown"]
+    );
+  }
+  return label;
+}
+
 /**
  * The customer's invoices and credit notes: filter tabs with counts, search by number, a table on
  * wide screens and cards on phones, PDF and e-invoice XML downloads with a spinner on the row, and
@@ -114,6 +136,9 @@ export function PortalInvoiceList({
   const counts = useMemo(
     () => Object.fromEntries(FILTERS.map((f) => [f, invoices.filter((i) => matches(i, f)).length])),
     [invoices]
+  );
+  const visibleFilters = FILTERS.filter(
+    (f) => f === "all" || f === filter || !hasData || counts[f] > 0
   );
   const rows = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -158,7 +183,7 @@ export function PortalInvoiceList({
           role="group"
           aria-label={t["portal.list.filters"]}
         >
-          {FILTERS.map((f) => (
+          {visibleFilters.map((f) => (
             <button
               key={f}
               type="button"
@@ -255,7 +280,7 @@ export function PortalInvoiceList({
                 {rows.map((inv) => {
                   const isCredit = inv.paymentStatus === "credit";
                   const canPay = onlinePayment && !isCredit && inv.amountDue > 0;
-                  const einvoiceLabel = inv.einvoice && customerEInvoiceLabel(inv.einvoice, t);
+                  const einvoiceLabel = inv.einvoice && portalEInvoiceLabel(inv.einvoice, t);
                   return (
                     <TableRow key={inv.id} data-testid={`portal-invoice-row-${inv.id}`}>
                       <TableCell data-cell="title" className="font-medium text-foreground">

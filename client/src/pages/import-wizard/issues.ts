@@ -3,6 +3,7 @@
  * for, and the catalog copy of each issue. Validation codes carry a `V_` prefix.
  */
 import { formatMessage, type Locale } from "@/lib/i18n";
+import { MARKETING_BRAND } from "@shared/marketing-brand";
 import type { Issue, Job } from "../ImportWizard";
 
 type Catalog = Record<string, string>;
@@ -21,6 +22,8 @@ const FIX_STEPS: Record<string, string[]> = {
     "INVALID_TOTAL",
     "DUE_EXCEEDS_TOTAL",
     "INVALID_CURRENCY",
+    "TOTAL_ROW",
+    "FILE_TOO_LARGE",
     "INVALID_EXCHANGE_RATE",
     "V_DUPLICATE_CODE",
     "V_DUPLICATE_NUMBER",
@@ -32,6 +35,18 @@ const FIX_STEPS: Record<string, string[]> = {
     "V_VAT_IN_OPENING",
     "V_GRNI_IN_OPENING",
     "V_PAYROLL_PAYABLE_IN_OPENING",
+    "INVALID_FOREIGN_AMOUNT",
+    "FOREIGN_CURRENCY_REQUIRED",
+    "FOREIGN_SIDE_MISMATCH",
+    "V_FOREIGN_AMOUNT_REQUIRED",
+    "V_FOREIGN_SIDE_MISMATCH",
+    "V_FOREIGN_NOT_BANK",
+    "V_FOREIGN_CURRENCY_MISMATCH",
+    "V_FOREIGN_CURRENCY_DISAGREE",
+    "V_FOREIGN_ACCOUNT_SIDE_MISMATCH",
+    "V_FOREIGN_RATE_OUT_OF_RANGE",
+    "V_FOREIGN_AMOUNT_ON_BASE",
+    "V_FOREIGN_AMOUNT_MISSING_FOR_BANK",
   ],
   CutOver: ["CUT_OVER_REQUIRED"],
   CutOverFuture: ["V_CUT_OVER_IN_FUTURE"],
@@ -82,6 +97,14 @@ const DETAILS =
 /** Keep codes, amounts and file text in their own direction inside an Arabic sentence. */
 const isolate = (value: string) => `⁨${value}⁩`;
 
+/** Fixed-asset issues name the accounts and send the customer to support (no asset import here). */
+const ASSET_CODES = ["V_PPE_WITHOUT_REGISTER", "V_PPE_REGISTER_MISMATCH"];
+
+/** Account codes the server lists as "<code>: trial balance X, register Y". */
+function assetAccounts(message: string): string[] {
+  return [...message.matchAll(/(?:[(;]\s*)([^:;()]+): trial balance/g)].map((m) => m[1].trim());
+}
+
 /**
  * English shows the server's message. Arabic uses the catalog; an unknown code, or a message that
  * no longer yields an expected detail, falls back to a sentence naming the code.
@@ -89,6 +112,15 @@ const isolate = (value: string) => `⁨${value}⁩`;
  * both locales, since the server's "no data rows" text would contradict the file.
  */
 export function issueText(issue: Issue, locale: Locale, t: Catalog, detectedRows = 0): string {
+  if (ASSET_CODES.includes(issue.code) && t[`importWizard.issue.${issue.code}`]) {
+    const accounts = assetAccounts(issue.message);
+    const wrap = locale === "ar" ? isolate : (v: string) => v;
+    const key = `importWizard.issue.${issue.code}${accounts.length ? "" : "_plain"}`;
+    return formatMessage(t[key], {
+      accounts: wrap(accounts.join(locale === "ar" ? "، " : ", ")),
+      email: wrap(MARKETING_BRAND.supportEmail),
+    });
+  }
   if (locale !== "ar") {
     const notUsable = issue.code === "NO_ROWS" && detectedRows > 0;
     return (notUsable && t["importWizard.issue.NO_ROWS"]) || issue.message;

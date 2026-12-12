@@ -5,9 +5,8 @@ const { storageMock } = vi.hoisted(() => ({
   storageMock: {
     hasCompanyAccess: vi.fn(),
     getUnreconciledBankTransactions: vi.fn(),
-    getInvoicesByCompanyId: vi.fn(),
-    getReceiptsByCompanyId: vi.fn(),
-    getJournalEntriesByCompanyId: vi.fn(),
+    getInvoicesForReconcileScan: vi.fn(),
+    getUnpostedReceiptsForReconcileScan: vi.fn(),
   },
 }));
 vi.mock("../../server/storage", () => ({ storage: storageMock }));
@@ -38,10 +37,9 @@ describe("T-327 AI reconcile id validation", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     storageMock.hasCompanyAccess.mockResolvedValue(true);
-    storageMock.getJournalEntriesByCompanyId.mockResolvedValue([]);
-    storageMock.getReceiptsByCompanyId.mockResolvedValue([]);
-    storageMock.getInvoicesByCompanyId.mockResolvedValue([
-      { id: "inv-1", status: "sent", customerName: "A", total: 100, date: new Date(), number: "1" },
+    storageMock.getUnpostedReceiptsForReconcileScan.mockResolvedValue([]);
+    storageMock.getInvoicesForReconcileScan.mockResolvedValue([
+      { id: "inv-1", customerName: "A", total: 100, date: new Date(), number: "1" },
     ]);
     storageMock.getUnreconciledBankTransactions.mockResolvedValue([bank("bt-1", 1)]);
   });

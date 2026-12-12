@@ -10,7 +10,10 @@ import {
   verifyCitations,
 } from "../../services/ai/grounding";
 import type { Request, Response } from "express";
-import { categorizationRequestSchema } from "../../../shared/schema";
+import {
+  categorizationRequestSchema,
+  type InsertTransactionClassification,
+} from "../../../shared/schema";
 import { classifyOcrReceipt } from "../../services/receipt-autopilot.service";
 import { errorCode, errorMessage } from "../../errors";
 import { getClassifierConfig } from "../../services/training-data.service";
@@ -41,6 +44,10 @@ export function handlePostAiCategorize({ getAI }: Pick<AiHandlerContext, "getAI"
         return res.status(404).json({ code: "COMPANY_NOT_FOUND", message: "Company not found" });
       }
 
+      // Get company's Chart of Accounts once and share with the internal classifier.
+      const accounts = await storage.getAccountsByCompanyId(validated.companyId);
+      const expenseAccounts = accounts.filter((a) => a.type === "expense");
+
       // Phase 2: Try internal classifier first. Only fall through to OpenAI when
       // the internal pipeline returns < 0.8 confidence (or the company is in
       // openai_only mode — handled inside classifyOcrReceipt itself).
@@ -49,21 +56,21 @@ export function handlePostAiCategorize({ getAI }: Pick<AiHandlerContext, "getAI"
       // surfacing a 500. This preserves the pre-Phase-2 behaviour as a floor.
       let internal: Awaited<ReturnType<typeof classifyOcrReceipt>> | null = null;
       try {
-        internal = await classifyOcrReceipt(validated.companyId, {
-          merchant: validated.description,
-          amount: parseFloat(String(validated.amount)) || 0,
-          lineItems: [],
-        });
+        internal = await classifyOcrReceipt(
+          validated.companyId,
+          {
+            merchant: validated.description,
+            amount: parseFloat(String(validated.amount)) || 0,
+            lineItems: [],
+          },
+          { accounts }
+        );
       } catch (err: unknown) {
         log.warn(
           { err: errorMessage(err) || err },
           "Internal classifier failed — falling through to OpenAI"
         );
       }
-
-      // Get company's Chart of Accounts
-      const accounts = await storage.getAccountsByCompanyId(validated.companyId);
-      const expenseAccounts = accounts.filter((a) => a.type === "expense");
 
       if (internal && internal.method !== "openai" && internal.confidence >= 0.8) {
         // We can short-circuit OpenAI entirely. Resolve the suggested account.
@@ -297,6 +304,16 @@ ${DATA_BLOCK_INSTRUCTION}`,
   };
 }
 
+/**
+ * Model confidence as stored in `ai_confidence` (a nullable real): a finite number, clamped to
+ * 0-1, or null. A bad value such as "high" must not fail the whole batch insert.
+ */
+function toStoredConfidence(value: unknown): number | null {
+  const parsed = typeof value === "string" && value.trim() !== "" ? Number(value) : value;
+  if (typeof parsed !== "number" || !Number.isFinite(parsed)) return null;
+  return Math.max(0, Math.min(1, parsed));
+}
+
 /** POST /api/ai/batch-categorize */
 export function handlePostAiBatchCategorize({ getAI }: Pick<AiHandlerContext, "getAI">) {
   return async (req: Request, res: Response) => {
@@ -381,24 +398,9 @@ export function handlePostAiBatchCategorize({ getAI }: Pick<AiHandlerContext, "g
         }
       }
 
-      // Get previous classifications for learning context (for OpenAI prompt only).
-      const previousClassifications =
-        await storage.getTransactionClassificationsByCompanyId(companyId);
-      const learningContext = previousClassifications
-        .filter((c) => c.wasAccepted === true)
-        .slice(0, 20)
-        .map((c) => `${JSON.stringify(String(c.description ?? ""))} -> ${c.suggestedCategory}`)
-        .join("\n");
-
-      // Items are labelled 0-based so the reply "index" matches the position in `remaining`.
-      const transactionList = labelBatchItems(
-        remaining.map(
-          (row) => `${row.t.description} - Amount: ${row.t.amount} ${row.t.currency || "AED"}`
-        )
-      );
-
       // Build the merged response, starting with the internal-classifier hits.
       const allClassifications: Array<Record<string, unknown> & { index: number }> = [];
+      const internalRows: InsertTransactionClassification[] = [];
       for (const idxStr of Object.keys(internalResults)) {
         const idx = parseInt(idxStr, 10);
         const r = internalResults[idx];
@@ -411,7 +413,7 @@ export function handlePostAiBatchCategorize({ getAI }: Pick<AiHandlerContext, "g
           reason: r.reason,
           method: r.method,
         });
-        await storage.createTransactionClassification({
+        internalRows.push({
           companyId,
           description: t.description,
           merchant: t.merchant,
@@ -422,9 +424,28 @@ export function handlePostAiBatchCategorize({ getAI }: Pick<AiHandlerContext, "g
           classifierMethod: r.method,
         });
       }
+      if (internalRows.length > 0) {
+        await storage.createTransactionClassifications(internalRows);
+      }
 
-      // Only call OpenAI for the remaining low-confidence transactions.
+      // Only read learning examples and call OpenAI for the remaining low-confidence transactions.
+      const aiRows: InsertTransactionClassification[] = [];
       if (remaining.length > 0) {
+        const previousClassifications = await storage.getRecentAcceptedClassificationExamples(
+          companyId,
+          20
+        );
+        const learningContext = previousClassifications
+          .map((c) => `${JSON.stringify(String(c.description ?? ""))} -> ${c.suggestedCategory}`)
+          .join("\n");
+
+        // Items are labelled 0-based so the reply "index" matches the position in `remaining`.
+        const transactionList = labelBatchItems(
+          remaining.map(
+            (row) => `${row.t.description} - Amount: ${row.t.amount} ${row.t.currency || "AED"}`
+          )
+        );
+
         try {
           providerCall.begin();
           const completion = await getAI(req, "categorize").chat.completions.create({
@@ -487,13 +508,13 @@ ${DATA_BLOCK_INSTRUCTION}`,
               index: row.originalIndex,
               method: "openai",
             });
-            await storage.createTransactionClassification({
+            aiRows.push({
               companyId,
               description: t.description,
               merchant: t.merchant,
               amount: t.amount,
               suggestedCategory: classification.category,
-              aiConfidence: classification.confidence,
+              aiConfidence: toStoredConfidence(classification.confidence),
               aiReason: classification.reason,
               classifierMethod: "openai",
             });
@@ -516,6 +537,10 @@ ${DATA_BLOCK_INSTRUCTION}`,
             });
           }
         }
+      }
+
+      if (aiRows.length > 0) {
+        await storage.createTransactionClassifications(aiRows);
       }
 
       // Sort by original index so the response order matches the input order.

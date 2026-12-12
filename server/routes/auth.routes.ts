@@ -1,7 +1,7 @@
 import { supportEmail } from "../../shared/marketing-brand";
 import { portalAccountsForUser } from "../services/portal-access.service";
 import { disabledFeatureIds } from "../config/pilot-exclusions";
-import type { Request, Response } from "express";
+import type { NextFunction, Request, Response } from "express";
 import { Router } from "express";
 import type { Express } from "express";
 import bcrypt from "bcryptjs";
@@ -51,10 +51,12 @@ import {
 } from "../services/security/breached-password";
 import {
   consumeVerificationToken,
+  peekVerificationToken,
   sendVerificationEmail,
 } from "../services/security/email-verification";
 import {
   emailVerificationState,
+  emailVerifiedNowBody,
   getCompanyMfaPolicy,
   policyCoversRole,
 } from "../services/security/policy";
@@ -130,6 +132,8 @@ import {
   OAuthIdentityError,
   type OAuthIdentityProfile,
 } from "../services/oauth.service";
+import { afterUnverifiedScrub } from "../services/unverified-account-recovery";
+import type { UnverifiedScrubResult } from "../services/unverified-account-scrub";
 import {
   consumeMicrosoftMailboxChallenge,
   OAUTH_MAILBOX_TTL_MS,
@@ -153,13 +157,18 @@ function mfaPendingCookie(): string {
   return isProduction() ? "__Host-muhasib-mfa" : "muhasib-mfa";
 }
 
-function microsoftCookie(step: "state" | "mailbox"): string {
+function microsoftCookie(step: "mailbox"): string {
   return `${isProduction() ? "__Host-" : ""}muhasib-microsoft-${step}`;
 }
 
-function microsoftBrowserProof(state: string): string {
+/** The browser-bound OAuth state cookie of a provider (every provider has one). */
+function oauthStateCookie(provider: string): string {
+  return `${isProduction() ? "__Host-" : ""}muhasib-${provider}-state`;
+}
+
+function oauthBrowserProof(provider: string, state: string): string {
   return createHmac("sha256", getEnv().SESSION_SECRET)
-    .update(`microsoft-browser:${state}`)
+    .update(`${provider}-browser:${state}`)
     .digest("hex");
 }
 
@@ -234,6 +243,19 @@ async function auditSecurityEvent(
   details: Record<string, unknown>
 ): Promise<void> {
   await recordSecurityEvent(req, { action, userId, resourceType: "user", details });
+}
+
+/** The counts and the memberships to review that go into a security event. */
+function scrubSummary(r: UnverifiedScrubResult): Record<string, unknown> {
+  return {
+    apiKeysSuspended: r.apiKeysSuspended,
+    webhooksSuspended: r.webhooksSuspended,
+    reportSubscriptionsSuspended: r.reportSubscriptionsSuspended,
+    invitationsRevoked: r.invitationsRevoked,
+    identitiesRemoved: r.identitiesRemoved,
+    membershipsToReview: r.membershipsToReview,
+    mfaCleared: r.mfaCleared,
+  };
 }
 
 function captchaFailure(res: Response, reason: string) {
@@ -314,8 +336,9 @@ async function resolveOAuthUser(
     }
     if (!existingUser.emailVerified) {
       // T-572: an unverified row may have been pre-registered by someone who does not own the
-      // mailbox. The provider just proved it, so scrub password, sessions, MFA, API keys and
-      // pending invitations and link in one locked transaction. Memberships stay.
+      // mailbox. The provider just proved it, so run the shared account-recovery cleanup (new
+      // password, sessions, pending invitations, reversible suspension of keys and webhooks) and
+      // link in one locked transaction. MFA and memberships stay.
       const reset = await resetUnverifiedAccountAndLink(
         existingUser.id,
         profile,
@@ -324,8 +347,7 @@ async function resolveOAuthUser(
       if (reset.reset) {
         await auditSecurityEvent(req, "auth.oauth_link_unverified_reset", existingUser.id, {
           provider: profile.provider,
-          apiKeysRevoked: reset.apiKeysRevoked,
-          invitationsRevoked: reset.invitationsRevoked,
+          ...scrubSummary(reset),
         });
       }
     } else {
@@ -750,6 +772,14 @@ export function registerAuthRoutes(app: Express): void {
   // 429 and are not counted, so retrying never extends the lockout.
   router.post(
     "/auth/login",
+    // Sign-in is JSON only: form-encoded requests are refused.
+    (req: Request, res: Response, next: NextFunction) => {
+      if (req.is("application/json")) return next();
+      return res.status(415).json({
+        message: "Sign in requests must be sent as JSON.",
+        code: "JSON_REQUIRED",
+      });
+    },
     strictBody(loginBodySchema),
     asyncHandler(async (req: Request, res: Response) => {
       const { email, password } = req.body as z.output<typeof loginBodySchema>;
@@ -929,16 +959,18 @@ export function registerAuthRoutes(app: Express): void {
             req.query.ref
           )
         );
+        // The state is bound to the browser that started the flow, for every provider, so a
+        // callback link made elsewhere cannot sign a different browser in.
+        const startedState = redirectTo.searchParams.get("state");
+        if (!startedState) throw new OAuthIdentityError("Authorization state is missing");
         if (provider === "microsoft") {
-          const state = redirectTo.searchParams.get("state");
-          if (!state) throw new OAuthIdentityError("Microsoft authorization state is missing");
           res.clearCookie(microsoftCookie("mailbox"), authCookieBaseOptions());
-          res.cookie(microsoftCookie("state"), microsoftBrowserProof(state), {
-            ...authCookieBaseOptions(),
-            sameSite: "lax",
-            maxAge: OAUTH_STATE_TTL_MS,
-          });
         }
+        res.cookie(oauthStateCookie(provider), oauthBrowserProof(provider, startedState), {
+          ...authCookieBaseOptions(),
+          sameSite: "lax",
+          maxAge: OAUTH_STATE_TTL_MS,
+        });
         log.info({ provider, ip: req.ip }, "OAuth login started");
         return res.redirect(redirectTo.toString());
       } catch (err) {
@@ -960,17 +992,17 @@ export function registerAuthRoutes(app: Express): void {
 
       let nextPath: string | undefined;
       try {
-        if (provider === "microsoft") {
-          const browserState = readCookie(req, microsoftCookie("state"));
+        {
+          const browserState = readCookie(req, oauthStateCookie(provider));
           const state = req.query.state;
           if (
             typeof state !== "string" ||
             !state ||
-            browserState !== microsoftBrowserProof(state)
+            browserState !== oauthBrowserProof(provider, state)
           ) {
-            throw new OAuthIdentityError("Microsoft authorization did not start in this browser");
+            throw new OAuthIdentityError("Authorization did not start in this browser");
           }
-          res.clearCookie(microsoftCookie("state"), {
+          res.clearCookie(oauthStateCookie(provider), {
             ...authCookieBaseOptions(),
             sameSite: "lax",
           });
@@ -1332,6 +1364,13 @@ export function registerAuthRoutes(app: Express): void {
       // R01-06: every device signed in before the reset is signed out.
       await revokeAllUserTokens(record.userId);
       await auditSecurityEvent(req, "auth.password_reset", record.userId, {});
+      if (reset.scrub) {
+        // T-1068: a never-verified account was cleaned up as part of the reset.
+        await auditSecurityEvent(req, "auth.reset_unverified_account", record.userId, {
+          ...scrubSummary(reset.scrub),
+        });
+        await afterUnverifiedScrub(record.userId, reset.scrub, "password_reset_unverified");
+      }
 
       log.info({ userId: record.userId }, "Password reset completed");
 
@@ -1530,6 +1569,13 @@ export function registerAuthRoutes(app: Express): void {
     authMiddleware,
     strictBody(z.object({})),
     asyncHandler(async (req: Request, res: Response) => {
+      // T-1068: no second factor on an account whose mailbox is unproven (a no-op while email
+      // verification gating is off).
+      const account = await storage.getUser(req.user!.id);
+      if (!account)
+        return res.status(401).json({ message: "User not found", code: "USER_NOT_FOUND" });
+      const unverified = emailVerifiedNowBody(account);
+      if (unverified) return res.status(403).json(unverified);
       if (await isMfaEnabled(req.user!.id)) {
         return res.status(409).json({
           message: "Two-factor authentication is already on",
@@ -1548,6 +1594,11 @@ export function registerAuthRoutes(app: Express): void {
     strictBody(mfaCodeBodySchema),
     asyncHandler(async (req: Request, res: Response) => {
       const { code } = req.body as z.output<typeof mfaCodeBodySchema>;
+      const account = await storage.getUser(req.user!.id);
+      if (!account)
+        return res.status(401).json({ message: "User not found", code: "USER_NOT_FOUND" });
+      const unverified = emailVerifiedNowBody(account);
+      if (unverified) return res.status(403).json(unverified);
       const result = await confirmEnrollment(req.user!.id, code);
       if (!result.ok) {
         const status = result.code === "MFA_ALREADY_ENABLED" ? 409 : 400;
@@ -1556,7 +1607,8 @@ export function registerAuthRoutes(app: Express): void {
           .json({ message: "Could not turn on two-factor authentication", code: result.code });
       }
       await auditSecurityEvent(req, "mfa.enrolled", req.user!.id, {});
-      const user = (await storage.getUser(req.user!.id))!;
+      const user = await storage.getUser(req.user!.id);
+      if (!user) return res.status(401).json({ message: "User not found", code: "USER_NOT_FOUND" });
       const token = refreshAccessWithMfa(req, res, user);
       res.json({ enabled: true, recoveryCodes: result.recoveryCodes, token });
     })
@@ -1755,6 +1807,19 @@ export function registerAuthRoutes(app: Express): void {
     strictBody(verifyEmailSchema),
     asyncHandler(async (req: Request, res: Response) => {
       const { token } = req.body as z.output<typeof verifyEmailSchema>;
+      // The link is redeemed only inside a session of the account it was issued for: whoever
+      // holds a copy of the link has to be signed in as that account first.
+      const peeked = await peekVerificationToken(token);
+      if (peeked) {
+        const auth = await authenticateRequest(req);
+        if (!auth || "code" in auth || auth.user.id !== peeked.userId) {
+          return res.status(401).json({
+            message:
+              "Sign in to the account this link was sent to, then open the link again to finish verifying.",
+            code: "VERIFY_SIGN_IN_REQUIRED",
+          });
+        }
+      }
       const result = await consumeVerificationToken(token);
       if (!result.ok) {
         return res.status(400).json({

@@ -4,7 +4,6 @@ import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { useSubscription } from "@/hooks/useSubscription";
 import { EmptyState } from "@/components/ui/empty-state";
 import { DatePicker } from "@/components/ui/date-picker";
-import { accountDisplayName } from "@/lib/account-name";
 import { useState } from "react";
 import {
   ErrorSummary,
@@ -38,6 +37,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { AccountingEntryInfo, AccountOptionLabel } from "./AccountingEntryInfo";
 import {
   Select,
   SelectContent,
@@ -67,6 +67,7 @@ import {
   type PayrollItem,
   type PayrollRun,
   type SifIssue,
+  type SifOmitted,
 } from "./shared";
 import { StatusBadge } from "./StatusBadge";
 import { RunPayslips } from "./PayslipsTab";
@@ -142,6 +143,7 @@ export function RunsTab({ companyId }: { companyId: string }) {
   const [reason, setReason] = useState("");
   const runGate = useFormGate([{ id: "run-year", label: tx("hr.year"), invalid: !year.trim() }]);
   const [issues, setIssues] = useState<SifIssue[] | null>(null);
+  const [omitted, setOmitted] = useState<SifOmitted[]>([]);
   // A4 (M10): the first run asks for each long-serving employee's opening gratuity provision.
   const [gratuityGap, setGratuityGap] = useState<{
     runId: string;
@@ -152,8 +154,12 @@ export function RunsTab({ companyId }: { companyId: string }) {
   const run = runs.find((r) => r.id === viewing) ?? null;
   const refresh = () => {
     queryClient.invalidateQueries({ queryKey: runsKey });
-    if (viewing)
+    if (viewing) {
       queryClient.invalidateQueries({ queryKey: [`/api/payroll-runs/${viewing}/items`] });
+      queryClient.invalidateQueries({
+        queryKey: [`/api/payroll-runs/${viewing}/sif-prevalidation`],
+      });
+    }
   };
   const fail = (err: unknown) =>
     toast({ title: errorHeading(err), description: errorMessage(err), variant: "destructive" });
@@ -234,13 +240,16 @@ export function RunsTab({ companyId }: { companyId: string }) {
   const downloadSif = async (r: PayrollRun) => {
     try {
       const path = `/api/payroll-runs/${r.id}/generate-sif`;
+      // The omitted list is derived from the run's items, so it shows for a stored file too.
+      const pre = (await apiRequest("GET", `/api/payroll-runs/${r.id}/sif-prevalidation`)) as {
+        ready: boolean;
+        issues: SifIssue[];
+        omitted?: SifOmitted[];
+      };
       if (can("payroll.manage") && canWrite("payroll")) {
-        const pre = (await apiRequest("GET", `/api/payroll-runs/${r.id}/sif-prevalidation`)) as {
-          ready: boolean;
-          issues: SifIssue[];
-        };
         if (!pre.ready) {
           setIssues(pre.issues);
+          setOmitted(pre.omitted ?? []);
           return;
         }
         await apiRequest("POST", path, {}, undefined, { queueWhenOffline: false });
@@ -263,12 +272,16 @@ export function RunsTab({ companyId }: { companyId: string }) {
 
   if (run) {
     return (
-      <RunDetail
-        run={run}
-        onBack={() => setViewing(null)}
-        onChanged={refresh}
-        onSif={() => downloadSif(run)}
-      />
+      <>
+        <RunDetail
+          run={run}
+          onBack={() => setViewing(null)}
+          onChanged={refresh}
+          onSif={() => downloadSif(run)}
+        />
+        {/* The pre-validation report must show from the detail screen too (it was list-only). */}
+        <SifIssuesDialog issues={issues} omitted={omitted} onClose={() => setIssues(null)} />
+      </>
     );
   }
 
@@ -532,10 +545,22 @@ export function RunsTab({ companyId }: { companyId: string }) {
       </Dialog>
 
       <Dialog open={!!payRun} onOpenChange={(o) => !o && setPayRun(null)}>
-        <DialogContent size="sm">
+        <DialogContent
+          size="sm"
+          onOpenAutoFocus={(e) => {
+            e.preventDefault();
+            document.getElementById("pay-account")?.focus();
+          }}
+        >
           <DialogHeader>
             <DialogTitle>{tx("hr.recordPayment")}</DialogTitle>
-            <DialogDescription>{tx("hr.recordPaymentHint")}</DialogDescription>
+            <div className="flex items-start gap-1.5">
+              <DialogDescription>{tx("hr.recordPaymentHint")}</DialogDescription>
+              <AccountingEntryInfo
+                label={tx("hr.accountingEntry")}
+                text={tx("hr.recordPaymentEntry")}
+              />
+            </div>
           </DialogHeader>
           <form
             className="space-y-6"
@@ -558,7 +583,7 @@ export function RunsTab({ companyId }: { companyId: string }) {
                   <SelectContent>
                     {bankAccounts.map((a) => (
                       <SelectItem key={a.id} value={a.id}>
-                        {a.code} · {accountDisplayName(a, locale)}
+                        <AccountOptionLabel account={a} locale={locale} />
                       </SelectItem>
                     ))}
                   </SelectContent>
@@ -584,12 +609,21 @@ export function RunsTab({ companyId }: { companyId: string }) {
       </Dialog>
 
       <Dialog open={!!reverseRun} onOpenChange={(o) => !o && setReverseRun(null)}>
-        <DialogContent size="sm">
+        <DialogContent
+          size="sm"
+          onOpenAutoFocus={(e) => {
+            e.preventDefault();
+            document.getElementById("rev-reason")?.focus();
+          }}
+        >
           <DialogHeader>
             <DialogTitle>
               {tx(reverseRun?.action === "unpay" ? "hr.unpay" : "hr.unapprove")}
             </DialogTitle>
-            <DialogDescription>{tx("hr.reverseHint")}</DialogDescription>
+            <div className="flex items-start gap-1.5">
+              <DialogDescription>{tx("hr.reverseHint")}</DialogDescription>
+              <AccountingEntryInfo label={tx("hr.accountingEntry")} text={tx("hr.reverseEntry")} />
+            </div>
           </DialogHeader>
           <form
             className="space-y-6"
@@ -673,7 +707,13 @@ export function RunsTab({ companyId }: { companyId: string }) {
                 </TableBody>
               </Table>
             </div>
-            <p className="text-xs text-muted-foreground">{tx("hr.openingGratuity.bookNote")}</p>
+            <div className="flex items-start gap-1.5">
+              <p className="text-xs text-muted-foreground">{tx("hr.openingGratuity.bookNote")}</p>
+              <AccountingEntryInfo
+                label={tx("hr.accountingEntry")}
+                text={tx("hr.openingGratuity.bookEntry")}
+              />
+            </div>
             <FormActions>
               <Button type="button" variant="outline" onClick={() => setGratuityGap(null)}>
                 {tx("hr.cancel")}
@@ -686,16 +726,36 @@ export function RunsTab({ companyId }: { companyId: string }) {
         </DialogContent>
       </Dialog>
 
-      <SifIssuesDialog issues={issues} onClose={() => setIssues(null)} />
+      <SifIssuesDialog issues={issues} omitted={omitted} onClose={() => setIssues(null)} />
     </Card>
+  );
+}
+
+/** Employees paid exactly zero, who are not in the SIF (T-1090). Shown wherever the SIF is. */
+function SifOmittedNotice({ omitted }: { omitted: SifOmitted[] }) {
+  const { tx } = useHr();
+  if (omitted.length === 0) return null;
+  return (
+    <div
+      role="status"
+      data-testid="sif-omitted-notice"
+      className="rounded-md border border-warning/40 bg-warning/10 p-3 text-sm"
+    >
+      <p className="font-medium">{tx("hr.sifOmittedTitle")}</p>
+      <p className="text-muted-foreground">
+        {tx("hr.sifOmittedBody", { names: omitted.map((o) => o.employeeName).join(", ") })}
+      </p>
+    </div>
   );
 }
 
 export function SifIssuesDialog({
   issues,
+  omitted = [],
   onClose,
 }: {
   issues: SifIssue[] | null;
+  omitted?: SifOmitted[];
   onClose: () => void;
 }) {
   const { tx } = useHr();
@@ -715,6 +775,7 @@ export function SifIssuesDialog({
             </li>
           ))}
         </ul>
+        <SifOmittedNotice omitted={omitted} />
         <DialogFooter>
           <Button onClick={onClose}>{tx("hr.close")}</Button>
         </DialogFooter>
@@ -743,6 +804,11 @@ function RunDetail({
   const { toast } = useToast();
   const { data: items = [] } = useQuery<PayrollItem[]>({
     queryKey: [`/api/payroll-runs/${run.id}/items`],
+  });
+  // Employees paid zero are left out of the SIF; they stay visible here, not only in a toast.
+  const { data: sifStatus } = useQuery<{ omitted?: SifOmitted[] }>({
+    queryKey: [`/api/payroll-runs/${run.id}/sif-prevalidation`],
+    enabled: ["calculated", "approved", "paid"].includes(run.status),
   });
   const [editing, setEditing] = useState<PayrollItem | null>(null);
   const [form, setForm] = useState<Record<string, string>>({});
@@ -832,6 +898,7 @@ function RunDetail({
         </div>
       </CardHeader>
       <CardContent className="space-y-6">
+        <SifOmittedNotice omitted={sifStatus?.omitted ?? []} />
         <div className="overflow-x-auto">
           <Table>
             <TableHeader>

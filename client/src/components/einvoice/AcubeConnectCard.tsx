@@ -24,6 +24,8 @@ import { formatMessage, useTranslation } from "@/lib/i18n";
 import { formatDate } from "@/lib/format-date";
 import { cn } from "@/lib/utils";
 import { FiveCorners, Ltr, MandateTimeline, ProviderFacts, ScopeNotes } from "./ProviderCardParts";
+import { AppointmentNotice } from "./AppointmentNotice";
+import { appointmentMode } from "./appointment-environment";
 import { STEP_ICON, stepIconClass, type StepState } from "./provider-card-steps";
 
 export interface AcubeConnectionView {
@@ -53,7 +55,6 @@ export interface AcubeConnectionView {
   goLive: {
     goLiveDate: string | null;
     appointAspBy: string | null;
-    band: string | null;
     timeline: Record<string, { appointAspBy: string; goLive: string }>;
     reportWindowDays?: number;
   };
@@ -110,11 +111,15 @@ export function AcubeConnectCard({ companyId }: { companyId: string }) {
   });
 
   const v = view.data;
+  // T-1088: no EmaraTax appointment steps unless the connection is production.
+  const mode = appointmentMode(v?.environment);
   const le = v?.legalEntity?.legalEntityId ? v.legalEntity : null;
   const statusLabel = !v?.configured
     ? t["einvoicing.acubeNotConnected"]
     : le
-      ? t[`einvoicing.leStatus_${le.status}`]
+      ? le.status === "reserved" && mode !== "production"
+        ? t["einvoicing.leStatus_reserved_neutral"]
+        : t[`einvoicing.leStatus_${le.status}`]
       : t["einvoicing.leStatus_none"];
   const statusTone: StatusTone = !v?.configured
     ? "neutral"
@@ -125,7 +130,12 @@ export function AcubeConnectCard({ companyId }: { companyId: string }) {
 
   const stepCopy = {
     reserve: { title: t["einvoicing.stepReserveTitle"], body: t["einvoicing.stepReserveBody"] },
-    approve: { title: t["einvoicing.stepApproveTitle"], body: t["einvoicing.stepApproveBody"] },
+    // T-1088: outside production the approve step keeps its status and buttons but names no
+    // EmaraTax action.
+    approve:
+      mode === "production"
+        ? { title: t["einvoicing.stepApproveTitle"], body: t["einvoicing.stepApproveBody"] }
+        : { title: t["einvoicing.stepApproveTitle_neutral"], body: "" },
     synced: { title: t["einvoicing.stepSyncedTitle"], body: t["einvoicing.stepSyncedBody"] },
   };
 
@@ -197,7 +207,11 @@ export function AcubeConnectCard({ companyId }: { companyId: string }) {
                           {t[`einvoicing.stepState_${step.state}`]}
                         </span>
                       </div>
-                      <p className="text-small text-muted-foreground">{stepCopy[step.key].body}</p>
+                      {stepCopy[step.key].body && (
+                        <p className="text-small text-muted-foreground">
+                          {stepCopy[step.key].body}
+                        </p>
+                      )}
 
                       {step.key === "reserve" && !le && (
                         <div className="space-y-3 pt-1">
@@ -207,47 +221,49 @@ export function AcubeConnectCard({ companyId }: { companyId: string }) {
                               {v.tin ? <Ltr>{v.tin}</Ltr> : t["einvoicing.tinMissing"]}
                             </span>
                           </p>
-                          <fieldset className="space-y-2">
-                            <legend className="text-small font-medium text-foreground">
-                              {t["einvoicing.approverQuestion"]}
-                            </legend>
-                            <div className="flex flex-wrap gap-4">
-                              {(["me", "someone_else"] as const).map((opt) => (
-                                <label
-                                  key={opt}
-                                  className="inline-flex min-h-9 items-center gap-2 text-small"
-                                >
-                                  <input
-                                    type="radio"
-                                    name={`acube-approver-${companyId}`}
-                                    value={opt}
-                                    checked={approver === opt}
-                                    onChange={() => setApprover(opt)}
-                                    className="h-4 w-4 accent-[hsl(var(--primary))]"
-                                  />
-                                  {t[`einvoicing.approver_${opt}`]}
-                                </label>
-                              ))}
-                            </div>
-                            {approver === "someone_else" && (
-                              <div className="max-w-sm space-y-1.5">
-                                <Label htmlFor={`acube-approver-email-${companyId}`}>
-                                  {t["einvoicing.approverEmail"]}
-                                </Label>
-                                <Input
-                                  id={`acube-approver-email-${companyId}`}
-                                  type="email"
-                                  dir="ltr"
-                                  value={approverEmail}
-                                  onChange={(e) => setApproverEmail(e.target.value)}
-                                  autoComplete="email"
-                                />
-                                <p className="text-caption text-muted-foreground">
-                                  {t["einvoicing.approverEmailHelp"]}
-                                </p>
+                          {mode === "production" && (
+                            <fieldset className="space-y-2">
+                              <legend className="text-small font-medium text-foreground">
+                                {t["einvoicing.approverQuestion"]}
+                              </legend>
+                              <div className="flex flex-wrap gap-4">
+                                {(["me", "someone_else"] as const).map((opt) => (
+                                  <label
+                                    key={opt}
+                                    className="inline-flex min-h-9 items-center gap-2 text-small"
+                                  >
+                                    <input
+                                      type="radio"
+                                      name={`acube-approver-${companyId}`}
+                                      value={opt}
+                                      checked={approver === opt}
+                                      onChange={() => setApprover(opt)}
+                                      className="h-4 w-4 accent-[hsl(var(--primary))]"
+                                    />
+                                    {t[`einvoicing.approver_${opt}`]}
+                                  </label>
+                                ))}
                               </div>
-                            )}
-                          </fieldset>
+                              {approver === "someone_else" && (
+                                <div className="max-w-sm space-y-1.5">
+                                  <Label htmlFor={`acube-approver-email-${companyId}`}>
+                                    {t["einvoicing.approverEmail"]}
+                                  </Label>
+                                  <Input
+                                    id={`acube-approver-email-${companyId}`}
+                                    type="email"
+                                    dir="ltr"
+                                    value={approverEmail}
+                                    onChange={(e) => setApproverEmail(e.target.value)}
+                                    autoComplete="email"
+                                  />
+                                  <p className="text-caption text-muted-foreground">
+                                    {t["einvoicing.approverEmailHelp"]}
+                                  </p>
+                                </div>
+                              )}
+                            </fieldset>
+                          )}
                           <Button
                             onClick={() => reserve.mutate()}
                             {...setupGate}
@@ -269,23 +285,27 @@ export function AcubeConnectCard({ companyId }: { companyId: string }) {
 
                       {step.key === "approve" && le && le.status !== "active" && (
                         <div className="space-y-2 pt-1">
-                          <ol className="list-decimal space-y-1 ps-5 text-small text-foreground">
-                            <li>{t["einvoicing.emaraStep1"]}</li>
-                            <li>{t["einvoicing.emaraStep2"]}</li>
-                            <li>
-                              {t["einvoicing.emaraStep3"]}{" "}
-                              <span className="font-medium">
-                                <Ltr>{v.emaraTaxListing}</Ltr>
-                              </span>
-                            </li>
-                            <li>{t["einvoicing.emaraStep4"]}</li>
-                          </ol>
-                          {le.approver === "someone_else" && le.approverEmail && (
-                            <p className="text-caption text-muted-foreground">
-                              {formatMessage(t["einvoicing.approverPending"], {
-                                email: le.approverEmail,
-                              })}
-                            </p>
+                          {mode === "production" && (
+                            <>
+                              <ol className="list-decimal space-y-1 ps-5 text-small text-foreground">
+                                <li>{t["einvoicing.emaraStep1"]}</li>
+                                <li>{t["einvoicing.emaraStep2"]}</li>
+                                <li>
+                                  {t["einvoicing.emaraStep3"]}{" "}
+                                  <span className="font-medium">
+                                    <Ltr>{v.emaraTaxListing}</Ltr>
+                                  </span>
+                                </li>
+                                <li>{t["einvoicing.emaraStep4"]}</li>
+                              </ol>
+                              {le.approver === "someone_else" && le.approverEmail && (
+                                <p className="text-caption text-muted-foreground">
+                                  {formatMessage(t["einvoicing.approverPending"], {
+                                    email: le.approverEmail,
+                                  })}
+                                </p>
+                              )}
+                            </>
                           )}
                           {le.reservationExpiresAt && (
                             <p className="text-caption text-muted-foreground">
@@ -296,7 +316,13 @@ export function AcubeConnectCard({ companyId }: { companyId: string }) {
                           )}
                           {le.status === "inactive" && (
                             <p className="text-small text-danger-subtle-foreground">
-                              {t["einvoicing.delinkedBody"]}
+                              {
+                                t[
+                                  mode === "production"
+                                    ? "einvoicing.delinkedBody"
+                                    : "einvoicing.delinkedBody_neutral"
+                                ]
+                              }
                             </p>
                           )}
                           <Button
@@ -360,6 +386,7 @@ export function AcubeConnectCard({ companyId }: { companyId: string }) {
                 );
               })}
             </ol>
+            <AppointmentNotice mode={mode} partner="A-Cube" testId="acube-appoint-notice" />
             {err && (
               <p className="text-small text-danger-subtle-foreground" role="alert">
                 {err.body?.code && t[`einvoicing.err_${err.body.code}`]
@@ -373,7 +400,6 @@ export function AcubeConnectCard({ companyId }: { companyId: string }) {
         {v && (
           <ProviderFacts
             prefix="acube"
-            goLiveDate={v.goLive.goLiveDate}
             accreditationLabel={t["einvoicing.accreditation"]}
             accreditationNumber={v.accreditationNumber}
             registerUrl={v.registerUrl}

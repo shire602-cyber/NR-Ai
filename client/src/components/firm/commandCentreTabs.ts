@@ -1,4 +1,4 @@
-export const COMMAND_CENTRE_TABS = ["clients", "alerts", "comparison", "plan"] as const;
+export const COMMAND_CENTRE_TABS = ["clients", "alerts", "plan"] as const;
 
 export type CommandCentreTab = (typeof COMMAND_CENTRE_TABS)[number];
 

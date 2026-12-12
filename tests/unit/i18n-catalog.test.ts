@@ -75,6 +75,8 @@ describe("i18n catalogs", () => {
       "journal.memo.line.docOnly",
       "journal.memo.doc.text",
       "journal.memo.line.receiptLabel",
+      // Brand-only table heading: the runtime swaps [[brand]] for the product name.
+      "marketing.hxCmpColMuhasib",
     ]);
     for (const [namespace, catalog] of Object.entries(ar)) {
       for (const [key, value] of Object.entries(catalog)) {
@@ -96,6 +98,7 @@ describe("i18n catalogs", () => {
     const legitimate: Record<string, string> = {
       "pageLabels.muhasibAi": "Ticked", // brand
       "shell.brandName": "Ticked", // brand
+      "marketing.hxCmpColMuhasib": "Ticked", // brand-only comparison heading
       "reportCenter.downloadPdfArabic": "PDF (العربية)", // file format
     };
     // Parameter names are not visible text.

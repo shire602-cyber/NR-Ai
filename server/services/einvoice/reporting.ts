@@ -10,6 +10,7 @@ import { first, parseXml, partyVatTrn, textAt } from "./dom";
 import { PEPPOL_SCHEME_UAE_TIN, tinFromTrn, uaePeppolEndpointIssue } from "./pint-ae-codes";
 import { einvoiceMandateApplies } from "./scope";
 import { deriveInvoiceTracks, estimateReportByDate, reportingRequired } from "./tracks";
+import type { IntraGroupEvidence, IntraGroupResolver } from "./tax-group";
 import {
   documentSubmissionSnapshot,
   recordedReportingRequired,
@@ -46,7 +47,8 @@ export function invoiceReportingRequired(
   company: Company,
   now: Date = new Date(),
   resolvedBuyerTrn: string | null | undefined = invoice.customerTrn,
-  liveEndpoint?: BuyerEndpoint
+  liveEndpoint?: BuyerEndpoint,
+  intraGroup?: IntraGroupEvidence | null
 ): boolean {
   const source = readReportingSource(invoice.einvoiceXml);
   const customerTrn = source ? source.customerTrn : resolvedBuyerTrn;
@@ -62,7 +64,16 @@ export function invoiceReportingRequired(
       !uaePeppolEndpointIssue(scheme, id, tinFromTrn(customerTrn)),
     companyScope: company.einvoiceScope,
     mandateApplies: einvoiceMandateApplies(company, now),
+    intraGroup,
   });
+}
+
+/** Intra-group evidence for an invoice that carries its issued XML (the XML issue date wins). */
+export function invoiceIntraGroup(
+  resolver: IntraGroupResolver,
+  invoice: Parameters<IntraGroupResolver>[0] & Pick<Invoice, "einvoiceXml">
+) {
+  return resolver(invoice, readReportingSource(invoice?.einvoiceXml)?.issueDate);
 }
 
 export function invoiceReportingDeadline(
@@ -77,6 +88,7 @@ export function invoiceReportingDeadline(
 
 export const reportingInvoiceColumns = {
   id: invoices.id,
+  contactId: invoices.contactId,
   date: invoices.date,
   supplyDate: invoices.supplyDate,
   status: invoices.status,
@@ -109,7 +121,8 @@ export function projectReportingObligation(
   company: Company,
   now: Date,
   resolvedBuyerTrn: string | null | undefined = invoice?.customerTrn,
-  liveEndpoint?: BuyerEndpoint
+  liveEndpoint?: BuyerEndpoint,
+  intraGroup?: IntraGroupResolver
 ) {
   const attempted =
     !invoice ||
@@ -133,7 +146,8 @@ export function projectReportingObligation(
     company,
     now,
     resolvedBuyerTrn,
-    liveEndpoint
+    liveEndpoint,
+    intraGroup?.(invoice)
   );
   const buyerUnknown =
     !required &&
@@ -153,7 +167,8 @@ export function projectInvoiceTracks(
   company: Company,
   now: Date,
   resolvedBuyerTrn: string | null | undefined = invoice?.customerTrn,
-  liveEndpoint?: BuyerEndpoint
+  liveEndpoint?: BuyerEndpoint,
+  intraGroup?: IntraGroupResolver
 ) {
   if (
     invoice &&
@@ -187,7 +202,8 @@ export function projectInvoiceTracks(
       company,
       now,
       resolvedBuyerTrn,
-      liveEndpoint
+      liveEndpoint,
+      intraGroup
     ),
     now,
   });

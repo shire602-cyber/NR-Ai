@@ -30,6 +30,7 @@ import { waitForRouteText } from "./lib/route-readiness.mjs";
 import { isIgnorableRequestFailure } from "./lib/request-failure.mjs";
 import { findBankFeedMention } from "./lib/bank-feed-claims.mjs";
 import { dubaiToday } from "../helpers/dates.mjs";
+import { settlePage } from "./lib/settle-page.mjs";
 
 const BASE = process.env.BASE_URL || "http://127.0.0.1:5000";
 const PUBLIC_ONLY = process.env.CUSTOMER_E2E_PUBLIC_ONLY === "true";
@@ -49,14 +50,14 @@ const LOCALIZED_HOMEPAGES = {
     dir: "ltr",
     title: "From daily receipts to reviewed books.",
     includedEinvoicing: "Included on every plan. No separate e-invoicing subscription from us.",
-    accreditedProvider: "E-invoices are exchanged through an accredited service provider",
+    accreditedProvider: "supports connecting an accredited service provider",
   },
   "/ar": {
     lang: "ar",
     dir: "rtl",
     title: "من الإيصالات اليومية إلى دفاتر مُراجعة.",
     includedEinvoicing: "مشمولة في كل باقة، ولا نفرض اشتراكًا منفصلًا للفوترة الإلكترونية.",
-    accreditedProvider: "تُتبادل الفواتير الإلكترونية عبر مزوّد خدمة معتمد",
+    accreditedProvider: "ويدعم الربط بمزوّد خدمة معتمد",
   },
 };
 
@@ -358,7 +359,7 @@ async function main() {
           timeout: 15000,
         })
         .catch(() => undefined);
-      await page.waitForTimeout(options.waitMs ?? 1700);
+      await settlePage(page, { networkMs: options.waitMs ?? 1700, maxMs: options.waitMs ?? 1700 });
     }
     const bodyText = await waitForRouteText(page, "body");
     const finalUrl = cleanPath(page.url());
@@ -785,7 +786,7 @@ async function main() {
     routeErrors = [];
     apiFailures = [];
     await page.goto(`${BASE}${route}`, { timeout: 45000 });
-    await page.waitForTimeout(1200);
+    await settlePage(page, { networkMs: 1200, maxMs: 1200 });
     const finalUrl = cleanPath(page.url());
     const bodyText = await page
       .locator("body")

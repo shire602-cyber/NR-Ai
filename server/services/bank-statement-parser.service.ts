@@ -17,6 +17,8 @@
  */
 import { createHash } from "crypto";
 import ExcelJS from "exceljs";
+import { findXmlElement, iterOfxTransactions, iterXmlElements } from "../utils/xml-scan";
+import { assertSafeXlsxZip } from "../utils/zip-guard";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -684,6 +686,8 @@ function tokenizeDelimited(text: string, delimiter: string): RawRecord[] {
   const records: RawRecord[] = [];
   let fields: string[] = [];
   let current = "";
+  // Tracks `current.trim() === ""` incrementally (re-trimming per char is quadratic).
+  let currentBlank = true;
   let inQuotes = false;
   let wasQuoted = false;
   let recStart = 0;
@@ -693,6 +697,7 @@ function tokenizeDelimited(text: string, delimiter: string): RawRecord[] {
   const pushField = () => {
     fields.push(wasQuoted ? current : current.trim());
     current = "";
+    currentBlank = true;
     wasQuoted = false;
   };
   const pushRecord = (end: number) => {
@@ -708,6 +713,7 @@ function tokenizeDelimited(text: string, delimiter: string): RawRecord[] {
       if (ch === '"') {
         if (text[i + 1] === '"') {
           current += '"';
+          currentBlank = false;
           i++;
         } else {
           inQuotes = false;
@@ -715,13 +721,15 @@ function tokenizeDelimited(text: string, delimiter: string): RawRecord[] {
       } else {
         if (ch === "\n") line++;
         current += ch;
+        if (currentBlank && !/\s/.test(ch)) currentBlank = false;
       }
       continue;
     }
-    if (ch === '"' && current.trim() === "") {
+    if (ch === '"' && currentBlank) {
       inQuotes = true;
       wasQuoted = true;
       current = "";
+      currentBlank = true;
     } else if (ch === delimiter) {
       pushField();
     } else if (ch === "\n" || ch === "\r") {
@@ -732,6 +740,7 @@ function tokenizeDelimited(text: string, delimiter: string): RawRecord[] {
       recLine = line;
     } else {
       current += ch;
+      if (currentBlank && !/\s/.test(ch)) currentBlank = false;
     }
   }
   if (recStart < text.length || current !== "" || fields.length > 0) pushRecord(text.length);
@@ -870,10 +879,33 @@ function parseTable(
     });
   }
 
-  const dataRecords = records
-    .slice(headerPos + 1)
-    .filter((r) => !isBlank(r.fields))
-    .filter((r) => !(headerCategoryCount(r.fields) >= 2 && !headerGuessed)); // repeated headers
+  // A repeated page header is the header row again: every non-empty header cell matches the same
+  // column. Words that merely look like a header ("Credit Card Payment", "DR") never qualify.
+  const headerCells = headersNorm.map((h, idx) => ({ idx, h })).filter((c) => c.h);
+  // A page header that differs a little ("Balance (AED)", a shifted column) is also a header when
+  // it has 2+ header words and neither its date cell nor any amount cell parses.
+  const looksLikeHeaderRow = (r: RawRecord): boolean => {
+    if (headerCategoryCount(r.fields) < 2) return false;
+    const dateText = (r.fields[mapping.date ?? -1] ?? "").trim();
+    if (
+      dateText &&
+      (!parseStatementDate(dateText, "DMY").error || !parseStatementDate(dateText, "MDY").error)
+    )
+      return false;
+    return (["amount", "debit", "credit", "balance"] as const).every((f) => {
+      const idx = mapping[f];
+      const text = idx == null || idx < 0 ? "" : (r.fields[idx] ?? "").trim();
+      return !text || !parseAmountCell(text, ".").ok;
+    });
+  };
+  const isRepeatedHeader = (r: RawRecord): boolean =>
+    !headerGuessed &&
+    headerCells.length >= 2 &&
+    (headerCells.every((c) => normalizeHeader(r.fields[c.idx] ?? "") === c.h) ||
+      looksLikeHeaderRow(r));
+  const nonBlankData = records.slice(headerPos + 1).filter((r) => !isBlank(r.fields));
+  const repeatedHeaders = nonBlankData.filter(isRepeatedHeader);
+  const dataRecords = nonBlankData.filter((r) => !isRepeatedHeader(r));
 
   const cell = (r: RawRecord, idx: number | null | undefined): string =>
     idx == null || idx < 0 ? "" : (r.fields[idx] ?? "").trim();
@@ -970,6 +1002,9 @@ function parseTable(
   // ── rows
   const rows: ParsedBankRow[] = [];
   const ignored: BankParseResult["ignored"] = [];
+  for (const r of repeatedHeaders) {
+    ignored.push({ rowIndex: r.line, raw: r.raw, reason: "repeated header row" });
+  }
   const parseOrder: DateOrder = order === "YMD" ? "DMY" : order;
 
   for (const r of dataRecords) {
@@ -1127,6 +1162,7 @@ export async function parseBankXlsx(
   options: ParseOptions = {},
   fingerprint = fingerprintBytes(bytes)
 ): Promise<BankParseResult> {
+  assertSafeXlsxZip(bytes);
   const workbook = new ExcelJS.Workbook();
   await workbook.xlsx.load(bytes as unknown as ExcelJS.Buffer);
   // The statement is the sheet with the most rows.
@@ -1285,16 +1321,13 @@ function xmlUnescape(value: string): string {
 }
 
 function xmlFirst(block: string, tag: string): string | null {
-  const m = block.match(
-    new RegExp(`<(?:\\w+:)?${tag}(?:\\s[^>]*)?>([\\s\\S]*?)</(?:\\w+:)?${tag}>`)
-  );
-  return m ? xmlUnescape(m[1].trim()) : null;
+  const m = findXmlElement(block, tag);
+  return m ? xmlUnescape(m.inner.trim()) : null;
 }
 
 function xmlAll(block: string, tag: string): string[] {
   const out: string[] = [];
-  const re = new RegExp(`<(?:\\w+:)?${tag}(?:\\s[^>]*)?>([\\s\\S]*?)</(?:\\w+:)?${tag}>`, "g");
-  for (const m of block.matchAll(re)) out.push(xmlUnescape(m[1].trim()));
+  for (const m of iterXmlElements(block, tag)) out.push(xmlUnescape(m.inner.trim()));
   return out;
 }
 
@@ -1310,10 +1343,9 @@ export function parseBankCamt053(
   const iban =
     xmlFirst(xml, "IBAN") ?? xmlFirst(xml.slice(xml.search(/<(?:\w+:)?Acct[\s>]/)), "Id");
   let currency: string | null = null;
-  const entryRe = /<(?:\w+:)?Ntry(?:\s[^>]*)?>([\s\S]*?)<\/(?:\w+:)?Ntry>/g;
-  for (const match of xml.matchAll(entryRe)) {
+  for (const entry of iterXmlElements(xml, "Ntry")) {
     seq++;
-    const block = match[1];
+    const block = entry.inner;
     const errors: string[] = [];
     const amtMatch = block.match(
       /<(?:\w+:)?Amt(?:\s+Ccy="([A-Z]{3})")?[^>]*>([^<]+)<\/(?:\w+:)?Amt>/
@@ -1400,11 +1432,8 @@ export function parseBankOfx(
   const body = stripBom(text);
   const rows: ParsedBankRow[] = [];
   let seq = 0;
-  for (const match of body.matchAll(
-    /<STMTTRN>([\s\S]*?)(?:<\/STMTTRN>|(?=<STMTTRN>)|(?=<\/BANKTRANLIST>))/gi
-  )) {
+  for (const block of iterOfxTransactions(body)) {
     seq++;
-    const block = match[1];
     const errors: string[] = [];
     const posted = ofxField(block, "DTPOSTED") ?? "";
     const dm = posted.match(/^(\d{4})(\d{2})(\d{2})/);

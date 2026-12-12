@@ -20,6 +20,7 @@ import { chromium } from "playwright-core";
 import pg from "pg";
 import { dubaiIso, dubaiToday } from "../helpers/dates.mjs";
 import { classifyLines, toLines } from "./lib/latin-text.mjs";
+import { enrollAdminMfa, playwrightPost, signInWithMfa } from "./lib/admin-mfa.mjs";
 
 const BASE = process.env.BASE_URL || "http://127.0.0.1:5000";
 // Fable N1: browse in UAE time so a business date formatted as a browser-zone instant (a 30 Sep
@@ -262,6 +263,17 @@ async function main() {
     [email]
   );
   await db.end();
+  // R4-01: a platform admin needs MFA before any API route answers; enrol, then sign the page's
+  // session in again with a recovery code.
+  {
+    const mfa = await enrollAdminMfa(BASE, email, "Password123!");
+    await signInWithMfa(
+      playwrightPost(page.request, BASE),
+      email,
+      "Password123!",
+      mfa.recoveryCodes
+    );
+  }
 
   // ── 2. Seed a firm client (CSRF-signed API call) ──────────────────────────
   const csrfToken = (await (await page.request.get(`${BASE}/api/csrf-token`)).json())?.csrfToken;
@@ -288,7 +300,10 @@ async function main() {
   }
 
   // ── 3. Route crawl ─────────────────────────────────────────────────────────
-  const routes = clientId ? [...ROUTES, `/firm/clients/${clientId}`] : [...ROUTES];
+  // T-966: the VAT workpaper page is its own firm route per client.
+  const routes = clientId
+    ? [...ROUTES, `/firm/clients/${clientId}`, `/firm/clients/${clientId}/vat-workpaper`]
+    : [...ROUTES];
   for (const route of routes) {
     routeErrors = [];
     apiFailures = [];

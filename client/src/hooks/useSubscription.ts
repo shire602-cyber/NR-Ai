@@ -105,7 +105,12 @@ export function useCompanySubscription(watchTrial = false, enabled = true) {
   });
 }
 
-export function useSubscription() {
+/**
+ * Subscription state and feature gates for the active company.
+ * Usage data loads only when `includeUsage: true` is passed.
+ */
+export function useSubscription(options: { includeUsage?: boolean } = {}) {
+  const { includeUsage = false } = options;
   const { companyId } = useDefaultCompany();
   const {
     data: subData,
@@ -131,7 +136,7 @@ export function useSubscription() {
       apiRequest("GET", `/api/companies/${companyId}/billing/usage`, undefined, undefined, {
         signal,
       }),
-    enabled: !!companyId,
+    enabled: !!companyId && includeUsage,
     staleTime: 30000,
   });
 
@@ -184,7 +189,7 @@ export function useSubscription() {
     canAccess,
     canWrite,
     getRequiredTier,
-    isLoading: subLoading || usageLoading,
+    isLoading: subLoading || (includeUsage && usageLoading),
     /** The plan's own first fetch is in flight (usage has its own state below). */
     planLoading: subLoading,
     /** The first load failed. Paused wins. */

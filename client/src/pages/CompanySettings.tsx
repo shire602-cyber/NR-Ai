@@ -5,11 +5,16 @@ import { SectionCard } from "@/components/ui/section-card";
 import { FormActions, FormErrorSummary } from "@/components/ui/form-layout";
 import { useTranslation, translateNow } from "@/lib/i18n";
 import { PageHeader } from "@/components/ui/page-header";
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, lazy, Suspense } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { Link, useLocation } from "wouter";
 import { useForm, useWatch } from "react-hook-form";
 import { z } from "zod";
+
+// #478: loaded on demand so the settings page chunk stays inside its bundle budget.
+const TaxGroupCard = lazy(() =>
+  import("@/components/einvoice/TaxGroupCard").then((m) => ({ default: m.TaxGroupCard }))
+);
 import { zodResolver } from "@/lib/zod-resolver";
 import { Alert } from "@/components/ui/alert";
 import { Card, CardContent } from "@/components/ui/card";
@@ -1140,6 +1145,13 @@ export default function CompanySettings() {
             companyId={companyId}
             groups={COMPANY_SETTINGS_TAX_IDENTITY_GROUPS}
           />
+        )}
+
+        {/* #478: registered VAT tax group evidence (intra-group supplies need no e-invoice report). */}
+        {companyId && (
+          <Suspense fallback={null}>
+            <TaxGroupCard companyId={companyId} />
+          </Suspense>
         )}
 
         {/* W3-D: WPS / MOL settings live in Payroll > WPS. */}

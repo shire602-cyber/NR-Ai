@@ -339,7 +339,7 @@ describe.each(["en", "ar"] as const)("Firm, anomaly and debit note load errors (
       expect(toasts.calls[0].variant).toBe("destructive");
       expect(toasts.calls[0].title).toBe(
         locale === "ar"
-          ? "تم ترحيل الإشعار المدين لكن لم يُطبَّق على الفاتورة. طبّقه من صفحة «إشعارات دائنة من الموردين»."
+          ? "تم ترحيل الإشعار المدين لكن لم يُطبَّق على الفاتورة. طبّقه من صفحة «إشعارات مدينة للموردين»."
           : "Debit note posted, but not applied to the bill. Apply it from the Supplier credits page."
       );
       expect(currentLocation!.history!.at(-1)).toBe("/debit-notes");

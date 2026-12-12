@@ -396,7 +396,7 @@ describe("recovery guidance and Arabic issues", () => {
     ["V_UNKNOWN_ACCOUNT", "Update the chart of accounts"],
     ["V_NO_EXCHANGE_RATE", "under Exchange rates"],
     ["V_GRATUITY_WITHOUT_EMPLOYEES", "in Payroll"],
-    ["V_PPE_WITHOUT_REGISTER", "fixed-asset register"],
+    ["V_PPE_WITHOUT_REGISTER", "can't import fixed assets"],
     ["V_INVENTORY_WITHOUT_STOCK", "opening stock"],
     ["SOMETHING_NEW", "Resolve the errors listed above"],
   ])("%s points to its own action", async (code, expected) => {

@@ -1,3 +1,4 @@
+import type { AuditLog } from "@shared/schema";
 import { beforeAll, describe, expect, it } from "vitest";
 import {
   activityActionLabel,
@@ -7,6 +8,7 @@ import {
   withoutIds,
 } from "../../client/src/lib/activity-log-labels";
 import { loadLocale, t } from "../../client/src/lib/i18n";
+import { describeAuditLog } from "../../server/storage/helpers";
 
 beforeAll(async () => {
   await Promise.all([loadLocale("en"), loadLocale("ar")]);
@@ -41,6 +43,27 @@ describe("activity log labels (S1 Arabic sweep)", () => {
     expect(out).toMatch(ARABIC);
     expect(out).toContain("JE-20261116-001");
     expect(out).not.toContain("Journal entry");
+  });
+
+  it("rebuilds journal void descriptions in Arabic", () => {
+    const out = activityDescription(
+      ar,
+      {
+        action: "journal.void",
+        entityType: "journal_entry",
+        description: "Journal entry JE-20261116-001 voided",
+      },
+      "ar"
+    );
+    expect(out).toMatch(ARABIC);
+    expect(out).toContain("JE-20261116-001");
+    expect(out).not.toContain("voided");
+    expect(out).not.toContain("Journal entry");
+  });
+
+  it("provides English and Arabic catalog templates for journal void descriptions", () => {
+    expect(en["activityLog.desc.journal.void"]).toBe("Journal entry {ref} voided");
+    expect(ar["activityLog.desc.journal.void"]).toBe("أُلغي قيد اليومية {ref}");
   });
 
   it("falls back to action and entity labels (plus id) for other codes", () => {
@@ -127,5 +150,123 @@ describe("activity log labels (S1 Arabic sweep)", () => {
       for (const log of logs)
         expect(activitySentence(table, log, locale)).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}/);
     }
+  });
+});
+
+describe("describeAuditLog for journal reversals (T-1023)", () => {
+  const ar = t.ar as Record<string, string>;
+  const en = t.en as Record<string, string>;
+
+  it("uses the original entry number from before when a journal entry is voided", () => {
+    const row = {
+      action: "journal.void",
+      resourceType: "journal_entry",
+      resourceId: "11111111-1111-4111-8111-111111111111",
+      details: JSON.stringify({
+        before: {
+          id: "11111111-1111-4111-8111-111111111111",
+          entryNumber: "JE-20261116-001",
+          status: "posted",
+        },
+        after: {
+          id: "22222222-2222-4222-8222-222222222222",
+          entryNumber: "JE-20261116-002",
+          status: "posted",
+        },
+      }),
+    } as unknown as AuditLog;
+
+    const result = describeAuditLog(row);
+
+    expect(result).toBe("Journal entry JE-20261116-001 voided");
+  });
+
+  it("uses the original entry number from before when a journal entry is reversed", () => {
+    const row = {
+      action: "journal.reverse",
+      resourceType: "journal_entry",
+      resourceId: "11111111-1111-4111-8111-111111111111",
+      details: JSON.stringify({
+        before: {
+          id: "11111111-1111-4111-8111-111111111111",
+          entryNumber: "JE-20261116-001",
+          status: "posted",
+        },
+        after: {
+          id: "22222222-2222-4222-8222-222222222222",
+          entryNumber: "JE-20261116-002",
+          status: "posted",
+        },
+      }),
+    } as unknown as AuditLog;
+
+    const result = describeAuditLog(row);
+
+    expect(result).toBe("Journal entry JE-20261116-001 reversed");
+  });
+
+  it("falls back to after.entryNumber when journal.void has no before payload", () => {
+    const row = {
+      action: "journal.void",
+      resourceType: "journal_entry",
+      resourceId: "11111111-1111-4111-8111-111111111111",
+      details: JSON.stringify({
+        after: { entryNumber: "JE-20261116-002" },
+      }),
+    } as unknown as AuditLog;
+
+    const result = describeAuditLog(row);
+
+    expect(result).toBe("Journal entry JE-20261116-002 voided");
+  });
+
+  it("keeps after-first document number resolution for non-reversal actions", () => {
+    const row = {
+      action: "invoice.create",
+      resourceType: "invoice",
+      resourceId: "33333333-3333-4333-8333-333333333333",
+      details: JSON.stringify({
+        before: { number: "INV-1" },
+        after: { number: "INV-2" },
+      }),
+    } as unknown as AuditLog;
+
+    const result = describeAuditLog(row);
+
+    expect(result).toBe("Invoice INV-2 created");
+  });
+
+  it("extracts the original voided entry number via activityDescription in ar and en", () => {
+    const row = {
+      action: "journal.void",
+      resourceType: "journal_entry",
+      resourceId: "11111111-1111-4111-8111-111111111111",
+      details: JSON.stringify({
+        before: {
+          id: "11111111-1111-4111-8111-111111111111",
+          entryNumber: "JE-20261116-001",
+          status: "posted",
+        },
+        after: {
+          id: "22222222-2222-4222-8222-222222222222",
+          entryNumber: "JE-20261116-002",
+          status: "posted",
+        },
+      }),
+    } as unknown as AuditLog;
+    const serverDescription = describeAuditLog(row);
+    const log = {
+      action: "journal.void",
+      entityType: "journal_entry",
+      description: serverDescription,
+    };
+
+    const arResult = activityDescription(ar, log, "ar");
+    const enResult = activityDescription(en, log, "en");
+
+    expect(arResult).toMatch(ARABIC);
+    expect(arResult).toContain("JE-20261116-001");
+    expect(arResult).not.toContain("JE-20261116-002");
+    expect(enResult).toBe("Journal entry JE-20261116-001 voided");
   });
 });

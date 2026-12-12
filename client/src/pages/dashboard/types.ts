@@ -19,6 +19,22 @@ export interface DashboardOverdueDocument {
   open: number;
 }
 
+export interface DashboardExpenseCategory {
+  name: string;
+  nameAr: string | null;
+  value: number;
+  accountId: string;
+}
+
+export interface DashboardMonthlyTrend {
+  key: string;
+  month: string;
+  revenue: number;
+  otherIncome: number;
+  expenses: number;
+  netProfit: number;
+}
+
 export interface DashboardStats {
   asOf: string;
   period: {
@@ -72,6 +88,8 @@ export interface DashboardStats {
     }>;
   };
   topOverdue: { receivables: DashboardOverdueDocument[]; payables: DashboardOverdueDocument[] };
+  topExpenseCategories: DashboardExpenseCategory[];
+  monthlyTrends: DashboardMonthlyTrend[];
   vat: { source: "ledger"; outputVat: number; inputVat: number; vatAccountBalance: number };
   corporateTax: {
     source: "ledger";
@@ -111,4 +129,17 @@ export interface BudgetVsActualRow {
   variance: number;
   variancePercent: number;
   favourable: boolean;
+}
+
+/** GET /api/companies/:companyId/invoices/dashboard-summary (server/services/dashboard-invoice-summary.ts). */
+export interface DashboardInvoiceSummary {
+  /** The newest rows (list shape plus balances), at most 4. */
+  recent: any[];
+  totalCount: number;
+  draftCount: number;
+  /** Sent / part-paid, not a credit note, still owing under the settlement rule. */
+  openCount: number;
+  overdueCount: number;
+  /** Looser Needs-you rule: sent / part-paid and due before today. */
+  needsYouOverdueCount: number;
 }

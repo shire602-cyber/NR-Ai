@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { formatMessage, useTranslation } from "@/lib/i18n";
 import { formatDate } from "@/lib/format-date";
 import { einvoiceFieldHint } from "@/lib/einvoice-issues";
+import { appointmentCopyKey } from "./appointment-environment";
 import { EInvoiceSheet } from "./EInvoiceSheet";
 import { EInvoiceTrackBadges } from "./EInvoiceTrackBadges";
 import {
@@ -77,7 +78,15 @@ export function EInvoiceHeaderStrip({
       errorKey(rejection.rule) ??
       errorKey(rejection.errorCode))
     : null;
-  const localizedRejection = rejectionReasonKey ? t[rejectionReasonKey] : null;
+  const localizedRejection = rejectionReasonKey
+    ? t[
+        appointmentCopyKey(
+          rejectionReasonKey,
+          view.rejection?.environment,
+          view.transmission.providerEnvironment
+        )
+      ]
+    : null;
   const rejectionText = rejection
     ? (locale === "ar"
         ? localizedRejection || rejection.message

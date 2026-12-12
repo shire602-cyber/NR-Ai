@@ -5,6 +5,7 @@
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { generateSync } from "otplib";
+import { withOAuthState } from "./oauth-state-cookie";
 import { useHarness } from "./harness";
 
 const profiles: Array<Record<string, unknown>> = [];
@@ -58,7 +59,10 @@ describe("T-572 OAuth linking cannot be pre-hijacked", () => {
     expect(live.length).toBeGreaterThan(0);
 
     profiles.push(googleProfile("sub-prehijack-1", t.email));
-    const r = await h.anon.get("/api/auth/oauth/google/callback?state=s&code=c");
+    const r = await h.anon.get(
+      "/api/auth/oauth/google/callback?state=s&code=c",
+      await withOAuthState("google")
+    );
     expect(r.status).toBe(302);
     expect(r.headers.get("location")).not.toMatch(/error|failed/i);
 
@@ -85,12 +89,15 @@ describe("T-572 OAuth linking cannot be pre-hijacked", () => {
   it("T-572: linking onto a verified account keeps the password", async () => {
     const t = await h.createTenant({ name: "Verified Link", emailVerified: true });
     profiles.push(googleProfile("sub-prehijack-2", t.email));
-    const r = await h.anon.get("/api/auth/oauth/google/callback?state=s&code=c");
+    const r = await h.anon.get(
+      "/api/auth/oauth/google/callback?state=s&code=c",
+      await withOAuthState("google")
+    );
     expect(r.status).toBe(302);
     const login = await h.anon.post("/api/auth/login", { email: t.email, password: t.password });
     expect(login.status, login.text).toBe(200);
   });
-  it("T-572: MFA, API keys, invitations and both token kinds planted on the unverified row are dead after the link", async () => {
+  it("T-572: API keys are suspended, invitations revoked and both token kinds dead after the link; MFA is removed", async () => {
     const t = await h.createTenant({ name: "Prehijack Full" });
     const login = await h.anon.post("/api/auth/login", { email: t.email, password: t.password });
     expect(login.status).toBe(200);
@@ -115,7 +122,10 @@ describe("T-572 OAuth linking cannot be pre-hijacked", () => {
     );
 
     profiles.push(googleProfile("sub-prehijack-3", t.email));
-    const r = await h.anon.get("/api/auth/oauth/google/callback?state=s&code=c");
+    const r = await h.anon.get(
+      "/api/auth/oauth/google/callback?state=s&code=c",
+      await withOAuthState("google")
+    );
     expect(r.status).toBe(302);
 
     expect((await h.client(token).get("/api/auth/me")).status).toBe(401);
@@ -124,15 +134,17 @@ describe("T-572 OAuth linking cannot be pre-hijacked", () => {
       `SELECT mfa_enabled, mfa_secret_enc, mfa_pending_secret_enc FROM users WHERE id = $1`,
       [t.user.id]
     );
-    expect(u).toEqual({ mfa_enabled: false, mfa_secret_enc: null, mfa_pending_secret_enc: null });
+    // A2: the unverified row's enrolled MFA was the squatter's; it is removed so it cannot lock the owner out.
+    expect(u.mfa_enabled).toBe(false);
+    expect(u.mfa_secret_enc).toBeNull();
+    expect(u.mfa_pending_secret_enc).toBeNull();
     expect(
       await h.sql(`SELECT 1 FROM user_mfa_recovery_codes WHERE user_id = $1`, [t.user.id])
     ).toHaveLength(0);
+    // Keys are suspended reversibly: inactive, not revoked.
     expect(
-      await h.sql(`SELECT 1 FROM api_keys WHERE created_by = $1 AND revoked_at IS NULL`, [
-        t.user.id,
-      ])
-    ).toHaveLength(0);
+      await h.sql(`SELECT is_active, revoked_at FROM api_keys WHERE created_by = $1`, [t.user.id])
+    ).toEqual([{ is_active: false, revoked_at: null }]);
     expect(
       await h.sql(`SELECT status FROM company_invitations WHERE invited_by = $1`, [t.user.id])
     ).toEqual([{ status: "revoked" }]);
@@ -163,7 +175,10 @@ describe("T-572 OAuth linking cannot be pre-hijacked", () => {
     expect(version).toBe(row.token_version + 1);
     // 2. The real owner's OAuth link resets the account.
     profiles.push(googleProfile("sub-prehijack-4", t.email));
-    const r = await h.anon.get("/api/auth/oauth/google/callback?state=s&code=c");
+    const r = await h.anon.get(
+      "/api/auth/oauth/google/callback?state=s&code=c",
+      await withOAuthState("google")
+    );
     expect(r.status).toBe(302);
     // 3. The change-password request now issues its tokens from the version it was returned.
     const stale = generateToken({

@@ -66,6 +66,7 @@ import {
 } from "./classify";
 import { FX_REVALUATION_SOURCES } from "./ifrs-adjustments";
 import { addDays, type IsoDate } from "./dates";
+import { localDateOnOrAfterSql, localDateOnOrBeforeSql } from "./settlement";
 
 const FX_SOURCES_SQL = FX_REVALUATION_SOURCES.map((s) => `'${s}'`).join(", ");
 
@@ -172,8 +173,8 @@ async function billAssetShares(
             ORDER BY b.created_at DESC LIMIT 1
          ) bj ON true
         WHERE je.company_id = $1 AND je.status = 'posted' AND je.source = 'bill_payment'
-          AND ($2::date IS NULL OR ${ENTRY_LOCAL_DATE_SQL} >= $2::date)
-          AND ${ENTRY_LOCAL_DATE_SQL} <= $3::date
+          AND ($2::date IS NULL OR ${localDateOnOrAfterSql("je.date", "$2::date")})
+          AND ${localDateOnOrBeforeSql("je.date", "$3::date")}
           AND EXISTS (SELECT 1 FROM journal_lines c WHERE c.entry_id = je.id
                          AND c.account_id = ANY($5::uuid[]))
      )
@@ -240,8 +241,8 @@ async function disposalReceiptShares(
                                           THEN i.original_invoice_id ELSE i.id END
       WHERE je.company_id = $1 AND je.status = 'posted'
         AND je.source IN ('payment', 'payment_reversal')
-        AND ($2::date IS NULL OR ${ENTRY_LOCAL_DATE_SQL} >= $2::date)
-        AND ${ENTRY_LOCAL_DATE_SQL} <= $3::date`,
+        AND ($2::date IS NULL OR ${localDateOnOrAfterSql("je.date", "$2::date")})
+        AND ${localDateOnOrBeforeSql("je.date", "$3::date")}`,
     [companyId, range.from, range.to]
   );
   for (const r of rows) {
@@ -379,8 +380,8 @@ function classificationSql(bucketed: boolean): string {
        SELECT je.id, (je.source IN (${FX_SOURCES_SQL})) AS is_fx${bucketCol}
          FROM journal_entries je
         WHERE je.company_id = $1 AND je.status = 'posted'
-          AND ($2::date IS NULL OR ${ENTRY_LOCAL_DATE_SQL} >= $2::date)
-          AND ${ENTRY_LOCAL_DATE_SQL} <= $3::date
+          AND ($2::date IS NULL OR ${localDateOnOrAfterSql("je.date", "$2::date")})
+          AND ${localDateOnOrBeforeSql("je.date", "$3::date")}
           AND ${NOT_CLOSING_SQL}
           AND NOT ${OPENING_ENTRY_SQL}
      ),

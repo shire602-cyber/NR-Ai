@@ -26,8 +26,10 @@ const json = (body: unknown, status = 200) =>
 // T-858: warm the heavy ReportsHeader import here; a cold import inside the first test overran
 // the default 5s test timeout and left pending renders that broke the next test.
 beforeAll(async () => {
-  const { loadLocale } = await import("../../client/src/lib/i18n");
+  const { loadLocale, loadNamespace } = await import("../../client/src/lib/i18n");
   await Promise.all([loadLocale("en"), loadLocale("ar")]);
+  // serverErrors is an on-demand catalog (not part of loadLocale); error copy reads it.
+  await Promise.all([loadNamespace("en", "serverErrors"), loadNamespace("ar", "serverErrors")]);
   await import("../../client/src/pages/reports/panels/ReportsHeader");
 }, 120_000);
 
@@ -88,7 +90,7 @@ async function openExportMenu() {
       dateRange: {},
       handleExportExcel: () => {},
       handleExportGoogleSheets: () => {},
-      hasFocusedReportSelection: false,
+      hasFocusedReportSelection: true,
       hasReportWorkflowContextFilters: false,
       isExporting: false,
       reportViewerGroups: [],

@@ -67,3 +67,17 @@ export function turnstileKeys(): { secretKey: string | null; siteKey: string | n
     siteKey: process.env.TURNSTILE_SITE_KEY?.trim() || null,
   };
 }
+
+/**
+ * Production CAPTCHA policy (R4-04). In production the CAPTCHA is mandatory: with no
+ * TURNSTILE_SECRET_KEY the verifier fails closed instead of skipping. The only way out is the
+ * explicit CAPTCHA_DISABLED_ACK=true acknowledgement (self-hosted / on-prem installs), which the
+ * boot validation logs loudly. Non-production environments keep the skip-when-unconfigured behaviour.
+ */
+export function captchaDisabledAcknowledged(): boolean {
+  return process.env.CAPTCHA_DISABLED_ACK?.trim().toLowerCase() === "true";
+}
+
+export function captchaMandatory(): boolean {
+  return process.env.NODE_ENV === "production" && !captchaDisabledAcknowledged();
+}

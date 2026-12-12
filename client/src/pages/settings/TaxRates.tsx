@@ -260,6 +260,7 @@ export default function TaxRates() {
     <SettingsLayout>
       <div className="max-w-narrow space-y-6" data-testid="page-tax-rates">
         <PageHeader
+          eyebrow={t["shell.nav.settings"]}
           title={t["settingsPages.taxRates.title"]}
           description={t["settingsPages.taxRates.description"]}
         />

@@ -7,20 +7,32 @@ type SearchableReceipt = {
   amount?: number | string | null;
 };
 
+export interface ReceiptCategoryOption {
+  readonly value: string;
+  readonly labelKey: string;
+}
+
+/** Offered receipt categories, shared by OCR review, Edit receipt, and search labels. */
+export const RECEIPT_CATEGORY_OPTIONS: readonly ReceiptCategoryOption[] = [
+  { value: "Office Supplies", labelKey: "pageLabels.officeSupplies" },
+  { value: "Meals", labelKey: "forms.claim.cat.Meals" },
+  { value: "Travel", labelKey: "pages.travel" },
+  { value: "Utilities", labelKey: "pages.utilities" },
+  { value: "Marketing", labelKey: "pageLabels.marketing" },
+  { value: "Equipment", labelKey: "pages.equipment" },
+  { value: "Communication", labelKey: "pageLabels.communication" },
+  { value: "Professional Services", labelKey: "pages.professionalServices" },
+  { value: "Insurance", labelKey: "pages.insurance" },
+  { value: "Maintenance", labelKey: "pages.maintenance" },
+  { value: "Rent", labelKey: "pages.receiptsCategoryRent" },
+  { value: "Other", labelKey: "pages.other" },
+  { value: "Software", labelKey: "pageLabels.software" },
+] as const;
+
 /** Display label for a stored (English) receipt category; unknown categories show as stored. */
 const RECEIPT_CATEGORY_KEYS: Record<string, string> = {
-  "Office Supplies": "pageLabels.officeSupplies",
-  Meals: "pages.receiptsCategoryMeals",
-  Travel: "pages.travel",
-  Utilities: "pages.utilities",
-  Marketing: "pageLabels.marketing",
-  Equipment: "pages.equipment",
-  Communication: "pageLabels.communication",
-  "Professional Services": "pages.professionalServices",
-  Insurance: "pages.insurance",
-  Maintenance: "pages.maintenance",
-  Rent: "pages.receiptsCategoryRent",
-  Other: "pages.other",
+  ...Object.fromEntries(RECEIPT_CATEGORY_OPTIONS.map((option) => [option.value, option.labelKey])),
+  "Meals & Entertainment": "pageLabels.mealsEntertainment",
 };
 
 export function receiptCategoryLabel(t: Record<string, string>, category: string): string {

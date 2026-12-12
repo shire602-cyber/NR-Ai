@@ -139,8 +139,10 @@ export function prevalidateSif(input: SifInput): SifIssue[] {
     if (!iban) issues.push({ ...who, field: "iban", message: "IBAN is blank" });
     else if (!RE.iban.test(iban) || !ibanMod97Valid(iban))
       issues.push({ ...who, field: "iban", message: "IBAN is not a valid UAE IBAN" });
-    if (!(line.netFils > 0))
-      issues.push({ ...who, field: "netSalary", message: "Net salary must be greater than zero" });
+    // T-1090: a line paid exactly zero is left out of the file before this point (payroll/wps.ts
+    // sifInput, with a visible warning); only a negative net is refused here.
+    if (line.netFils < 0)
+      issues.push({ ...who, field: "netSalary", message: "Net salary cannot be negative" });
   }
   return issues;
 }

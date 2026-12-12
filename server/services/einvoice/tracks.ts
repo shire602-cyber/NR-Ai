@@ -417,11 +417,12 @@ export function acubeStatusErrorCode(raw: unknown): string | null {
  * `intraGroup`: Ministerial Decision 197/2026 Art 2 is understood to exclude a supply between
  * members of the same registered VAT group from the e-invoicing system. This seam removes only the
  * reporting obligation and leaves delivery unchanged. The legal scope and wording are to be
- * confirmed against the decision text in T-196b. It is fail closed: only
+ * confirmed against the decision text. It is fail closed: only
  * `sameGroup === true && verified === true` removes the obligation. Absent, null, unverified or
  * malformed evidence leaves the obligation as it would be without it. The result is frozen onto
  * the document at issue, so group membership must be decided as at the supply date, before the
- * freeze. Capturing and verifying that evidence is T-196b; no caller passes it yet.
+ * freeze. The evidence is captured in `einvoice_tax_group_memberships` and resolved, dated, by
+ * `./tax-group.ts`; the reporting callers pass it.
  */
 export function reportingRequired(args: {
   buyerType?: "consumer" | "business" | "government" | null;
@@ -451,6 +452,19 @@ export function reportWindowDays(env: NodeJS.ProcessEnv = process.env): number {
   return Number.isInteger(n) && n > 0 && n <= 14 ? n : 14;
 }
 
+/** The earlier of the supply date and the issue date (YYYY-MM-DD); a missing supply date uses the issue date. */
+export function reportingTransactionDay(
+  issueDate: Date | string | null | undefined,
+  supplyDate?: Date | string | null
+): string {
+  const issueDay = calendarDateKey(issueDate);
+  const supplyDay = supplyDate ? calendarDateKey(supplyDate) : "";
+  return Number.isFinite(Date.parse(supplyDay)) &&
+    (!Number.isFinite(Date.parse(issueDay)) || supplyDay < issueDay)
+    ? supplyDay
+    : issueDay;
+}
+
 /**
  * An ESTIMATE of the reporting date (calendar days from the earlier of the supply date and the
  * issue date; a missing supply date uses the issue date), not a statutory deadline.
@@ -460,13 +474,7 @@ export function estimateReportByDate(
   days: number = reportWindowDays(),
   supplyDate?: Date | string | null
 ): string | null {
-  const issueDay = calendarDateKey(issueDate);
-  const supplyDay = supplyDate ? calendarDateKey(supplyDate) : "";
-  const day =
-    Number.isFinite(Date.parse(supplyDay)) &&
-    (!Number.isFinite(Date.parse(issueDay)) || supplyDay < issueDay)
-      ? supplyDay
-      : issueDay;
+  const day = reportingTransactionDay(issueDate, supplyDate);
   const start = Date.parse(day);
   if (!Number.isFinite(start)) return null;
   const out = new Date(start + days * 86_400_000);

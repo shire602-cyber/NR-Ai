@@ -189,6 +189,8 @@ function Wizard({
   const [accountant, setAccountant] = useState("");
   const [fyStart, setFyStart] = useState<number>(company?.fiscalYearStartMonth ?? 1);
   const [step2Error, setStep2Error] = useState<string | null>(null);
+  // The accountant invitation was refused because the owner's email is not verified yet.
+  const [inviteHeld, setInviteHeld] = useState(false);
 
   const trnDigits = trn.replace(/\s/g, "");
   const trnLive =
@@ -289,7 +291,14 @@ function Wizard({
         await queryClient.invalidateQueries({ queryKey: ["/api/companies"] });
       }
       if (start === "accountant" && accountant.trim()) {
-        await sendTeamInvite(target.id, accountant.trim(), "accountant");
+        try {
+          await sendTeamInvite(target.id, accountant.trim(), "accountant");
+        } catch (err) {
+          // An unverified owner cannot invite yet: keep going, say so on the next step.
+          const code = (err as { body?: { code?: unknown } })?.body?.code;
+          if (code !== "EMAIL_VERIFICATION_REQUIRED_FIRST") throw err;
+          setInviteHeld(true);
+        }
       }
       const cutover = start === "opening-balances" && goLive ? goLive : null;
       await saveOnboardingProgress(target.id, { startingPoint: start, cutoverDate: cutover });
@@ -794,6 +803,15 @@ function Wizard({
   return (
     <OnboardingShell step={3} total={TOTAL} actions={<StepActions onBack={() => setStep(2)} />}>
       <StepHeading title={t["onboarding.v3TaskTitle"]} lead={t["onboarding.v3TaskLead"]} />
+      {inviteHeld ? (
+        <p
+          role="status"
+          className="mb-4 rounded-md border border-border bg-muted/40 p-3 text-small"
+          data-testid="onboarding-invite-held"
+        >
+          {t["onboarding.inviteNeedsVerification"]}
+        </p>
+      ) : null}
       <div className="grid gap-3 sm:grid-cols-2" data-testid="onboarding-first-task">
         {tasks.map(({ id, icon: Icon, title, body }) => (
           <button

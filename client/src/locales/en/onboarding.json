@@ -2,6 +2,7 @@
   "onboarding.closeTour": "Close tour",
   "onboarding.completedCount": "{done}/{total} completed",
   "onboarding.gettingStarted": "Getting started",
+  "onboarding.inviteNeedsVerification": "Your invitation was not sent because your email address is not verified yet. Verify your email, then invite your accountant from Team.",
   "onboarding.progress": "Progress",
   "onboarding.skip": "Skip for now",
   "onboarding.step.accounts.action": "View accounts",

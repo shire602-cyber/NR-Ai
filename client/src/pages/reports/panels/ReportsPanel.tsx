@@ -14,6 +14,7 @@ import { canOpenReportDelivery } from "../model/advancedAccess";
 
 const ProfitLossTab = lazy(() => import("../tabs/ProfitLossTab"));
 const BalanceSheetTab = lazy(() => import("../tabs/BalanceSheetTab"));
+const CashFlowTab = lazy(() => import("../tabs/CashFlowTab"));
 const VatTab = lazy(() => import("../tabs/VatTab"));
 const CorporateTaxTab = lazy(() => import("../tabs/CorporateTaxTab"));
 const SalesTab = lazy(() => import("../tabs/SalesTab"));
@@ -102,6 +103,9 @@ export default function ReportsPanel() {
               <TabsTrigger value="bs" data-testid="tab-balance-sheet">
                 {t.balanceSheet}
               </TabsTrigger>
+              <TabsTrigger value="cf" data-testid="tab-cash-flow">
+                <T k="pages.cashFlow" />
+              </TabsTrigger>
               <TabsTrigger value="vat" data-testid="tab-vat-summary">
                 {t.vatSummary}
               </TabsTrigger>
@@ -143,6 +147,12 @@ export default function ReportsPanel() {
             <TabsContent value="bs">
               <Suspense fallback={<ReportPanelFallback />}>
                 <BalanceSheetTab />
+              </Suspense>
+            </TabsContent>
+
+            <TabsContent value="cf" className="space-y-6">
+              <Suspense fallback={<ReportPanelFallback />}>
+                <CashFlowTab />
               </Suspense>
             </TabsContent>
 

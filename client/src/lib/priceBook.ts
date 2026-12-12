@@ -10,7 +10,15 @@ import { apiUrl } from "./api";
  * state until the book exists. Dependency-free on purpose: it lives in the startup chunk.
  */
 let pending: Promise<boolean> | null = null;
+let failed = false;
 const listeners = new Set<() => void>();
+
+export type PriceBookStatus = "loading" | "ready" | "failed";
+
+export function priceBookStatus(): PriceBookStatus {
+  if (tryPriceBook()) return "ready";
+  return failed ? "failed" : "loading";
+}
 
 /** Per-attempt network timeout, so a hung request cannot hold the first paint of a public page. */
 export const PRICE_FETCH_TIMEOUT_MS = 6000;
@@ -27,6 +35,7 @@ function notify(): void {
 export function loadPriceBook(): Promise<boolean> {
   if (tryPriceBook()) return Promise.resolve(true);
   pending ??= (async () => {
+    failed = false;
     for (let attempt = 0; attempt < 3; attempt++) {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), PRICE_FETCH_TIMEOUT_MS);
@@ -51,6 +60,7 @@ export function loadPriceBook(): Promise<boolean> {
       }
       await new Promise((r) => setTimeout(r, 400 * (attempt + 1)));
     }
+    failed = true;
     pending = null;
     notify();
     return false;

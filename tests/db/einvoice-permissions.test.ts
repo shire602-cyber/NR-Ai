@@ -304,7 +304,10 @@ describe("Company-scoped e-invoicing permissions", () => {
         independentMembership ? "EINVOICE_PROVIDER_NOT_CONFIGURED" : "NOT_FOUND"
       );
       if (!independentMembership) {
-        await h.sql("UPDATE users SET is_admin = true WHERE id = $1", [staff.user.id]);
+        // R4-01: an admin without MFA is refused everywhere, so the promoted user is enrolled.
+        await h.sql("UPDATE users SET is_admin = true, mfa_enabled = true WHERE id = $1", [
+          staff.user.id,
+        ]);
         const dualRole = await submit();
         expect(dualRole.status, dualRole.text).toBe(404);
         expect(dualRole.body.code).toBe("NOT_FOUND");
@@ -339,9 +342,10 @@ describe("Company-scoped e-invoicing permissions", () => {
 
   it("rejects a stale external grant after staff and client move to the NR firm", async () => {
     const { staff, customer } = await externalFirmClient();
-    await h.sql("UPDATE users SET firm_role = 'firm_admin', is_admin = true WHERE id = $1", [
-      staff.user.id,
-    ]);
+    await h.sql(
+      "UPDATE users SET firm_role = 'firm_admin', is_admin = true, mfa_enabled = true WHERE id = $1",
+      [staff.user.id]
+    );
     await h.sql("UPDATE firm_client_links SET firm_id = $1 WHERE company_id = $2", [
       "00000000-0000-4000-8000-000000000001",
       customer.company.id,

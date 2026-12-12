@@ -29,6 +29,7 @@
  * prefixes), CHROMIUM_PATH (falls back to /opt/pw-browsers/chromium-1243/chrome-linux64/chrome).
  * Exits 1 on a failed check.
  */
+import { AsyncLocalStorage } from "node:async_hooks";
 import { existsSync } from "node:fs";
 import { mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
@@ -39,6 +40,7 @@ import { classifyLines } from "./lib/latin-text.mjs";
 import { REPORT_URLS } from "./lib/report-urls.mjs";
 import { isIgnorableRequestFailure } from "./lib/request-failure.mjs";
 import { dubaiIso } from "../helpers/dates.mjs";
+import { enrollAdminMfa, playwrightPost, signInWithMfa } from "./lib/admin-mfa.mjs";
 
 const BASE = (process.env.BASE_URL || "http://localhost:5000").replace(/\/$/, "");
 const SHOT_DIR = process.env.SHOT_DIR || "";
@@ -64,10 +66,14 @@ const DEVICE = {
   desktop: { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 },
 };
 
+const PASS_CONCURRENCY = Number(process.env.E2E_PASS_CONCURRENCY) || 2;
 const failures = [];
-let currentLabel = "";
+// AsyncLocalStorage scopes pass labels per concurrent pass; currentLabel stays for seeding.
+const passScope = new AsyncLocalStorage();
+const currentLabel = "";
 function check(ok, message, detail) {
-  const line = `${ok ? "ok  " : "FAIL"} [${currentLabel}] ${message}${ok || detail === undefined ? "" : ` :: ${JSON.stringify(detail)}`}`;
+  const label = passScope.getStore()?.label ?? currentLabel;
+  const line = `${ok ? "ok  " : "FAIL"} [${label}] ${message}${ok || detail === undefined ? "" : ` :: ${JSON.stringify(detail)}`}`;
   console.log(line);
   if (!ok) failures.push(line);
 }
@@ -202,6 +208,10 @@ async function seed() {
   const empty = await register("Books Empty", `books-empty+${RUN}@example.com`, `Empty Co ${RUN}`);
   const admin = await register("Books Admin", `books-admin+${RUN}@example.com`, `Admin Co ${RUN}`);
   await db.query(`UPDATE users SET is_admin = true WHERE email = $1`, [admin.email]);
+  // R4-01: a platform admin needs MFA before any API route answers.
+  const adminMfa = await enrollAdminMfa(BASE, admin.email, PW);
+  admin.token = adminMfa.token;
+  admin.recoveryCodes = adminMfa.recoveryCodes;
   const cid = owner.companyId;
   const t = owner.token;
 
@@ -427,8 +437,9 @@ async function seed() {
 async function shot(page, name) {
   if (!SHOT_DIR) return;
   await mkdir(SHOT_DIR, { recursive: true });
+  const label = passScope.getStore()?.label ?? currentLabel;
   await page.screenshot({
-    path: path.join(SHOT_DIR, `${currentLabel.replace(/\s+/g, "-")}-${name}.png`),
+    path: path.join(SHOT_DIR, `${label.replace(/\s+/g, "-")}-${name}.png`),
     fullPage: true,
   });
 }
@@ -436,12 +447,64 @@ async function shot(page, name) {
 const RAW_KEY = /^[a-z][A-Za-z0-9]*(\.[A-Za-z0-9_-]+){1,}$/;
 const NOT_FOUND = /page not found|الصفحة غير موجودة|\b404\b/i;
 
+// Cookie session, one login per account: reuse storageState across viewports and languages.
+const sessionStates = new Map();
+function cachedState(browser, account) {
+  let pending = sessionStates.get(account.email);
+  if (!pending) {
+    pending = (async () => {
+      const ctx = await browser.newContext({
+        ...DEVICE.desktop,
+        locale: "en-US",
+        timezoneId: "Asia/Dubai",
+      });
+      await ctx.addInitScript(() => {
+        try {
+          localStorage.setItem("cookie-consent", "accepted");
+        } catch {
+          /* storage blocked */
+        }
+      });
+      try {
+        const page = await ctx.newPage();
+        if (account.recoveryCodes) {
+          // MFA account (platform admin): sign in over the API with a recovery code.
+          await signInWithMfa(
+            playwrightPost(ctx.request, BASE),
+            account.email,
+            PW,
+            account.recoveryCodes
+          );
+          await page.addInitScript(() => localStorage.setItem("muhasib_auth_hint", "1"));
+          await page.goto(BASE + "/", { waitUntil: "load" });
+          await page.evaluate(() => localStorage.setItem("muhasib_auth_hint", "1"));
+          return await ctx.storageState();
+        }
+        await page.goto(BASE + "/login", { waitUntil: "load" });
+        await page.fill("[data-testid=input-email]", account.email);
+        await page.fill("[data-testid=input-password]", PW);
+        await page.click("[data-testid=button-login]");
+        await page.waitForURL((u) => !/\/login/.test(u.pathname), { timeout: 20000 });
+        return await ctx.storageState();
+      } finally {
+        await ctx.close();
+      }
+    })().catch((err) => {
+      sessionStates.delete(account.email);
+      throw err;
+    });
+    sessionStates.set(account.email, pending);
+  }
+  return pending;
+}
+
 async function signedInContext(browser, viewport, lang, account) {
   const ctx = await browser.newContext({
     ...DEVICE[viewport],
     locale: lang === "ar" ? "ar-AE" : "en-US",
     timezoneId: "Asia/Dubai",
     acceptDownloads: true,
+    storageState: await cachedState(browser, account),
   });
   await ctx.addInitScript(
     ([l, active]) => {
@@ -455,21 +518,15 @@ async function signedInContext(browser, viewport, lang, account) {
     },
     [lang, account.companyId]
   );
-  const page = await ctx.newPage();
-  await page.goto(BASE + "/login", { waitUntil: "load" });
-  await page.fill("[data-testid=input-email]", account.email);
-  await page.fill("[data-testid=input-password]", PW);
-  await page.click("[data-testid=button-login]");
-  await page.waitForURL((u) => !/\/login/.test(u.pathname), { timeout: 20000 });
-  await page.close();
   return ctx;
 }
 
 /**
  * Open `url` in `ctx`, run the generic checks. opts: name, lang, viewport, errorsOk (the state
- * intends failing calls), intercept(page) (route interception before navigation), act(page)
- * (interaction before the checks), expect(page, info) (state assertions), notFound (an in-app
- * not-found page is the expected state), anyH1.
+ * intends failing calls), intercept(page) (route interception before navigation), errorSelector
+ * (confirmed error testid to wait for instead of a fixed retry sleep), act(page) (interaction
+ * before the checks), expect(page, info) (state assertions), notFound (an in-app not-found page
+ * is the expected state), anyH1.
  */
 async function openScreen(ctx, url, opts) {
   if (ONLY.length && !ONLY.some((p) => opts.name.startsWith(p))) return null;
@@ -492,11 +549,21 @@ async function openScreen(ctx, url, opts) {
   const response = await page.goto(BASE + url, { waitUntil: "load" });
   await page.waitForLoadState("networkidle", { timeout: 15000 }).catch(() => undefined);
   await page.waitForTimeout(500);
-  // A failing read is retried with back-off (about 7 s) before the page shows its error state.
-  if (opts.intercept) await page.waitForTimeout(8500);
+  // A failing read is retried with back-off before the page shows its error state; wait on a
+  // confirmed error selector where one exists, otherwise keep the fixed 8500 ms sleep.
+  if (opts.intercept) {
+    if (opts.errorSelector) {
+      await page.waitForSelector(opts.errorSelector, { timeout: 25000 }).catch(() => undefined);
+    } else {
+      await page.waitForTimeout(8500);
+    }
+  }
   if (opts.act) await opts.act(page);
-  await page.waitForLoadState("networkidle", { timeout: 8000 }).catch(() => undefined);
-  await page.waitForTimeout(300);
+  // Skip the repeat wait when neither act nor intercept ran: nothing changed since first idle.
+  if (opts.act || opts.intercept) {
+    await page.waitForLoadState("networkidle", { timeout: 8000 }).catch(() => undefined);
+    await page.waitForTimeout(300);
+  }
   // A lazily loaded catalog namespace can land after "networkidle" on a busy runner (T-427: the
   // android en account ledger read its labels once, failed once, passed on rerun). Give the
   // catalogs time to land: wait until no visible text node is a bare catalog key. The raw-key
@@ -685,6 +752,8 @@ async function screens(browser, viewport, lang, data) {
     ...base,
     name: "journal api failure",
     errorsOk: true,
+    // Keep 8500 ms sleep: Journal.tsx fetches /api/companies/:id/journal (no ?), so this
+    // intercept pattern does not trigger journal-load-error.
     intercept: failApi("**/api/companies/*/journal?*"),
     expect: async (page, info) => {
       noInternals(page, info);
@@ -723,6 +792,8 @@ async function screens(browser, viewport, lang, data) {
     errorsOk: true,
     anyH1: true,
     intercept: failApi("**/api/journal/*"),
+    // JournalEntryDetail renders journal-entry-load-error when GET /api/journal/:id fails.
+    errorSelector: "[data-testid=journal-entry-load-error]",
     expect: noInternals,
   });
 
@@ -748,6 +819,8 @@ async function screens(browser, viewport, lang, data) {
     name: "account ledger api failure",
     errorsOk: true,
     anyH1: true,
+    // Keep 8500 ms sleep: AccountLedger.tsx fetches /api/accounts/:id/ledger, so this
+    // intercept pattern does not trigger error-ledger.
     intercept: failApi("**/api/companies/*/accounts/*/ledger*"),
     expect: noInternals,
   });
@@ -781,6 +854,8 @@ async function screens(browser, viewport, lang, data) {
     name: "bank reconciliation api failure",
     errorsOk: true,
     intercept: failApi("**/api/companies/*/bank-statements/**"),
+    // BankReconciliation renders error-bank-summary when /bank-statements/report fails.
+    errorSelector: "[data-testid=error-bank-summary]",
     expect: noInternals,
   });
   await openScreen(ownerCtx, "/bank-reconciliation?tab=rules", {
@@ -788,6 +863,8 @@ async function screens(browser, viewport, lang, data) {
     name: "bank reconciliation rules api failure",
     errorsOk: true,
     intercept: failApi("**/api/companies/*/reconciliation-rules*"),
+    // ReconciliationRulesPanel renders rules-load-error when /reconciliation-rules fails.
+    errorSelector: "[data-testid=rules-load-error]",
     expect: noInternals,
   });
 
@@ -804,9 +881,12 @@ async function screens(browser, viewport, lang, data) {
     const short = url.replace(/&persona=\w+/, "").replace(/^\/(reports\?tab=)?/, "");
     await openScreen(ownerCtx, url, { ...base, name: `report ${short}`, anyH1: true });
   }
-  for (const url of [
-    "/reports?tab=pl&report=profit-loss&persona=owner",
-    "/reports?tab=trial&report=trial-balance&persona=accountant",
+  for (const [url, errorSelector] of [
+    ["/reports?tab=pl&report=profit-loss&persona=owner", "[data-testid=report-pl-load-error]"],
+    [
+      "/reports?tab=trial&report=trial-balance&persona=accountant",
+      "[data-testid=report-trial-load-error]",
+    ],
   ]) {
     const short = url.replace(/&persona=\w+/, "").replace(/^\/(reports\?tab=)?/, "");
     await openScreen(emptyCtx, url, { ...base, name: `report ${short} empty`, anyH1: true });
@@ -816,6 +896,8 @@ async function screens(browser, viewport, lang, data) {
       errorsOk: true,
       anyH1: true,
       intercept: failApi("**/api/companies/*/reports/**"),
+      // ReportBody renders `<testId>-load-error` once the report query (retry: 1) fails.
+      errorSelector,
       expect: noInternals,
     });
   }
@@ -864,6 +946,8 @@ async function screens(browser, viewport, lang, data) {
     name: "admin documents api failure",
     errorsOk: true,
     intercept: failApi("**/api/admin/**"),
+    // AdminDocuments renders admin-documents-companies-error when /api/admin/documents/companies fails.
+    errorSelector: "[data-testid=admin-documents-companies-error]",
     expect: noInternals,
   });
   // A non-admin never sees the admin page: they land on the dashboard with a notice.
@@ -892,16 +976,30 @@ console.log(`seeded: ${data.entries.length} journals, matched ${data.matched} ba
 const executablePath =
   process.env.CHROMIUM_PATH || (existsSync(CHROMIUM_FALLBACK) ? CHROMIUM_FALLBACK : undefined);
 const browser = await chromium.launch({ executablePath });
+// screens() is read-only on the seeded data (dialogs open without submitting), so two passes
+// can run concurrently with isolated passScope labels and browser contexts.
+const passes = [];
 for (const viewport of VIEWPORTS) {
   for (const lang of LANGS) {
-    currentLabel = `${viewport} ${lang}`;
-    try {
-      await screens(browser, viewport, lang, data);
-    } catch (err) {
-      check(false, "screens ran to the end", String(err?.stack || err).slice(0, 400));
-    }
+    passes.push({ viewport, lang });
   }
 }
+let nextPass = 0;
+async function runPassWorker() {
+  while (nextPass < passes.length) {
+    const { viewport, lang } = passes[nextPass++];
+    await passScope.run({ label: `${viewport} ${lang}` }, async () => {
+      try {
+        await screens(browser, viewport, lang, data);
+      } catch (err) {
+        check(false, "screens ran to the end", String(err?.stack || err).slice(0, 400));
+      }
+    });
+  }
+}
+await Promise.all(
+  Array.from({ length: Math.min(PASS_CONCURRENCY, passes.length) }, () => runPassWorker())
+);
 await browser.close();
 await db.end();
 console.log(`\n${failures.length ? `${failures.length} FAILED` : "all checks passed"}`);

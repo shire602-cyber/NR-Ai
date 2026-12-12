@@ -6,7 +6,6 @@ import {
   FileText,
   FolderOpen,
   BarChart2,
-  MessageSquare,
   LogOut,
   Building2,
   Languages,
@@ -51,7 +50,6 @@ const NAV_ITEMS = [
   { labelKey: "shell.portalInvoices", href: "/client-portal/invoices", icon: FileText },
   { labelKey: "shell.portalDocuments", href: "/client-portal/documents", icon: FolderOpen },
   { labelKey: "shell.portalStatements", href: "/client-portal/statements", icon: BarChart2 },
-  { labelKey: "shell.portalMessages", href: "/client-portal/messages", icon: MessageSquare },
 ];
 
 interface PortalAccountRow {
@@ -156,6 +154,9 @@ export function PortalLayout({ children }: { children: React.ReactNode }) {
       ? companyError.body.supplierName
       : null) || getRemovedPortalSupplier();
 
+  const pageOwnsHeading =
+    location.startsWith("/client-portal/account") ||
+    NAV_ITEMS.some((n) => location.startsWith(n.href));
   const title =
     t[
       NAV_ITEMS.find((n) => location.startsWith(n.href))?.labelKey ??
@@ -272,7 +273,7 @@ export function PortalLayout({ children }: { children: React.ReactNode }) {
                 >
                   {companyName}
                 </span>
-                {!removed && <span className="hidden md:inline">{title}</span>}
+                {!removed && !pageOwnsHeading && <span className="hidden md:inline">{title}</span>}
               </p>
             </div>
             <div className="flex min-w-0 shrink-0 items-center gap-1 sm:gap-2">

@@ -5,11 +5,11 @@ import { takeBootFetch } from "./bootFetch";
 import { withCsrfHeader, clearCsrfToken } from "./csrf";
 import { isOnline } from "./pwa";
 import {
+  ensureServerErrorCopy,
   localizeApiError,
   localizeApiErrorByStatus,
-  SERVER_ERROR_NAMESPACES,
 } from "./validation-messages";
-import { loadNamespaces, useI18n } from "./i18n";
+import { useI18n } from "./i18n";
 import offlineAr from "../locales/offline/ar.json";
 import offlineEn from "../locales/offline/en.json";
 import { announcePlanLimit } from "./plan-limit";
@@ -83,8 +83,10 @@ async function throwIfResNotOk(res: Response, portalSelection?: string | null) {
         typeof body.supplierName === "string" ? body.supplierName : null
       );
     }
+    // R4-01: a platform admin without MFA is sent to enrol (the refusal copy is localised below).
+    routePlatformAdminToMfaEnrolment(res.status, body);
     // E3 (J2-r3): the localised error copy lives in `forms`, which public routes do not load.
-    await loadNamespaces(useI18n.getState().locale, SERVER_ERROR_NAMESPACES).catch(() => undefined);
+    await ensureServerErrorCopy();
     // WQ7: a plan refusal (402/403 with a plan code) also opens the upgrade prompt.
     announcePlanLimit(body);
     // Arabic never shows the server's English: a known code has catalog copy, anything else a
@@ -96,6 +98,22 @@ async function throwIfResNotOk(res: Response, portalSelection?: string | null) {
       errorMessage
     );
   }
+}
+
+const MFA_ENROLMENT_PATH = "/settings/security";
+
+/** 403 MFA_ENROLLMENT_REQUIRED from the platform-admin rule: go to Security settings (once). */
+function routePlatformAdminToMfaEnrolment(status: number, body: any): void {
+  if (
+    status !== 403 ||
+    body?.code !== "MFA_ENROLLMENT_REQUIRED" ||
+    body?.details?.policy !== "platform_admin" ||
+    typeof window === "undefined" ||
+    window.location.pathname.startsWith(MFA_ENROLMENT_PATH)
+  ) {
+    return;
+  }
+  window.location.assign(MFA_ENROLMENT_PATH);
 }
 
 async function parseResponseBody(res: Response): Promise<any> {
@@ -126,6 +144,14 @@ async function isCsrfInvalidResponse(res: Response): Promise<boolean> {
 
 /** Writes are refused while offline: nothing stores or replays them. */
 const MUTATING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+
+/**
+ * For writes that bypass apiRequest (raw fetch, multipart uploads): refuse before any request is
+ * made, with the translated "not sent" message, so nothing is queued or replayed on reconnect.
+ */
+export function assertOnlineForWrite(): void {
+  if (!isOnline()) throw new ApiRequestNotSentError(offlineWriteMessage());
+}
 
 /** Imported eagerly: an offline client cannot fetch a lazy namespace chunk. */
 const offlineWriteMessage = () =>
@@ -413,6 +439,9 @@ export const queryClient = new QueryClient({
       retryDelay: (attemptIndex) => Math.min(1000 * 2 ** attemptIndex, 30_000),
     },
     mutations: {
+      // Never pause a write offline: a paused mutation resumes on reconnect with the newest
+      // render's options. apiRequest refuses the write at once, so the user presses Save again.
+      networkMode: "always",
       retry: false,
     },
   },

@@ -518,5 +518,10 @@
   "forms.asset.supplier.trn": "Supplier TRN",
   "forms.asset.supplier.trnLinked": "Taken from the supplier record",
   "forms.asset.buyerTrn": "Buyer TRN (optional)",
-  "forms.asset.buyerTrnHelp": "The buyer's 15-digit TRN for this cash sale, kept on the FTA Audit File. Not used for credit sales."
+  "forms.asset.buyerTrnHelp": "The buyer's 15-digit TRN for this cash sale, kept on the FTA Audit File. Not used for credit sales.",
+  "forms.unconfirmed.payments": "We couldn't confirm this was saved. Check the payments list before trying again.",
+  "forms.unconfirmed.creditNotes": "We couldn't confirm this was saved. Check the credit notes list before trying again.",
+  "forms.unconfirmed.sales": "We couldn't confirm this was saved. Check the sales list before trying again.",
+  "forms.unconfirmed.stockMovements": "We couldn't confirm this was saved. Check the stock movements list before trying again.",
+  "forms.unconfirmed.confirm": "I've checked. Send it again"
 }

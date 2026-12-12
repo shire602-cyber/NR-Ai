@@ -1,5 +1,6 @@
 /** Upload one file to the Document Vault and return the stored reference. */
 import { apiUrl } from "./api";
+import { assertOnlineForWrite } from "./queryClient";
 import { vaultHeaders } from "./vaultFile";
 import { failedResponseMessage } from "./validation-messages";
 
@@ -21,6 +22,7 @@ export async function uploadVaultDocument(input: {
   category?: string;
   fallbackError: string;
 }): Promise<VaultUploadResult> {
+  assertOnlineForWrite();
   const form = new FormData();
   form.append("name", input.name || input.file.name);
   form.append("category", input.category || "other");

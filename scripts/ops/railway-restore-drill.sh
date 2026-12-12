@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Railway restore drill (T-714): dump the live database with a READ-ONLY role, restore the dump into a
-# SEPARATE scratch Postgres 16 database, run the docs/BACKUP_RESTORE_DRILL.md checklist against the copy
+# SEPARATE scratch database of the same major as production (PG_CLIENT_MAJOR, default 17), run the docs/BACKUP_RESTORE_DRILL.md checklist against the copy
 # and print an evidence block (counts and totals only, never row values).
 #
 # Why a scratch database and not Railway's snapshot restore: a Railway snapshot restore is in place (it
@@ -10,8 +10,10 @@
 # Inputs (environment variable NAMES only; this script never prints their values):
 #   SOURCE_DATABASE_URL   read-only role URL of the database to dump. For Railway use the PUBLIC proxy URL
 #                         (the private *.railway.internal host does not resolve outside Railway).
-#   SCRATCH_DATABASE_URL  URL of an EMPTY Postgres 16 database to restore into. Must differ from the source.
+#   SCRATCH_DATABASE_URL  URL of an EMPTY database of the same major as the source to restore into. Must differ from the source.
 # Optional:
+#   PG_CLIENT_MAJOR       PostgreSQL client major (default 17). When PG_BIN is unset and
+#                         /usr/lib/postgresql/$PG_CLIENT_MAJOR/bin exists, that directory is used as PG_BIN.
 #   PG_BIN                directory holding pg_dump/pg_restore/psql (default: whatever is on PATH).
 #   DRILL_EVIDENCE_FILE   also write the evidence block to this file.
 #   DRILL_KEEP_DUMP=1     keep the dump (it holds customer data; default is to delete it on exit).
@@ -22,7 +24,9 @@
 #                         BACKGROUND_JOBS_ENABLED=false, DOTENV_CONFIG_PATH=/dev/null), so no mail,
 #                         payment, AI or webhook variable of this shell reaches it. SESSION_SECRET and
 #                         JWT_SECRET must therefore be in the environment of this script.
-#                         DRILL_APP_PORT (default 5099) sets its port.
+#                         DRILL_APP_PORT (default 5099) sets its port. It also gets FRONTEND_URL
+#                         (http://127.0.0.1:<port>), ALLOW_LOCAL_STORAGE=true and, from DRILL_REDIS_URL
+#                         (a disposable local Redis, required in production mode), REDIS_URL.
 #
 # Manual steps the script cannot do (record them in the drill log): one login and one balance sheet on
 # the booted copy. See docs/BACKUP_RESTORE_DRILL.md.
@@ -31,8 +35,10 @@ set -euo pipefail
 fail() { echo "railway-restore-drill: $*" >&2; exit 1; }
 
 : "${SOURCE_DATABASE_URL:?set SOURCE_DATABASE_URL (read-only role URL, Railway public proxy host)}"
-: "${SCRATCH_DATABASE_URL:?set SCRATCH_DATABASE_URL (empty Postgres 16 database, not the source)}"
+: "${SCRATCH_DATABASE_URL:?set SCRATCH_DATABASE_URL (empty database of the same major, not the source)}"
 export PGCONNECT_TIMEOUT="${PGCONNECT_TIMEOUT:-15}"
+: "${PG_CLIENT_MAJOR:=17}"
+case "$PG_CLIENT_MAJOR" in ''|*[!0-9]*) fail "PG_CLIENT_MAJOR must be whole digits, the PostgreSQL major (default 17)" ;; esac
 
 # Everything the SOURCE server or client says goes to a local file, never to the log (the repo's Actions
 # logs can be public): errors can carry the host, port, role or database. On failure only the first line is
@@ -65,6 +71,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
+if [ -z "${PG_BIN:-}" ] && [ -d "/usr/lib/postgresql/$PG_CLIENT_MAJOR/bin" ]; then PG_BIN="/usr/lib/postgresql/$PG_CLIENT_MAJOR/bin"; fi
 if [ -n "${PG_BIN:-}" ]; then PATH="$PG_BIN:$PATH"; fi
 for tool in pg_dump pg_restore psql sha256sum; do
   command -v "$tool" >/dev/null || fail "$tool is not installed"
@@ -98,6 +105,9 @@ DST_MAJOR=$(( DST_NUM / 10000 ))
 CLIENT_MAJOR=$(pg_dump --version | sed -E 's/[^0-9]*([0-9]+).*/\1/')
 [ "$CLIENT_MAJOR" -ge "$SRC_MAJOR" ] || fail "pg_dump is version $CLIENT_MAJOR but the source server is $SRC_MAJOR; install the matching client (PGDG) or set PG_BIN"
 [ "$DST_MAJOR" -ge "$SRC_MAJOR" ] || fail "scratch server is version $DST_MAJOR, older than the source $SRC_MAJOR; use a scratch database of the same major"
+RESTORE_MAJOR=$(pg_restore --version | sed -E 's/[^0-9]*([0-9]+).*/\1/')
+[ "$RESTORE_MAJOR" -ge "$CLIENT_MAJOR" ] && [ "$RESTORE_MAJOR" -ge "$DST_MAJOR" ] ||
+  fail "pg_restore is version $RESTORE_MAJOR, older than the dump (pg_dump $CLIENT_MAJOR) or the scratch server ($DST_MAJOR); install the matching client or set PG_BIN"
 SRC_VERSION=$(src "SHOW server_version")
 
 # The scratch database must be empty, so a half-used database is never mistaken for a restore result.
@@ -187,7 +197,13 @@ if [ "${DRILL_BOOT_APP:-0}" = "1" ]; then
   # /dev/null so a .env file cannot add them back. The real jobs switch is BACKGROUND_JOBS_ENABLED=false.
   APP_ENV=(PATH="$PATH" HOME="${HOME:-/tmp}" NODE_ENV="${NODE_ENV:-production}"
     DATABASE_URL="$SCRATCH_DATABASE_URL" PORT="$PORT_USED" BACKGROUND_JOBS_ENABLED=false
-    DOTENV_CONFIG_PATH=/dev/null)
+    DOTENV_CONFIG_PATH=/dev/null FRONTEND_URL="http://127.0.0.1:$PORT_USED" ALLOW_LOCAL_STORAGE=true CAPTCHA_DISABLED_ACK=true)
+  # A production boot also needs Redis. Give it a disposable local one, never the production Redis.
+  if [ -n "${DRILL_REDIS_URL:-}" ]; then
+    APP_ENV+=("REDIS_URL=$DRILL_REDIS_URL")
+  elif [ "${NODE_ENV:-production}" = "production" ]; then
+    fail "DRILL_BOOT_APP=1 in production mode needs DRILL_REDIS_URL (a disposable local Redis, e.g. redis://127.0.0.1:6380)"
+  fi
   for v in SESSION_SECRET JWT_SECRET TOKEN_ENCRYPTION_KEY TOKEN_ENCRYPTION_KEY_PREVIOUS; do
     if [ -n "${!v:-}" ]; then APP_ENV+=("$v=${!v}"); fi
   done

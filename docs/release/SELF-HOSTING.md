@@ -48,6 +48,9 @@ SESSION_SECRET=<openssl rand -hex 32>
 JWT_SECRET=<openssl rand -hex 32>
 TOKEN_ENCRYPTION_KEY=<openssl rand -hex 32>   # separate from SESSION_SECRET; store a copy in the password vault
 AUTH_PUBLIC_URL=https://app.example.ae
+# FRONTEND_URL is required in production. Compose defaults it to https://$APP_DOMAIN; set it here
+# only if the public origin differs (for example another port).
+# FRONTEND_URL=https://app.example.ae
 RBAC_ENFORCE=enforce
 UPSTASH_REDIS_REST_URL=https://<redis-rest-host>
 UPSTASH_REDIS_REST_TOKEN=<writable-redis-rest-token>
@@ -204,8 +207,8 @@ agreements in step with what is actually switched on. The off-site backup is nev
 
 **Which AI key does what.** Receipt and bill OCR can use `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` (Anthropic is
 preferred; PDFs need Anthropic). The assistant, transaction categorisation, anomaly detection, the AI GL queue and
-the receipt classifier need `OPENAI_API_KEY`; without it those features stay off. `AI_REDACT_PII=true` masks names,
-TRNs, IBANs, emails and phone numbers in text prompts only. Receipt images and PDFs are sent to the provider as
+the receipt classifier use `OPENAI_API_KEY`, or `ANTHROPIC_API_KEY` when `AI_PROVIDER=anthropic` or no OpenAI key exists. Masking of names,
+TRNs, IBANs, emails and phone numbers in text prompts is on by default (`AI_REDACT_PII=false` disables it). Receipt images and PDFs are sent to the provider as
 they are, so treat every uploaded receipt as disclosed to the OCR provider you configured.
 
 ## 9. Power, network and physical

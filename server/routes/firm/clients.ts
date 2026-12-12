@@ -96,7 +96,7 @@ function queryString(value: unknown): string {
 
 /**
  * GET /firm/clients
- * Query (all optional): `view=names` (id and name only), `q` (name, Arabic name, TRN, e-mail),
+ * Query (all optional): `view=names` (id, name and createdAt only), `q` (name, Arabic name, TRN, e-mail),
  * `sort` (name | createdAt | outstandingAr | vatDueDate | invoiceCount), `order` (asc | desc),
  * `limit` (1-200) and `offset`. A paged answer carries `X-Total-Count`. Without paging the
  * whole accessible set is returned (the portfolio filters and counts it client-side).
@@ -120,7 +120,7 @@ export const handleGetFirmClients = async (req: Request, res: Response) => {
 
   if (queryString(req.query.view) === "names") {
     const rows = clientCompanies
-      .map((c) => ({ id: c.id, name: c.name }))
+      .map((c) => ({ id: c.id, name: c.name, createdAt: c.createdAt }))
       .sort((a, b) => a.name.localeCompare(b.name));
     res.setHeader("X-Total-Count", String(rows.length));
     return res.json(rows);

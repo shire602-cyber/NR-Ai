@@ -8,7 +8,9 @@ import {
   PRACTICE_LIMITS,
   isBillingCycle,
   isCheckoutPlanId,
+  planRank,
   type BillingCycle,
+  type PlanId,
   type PlanLimits as SharedPlanLimits,
 } from "../../shared/plans";
 import Stripe from "stripe";
@@ -159,14 +161,39 @@ function checkoutInProgress() {
   );
 }
 
-/** Returns null when a previous checkout has already activated the subscription. */
+type ExpectedCheckout = {
+  planId: string;
+  billingCycle: string;
+  priceId: string;
+  quantity: number;
+};
+
+/** True when an open session is for exactly what is being asked for now (plan, cycle, price, seats). */
+function isSameCheckout(session: Stripe.Checkout.Session, expected: ExpectedCheckout): boolean {
+  if (!session.url) return false;
+  if (session.metadata?.planId !== expected.planId) return false;
+  if (session.metadata?.billingCycle !== expected.billingCycle) return false;
+  const items = session.line_items?.data ?? [];
+  return (
+    items.length === 1 &&
+    items[0].price?.id === expected.priceId &&
+    (items[0].quantity ?? 1) === expected.quantity
+  );
+}
+
+/**
+ * Returns null when a previous checkout has already activated the subscription, `{ reuseUrl }` when
+ * an identical checkout is still open (the customer backed out of it), or the new reservation. A
+ * still-open checkout for a different plan is expired first, so two payable sessions never coexist.
+ */
 async function reserveCheckout(
   stripeClient: Stripe,
   company: Company,
   subscription: Subscription,
   customerId: string,
-  legacySessionCutoff: number
-): Promise<{ expiresAt: number; previous: Date | null } | null> {
+  legacySessionCutoff: number,
+  expected: ExpectedCheckout
+): Promise<{ expiresAt: number; previous: Date | null } | { reuseUrl: string } | null> {
   const previous = company.stripeFirstCheckoutExpiresAt ?? null;
 
   // Check Stripe even if creation lost its response or the completion webhook is delayed.
@@ -180,10 +207,22 @@ async function reserveCheckout(
   for await (const session of stripeClient.checkout.sessions.list({
     customer: customerId,
     created: { gte: createdAfter },
+    expand: ["data.line_items"],
   })) {
     if (session.mode !== "subscription" || session.metadata?.companyId !== company.id) continue;
     // Open sessions also include checkouts created before returning customers were reserved.
-    if (session.status === "open") throw checkoutInProgress();
+    if (session.status === "open") {
+      if (isSameCheckout(session, expected)) return { reuseUrl: session.url as string };
+      // Expire before anything new is created. If the expire fails (for example the customer just
+      // paid it), refuse with "checkout in progress": nothing new is created, and the completion
+      // webhook or the next attempt settles it.
+      try {
+        await stripeClient.checkout.sessions.expire(session.id);
+      } catch {
+        throw checkoutInProgress();
+      }
+      session.status = "expired";
+    }
     // A legacy session can complete after the subscription list was read.
     if (session.status === "complete") {
       const result = await reconcileCheckout(stripeClient, session, subscription);
@@ -254,6 +293,49 @@ async function releaseCheckoutReservation(
   }
 }
 
+function stripeTaxMissing(): boolean {
+  return (
+    process.env.NODE_ENV === "production" &&
+    !process.env.STRIPE_TAX_RATE_VAT &&
+    process.env.STRIPE_AUTOMATIC_TAX !== "true"
+  );
+}
+
+const MISSING_TAX_MESSAGE =
+  "No Stripe tax is configured: subscription checkouts will charge no VAT. Set STRIPE_TAX_RATE_VAT or STRIPE_AUTOMATIC_TAX=true.";
+
+/** Log line at each checkout start (names only, never values). Never blocks checkout. */
+export function logMissingStripeTaxConfig(): void {
+  if (stripeTaxMissing()) {
+    log.error({ missing: ["STRIPE_TAX_RATE_VAT", "STRIPE_AUTOMATIC_TAX"] }, MISSING_TAX_MESSAGE);
+  }
+}
+
+let missingTaxAlerted = false;
+
+/**
+ * At startup: the same log line plus one ops alert per process start. Never throws and never
+ * waits on the alert, so a failing alert or missing email setup cannot delay or stop startup.
+ */
+export function checkStripeTaxConfigAtStartup(): void {
+  try {
+    if (!stripeTaxMissing()) return;
+    logMissingStripeTaxConfig();
+    if (missingTaxAlerted) return;
+    missingTaxAlerted = true;
+    void import("./monitoring")
+      .then(({ captureException }) =>
+        captureException(new Error(MISSING_TAX_MESSAGE), {
+          code: "STRIPE_TAX_NOT_CONFIGURED",
+          jobName: "stripe-tax-config",
+        })
+      )
+      .catch(() => undefined);
+  } catch {
+    // Startup must never fail because of this check.
+  }
+}
+
 export async function createCheckoutSession(
   companyId: string,
   planId: string,
@@ -265,6 +347,7 @@ export async function createCheckoutSession(
   if (!stripeClient) throw new Error("Stripe not configured");
 
   const priceId = await requireStripePriceId(planId, billingCycle);
+  logMissingStripeTaxConfig();
 
   // Get or create Stripe customer
   let subscription = await storage.getSubscription(companyId);
@@ -295,18 +378,21 @@ export async function createCheckoutSession(
 
   // A first paid invoice can earn a referral discount even after the product trial ends.
   const firstSubscription = !subscription.stripeCheckoutCompleted && subscription.planId === "free";
+  const expectedQuantity = perSeat() ? await billableSeats(companyId) : 1;
   const reserved = await reserveCheckout(
     stripeClient,
     company,
     subscription,
     customerId,
-    legacySessionCutoff
+    legacySessionCutoff,
+    { planId, billingCycle, priceId, quantity: expectedQuantity }
   );
   if (reserved === null) return successUrl;
+  if ("reuseUrl" in reserved) return reserved.reuseUrl;
   const { expiresAt: checkoutExpiry, previous: previousReservation } = reserved;
   let createAttempted = false;
   try {
-    const quantity = perSeat() ? await billableSeats(companyId) : 1;
+    const quantity = expectedQuantity;
     // Referee reward: a percent-off coupon applied to the first paid invoice.
     const coupon = firstSubscription ? await refereeCouponFor(companyId) : null;
     const vatTaxRate = process.env.STRIPE_TAX_RATE_VAT;
@@ -359,6 +445,32 @@ export async function createCheckoutSession(
   }
 }
 
+const OVERDUE_STATUSES = new Set(["past_due", "unpaid"]);
+
+/** True when the change raises the plan, the seats or moves monthly to yearly (a downgrade never does). */
+function isUpgradeChange(
+  current: { planId: string; billingCycle: string; seats: number },
+  next: { planId: string; billingCycle: string; seats: number }
+): boolean {
+  if (next.planId !== current.planId) {
+    const from = planRank(current.planId as PlanId);
+    const to = planRank(next.planId as PlanId);
+    // A plan outside the tier ladder (the E-invoicing package) cannot be ranked: treat as a raise.
+    if (from < 0 || to < 0 || to > from) return true;
+  }
+  if (next.seats > current.seats) return true;
+  return current.billingCycle === "monthly" && next.billingCycle === "yearly";
+}
+
+function paymentOverdue() {
+  return new DomainError(
+    "PAYMENT_OVERDUE",
+    402,
+    { action: "pay_invoice", portal: "/api/companies/:companyId/billing/portal" },
+    "Your last payment is overdue. Pay the open invoice or update your card in Billing before upgrading, adding seats or switching to yearly billing."
+  );
+}
+
 /**
  * Plan / cycle / seat change on a live subscription with proration (Stripe
  * creates the prorated invoice items on the next invoice).
@@ -387,6 +499,28 @@ export async function changeSubscriptionPlan(
   const sub = await stripeClient.subscriptions.retrieve(stripeSubscriptionId);
   const item = sub.items.data[0];
   const itemId = item?.id;
+  // Overdue accounts may pay, change the card, downgrade or cancel, but not buy more.
+  const overdue =
+    OVERDUE_STATUSES.has(subscription.status ?? "") || OVERDUE_STATUSES.has(sub.status);
+  if (overdue) {
+    // Compare only what the request names, against what Stripe bills now (local row as fallback).
+    const billed = await planForStripePrice(item?.price?.id);
+    const currentSeats = item?.quantity ?? subscription.seatCount ?? 1;
+    const current = {
+      planId: billed?.planId ?? subscription.planId,
+      billingCycle: billed?.billingCycle ?? subscription.billingCycle ?? "monthly",
+      seats: currentSeats,
+    };
+    if (
+      isUpgradeChange(current, {
+        planId: change.planId ?? current.planId,
+        billingCycle: change.billingCycle ?? current.billingCycle,
+        seats: change.seats ?? currentSeats,
+      })
+    ) {
+      throw paymentOverdue();
+    }
+  }
   // Existing subscribers keep their Stripe price (owner rule): a seats-only change, or one that
   // names the plan and cycle they are already on, reuses the price on their subscription item,
   // never today's price from the admin panel (which would move them with proration).
@@ -483,6 +617,21 @@ async function dispatchWebhookEvent(event: Stripe.Event): Promise<void> {
       await handleCheckoutCompleted(session);
       break;
     }
+    case "checkout.session.async_payment_succeeded": {
+      // Delayed payment methods: access starts here, once Stripe reports the payment as paid.
+      await handleCheckoutCompleted(event.data.object as Stripe.Checkout.Session);
+      break;
+    }
+    case "checkout.session.async_payment_failed": {
+      // Nothing was granted while the payment was pending, so there is nothing to take back.
+      // Never touch a subscription that is already linked: a late failure must not downgrade it.
+      const session = event.data.object as Stripe.Checkout.Session;
+      log.warn(
+        { sessionId: session.id, companyId: session.metadata?.companyId },
+        "Delayed checkout payment failed; no access granted"
+      );
+      break;
+    }
     case "customer.subscription.updated": {
       const sub = event.data.object as Stripe.Subscription;
       await handleSubscriptionUpdated(sub);
@@ -534,6 +683,9 @@ async function reconcileCheckout(
 ): Promise<CheckoutReconciliation> {
   const stripeSubscriptionId = stripeObjectId(session.subscription);
   if (
+    // A delayed payment (bank debit) completes the session before the money arrives; access waits
+    // for checkout.session.async_payment_succeeded.
+    session.payment_status === "unpaid" ||
     !stripeSubscriptionId ||
     !subscription.stripeCustomerId ||
     stripeObjectId(session.customer) !== subscription.stripeCustomerId ||
@@ -836,13 +988,19 @@ async function handleSubscriptionDeleted(sub: Stripe.Subscription): Promise<void
 
 // ─── Subscription invoices, dunning, referral rewards (W5-B, R19-11, R19-16) ──
 
-/** UAE VAT: Stripe subscription prices are VAT-inclusive; 5/105 of the total is VAT. */
-export function splitVatInclusive(
-  totalFils: number,
-  ratePct = 5
-): { netFils: number; vatFils: number } {
-  const vatFils = Math.round((totalFils * ratePct) / (100 + ratePct));
-  return { netFils: totalFils - vatFils, vatFils };
+/**
+ * Tax and net as Stripe charged them on a subscription invoice. The invoice total is after any
+ * discount and includes proration; the tax is whatever Stripe collected (zero when none). The net
+ * is the total less that tax, so net + tax always equals the total Stripe charged.
+ */
+export function stripeInvoiceTaxFils(invoice: {
+  tax?: number | null;
+  total_tax_amounts?: Array<{ amount?: number | null }> | null;
+  total_taxes?: Array<{ amount?: number | null }> | null;
+}): number {
+  const lines = invoice.total_tax_amounts ?? invoice.total_taxes;
+  if (Array.isArray(lines)) return lines.reduce((sum, t) => sum + (t.amount ?? 0), 0);
+  return invoice.tax ?? 0;
 }
 
 async function companyByStripeCustomer(customerId: string | null | undefined) {
@@ -871,14 +1029,15 @@ async function nextBillingNumber(kind: "invoice" | "receipt"): Promise<string> {
 }
 
 /**
- * Record a paid Stripe invoice as a VAT-inclusive tax invoice + receipt for
- * the customer (idempotent per Stripe invoice), clear dunning, and apply the
+ * Record a paid Stripe invoice as a tax invoice + receipt for
+ * the customer, with the tax exactly as Stripe charged it (idempotent per Stripe invoice), clear dunning, and apply the
  * referral reward on the referred customer's first paid invoice.
  */
 export async function recordPaidSubscriptionInvoice(invoice: {
   id: string;
   customer: string | null;
-  total: number; // minor units (fils for AED)
+  total: number; // minor units (fils for AED), as Stripe charged it
+  taxFils: number; // tax Stripe collected on the invoice; 0 when none
   discountFils?: number;
   currency: string;
   periodStart?: number | null;
@@ -889,7 +1048,8 @@ export async function recordPaidSubscriptionInvoice(invoice: {
     log.warn({ invoiceId: invoice.id }, "Paid invoice for unknown Stripe customer");
     return null;
   }
-  const { netFils, vatFils } = splitVatInclusive(invoice.total);
+  const vatFils = invoice.taxFils;
+  const netFils = invoice.total - vatFils;
   let invoiceNumber = "";
   for (const kind of ["invoice", "receipt"] as const) {
     const number = await nextBillingNumber(kind);
@@ -948,6 +1108,7 @@ async function handleInvoicePaid(invoice: Stripe.Invoice): Promise<void> {
     id: invoice.id,
     customer: customerIdOf(invoice),
     total: invoice.total ?? 0,
+    taxFils: stripeInvoiceTaxFils(invoice as unknown as Parameters<typeof stripeInvoiceTaxFils>[0]),
     discountFils: discount,
     currency: invoice.currency ?? "aed",
     periodStart: invoice.period_start,

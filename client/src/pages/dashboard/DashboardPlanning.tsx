@@ -1,5 +1,6 @@
-import { useId, useState } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Money } from "@/components/ui/money";
 import { formatDate } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { ArrowRight, ChevronDown } from "lucide-react";
@@ -90,14 +91,15 @@ export function DashboardPlanning({ m }: { m: DashboardModel }) {
           data-testid="dashboard-more-financial-details-panel"
         >
           <div className="grid grid-cols-1 gap-stack xl:grid-cols-5">
-            <div className="xl:col-span-3">
+            <div className="xl:col-span-3 xl:has-[+div:empty]:col-span-5">
               <PeriodComparison stats={stats} loading={statsLoading} locale={locale} />
             </div>
-            <div className="xl:col-span-2">
+            <div className="empty:hidden xl:col-span-2">
               <BudgetVsActualWidget
                 companyId={selectedCompanyId}
                 asOf={stats?.asOf}
                 locale={locale}
+                currency={m.company?.baseCurrency ?? undefined}
               />
             </div>
           </div>
@@ -117,6 +119,7 @@ function FilingRow({
   nextDue,
   href,
   linkLabel,
+  hint,
   m,
 }: {
   label: string;
@@ -124,6 +127,7 @@ function FilingRow({
   nextDue: string | undefined;
   href: string;
   linkLabel: string;
+  hint?: ReactNode;
   m: DashboardModel;
 }) {
   const t = m.t as any;
@@ -142,6 +146,7 @@ function FilingRow({
             ? `${t.nextDue ?? t["dashboardPlanning.nextDue"]} ${formatDate(nextDue, m.locale)}`
             : (t.noReturnFiledYet ?? "No return filed yet")}
         </div>
+        {hint ? <div className="mt-0.5 text-caption text-muted-foreground">{hint}</div> : null}
       </div>
       <FilingStatusBadge status={status} t={t} />
     </div>
@@ -153,11 +158,26 @@ function FilingRow({
  * with the fix-it list one click away instead of always open (CTO 4).
  */
 export function CompliancePanel({ m }: { m: DashboardModel }) {
-  const { t, compliance } = m;
+  const { t, compliance, stats } = m;
   if (!compliance) return null;
   const tt = t as any;
   const issues = compliance.auditReadiness?.issues?.length ?? 0;
   const checks = issues > 0 ? openAuditChecks(compliance.auditReadiness) : [];
+  const corporateTax = stats?.corporateTax;
+  const corporateTaxHint = corporateTax ? (
+    <span data-testid="tile-corporate-tax">
+      {corporateTax.estimatedLiability == null ? (
+        formatMessage(tt["dashboard.ctNeedsAed"], {
+          currency: corporateTax.estimateUnavailable?.baseCurrency ?? "",
+        })
+      ) : (
+        <>
+          {formatMessage(tt["dashboard.vatHint"], { amount: "" })}
+          <Money amount={corporateTax.estimatedLiability} />
+        </>
+      )}
+    </span>
+  ) : undefined;
   return (
     <Card className="flex h-full flex-col" data-testid="dashboard-filing-pulse">
       <CardHeader className="flex-row items-center justify-between gap-3 space-y-0 pb-3">
@@ -200,6 +220,7 @@ export function CompliancePanel({ m }: { m: DashboardModel }) {
             nextDue={compliance.corporateTaxStatus?.nextDue}
             href="/corporate-tax"
             linkLabel={tt.openTaxWorkpaper ?? t["dashboardPlanning.openTaxWorkpaper"]}
+            hint={corporateTaxHint}
           />
         </div>
         {checks.length > 0 && (

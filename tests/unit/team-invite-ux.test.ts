@@ -69,7 +69,15 @@ beforeAll(async () => {
   };
   const { loadLocale } = await import("../../client/src/lib/i18n");
   await Promise.all([loadLocale("en"), loadLocale("ar")]);
-});
+  // A failed request loads its error copy on demand. Load it up front: on a slow runner that import
+  // can outlast flush(), so the load-error screens would not have rendered yet.
+  const { loadNamespaces } = await import("../../client/src/lib/i18n");
+  const { SERVER_ERROR_NAMESPACES } = await import("../../client/src/lib/validation-messages");
+  await Promise.all([
+    loadNamespaces("en", SERVER_ERROR_NAMESPACES),
+    loadNamespaces("ar", SERVER_ERROR_NAMESPACES),
+  ]);
+}, 30_000);
 
 beforeEach(() => {
   routes = [];

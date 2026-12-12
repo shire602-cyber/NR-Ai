@@ -14,7 +14,8 @@
     "client/src/pages/Subscription.tsx"
   ],
   "compilerOptions": {
-    "incremental": false,
+    "incremental": true,
+    "tsBuildInfoFile": ".cache/tsc/tsconfig.tsbuildinfo",
     "noEmit": true,
     "target": "ES2022",
     "module": "ESNext",

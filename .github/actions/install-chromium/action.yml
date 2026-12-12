@@ -1,0 +1,14 @@
+name: Install Chromium
+description: Playwright's Chromium and the system packages it needs, with those packages cached.
+
+runs:
+  using: composite
+  steps:
+    - uses: ./.github/actions/apt-cache
+      with:
+        name: chromium
+
+    - name: Install
+      shell: bash
+      # An incomplete package list from an Ubuntu mirror makes this fail, so it is retried.
+      run: bash scripts/ci/retry.sh npx playwright-core install --with-deps chromium

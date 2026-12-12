@@ -484,23 +484,31 @@ export default function TeamManagement() {
                         return (
                           <div
                             key={member.id}
-                            className="flex items-center justify-between gap-3 px-5 py-3"
+                            className="flex flex-col gap-3 px-5 py-3 sm:flex-row sm:items-center sm:justify-between"
                             data-testid={`member-${member.id}`}
                           >
                             <div className="flex min-w-0 items-center gap-3">
                               <Avatar>
                                 <AvatarFallback>{getInitials(member.user.name)}</AvatarFallback>
                               </Avatar>
-                              <div className="min-w-0">
-                                <p className="truncate font-medium" dir="auto">
+                              <div className="min-w-0 flex-1">
+                                <p
+                                  className="break-words font-medium sm:truncate"
+                                  dir="auto"
+                                  title={member.user.name}
+                                >
                                   {member.user.name}
                                 </p>
-                                <p className="truncate text-small text-muted-foreground" dir="ltr">
+                                <p
+                                  className="break-all text-small text-muted-foreground sm:truncate"
+                                  dir="ltr"
+                                  title={member.user.email}
+                                >
                                   {member.user.email}
                                 </p>
                               </div>
                             </div>
-                            <div className="flex shrink-0 items-center gap-3">
+                            <div className="flex shrink-0 items-center justify-between gap-3 sm:justify-end">
                               {canManage && !ownerLocked ? (
                                 <Select
                                   value={member.role}
@@ -538,7 +546,7 @@ export default function TeamManagement() {
                                 <RowActions>
                                   <RowActionButton
                                     icon={Trash2}
-                                    label={t["pages.teamRemoveMember"]}
+                                    label={`${t["pages.teamRemoveMember"]}: ${member.user.name}`}
                                     onClick={() => setMemberToRemove(member)}
                                     disabled={ownerLocked}
                                     className="hover:text-destructive"

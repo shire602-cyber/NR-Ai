@@ -9,6 +9,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { TooltipProvider } from "../../client/src/components/ui/tooltip";
 import { loadLocale, useI18n } from "../../client/src/lib/i18n";
 import { queryClient } from "../../client/src/lib/queryClient";
 import { workpaperLinkCan } from "../../client/src/lib/vat-workpaper-access";
@@ -119,25 +120,30 @@ afterEach(() => {
 
 async function mount(role: string, accessLevel: string) {
   mockFetch(role, accessLevel);
-  const { VatWorkspaceDialog } = await import("../../client/src/pages/firm/portfolio/VatWorkspace");
+  const { VatWorkspaceView } = await import("../../client/src/pages/firm/portfolio/VatWorkspace");
   await act(async () => {
     root.render(
       createElement(
         QueryClientProvider,
         { client: queryClient },
-        createElement(VatWorkspaceDialog, {
-          client: { id: CLIENT_ID, name: "Client LLC" } as any,
-          ops: undefined,
-          open: true,
-          onOpenChange: () => {},
-        })
+        createElement(
+          TooltipProvider,
+          null,
+          createElement(VatWorkspaceView, {
+            client: { id: CLIENT_ID, name: "Client LLC" } as any,
+            ops: undefined,
+            pickedWorkpaperId: null,
+            onPickWorkpaper: () => {},
+            onBack: () => {},
+          })
+        )
       )
     );
   });
   const find = () =>
     document.body.querySelector(
-      '[data-testid="button-generate-return"]'
-    ) as HTMLButtonElement | null;
+      '[data-testid="text-create-return-from-returns"]'
+    ) as HTMLElement | null;
   const tab = () =>
     Array.from(document.body.querySelectorAll('[role="tab"]')).find(
       (el) => el.getAttribute("data-state") !== undefined && el.textContent === "VAT 201 Review"
@@ -155,31 +161,23 @@ async function mount(role: string, accessLevel: string) {
 }
 
 describe("T-779 firm VAT workpaper control gating", () => {
-  it(
-    "disables Generate return for a preparer on a bookkeeping link",
+  // T-1119: generating a return from a workpaper always fails (409), so the button is gone for
+  // every role and link level; the workpaper points to the Returns tab instead.
+  it.each([
+    ["preparer", "bookkeeping"],
+    ["firm_admin", "bookkeeping"],
+    ["firm_owner", "view"],
+    ["reviewer", "full"],
+  ])(
+    "shows no Generate return button (draft workpaper) for %s on a %s link",
     { timeout: 30_000 },
-    async () => {
-      const button = await mount("preparer", "bookkeeping");
-      expect(button).not.toBeNull();
-      expect(button!.disabled).toBe(true);
-      expect(button!.title).toContain("link level");
+    async (role, level) => {
+      const note = await mount(role as never, level as never);
+      expect(document.body.querySelector('[data-testid="button-generate-return"]')).toBeNull();
+      expect(note).not.toBeNull();
+      expect(note!.textContent).toBe(
+        "To create the return, open this client's books and go to VAT filing, Returns tab."
+      );
     }
   );
-  it(
-    "disables Generate return for a firm admin on a bookkeeping link",
-    { timeout: 30_000 },
-    async () => {
-      const button = await mount("firm_admin", "bookkeeping");
-      expect(button!.disabled).toBe(true);
-    }
-  );
-  it("disables Generate return on a view link", { timeout: 30_000 }, async () => {
-    const button = await mount("firm_owner", "view");
-    expect(button!.disabled).toBe(true);
-  });
-  it("enables Generate return for a reviewer on a full link", { timeout: 30_000 }, async () => {
-    const button = await mount("reviewer", "full");
-    expect(button!.disabled).toBe(false);
-    expect(button!.title).toBe("");
-  });
 });
