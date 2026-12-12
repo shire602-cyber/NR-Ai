@@ -322,6 +322,7 @@
   "activityLog.action.settings.company": "تغيّرت إعدادات الشركة",
   "activityLog.action.vendor.create": "أُنشئ مورد",
   "activityLog.action.vendor.update": "حُدّث المورد",
+  "activityLog.action.vendor.bank_details_change": "تم تغيير البيانات المصرفية للمورد",
   "activityLog.action.create": "إنشاء",
   "activityLog.action.update": "تحديث",
   "activityLog.action.delete": "حذف",

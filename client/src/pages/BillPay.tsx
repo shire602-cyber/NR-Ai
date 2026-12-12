@@ -831,6 +831,7 @@ export default function BillPay() {
     paymentDialogOpen && payingBillId ? `bill-payment:${payingBillId}` : ""
   );
 
+  const paymentKeyRef = useRef<{ fingerprint: string; key: string } | null>(null);
   const recordPaymentMutation = useMutation({
     networkMode: "always",
     mutationFn: ({ billId, data }: { billId: string; data: PaymentFormData; currency: string }) => {
@@ -843,11 +844,20 @@ export default function BillPay() {
         reference: data.reference || null,
         notes: data.notes || null,
       };
-      return apiRequest("POST", `/api/bills/${billId}/payments`, payload);
+      // R6-01: one key per distinct submit. A double-click or a retry after a lost response sends
+      // the same key (the server replays the first payment); an edited payment gets a fresh key.
+      const fingerprint = JSON.stringify([billId, payload]);
+      if (paymentKeyRef.current?.fingerprint !== fingerprint) {
+        paymentKeyRef.current = { fingerprint, key: `bill-pay-${crypto.randomUUID()}` };
+      }
+      return apiRequest("POST", `/api/bills/${billId}/payments`, payload, {
+        "Idempotency-Key": paymentKeyRef.current.key,
+      });
     },
     onMutate: () => ({ companyId }),
     onSuccess: (result: any, { billId, currency }, ctx) => {
       clearUnconfirmedSave(`bill-payment:${billId}`);
+      paymentKeyRef.current = null;
       if (payingBillId === billId) paymentUnconfirmed.settled();
       invalidateBills();
       if (ctx?.companyId) markCompanyFiguresStale(queryClient, ctx.companyId);
